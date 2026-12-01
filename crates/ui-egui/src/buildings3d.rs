@@ -120,6 +120,7 @@ fn read_files(urls: Vec<String>, area: [f64; 4]) -> Step {
     let req = rustgis_engine::data::source::Request {
         extent: Some(rustgis_engine::data::Extent::new(w, s, e, n)),
         limit: rustgis_engine::data::source::MAX_LIMIT,
+        own: None,
     };
     Step::Reading(
         urls.into_iter()
@@ -223,10 +224,13 @@ fn then_google(params: &Value) -> Result<Result<Step, ()>, String> {
     {
         use rustgis_engine::render::rustgis_tiles::google25d;
         let (land, area) = (slot.clone(), area(params)?);
-        std::thread::spawn(move || {
+        let spawned = std::thread::Builder::new().name("2.5D buildings".into()).spawn(move || {
             let r = google25d::grids_blocking(area, google25d::YEAR).map(|_| ());
             *land.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
         });
+        if let Err(e) = spawned {
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(format!("the request couldn't start: {e}")));
+        }
     }
     #[cfg(target_arch = "wasm32")]
     {

@@ -8,7 +8,7 @@ use rustgis_map::view::Keyframe;
 use serde_json::{Value, json};
 
 use super::{b, f, ps};
-use crate::project::{Job, OfflineArea, Project};
+use crate::project::{AreaConflict, ConflictKind, Job, OfflineArea, Project};
 use crate::{CmdResult, CommandSpec as C, Session};
 
 /// Removes every Shapefile index not in use and says what it freed, what stayed and why, and which
@@ -167,6 +167,11 @@ pub fn commands() -> Vec<C> {
         .params(r#"{"index"?: number (the last one when omitted), "all"?: bool}"#),
         C::new("animation.export", "Export Animation", "View › Animation", |s, p| {
             let written = s.notice_mark();
+            // As the Export Animation button says: its frames are drawn on the one thread the
+            // browser has.
+            if s.downloads_files() {
+                return Err("exporting animations needs the desktop app".into());
+            }
             let path = ps(p, "path").ok_or("path is required (a .zip of PNG frames)")?.to_string();
             let bytes = animation_zip(s, p)?;
             rustgis_data::io::write_atomic(std::path::Path::new(&path), &bytes).map_err(|e| format!("{path}: {e}"))?;
@@ -219,19 +224,27 @@ pub fn commands() -> Vec<C> {
             r#"{"layer": elevation raster, "samples"?: number (default 200), "points": [[lon, lat], [lon, lat]] (the line crossed), "at"?: 0..1 along it, "width"?: metres}"#,
         ),
         C::new("profile.alongLine", "Profile Along a Line", "View › Profile Viewing", |s, p| {
-            let lines = selected_lines(s, p, false)?;
+            let (lines, _) = selected_lines(s, p, false)?;
             let first = lines.into_iter().next().ok_or("no line")?;
             profile(s, p, &first)
         }).inputs(profile_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
         .params(r#"{"layer": elevation raster, "samples"?: number (default 200), "lines": line layer, "row"?: number (the first selected when omitted)}"#),
         C::new("profile.alongSelected", "Profile Along Selected Lines", "View › Profile Viewing", |s, p| {
-            let lines = selected_lines(s, p, true)?;
+            let (lines, unplaced) = selected_lines(s, p, true)?;
             // The lines past the first 50 get no profile, and that is said (#1896).
             if lines.len() > MAX_PROFILED_LINES {
                 s.notify(format!("Profile Along Selected Lines: the first {MAX_PROFILED_LINES} of the {} lines are profiled", lines.len()), false);
             }
             let out: Vec<Value> = lines.iter().take(MAX_PROFILED_LINES).map(|l| profile(s, p, l)).collect::<Result<_, _>>()?;
+            if unplaced > 0 {
+                s.say(rustgis_data::loss::Note::loss(
+                    rustgis_data::loss::LossCode::DroppedCalculationResult,
+                    format!(
+                        "Profile Along Selected Lines: {unplaced} line(s) have a place that can't be given in longitude/latitude, so they get no profile"
+                    ),
+                ));
+            }
             Ok(Value::Array(out))
         }).inputs(profile_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
@@ -247,6 +260,12 @@ pub fn commands() -> Vec<C> {
         C::new("offline.package", "Package for the Field", "Data › Offline", |s, p| {
             let written = s.notice_mark();
             let path = super::ps(p, "path").ok_or("path is required")?.to_string();
+            // Refused before the package, and its offline area, are made.
+            if s.downloads_files() {
+                return Err(format!(
+                    "{path}: the web app can't write a field package to a path, from a script or the Assistant either; use Package for the Field on the ribbon, which downloads it"
+                ));
+            }
             super::field::not_the_project(s, std::path::Path::new(&path))?;
             let had = s.project.offline_areas.len();
             let (area, bytes, notes) = super::field::package_output(s, p)?;
@@ -254,7 +273,7 @@ pub fn commands() -> Vec<C> {
                 super::field::forget_new_areas(s, had);
                 return Err(format!("{path}: {e}"));
             }
-            for note in notes { s.notify(note, false); }
+            for note in notes { s.say(note); }
             // A return written spends its package (only a field project's own identity).
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -279,6 +298,7 @@ pub fn commands() -> Vec<C> {
         C::new("offline.remove", "Remove", "Data › Offline", |s, p| {
             let n = ps(p, "name").ok_or("name is required")?;
             let ai = s.project.offline_areas.iter().position(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| format!("no offline area '{n}'"))?;
+            let named = super::layout::maps_layouts_name(&s.project);
             let area = s.project.offline_areas.remove(ai);
             let kept = offline_map_index(&s.project, &area);
             // A copy kept as the only map is no longer the area's: neither its saved association
@@ -288,10 +308,11 @@ pub fn commands() -> Vec<C> {
                     m.offline_area_id = None;
                 }
             }
+            let mut gone = None;
             if let Some(i) = kept
                 && s.project.maps.len() > 1
             {
-                s.project.maps.remove(i);
+                gone = Some(s.project.maps.remove(i).name);
                 // The active map stays the same map; if it was the removed one, a neighbour.
                 let a = s.project.active_map;
                 s.project.active_map = if a > i { a - 1 } else { a.min(s.project.maps.len().saturating_sub(1)) };
@@ -307,9 +328,70 @@ pub fn commands() -> Vec<C> {
                 super::navigate::follow_renamed_map(s, &old, &kept);
                 s.notify(format!("The offline area's map was the only one, so it was kept as '{kept}'"), false);
             }
+            super::layout::say_map_texts(s, &named);
+            if let Some(gone) = gone {
+                super::presentation::say_pages_without_their_map(s, super::presentation::PagesOf::Map(&gone));
+            }
             Ok(Value::Null)
         }).roles(&[]).effects(crate::policy::Effects::NONE)
         .params(r#"{"name": offline area}"#),
+        C::new("offline.conflicts", "Conflicts", "Data › Offline", |s, p| {
+            let ai = area_index(s, p)?;
+            let a = s.project.offline_areas.get(ai).ok_or("no such area")?;
+            let listed = json!({"area": a.name, "map": a.map, "state": s.state(), "conflicts": a.conflicts.iter().enumerate().map(|(i, c)| conflict_json(i, c)).collect::<Vec<_>>()});
+            // JSON has no NaN or infinity: such a kept value, or a shape with such a coordinate, is
+            // listed as null, and said.
+            let nulled = a.conflicts.iter().flat_map(|c| &c.values).filter(|(_, v)| v.is_non_finite()).count()
+                + a.conflicts.iter().filter(|c| c.geometry.as_ref().is_some_and(|g| !g.is_finite())).count();
+            if nulled > 0 {
+                let area = crate::project::short_name(&a.name);
+                s.notify_text(
+                    crate::notice_text::NoticeText::format(
+                        "Offline area '{area}': {count} kept value(s) or shape(s) hold a number that isn't finite (NaN or infinity), so they are listed as null",
+                        [("area", area.into()), ("count", nulled.to_string().into())],
+                    ),
+                    false,
+                );
+            }
+            Ok(listed)
+        }).roles(&[]).effects(crate::policy::Effects::NONE)
+        .view()
+        .params(r#"{"name": offline area}"#),
+        C::new("offline.dismissConflicts", "Dismiss Conflicts", "Data › Offline", |s, p| {
+            let ai = area_index(s, p)?;
+            let picked: Option<std::collections::HashSet<u64>> = match p.get("conflicts") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(a)) => Some(a.iter().map(|v| v.as_u64().ok_or("conflicts must be a list of conflict indexes")).collect::<Result<_, _>>()?),
+                Some(_) => return Err("conflicts must be a list of conflict indexes".into()),
+            };
+            // Indexes name the list as it was read: a request sent again after the project changed
+            // (one whose reply was lost) would dismiss another conflict, so it is refused.
+            let read = p.get("state").filter(|v| !v.is_null());
+            if picked.is_some() || read.is_some() {
+                let read = read.ok_or("state is required with conflicts: pass the state offline.conflicts returned")?;
+                if read.as_u64() != Some(s.state()) {
+                    return Err("the project has changed since its conflicts were listed, so nothing was dismissed: list them again with offline.conflicts".into());
+                }
+            }
+            let a = s.project.offline_areas.get_mut(ai).ok_or("no such area")?;
+            let held = a.conflicts.len();
+            if let Some(unknown) = picked.as_ref().and_then(|p| p.iter().copied().filter(|i| usize::try_from(*i).map_or(true, |i| i >= held)).min()) {
+                return Err(format!("offline area '{}' has no conflict {unknown}: it has {held}", a.name));
+            }
+            match &picked {
+                None => a.conflicts = Vec::new(),
+                Some(picked) => {
+                    let mut i = 0u64;
+                    a.conflicts.retain(|_| {
+                        let keep = !picked.contains(&i);
+                        i += 1;
+                        keep
+                    });
+                }
+            }
+            Ok(json!({"dismissed": held - a.conflicts.len(), "left": a.conflicts.len()}))
+        }).roles(&[]).effects(crate::policy::Effects::NONE)
+        .params(r#"{"name": offline area, "conflicts"?: [number] (indexes from offline.conflicts; every one when omitted), "state"?: number (the state offline.conflicts returned; required with conflicts, and refused once the project has changed)}"#),
         C::new("offline.open", "Open Offline Map", "Data › Offline", |s, p| {
             let n = ps(p, "name").ok_or("name is required")?;
             let ai = s.project.offline_areas.iter().position(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| format!("no offline area '{n}'"))?;
@@ -350,6 +432,9 @@ pub fn commands() -> Vec<C> {
                 }
                 s.project.maps.push(m);
                 s.project.active_map = s.project.maps.len() - 1;
+                // Nor their generalisations out of range (#3145), which are set and said here.
+                let opened = s.project.active_map;
+                super::raster::say_generalize_out_of_range(s, opened..opened + 1, |_| true);
             }
             s.active_layer = s.map().layers.first().map(|l| l.id);
             s.zoom_to(&extent);
@@ -418,17 +503,20 @@ pub fn view_extent(s: &Session) -> Extent {
 
 /// The longitude/latitude extent a `size` view of map `m` shows.
 pub fn view_extent_of(m: &rustgis_map::Map, (w, h): (f64, f64)) -> Extent {
-    let e = m.camera.extent(w, h);
     let mut ll = Extent::EMPTY;
-    for i in 0..=8 {
-        for j in 0..=8 {
-            let c = Coord::new(e.min_x + e.width() * i as f64 / 8.0, e.min_y + e.height() * j as f64 / 8.0);
-            if let Some(x) = m.to_lonlat(c) {
-                ll.expand(x);
-            }
-        }
+    for c in places_in(m, m.camera.extent(w, h), 8) {
+        ll.expand(c);
     }
     ll
+}
+
+/// The longitude/latitude of the points of a grid `steps` cells a side over `e`, a rectangle in map
+/// `m`'s coordinates; those with no place on the Earth are left out.
+pub(crate) fn places_in(m: &rustgis_map::Map, e: Extent, steps: u32) -> impl Iterator<Item = Coord> + '_ {
+    let at = move |min: f64, side: f64, i: u32| min + side * f64::from(i) / f64::from(steps);
+    (0..=steps)
+        .flat_map(move |i| (0..=steps).map(move |j| Coord::new(at(e.min_x, e.width(), i), at(e.min_y, e.height(), j))))
+        .filter_map(move |c| m.to_lonlat(c))
 }
 
 /// Connects active-map rendering to the common layer and raw tile route bindings.
@@ -479,6 +567,9 @@ fn dem(s: &Session, p: &Value) -> Result<std::sync::Arc<rustgis_data::raster::Ra
 
 /// An elevation profile with its summary.
 fn profile(s: &Session, p: &Value, path: &[Coord]) -> CmdResult {
+    if path.iter().any(|c| !c.is_finite()) {
+        return Err("a coordinate is not a number".into());
+    }
     let r = dem(s, p)?;
     let samples = p.get("samples").and_then(Value::as_u64).unwrap_or(200) as usize;
     let prof = rustgis_analysis::rasterops::profile(&r, 0, path, samples);
@@ -497,7 +588,9 @@ fn profile(s: &Session, p: &Value, path: &[Coord]) -> CmdResult {
     Ok(json!({"length": prof.last().map_or(0.0, |x| x.0), "min": lo, "max": hi, "gain": gain, "loss": loss, "samples": rows}))
 }
 
-fn selected_lines(s: &Session, p: &Value, all: bool) -> Result<Vec<Vec<Coord>>, String> {
+/// The chosen lines of the line layer `lines` names, in longitude/latitude, and how many of them
+/// were left out as a place of theirs can't be given there. Refused when none is left.
+fn selected_lines(s: &Session, p: &Value, all: bool) -> Result<(Vec<Vec<Coord>>, usize), String> {
     let n = profile_lines(p)?;
     let l =
         s.map().layer_by_name(n).filter(|l| l.geometry_type() == GeometryType::Polyline).ok_or_else(|| format!("no line layer '{n}'"))?;
@@ -509,19 +602,26 @@ fn selected_lines(s: &Session, p: &Value, all: bool) -> Result<Vec<Vec<Coord>>, 
     };
     // Sampled in longitude/latitude, whatever system the layer holds its coordinates in.
     let mut out: Vec<Vec<Coord>> = Vec::new();
+    let mut unplaced = 0usize;
     let to = l.dataset.lonlat_conversion().map_err(|e| format!("{n}: {e}"))?;
     for f in rows.iter().filter_map(|r| l.dataset.features.row(*r)) {
         let Some(g) = f.geometry().filter(|g| matches!(g, Geometry::Line(_))) else { continue };
-        if let Geometry::Line(parts) =
-            &*rustgis_data::Dataset::geometry_to_lonlat_by(&to, g).map_err(|e| format!("{n}: feature {}: {e}", f.id()))?
-        {
+        let Some(g) = rustgis_data::Dataset::converted_to_lonlat(&to, g) else {
+            unplaced += 1;
+            continue;
+        };
+        if let Geometry::Line(parts) = &*g {
             let v: Vec<Coord> = parts.iter().flatten().copied().collect();
             if v.len() >= 2 {
                 out.push(v);
             }
         }
     }
-    if out.is_empty() { Err("no usable lines".into()) } else { Ok(out) }
+    match (out.is_empty(), unplaced) {
+        (true, 0) => Err("no usable lines".into()),
+        (true, u) => Err(format!("no usable lines: {u} have a place that can't be given in longitude/latitude")),
+        (false, _) => Ok((out, unplaced)),
+    }
 }
 
 /// Every keyframe-to-keyframe move rendered as PNG frames in a zip.
@@ -837,6 +937,7 @@ pub(crate) fn offline_download(s: &mut Session, p: &Value) -> CmdResult {
         generation: String::new(),
         returned: Vec::new(),
         ids: Default::default(),
+        conflicts: Default::default(),
         data,
     });
     note_unbound(s, bound, &format!("the offline area '{name}'"));
@@ -871,7 +972,7 @@ fn offline_sync(s: &mut Session, p: &Value) -> CmdResult {
     let ai = s.project.offline_areas.iter().position(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| format!("no offline area '{n}'"))?;
     let area = s.project.offline_areas.get(ai).cloned().ok_or("no such area")?;
     let edited = offline_map_index(&s.project, &area).and_then(|i| s.project.maps.get(i)).cloned().unwrap_or_else(|| area.data.clone());
-    sync_area(s, ai, &edited)
+    sync_area(s, ai, &edited, "")
 }
 
 /// A layer's conversion error in a sync, named by the layer; a cancel stays a cancel, as the
@@ -883,14 +984,18 @@ pub(crate) fn sync_error(layer: &str, e: String) -> String {
 /// Copies the edits `edited` holds of offline area `ai` (its offline map, here or from a field
 /// package) back to the area's source map, as [`offline_sync`] describes, and refreshes the area.
 ///
-/// A feature added offline keeps its id when the source doesn't use it, so the next sync of the
-/// same copy (a field package's phone keeps its ids) finds it again as the same feature. One whose
-/// id is taken gets a fresh one, counted in `renumbered` (a field package's Bring Back says it; an
-/// offline map here is renewed from the source after the sync, so it has the new id): a later sync
-/// of a copy that kept the old id finds it under it, so the source's copy is deleted and the
-/// area's added again (no feature twice, but a new id, and a change made to it here meanwhile is
+/// A feature added offline keeps its id when it is above every id the source layer had or keeps new
+/// ones above, and no row uses it ([`super::field_changes::id_at_home`]), so the next sync of the
+/// same copy (a field package's phone keeps its ids) finds it again as the same feature. Otherwise
+/// it takes the next free one above them, counted in `renumbered` (a field package's Bring Back
+/// says it; an offline map here is renewed from the source after the sync, so it has the new id): a
+/// later sync of a copy that kept the old id finds it under it, so the source's copy is deleted and
+/// the area's added again (no feature twice, but a new id, and a change made to it here meanwhile is
 /// said as a conflict).
-pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -> CmdResult {
+///
+/// Each conflict's losing version is kept on the area ([`keep_conflicts`]), named by `package`, the
+/// field package that brought `edited` (empty for a sync).
+pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map, package: &str) -> CmdResult {
     let area = s.project.offline_areas.get(ai).cloned().ok_or("no such area")?;
     let offline_map = offline_map_index(&s.project, &area);
     let si = s
@@ -911,13 +1016,15 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
     // deletion) replaced, and features changed offline whose edits a deletion in the source
     // dropped, as "layer #id".
     let (mut conflicts, mut dropped) = (Vec::new(), Vec::new());
+    // The versions that lost, kept on the area.
+    let mut lost = Vec::new();
     let tag = |layer: &str, id: u64| format!("{layer} #{id}");
     if let Some(src) = s.project.maps.get_mut(si) {
         for ol in &edited.layers {
             // Layers are matched by id (the snapshot keeps them), so same-named layers don't mix.
             // Layers removed from either side since the download are left alone.
             let Some(sl) = src.layers.iter_mut().find(|l| l.id == ol.id && !l.is_raster()) else { continue };
-            let lname = sl.name.clone();
+            let (lname, sl_id) = (sl.name.clone(), sl.id);
             // Compared and merged in longitude/latitude, as a package returns its features, whatever
             // system the source, its last synced copy or the package hold them in; the source is
             // written back in its own, its unchanged places as stored (`results_from_lonlat`).
@@ -1002,13 +1109,37 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
             // The source's fields the area hasn't (added there since): a deletion offline loses their
             // values too.
             let source_only: Vec<usize> = (0..sl.dataset.fields.len()).filter(|j| !to_source.contains(&Some(*j))).collect();
-            let held = (sl.dataset.coord_crs() != rustgis_data::raster::Crs::LonLat).then(|| sl.dataset.clone());
-            if held.is_some() {
-                sl.dataset = sl.dataset.in_lonlat().map_err(|e| sync_error(&ol.name, e))?.into_owned();
-            }
             // The ids the area held when it was last synced.
             let had: std::collections::HashSet<u64> = base.keys().copied().collect();
             let now_ids: std::collections::HashSet<u64> = ol_ds.features.rows().map(|r| r.id()).collect();
+            let held = (sl.dataset.coord_crs() != rustgis_data::raster::Crs::LonLat).then(|| sl.dataset.clone());
+            if let Some(own) = &held {
+                // A source feature with a place that can't be given in longitude/latitude is read
+                // without its geometry: one outside the area is left as stored (`merged_from_lonlat`
+                // takes it as the source holds it); one the area holds can't be compared, and
+                // refuses the sync, naming it.
+                let (lonlat, unplaced) = own.in_lonlat_leaving_out().map_err(|e| sync_error(&ol.name, e))?;
+                if unplaced > 0
+                    && let Some(fid) = own
+                        .features
+                        .rows()
+                        .zip(lonlat.features.rows())
+                        .find(|(o, l)| {
+                            o.geometry().is_some() && l.geometry().is_none() && (had.contains(&o.id()) || now_ids.contains(&o.id()))
+                        })
+                        .map(|(o, _)| o.id())
+                {
+                    return Err(sync_error(
+                        &ol.name,
+                        format!(
+                            "{}: feature {fid} has a place in {} that can't be given in longitude/latitude, so it can't be compared with the area's",
+                            own.name,
+                            own.coord_crs().label()
+                        ),
+                    ));
+                }
+                sl.dataset = lonlat.into_owned();
+            }
             // The features this sync writes, by their ids in the source: only these are converted
             // back to a held source's system.
             let mut written = std::collections::HashSet::new();
@@ -1017,12 +1148,24 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
             let home_top = sl.dataset.features.highest_id();
             // Deletions first, so a fresh id given to a new feature below can't be swept away.
             let before = sl.dataset.features.len();
+            let home_fields = &sl.dataset.fields;
             sl.dataset.features.retain_rows(|x| {
                 let keep = !had.contains(&x.id()) || now_ids.contains(&x.id());
                 // Deleted offline but changed in the source meanwhile, a value in a field only the
                 // source has included.
                 if !keep && (changed_at_home(x) || source_only.iter().any(|&j| *x.value(j) != rustgis_data::Value::Null)) {
                     conflicts.push(tag(&lname, x.id()));
+                    // The map's feature lost: every value it held, and its shape.
+                    let values = home_fields.iter().zip(x.values()).filter(|(_, v)| !v.is_null()).map(|(f, v)| (f.name.clone(), v.clone()));
+                    lost.push(conflict(
+                        package,
+                        sl_id,
+                        &lname,
+                        x.id(),
+                        ConflictKind::Deleted,
+                        values.collect(),
+                        Some(x.geometry().cloned()),
+                    ));
                 }
                 keep
             });
@@ -1047,8 +1190,19 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
                     let differs = row.and_then(|r| sl.dataset.features.row(r)).map(|x| !same_on(f, x, &to_source, false));
                     match (row, differs) {
                         (Some(r), Some(true)) if changed_offline => {
-                            if sl.dataset.features.row(r).is_some_and(changed_at_home) {
+                            if let Some(x) = sl.dataset.features.row(r).filter(|x| changed_at_home(*x)) {
                                 conflicts.push(tag(&lname, fid));
+                                // The map's values the area's version replaces, and its shape when that
+                                // changes too.
+                                let values = to_source
+                                    .iter()
+                                    .enumerate()
+                                    .filter_map(|(i, j)| j.map(|j| (j, f.value(i))))
+                                    .filter(|(j, new)| x.value(*j) != *new)
+                                    .filter_map(|(j, _)| sl.dataset.fields.get(j).map(|h| (h.name.clone(), x.value(j).clone())))
+                                    .collect();
+                                let shape = (x.geometry() != f.geometry()).then(|| x.geometry().cloned());
+                                lost.push(conflict(package, sl_id, &lname, fid, ConflictKind::Replaced, values, shape));
                             }
                             sl.dataset.features.set_geometry(r, f.geometry().cloned());
                             for (i, j) in to_source.iter().enumerate() {
@@ -1064,6 +1218,22 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
                         (None, _) if changed_offline => {
                             skipped += 1;
                             dropped.push(tag(&lname, fid));
+                            // The area's edits lost: the values and shape it changed since the last
+                            // sync, compared in longitude/latitude.
+                            let was = base.get(&fid);
+                            let values = ol_ds
+                                .fields
+                                .iter()
+                                .zip(f.values())
+                                .enumerate()
+                                .filter(|(i, (_, v))| {
+                                    let old = was.and_then(|b| to_base.get(*i).copied().flatten().map(|k| b.value(k)));
+                                    old.unwrap_or(&rustgis_data::Value::Null) != *v
+                                })
+                                .map(|(_, (h, v))| (h.name.clone(), v.clone()))
+                                .collect();
+                            let shape = was.is_none_or(|b| b.geometry() != f.geometry()).then(|| f.geometry().cloned());
+                            lost.push(conflict(package, sl_id, &lname, fid, ConflictKind::Dropped, values, shape));
                         }
                         _ => {}
                     }
@@ -1097,8 +1267,9 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
         }
     }
     renew_area(s, ai, si, offline_map, next_generation)?;
+    keep_conflicts(s, ai, lost);
     // Never silent: say which features lost an edit, so they can be checked (Undo puts the
-    // source's versions back).
+    // source's versions back, and Data › Offline › Conflicts shows the versions that lost).
     let listed = |ids: &[String]| {
         let mut said: Vec<String> = ids.iter().take(20).cloned().collect();
         if ids.len() > 20 {
@@ -1109,7 +1280,7 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
     if !conflicts.is_empty() {
         s.notify(
             format!(
-                "Offline area '{}': {} feature(s) were changed in the map '{}' since the last sync and also edited or deleted in the area, so the area's version replaced the map's changes: {}. Undo restores the map's versions",
+                "Offline area '{}': {} feature(s) were changed in the map '{}' since the last sync and also edited or deleted in the area, so the area's version replaced the map's changes: {}. Undo restores the map's versions, and Data › Offline › Conflicts keeps the versions that lost",
                 area.name,
                 conflicts.len(),
                 area.map,
@@ -1121,7 +1292,7 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
     if !dropped.is_empty() {
         s.notify(
             format!(
-                "Offline area '{}': {} feature(s) edited in the area were deleted from the map '{}' meanwhile, so those edits were dropped: {}",
+                "Offline area '{}': {} feature(s) edited in the area were deleted from the map '{}' meanwhile, so those edits were dropped: {}. Data › Offline › Conflicts keeps the versions that lost",
                 area.name,
                 dropped.len(),
                 area.map,
@@ -1133,6 +1304,73 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map) -
     Ok(
         json!({"updated": updated, "added": added, "deleted": deleted, "skipped": skipped, "conflicts": conflicts.len(), "renumbered": renumbered}),
     )
+}
+
+/// The offline area `p` names (`name`).
+fn area_index(s: &Session, p: &Value) -> Result<usize, String> {
+    let n = ps(p, "name").ok_or("name is required")?;
+    s.project.offline_areas.iter().position(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| format!("no offline area '{n}'"))
+}
+
+/// Conflict `c`, the `i`th of its area, as `offline.conflicts` lists it: its values as JSON, and
+/// the shape that lost as GeoJSON (null for none, or for one with a coordinate that isn't a number)
+/// when the shape lost.
+fn conflict_json(i: usize, c: &AreaConflict) -> Value {
+    let values: serde_json::Map<String, Value> = c.values.iter().map(|(n, v)| (n.clone(), v.to_json())).collect();
+    let mut out = json!({
+        "index": i,
+        "at": c.at,
+        "package": c.package,
+        "layer": c.layer,
+        "layerName": c.layer_name,
+        "feature": c.feature,
+        "kind": c.kind,
+        "values": values,
+    });
+    if c.shape
+        && let Some(o) = out.as_object_mut()
+    {
+        // A shape with a coordinate that isn't a number has no GeoJSON: null, counted by the caller.
+        let shape = c.geometry.as_ref().filter(|g| g.is_finite()).map_or(Value::Null, rustgis_data::io::geometry_to_geojson);
+        o.insert("geometry".into(), shape);
+    }
+    out
+}
+
+/// A conflict found now in layer `layer` (`layer_name`) of an offline area's map, for feature
+/// `feature`, keeping `values` and, when given, `shape` (in longitude/latitude) as the version that
+/// lost.
+pub(crate) fn conflict(
+    package: &str,
+    layer: u32,
+    layer_name: &str,
+    feature: u64,
+    kind: ConflictKind,
+    values: Vec<(String, rustgis_data::Value)>,
+    shape: Option<Option<rustgis_data::Geometry>>,
+) -> AreaConflict {
+    AreaConflict {
+        at: now(),
+        package: package.to_string(),
+        layer,
+        layer_name: layer_name.to_string(),
+        feature,
+        kind,
+        values,
+        shape: shape.is_some(),
+        geometry: shape.flatten(),
+    }
+}
+
+/// Keeps `found`, the versions a sync or a Bring Back of offline area `ai` replaced or left out,
+/// on the area after those kept before, so they can be looked at after the notice has gone (the
+/// command's Undo takes them away again, with its changes).
+pub(crate) fn keep_conflicts(s: &mut Session, ai: usize, found: Vec<AreaConflict>) {
+    if !found.is_empty()
+        && let Some(a) = s.project.offline_areas.get_mut(ai)
+    {
+        a.conflicts.extend(found.into_iter().map(std::sync::Arc::new));
+    }
 }
 
 /// Renews offline area `ai` from its source map `si` once edits have come back to it: its snapshot,

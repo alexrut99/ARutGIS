@@ -532,6 +532,17 @@ pub(crate) fn cancel_pick(app: &mut RustGisApp) {
     }
 }
 
+#[cfg(test)]
+impl State {
+    pub(crate) fn set_picking_for_tests(&mut self, plugin: &str, widget: &str) {
+        self.picking = Some((plugin.to_string(), widget.to_string()));
+    }
+
+    pub(crate) fn is_picking_for_tests(&self) -> bool {
+        self.picking.is_some()
+    }
+}
+
 /// What a pick waiting for the map asks for, for the map's hint and the status bar.
 pub(crate) fn pick_hint(app: &mut RustGisApp) -> Option<String> {
     let (pid, item) = waiting_pick(app)?;
@@ -1228,6 +1239,7 @@ fn range(app: &mut RustGisApp, ui: &mut Ui, pid: &str, item: &PanelItemDecl, sta
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1464,8 +1476,12 @@ mod tests {
 
     /// A plugin's command adding data by address doesn't wait for it: the app downloads it off
     /// the frame, as the browser does, and the layer lands as the plugin asked for it (#1144).
+    // The engine's hook letting plugins reach the test server exists only in debug test builds.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_plugin_adds_data_by_address_off_the_frame() {
+        // The plugin's downloads come from this computer (a test server or address).
+        rustgis_engine::cmd::plugins::fetch::plugins_reach_this_computer();
         let _turn = crate::fetching::turn();
         use rustgis_engine::plugins;
         use std::io::{Read, Write};
@@ -1511,8 +1527,12 @@ mod tests {
     }
 
     /// The real deferred request and probe loop refuse a withdrawn plugin before a fallback send.
+    // The engine's hook letting plugins reach the test server exists only in debug test builds.
+    #[cfg(debug_assertions)]
     #[test]
     fn permission_policy_plugin_deferred_probe_refuses_before_fallback() {
+        // The plugin's downloads come from this computer (a test server or address).
+        rustgis_engine::cmd::plugins::fetch::plugins_reach_this_computer();
         let _turn = crate::fetching::turn();
         use rustgis_engine::{plugins, render::rustgis_tiles::cache};
         use std::sync::{
@@ -1584,8 +1604,12 @@ mod tests {
 
     /// A GeoTIFF asked for as a scan keeps only its pixels: the app downloads it whole, once,
     /// without first reading its header to see whether it could be read in place.
+    // The engine's hook letting plugins reach the test server exists only in debug test builds.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_scan_by_address_is_downloaded_whole_without_a_probe() {
+        // The plugin's downloads come from this computer (a test server or address).
+        rustgis_engine::cmd::plugins::fetch::plugins_reach_this_computer();
         let _turn = crate::fetching::turn();
         use rustgis_engine::plugins;
         use std::io::{Read, Write};
@@ -1632,8 +1656,12 @@ mod tests {
     /// A plugin's command asking for a window of a cloud-optimised GeoTIFF doesn't wait for it:
     /// the app reads it off the frame, adds it when it lands, and runs the command again, whose
     /// `layer.addUrl` answers what was added (#1330).
+    // The engine's hook letting plugins reach the test server exists only in debug test builds.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_plugin_reads_a_window_off_the_frame() {
+        // The plugin's downloads come from this computer (a test server or address).
+        rustgis_engine::cmd::plugins::fetch::plugins_reach_this_computer();
         let _turn = crate::fetching::turn();
         use rustgis_engine::plugins;
         use std::sync::atomic::Ordering;
@@ -2187,7 +2215,8 @@ mod tests {
         assert_eq!(taken.len(), 1);
         let id = app.session.download_started_for(&taken[0]).unwrap();
         let landed = crate::serviceui::Landed { id, url: url.to_string(), params: taken[0].params().clone(), origin: None };
-        crate::serviceui::go_on(&mut app, landed, 0, rustgis_engine::data::ogc::Step::Failed("its second page failed".into()));
+        let local = rustgis_engine::render::rustgis_tiles::address::Reach::Local;
+        crate::serviceui::go_on(&mut app, landed, 0, local, rustgis_engine::data::ogc::Step::Failed("its second page failed".into()));
         let ran = app.session.poll_plugin_retries();
         assert_eq!(ran.len(), 1, "{ran:?}");
         assert!(ran[0].1.as_ref().is_err_and(|e| e.contains("its second page failed")), "{ran:?}");

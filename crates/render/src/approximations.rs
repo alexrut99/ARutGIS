@@ -1,5 +1,6 @@
 //! What frames drew otherwise than their layers ask (Never silent): a dashed line drawn solid,
-//! a fill left off a block diagram's walls, ground with no height taken as 0 under a block.
+//! a fill left off a block diagram's walls, ground with no height taken as 0 under a block, and,
+//! in an export's drawing, a layer drawn from less than it needs (the map view says its own).
 //!
 //! The drawing code has no session to tell, and a frame comes many times a second, so a frame
 //! keeps what it approximated on the thread drawing it, one notice per layer and kind (its key),
@@ -27,6 +28,10 @@ thread_local! {
     static LAYER: RefCell<Option<String>> = const { RefCell::new(None) };
     /// How many dashed lines of [`LAYER`] were drawn solid ([`dashes_drawn_solid`]).
     static SOLID_DASHES: Cell<u32> = const { Cell::new(0) };
+    /// Distinct glyphs actually omitted while drawing, not characters merely measured.
+    static MISSING_GLYPHS: RefCell<std::collections::BTreeSet<char>> = const { RefCell::new(std::collections::BTreeSet::new()) };
+    static MORE_GLYPHS: Cell<bool> = const { Cell::new(false) };
+    static MISSING_LABEL_TEXT: Cell<bool> = const { Cell::new(false) };
     /// Whether a selected feature's highlight is being drawn ([`Highlighting`]): its redraws of a
     /// line already drawn aren't counted again.
     static HIGHLIGHTING: Cell<bool> = const { Cell::new(false) };
@@ -105,8 +110,11 @@ pub(crate) fn take() -> Vec<String> {
 }
 
 /// What frames drawn on this thread approximated so far, with their kinds, and how many kinds were
-/// turned away; forgotten here, for [`restore`] or to say.
+/// turned away; forgotten here, for [`restore`] or to say. Lines drawn solid outside any layer
+/// since the last layer ended are noted first ([`flush_stray_dashes`]), as no later layer call
+/// may come to say them.
 pub(crate) fn keep() -> (Vec<Entry>, usize) {
+    flush_missing_glyphs();
     flush_stray_dashes();
     (SAID.with(|s| std::mem::take(&mut *s.borrow_mut())), TURNED_AWAY.with(|c| c.replace(0)))
 }
@@ -151,14 +159,14 @@ pub(crate) fn restore((kept, n): (Vec<Entry>, usize)) {
 /// Starts drawing the map layer `name` (`None`: between layers): what the layer before it
 /// approximated (see [`dashes_drawn_solid`]) is noted under its name.
 pub(crate) fn layer(name: Option<&str>) {
+    flush_missing_glyphs();
     let solid = SOLID_DASHES.with(|c| c.replace(0));
     LAYER.with(|l| {
         let mut l = l.borrow_mut();
         if solid > 0 {
             match l.as_deref() {
                 Some(was) => note(format!("{was}\0dashes"), solid_dashes_text(was, solid)),
-                // Counted outside any layer (a legend's swatch, say): said for the map, under a
-                // key no layer's name can take.
+                // Counted outside any layer (a legend's swatch, say): said on its own.
                 None => note_stray_dashes(solid),
             }
         }
@@ -170,9 +178,28 @@ pub(crate) fn layer(name: Option<&str>) {
     });
 }
 
-/// Notes `n` lines drawn solid outside any layer, for the map.
+/// Attributes nested drawing to its own layer, restoring the caller's layer on exit.
+/// Both transitions flush pending counts before their owning name changes.
+pub(crate) struct NamedLayer(Option<String>);
+
+impl NamedLayer {
+    pub(crate) fn new(name: &str) -> Self {
+        let previous = LAYER.with(|l| l.borrow().clone());
+        layer(Some(name));
+        Self(previous)
+    }
+}
+
+impl Drop for NamedLayer {
+    fn drop(&mut self) {
+        layer(self.0.as_deref());
+    }
+}
+
+/// Notes `n` lines drawn solid outside any layer (a legend's swatch, say). Its key ends where no
+/// layer's (`{layer}\0dashes`) can, whatever the layer is named, an empty name included.
 fn note_stray_dashes(n: u32) {
-    note("\0dashes".to_string(), solid_dashes_text("Map", n));
+    note("\0dashes\0outside".to_string(), solid_dashes_text("Lines outside any layer", n));
 }
 
 /// Notes lines drawn solid outside any layer since the last layer ended: whoever reads
@@ -187,9 +214,53 @@ fn flush_stray_dashes() {
     }
 }
 
+/// Counts distinct unavailable glyphs actually omitted from text or replaced by a marker's
+/// fallback shape. Deduplication also prevents halos and repeated painting from inflating counts.
+pub(crate) fn missing_glyphs(chars: impl IntoIterator<Item = char>) {
+    MISSING_GLYPHS.with(|missing| {
+        let mut missing = missing.borrow_mut();
+        for c in chars {
+            if missing.len() < 256 {
+                missing.insert(c);
+            } else if !missing.contains(&c) {
+                MORE_GLYPHS.with(|more| more.set(true));
+            }
+        }
+    });
+}
+
+/// Records that unsupported text was filtered before tile placement, without counting duplicate
+/// copies of the same label from adjacent tiles.
+pub(crate) fn missing_label_line() {
+    MISSING_LABEL_TEXT.with(|c| c.set(true));
+}
+
+/// Carries actual missing-glyph notices through the existing frame/export relay, once per layer.
+fn flush_missing_glyphs() {
+    let missing = MISSING_GLYPHS.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    let more = MORE_GLYPHS.with(|c| c.replace(false));
+    let lines = MISSING_LABEL_TEXT.with(|c| c.replace(false));
+    if missing.is_empty() {
+        return;
+    }
+    let name = LAYER.with(|l| l.borrow().clone()).unwrap_or_else(|| "Text outside any layer".into());
+    let sample = missing.iter().take(8).map(|c| format!("U+{:04X}", u32::from(*c))).collect::<Vec<_>>().join(", ");
+    let count = if more { format!("at least {}", missing.len()) } else { missing.len().to_string() };
+    let skipped = if lines { "Label text was left out; " } else { "" };
+    note(
+        format!("{name}\0missing-glyphs"),
+        format!(
+            "{name}: {skipped}{count} distinct characters couldn't be drawn because their glyphs aren't available in the current fonts ({sample})."
+        ),
+    );
+}
+
 /// Forgets the layer being drawn and what it approximated so far, unsaid: a frame stopped
 /// part-way (an error, a cancel) leaves it for no one ([`LayerScope`]).
 fn discard() {
+    MISSING_GLYPHS.with(|c| c.borrow_mut().clear());
+    MORE_GLYPHS.with(|c| c.set(false));
+    MISSING_LABEL_TEXT.with(|c| c.set(false));
     SOLID_DASHES.with(|c| c.set(0));
     LAYER.with(|l| *l.borrow_mut() = None);
 }
@@ -254,6 +325,75 @@ pub(crate) fn walls_left_plain(name: &str, n: usize) {
     );
 }
 
+/// What a block diagram's top band (#2607) drew of layer `name`: `n` of the polygons along it
+/// fill with hatches, markers, gradients or shapebursts, which the band leaves off.
+pub(crate) fn band_left_plain(name: &str, n: usize) {
+    note(
+        format!("{name}\0band"),
+        format!(
+            "{name}: the block diagram's top band shows solid fills only, so {n} of its polygons along the walls show there without their hatches, markers, gradients or shapebursts"
+        ),
+    );
+}
+
+/// What a block diagram's top band (#2607) drew of layer `name`, its thickness read from `field`:
+/// `n` of its polygons along the walls have no value over 0 there, so no band under them.
+pub(crate) fn band_unmeasured(name: &str, field: &str, n: usize) {
+    note(
+        format!("{name}\0band thickness"),
+        format!(
+            "{name}: {n} of its polygons along the block diagram's walls have no thickness over 0 in field '{field}', so its top band leaves them out"
+        ),
+    );
+}
+
+/// What a block diagram's top band (#2607) drew of layer `name` when its thickness `field` isn't a
+/// numeric field of it (deleted, renamed or turned to text since it was set): no band.
+pub(crate) fn band_no_field(name: &str, field: &str) {
+    note(
+        format!("{name}\0band field"),
+        format!(
+            "{name}: the block diagram's top band takes its thickness from field '{field}', which isn't a numeric field of it, so there is no band"
+        ),
+    );
+}
+
+/// What a block diagram's top band (#2607) drew of layer `name` where it is thicker than the
+/// ground stands over the base: `n` of its stretches along the walls stop at the base.
+pub(crate) fn band_at_base(name: &str, n: usize) {
+    note(
+        format!("{name}\0band base"),
+        format!(
+            "{name}: the block diagram's top band is thicker than the ground stands over the base along {n} stretches of the walls, so it stops at the base there"
+        ),
+    );
+}
+
+/// What a block diagram's walls drew of the water's bed raster `name` (#2434): it has no heights
+/// along `n` stretches of the walls' water, in `bodies` water bodies, where the floor is the
+/// water's depth or field instead (no water there without either).
+pub(crate) fn bed_unread(name: &str, n: usize, bodies: usize) {
+    let stretches = if n == 1 { "1 stretch".to_string() } else { format!("{n} stretches") };
+    let bodies = if bodies == 1 { "1 water body".to_string() } else { format!("{bodies} water bodies") };
+    note(
+        format!("{name}\0bed"),
+        format!(
+            "{name}: the block's water bed has no heights along {stretches} of the walls' water, in {bodies}, so there the walls show the water down to its depth or field (none without either)"
+        ),
+    );
+}
+
+/// Notes a block's water bed (#2434) named by a layer `name` that isn't a raster (renamed or
+/// added to the bed's name): the walls read no bed from it.
+pub(crate) fn bed_not_raster(name: &str) {
+    note(
+        format!("{name} bed layer"),
+        format!(
+            "{name}: the block's water bed isn't a raster layer, so the walls show the water down to its depth or field (none without either) until a raster layer of that name is there"
+        ),
+    );
+}
+
 /// What to say of a block diagram whose `share` (0 to 1) of the ground it read for its base
 /// had no height (off the DEM, the DEM's nodata, an elevation tile that failed), taken as 0
 /// ([`crate::terrain::Block::without_height_notice`]).
@@ -270,6 +410,7 @@ pub(crate) fn ground_without_height(text: String) {
     note("\0block ground".to_string(), text);
 }
 
+#[expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,20 +460,23 @@ mod tests {
     #[test]
     fn lines_counted_outside_a_layer_are_said_for_the_map() {
         take();
+        let outside = solid_dashes_text("Lines outside any layer", 1);
         layer(None);
         dashes_drawn_solid();
         layer(None);
-        assert_eq!(take(), vec![solid_dashes_text("Map", 1)]);
+        assert_eq!(take(), vec![outside.clone()]);
         // Counted after the last layer, with no layer call after it (a legend's swatch): read all
         // the same.
         dashes_drawn_solid();
-        assert_eq!(take(), vec![solid_dashes_text("Map", 1)]);
-        // A layer named "Map" is a kind of its own.
-        layer(Some("Map"));
-        dashes_drawn_solid();
-        layer(None);
-        dashes_drawn_solid();
-        assert_eq!(take().len(), 2);
+        assert_eq!(take(), vec![outside.clone()]);
+        // A layer of any name, an empty one included, is a kind of its own, said apart.
+        for name in ["", "Map", "Lines outside any layer"] {
+            layer(Some(name));
+            dashes_drawn_solid();
+            layer(None);
+            dashes_drawn_solid();
+            assert_eq!(take(), vec![solid_dashes_text(name, 1), outside.clone()], "{name:?}");
+        }
         // A layer being drawn keeps its count for itself.
         layer(Some("Roads"));
         dashes_drawn_solid();
@@ -425,5 +569,27 @@ mod tests {
             });
         });
         assert!(take_keyed(&[&relay]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod missing_font_tests {
+    use super::*;
+
+    #[test]
+    fn missing_glyph_notices_count_distinct_characters_in_their_layer() {
+        let _ = take();
+        layer(Some("Places"));
+        missing_glyphs(['অ', 'অ', 'ກ']);
+        missing_label_line();
+        layer(None);
+        let notes = take();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("Places: Label text was left out; 2 distinct characters"), "{notes:?}");
+        assert!(notes[0].contains("U+0985") && notes[0].contains("U+0E81"), "{notes:?}");
+        assert!(take().is_empty());
+        layer(Some("Clean"));
+        layer(None);
+        assert!(take().is_empty(), "clean text must not report a loss");
     }
 }

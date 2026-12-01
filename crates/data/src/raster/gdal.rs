@@ -71,6 +71,12 @@ pub fn available() -> bool {
     program("gdal_translate").is_some() && program("gdalinfo").is_some()
 }
 
+/// Whether a test that needs GDAL's raster programs runs: skipped without them, unless
+/// `RUSTGIS_REQUIRE_GDAL` is set, when it fails on the `Err` instead.
+pub fn test_runs() -> std::result::Result<bool, String> {
+    external::test_runs("RUSTGIS_REQUIRE_GDAL", "GDAL's raster programs (gdal_translate and gdalinfo)", available())
+}
+
 /// What converting a file's contents made: the GeoTIFF's bytes, and whether the raster was taken
 /// as WGS 84 (see [`Converted::assumed_lonlat`]).
 pub struct ConvertedBytes {
@@ -478,9 +484,13 @@ fn valid_crs(c: &str) -> bool {
     // pipeline, are refused (the same check as for typed definitions).
     let proj = c.starts_with("+proj=")
         && c.chars().all(|ch| ch.is_ascii_alphanumeric() || " +=_.,-".contains(ch))
-        && !c.split('+').any(|kv| {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            super::crs::proj_key_refused(k, v)
+        && c.split_whitespace().all(|token| {
+            token.strip_prefix('+').is_some_and(|rest| {
+                rest.split('+').all(|kv| {
+                    let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                    !k.is_empty() && !super::crs::proj_key_refused(k, v)
+                })
+            })
         });
     let urn = up.starts_with("URN:OGC:DEF:CRS:") && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ":._-".contains(ch));
     !c.chars().any(char::is_control) && (code(&up) || wkt || proj || urn)
@@ -743,6 +753,13 @@ mod tests {
             "+proj=pipeline +step +proj=hgridshift +grids=ntv2.gsb",
             "+proj=utm +zone=33 +vgrids=egm96_15.gtx",
             "+proj=deformation +xy_grids=a.tif",
+            "+proj=merc nadgrids=foo.gsb",
+            "+proj=merc+nadgrids=foo.gsb",
+            "+proj=defmodel +model=foo.json",
+            "+proj=tinshift +file=foo.json",
+            "+proj=hgridshift",
+            "GEOGCS[\"WGS 84\",EXTENSION[\"PROJ4\",\"+proj=defmodel +model=foo.json\"]]",
+            "GEOGCS[\"WGS 84\",EXTENSION[\"PROJ4\",\"+proj=merc nadgrids=foo.gsb\"]]",
             "GEOGCS[\"WGS 84\",EXTENSION[\"PROJ4\",\"+proj=longlat +nadgrids=/tmp/grid.gsb\"]]",
             "GEOGCS[\"WGS 84\",extension[\"proj4_grids\",\"ntv2_0.gsb\"]]",
             "PROJCS[\"x\",GEOGCS[\"y\"],\"+geoidgrids=egm96.gtx\"]",
@@ -935,10 +952,10 @@ mod tests {
     /// A VRT renamed `.img` isn't opened as a VRT, so the raster it names isn't read.
     #[test]
     fn a_renamed_vrt_isnt_read_when_gdal_is_installed() {
-        let Some(translate) = program("gdal_translate") else { return };
-        if program("gdalinfo").is_none() {
+        if !test_runs().unwrap() {
             return;
         }
+        let translate = program("gdal_translate").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let asc = dir.path().join("private.asc");
         std::fs::write(&asc, "ncols 1\nnrows 1\nxllcorner 0\nyllcorner 0\ncellsize 1\n7\n").unwrap();
@@ -963,10 +980,10 @@ mod tests {
     /// Runs only where GDAL is installed: a NetCDF file's variables.
     #[test]
     fn raster_conversion_provenance_excludes_cache_files_when_gdal_is_installed() {
-        let Some(translate) = program("gdal_translate") else { return };
-        if program("gdalinfo").is_none() {
+        if !test_runs().unwrap() {
             return;
         }
+        let translate = program("gdal_translate").unwrap();
         let dir = std::env::temp_dir().join(format!("rustgis-gdal-raster-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -984,9 +1001,7 @@ mod tests {
             .arg(&img)
             .status()
             .is_ok_and(|s| s.success());
-        if !ok {
-            return;
-        }
+        assert!(ok, "gdal_translate couldn't make the ERDAS Imagine fixture");
         let cache = dir.join("cache");
         let captured = crate::provenance::Capture::start();
         let c = convert_in(&cache, &img, None, None, None).unwrap();

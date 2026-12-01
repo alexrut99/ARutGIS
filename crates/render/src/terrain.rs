@@ -764,6 +764,7 @@ mod tests {
             depth: Some(1000.0),
             walls: rustgis_map::view::BLOCK_WALLS,
             walls_layer: None,
+            walls_top: None,
             water: None,
             shape: rustgis_map::view::BlockShape::Box,
         };
@@ -821,6 +822,7 @@ mod tests {
             depth: Some(300.0),
             walls: rustgis_map::view::BLOCK_WALLS,
             walls_layer: None,
+            walls_top: None,
             water: None,
             shape: rustgis_map::view::BlockShape::Box,
         };

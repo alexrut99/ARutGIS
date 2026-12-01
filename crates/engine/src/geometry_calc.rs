@@ -41,7 +41,8 @@ pub fn units(property: &str) -> &'static [(&'static str, &'static str)] {
 
 /// Runs `edit.calculateGeometry`: fills `field` (new or existing numeric; text for
 /// `rai_ngan_wa`) of the chosen features with `property` in `unit`, as one undo step; on any
-/// error nothing changes.
+/// error nothing changes. A feature with a
+/// place that can't be given in longitude/latitude gets an empty value, and a notice counts them.
 pub fn run(s: &mut Session, p: &Json) -> CmdResult {
     let id = s.layer_id(p)?;
     let l = s.map().layer(id).ok_or("no layer")?;
@@ -64,7 +65,8 @@ pub fn run(s: &mut Session, p: &Json) -> CmdResult {
     };
     let field = p.get("field").and_then(Json::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or("field is required")?;
     let create = p.get("create").and_then(Json::as_bool).unwrap_or(false);
-    let existing = l.dataset.field_index(field);
+    // A new field may not match one ignoring case; an existing one is the field named ([`field_in`]).
+    let existing = if create { l.dataset.field_index(field) } else { crate::cmd::edit::field_in(&l.dataset.fields, field)? };
     let ty = if create {
         if existing.is_some() {
             return Err("field already exists".into());
@@ -98,8 +100,13 @@ pub fn run(s: &mut Session, p: &Json) -> CmdResult {
     if rows.is_empty() {
         return Err("no features to calculate".into());
     }
+    // Read in longitude/latitude, where a ring through both poles is ambiguous; one with a place
+    // that can't be given there is left empty below, and said, not refused.
     if property == "area"
-        && let Some(message) = l.dataset.ambiguous_area_message(rows.iter().filter_map(|&r| l.dataset.features.get(r)?.geometry.as_ref()))
+        && let Ok(to) = l.dataset.lonlat_conversion()
+        && let Some(message) = rustgis_data::ambiguous_area_message(
+            rows.iter().filter_map(|&r| rustgis_data::Dataset::converted_to_lonlat(&to, l.dataset.features.get(r)?.geometry.as_ref()?)),
+        )
     {
         return Err(format!("{}: {message}", l.dataset.name));
     }
@@ -114,6 +121,8 @@ pub fn run(s: &mut Session, p: &Json) -> CmdResult {
     let mut nulls = 0;
     // Deed areas rounded to a tenth of a square wa, told in a notice (never silent).
     let mut rounded = 0;
+    // Those left empty as a place of theirs can't be given in longitude/latitude.
+    let mut unplaced = 0usize;
     // Made at the first feature with a geometry, once for the layer.
     let mut conversion = None;
     for row in &rows {
@@ -128,7 +137,12 @@ pub fn run(s: &mut Session, p: &Json) -> CmdResult {
                 Some(to) => &*to,
                 slot @ None => slot.insert(l.dataset.lonlat_conversion().map_err(|e| format!("feature {}: {e}", f.id))?),
             };
-            let g = rustgis_data::Dataset::geometry_to_lonlat_by(to, g).map_err(|e| format!("feature {}: {e}", f.id))?;
+            let Some(g) = rustgis_data::Dataset::converted_to_lonlat(to, g) else {
+                unplaced += 1;
+                nulls += 1;
+                values.push((*row, Value::Null));
+                continue;
+            };
             let g = g.as_ref();
             // Lengths and areas use longitude differences, so a shape drawn or buffered across the
             // antimeridian may run past ±180°; a coordinate has to be a real longitude.
@@ -184,6 +198,8 @@ pub fn run(s: &mut Session, p: &Json) -> CmdResult {
     }
     let l = s.map_mut().layer_mut(id).ok_or("no layer")?;
     let fi = if create { l.dataset.ensure_field(field, ty) } else { existing.ok_or("no field")? };
+    // The reply names the field written as it is named, not as it was asked for.
+    let written = l.dataset.fields.get(fi).map(|f| f.name.clone()).ok_or("no field")?;
     let mut changes = Vec::with_capacity(values.len());
     for (row, value) in values {
         let f = l.dataset.features.get_mut(row).ok_or("no feature")?;
@@ -192,10 +208,17 @@ pub fn run(s: &mut Session, p: &Json) -> CmdResult {
         changes.push(crate::cmd::design::Change { before: Some(before), row: Some(row) });
     }
     crate::cmd::design::apply(s, id, changes)?;
-    if rounded > 0 {
-        s.notify(rounding_notice(rounded, field), false);
+    if unplaced > 0 {
+        let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
+        s.say(rustgis_data::loss::Note::loss(
+            rustgis_data::loss::LossCode::DroppedCalculationResult,
+            format!("{name}: {unplaced} feature(s) have a place that can't be given in longitude/latitude, so their {property} is left empty in {written}"),
+        ));
     }
-    Ok(json!({"rows": rows.len(), "nulls": nulls, "field": field, "rounded": rounded}))
+    if rounded > 0 {
+        s.notify(rounding_notice(rounded, &written), false);
+    }
+    Ok(json!({"rows": rows.len(), "nulls": nulls, "unplaced": unplaced, "field": written, "rounded": rounded}))
 }
 
 /// The notice for `n` deed areas in `field` rounded to the deed's tenth of a square wa.

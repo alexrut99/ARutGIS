@@ -13,6 +13,7 @@ and its limits are listed in `user-guide/data-formats.md`.
 - **CSV / TSV:** points come from `"x"` and `"y"` columns, or a `"wkt"` column. When the
   coordinates aren't longitude/latitude, give their `"crs"` (`"EPSG:2271"`). Without it, projected
   coordinates land in the wrong place. Use `"delimiter"` when it isn't a comma.
+  In a zip, its CSVs and workbooks that have those columns take `"x"`, `"y"` and `"wkt"` too, and its CSVs the `"delimiter"`; one notice names the tables that lack a column and were read without them.
 - **A web address:** `layer.addUrl` `{"url": U}` for GeoJSON, CSV, GeoParquet, FlatGeobuf,
   GeoPackage, zipped Shapefiles, KML/KMZ, GPX, GeoTIFF, GRIB or a PMTiles archive. This uses the
   network, so the user is asked first. One record of a large GRIB file: `"bytes": [first, last]`,
@@ -27,7 +28,8 @@ and its limits are listed in `user-guide/data-formats.md`.
   A SQL Server database that is an Esri enterprise geodatabase (SDE) is read-only. For it
   `info.databaseTables` returns `items`, each with `item` (`featureClass`, `table` or `other`),
   `dataset` (its feature dataset, if any), `alias`, `versioning` (`none`, `traditional` or
-  `branch`) and `display` (what to call it); `dataset`, `alias` and `versioning` are `null` for
+  `branch`), `display` (what to call it) and a feature class's `geometry` (`points`, `lines`,
+  `polygons` or `null`); `dataset`, `alias` and `versioning` are `null` for
   `other`. Add a feature class with `layer.addDatabase`
   `{"database": D, "layer": L}`, where L is its name, its schema-qualified name or Pro's
   database-qualified name; a registered

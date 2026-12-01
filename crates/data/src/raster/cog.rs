@@ -1,7 +1,9 @@
 //! Cloud-optimised GeoTIFFs read in place: the layout of a tiled GeoTIFF (its images, their tile
 //! grids and where each tile is) from the bytes read so far, and one tile at a time decoded from
-//! its own bytes. Nothing here fetches: [`Sparse`] holds the byte ranges the caller has read, and a
-//! read past them says which range is needed next (the tile cache fetches it, by HTTP range).
+//! its own bytes. A GeoTIFF in strips is laid out the same way, each strip a tile as wide as the
+//! image ([`Layout::strips`]). Nothing here fetches: [`Sparse`] holds the byte ranges the caller
+//! has read, and a read past them says which range is needed next (the tile cache fetches it, by
+//! HTTP range).
 //!
 //! Files are hostile input: image counts, tile counts and sizes are bounded, and a tile is decoded
 //! with the same limits as a whole GeoTIFF.
@@ -28,7 +30,7 @@ const MAX_TILES: usize = 4 << 20;
 const MAX_TOTAL_TILES: usize = 8 << 20;
 /// The largest tile, in bytes once read: each value as the `f32` it is kept as, a 64-bit one as
 /// the 8 bytes it is decoded to before that.
-const MAX_TILE_BYTES: usize = 32 << 20;
+pub(crate) const MAX_TILE_BYTES: usize = 32 << 20;
 /// The most bytes held from a file's header (its IFDs and their tag arrays).
 pub const MAX_HEADER: u64 = 32 << 20;
 
@@ -147,9 +149,11 @@ impl Read for Sparse {
         if buf.is_empty() || self.len.is_some_and(|len| self.pos >= len) {
             return Ok(0);
         }
-        let hit = self.chunks.range(..=self.pos).next_back().and_then(|(at, c)| {
+        // The part holding `pos`: the last one starting at or before it, or an earlier one reaching
+        // past it (a small file's header read whole holds an IFD written after the chunk read).
+        let hit = self.chunks.range(..=self.pos).rev().find_map(|(at, c)| {
             let off = usize::try_from(self.pos - at).ok()?;
-            (off < c.len()).then(|| c.get(off..)).flatten()
+            c.get(off..).filter(|s| !s.is_empty())
         });
         match hit {
             Some(src) => {
@@ -242,7 +246,13 @@ pub struct Layout {
     /// What the header holds but isn't read: a colour table or GDAL metadata that doesn't decode,
     /// a colour table too short for its pixels. One line each, for a window to say (AGENTS.md,
     /// Never silent); drawing in place shows the file grey without them, as before.
-    pub lost: Vec<String>,
+    pub lost: crate::loss::Notes,
+    /// Who holds the rights to the picture (its Copyright tag), as [`super::Raster::copyright`].
+    pub copyright: Option<String>,
+    /// The file is in strips, not tiles (#2592): each level's tiles are its strips, as wide as the
+    /// image and `RowsPerStrip` rows tall. A window is read from them in place; the map draws such
+    /// a file from it read whole, as before.
+    pub strips: bool,
 }
 
 impl Layout {
@@ -284,7 +294,7 @@ pub enum Parse {
     Done(Box<Layout>),
     /// These bytes (first, end) must be read first.
     Need(u64, u64),
-    /// Not a tiled GeoTIFF RustGIS can read a tile at a time (strips, separate band planes…): read
+    /// Not a GeoTIFF RustGIS can read a tile at a time (a rotated image, strips too large…): read
     /// it whole instead.
     NotTiled(String),
 }
@@ -322,7 +332,7 @@ fn take_tiles(allowance: &mut usize, n: usize) -> Result<()> {
     Ok(())
 }
 
-/// The layout of a tiled GeoTIFF, from the bytes read so far.
+/// The layout of a tiled GeoTIFF, or of one in strips, from the bytes read so far.
 pub fn layout(bytes: &Sparse) -> Result<Parse> {
     let r = bytes.reader();
     let watch = r.clone();
@@ -392,7 +402,19 @@ fn read_layout(r: Sparse) -> Result<Parse> {
         Err(e) => Ok(Err(e.to_string())),
     };
     // Another body's system is said, as when the file is read whole.
-    let mut lost: Vec<String> = super::planetary::note_of(geo.0).into_iter().collect();
+    let mut lost: crate::loss::Notes = super::planetary::note_of(geo.0).into_iter().collect();
+    // A datum assumed, and the file's copyright, as when it is read whole.
+    if geo.3 {
+        lost.push(crate::loss::Note::loss(crate::loss::LossCode::AssumedCrs, super::geotiff::NO_EPSG_GEOGRAPHIC));
+    }
+    // Its bytes asked for when not read yet, as the other tags' are.
+    let copyright = match super::geotiff::copyright_of(tag(&mut dec, Tag::Copyright)?) {
+        Ok(c) => c,
+        Err(said) => {
+            lost.push(said);
+            None
+        }
+    };
     let palette = match color {
         ColorHint::Gray if palette_image => match tag(&mut dec, Tag::ColorMap)? {
             Ok(None) => {
@@ -457,6 +479,8 @@ fn read_layout(r: Sparse) -> Result<Parse> {
     let mut skipped = 0usize;
     // Transparency masks passed over.
     let mut masks = 0usize;
+    // The full image is in strips: so are the levels read after it.
+    let mut strips = false;
     loop {
         let subfile = dec.find_tag_unsigned::<u32>(Tag::NewSubfileType).ok().flatten().unwrap_or(0);
         // Transparency masks are skipped (a tile is read without its mask's), said, and count
@@ -469,14 +493,19 @@ fn read_layout(r: Sparse) -> Result<Parse> {
                 break;
             }
         } else {
-            let Some(tw) = dec.find_tag_unsigned::<u32>(Tag::TileWidth).ok().flatten() else {
-                if index == 0 {
-                    return Ok(Parse::NotTiled("a GeoTIFF in strips is read whole".into()));
-                }
-                break;
-            };
-            let th = dec.find_tag_unsigned::<u32>(Tag::TileLength).ok().flatten().unwrap_or(tw);
             let (w, h) = dec.dimensions().map_err(err)?;
+            let tiled = dec.find_tag_unsigned::<u32>(Tag::TileWidth).ok().flatten();
+            // A strip is a tile as wide as the image and `RowsPerStrip` rows tall (the whole image
+            // without the tag). A file in strips has its overviews in strips; a tiled file's image in
+            // strips ends the scan, as before.
+            if levels.is_empty() {
+                strips = tiled.is_none();
+            }
+            let (tw, th) = match tiled {
+                Some(tw) if !strips => (tw, dec.find_tag_unsigned::<u32>(Tag::TileLength).ok().flatten().unwrap_or(tw)),
+                None if strips => (w, dec.find_tag_unsigned::<u32>(Tag::RowsPerStrip).ok().flatten().unwrap_or(h).min(h)),
+                _ => break,
+            };
             // An overview is smaller than the full image in both width and height, whatever the file's
             // order: TIFF doesn't require the cloud-optimised largest-first order, and some
             // writers store the smallest first (#1908). A level decodes as the full image does,
@@ -541,6 +570,11 @@ fn read_layout(r: Sparse) -> Result<Parse> {
             let bytes = tile_bytes(tw, th, per_chunk, level_bits);
             if bytes > MAX_TILE_BYTES as u64 {
                 let (mib, max) = (bytes.div_ceil(1 << 20), MAX_TILE_BYTES >> 20);
+                if strips {
+                    return Ok(Parse::NotTiled(format!(
+                        "strips of {th} rows take {mib} MiB each once read, more than the {max} MiB one may take: too large to read in place, so it is read whole"
+                    )));
+                }
                 // Bands stored apart help only when one band's tile then fits.
                 let apart = per_chunk > 1 && tile_bytes(tw, th, 1, level_bits) <= MAX_TILE_BYTES as u64;
                 let of_bands = if per_chunk > 1 { format!(" of {per_chunk} interleaved bands") } else { String::new() };
@@ -556,8 +590,9 @@ fn read_layout(r: Sparse) -> Result<Parse> {
             // Every band plane's tiles, when the bands are stored apart.
             let n = (w.div_ceil(tw) as usize).saturating_mul(h.div_ceil(th) as usize).saturating_mul(planes);
             take_tiles(&mut allowance, n)?;
-            let mut offsets = dec.find_tag_unsigned_vec::<u64>(Tag::TileOffsets).map_err(err)?.unwrap_or_default();
-            let mut counts = dec.find_tag_unsigned_vec::<u64>(Tag::TileByteCounts).map_err(err)?.unwrap_or_default();
+            let (at, len) = if strips { (Tag::StripOffsets, Tag::StripByteCounts) } else { (Tag::TileOffsets, Tag::TileByteCounts) };
+            let mut offsets = dec.find_tag_unsigned_vec::<u64>(at).map_err(err)?.unwrap_or_default();
+            let mut counts = dec.find_tag_unsigned_vec::<u64>(len).map_err(err)?.unwrap_or_default();
             if offsets.len() < n || counts.len() < n {
                 return Err(err("the tile index is shorter than the image"));
             }
@@ -623,6 +658,8 @@ fn read_layout(r: Sparse) -> Result<Parse> {
         palette,
         described,
         lost,
+        copyright,
+        strips,
     })))
 }
 
@@ -744,6 +781,43 @@ pub fn example(size: u32, tile: u32) -> Vec<u8> {
     example_with(&Example { size, tile, ..Example::default() })
 }
 
+/// A small GeoTIFF in strips, as the Brazil Data Cube writes its scenes (#2592): `width × height`
+/// signed 16-bit cells, Deflate, `rows` rows a strip, no overviews, in longitude/latitude from
+/// 10° E, 46° N in cells of 0.01°; cell (x, y) is `7 x − 3 y`.
+#[doc(hidden)]
+pub fn example_strips(width: u32, height: u32, rows: u32) -> Vec<u8> {
+    example_strips_in(width, height, rows, None)
+}
+
+/// [`example_strips`] in UTM zone 23 south (EPSG:32723) from easting 200,000 m, northing
+/// 7,750,000 m (about 47.8° W, 20.3° S, 3° west of the zone's meridian), in cells of 30 m: its
+/// rows lie at an angle to the map's, as a CBERS scene's do.
+#[doc(hidden)]
+pub fn example_strips_utm(width: u32, height: u32, rows: u32) -> Vec<u8> {
+    example_strips_in(width, height, rows, Some(32723))
+}
+
+/// [`example_strips`], in longitude/latitude, or in the UTM zone `utm` names.
+fn example_strips_in(width: u32, height: u32, rows: u32, utm: Option<u16>) -> Vec<u8> {
+    use tiff::encoder::{Compression, DeflateLevel, TiffEncoder, colortype};
+    let values: Vec<i16> = (0..height).flat_map(|y| (0..width).map(move |x| (7 * x as i32 - 3 * y as i32) as i16)).collect();
+    let (cell, corner) = if utm.is_some() { (30.0, (200_000.0, 7_750_000.0)) } else { (0.01, (10.0, 46.0)) };
+    let keys = match utm {
+        Some(code) => vec![1u16, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, code],
+        None => vec![1u16, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, 4326],
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    let made = TiffEncoder::new(&mut out).map(|e| e.with_compression(Compression::Deflate(DeflateLevel::Balanced))).and_then(|mut enc| {
+        let mut img = enc.new_image::<colortype::GrayI16>(width, height)?;
+        img.encoder().write_tag(Tag::ModelPixelScaleTag, &[cell, cell, 0.0][..])?;
+        img.encoder().write_tag(Tag::ModelTiepointTag, &[0.0f64, 0.0, 0.0, corner.0, corner.1, 0.0][..])?;
+        img.encoder().write_tag(Tag::GeoKeyDirectoryTag, &keys[..])?;
+        img.rows_per_strip(rows)?;
+        img.write_data(&values)
+    });
+    made.map(|()| out.into_inner()).unwrap_or_default()
+}
+
 /// What [`example_with`] writes.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
@@ -794,6 +868,10 @@ pub struct Example {
     /// Overviews half the size before them rounded down (500 of 1001), as terrio 0.8 writes
     /// them; GDAL rounds up (501).
     pub rounded_down: bool,
+    /// Geographic without an EPSG code (no GeographicTypeGeoKey): read as WGS 84, said.
+    pub no_epsg: bool,
+    /// In strips of `tile` rows as wide as the image (#2592), no overviews.
+    pub strips: bool,
 }
 
 impl Default for Example {
@@ -818,6 +896,8 @@ impl Default for Example {
             no_overviews: false,
             wavelengths: false,
             rounded_down: false,
+            no_epsg: false,
+            strips: false,
         }
     }
 }
@@ -830,7 +910,7 @@ pub fn example_with(e: &Example) -> Vec<u8> {
     let planes = if e.planar { nb } else { 1 };
     let per_chunk = nb / planes;
     let mut sizes = vec![size];
-    while !e.no_overviews && *sizes.last().unwrap_or(&tile) > tile {
+    while !e.no_overviews && !e.strips && *sizes.last().unwrap_or(&tile) > tile {
         let last = *sizes.last().unwrap_or(&tile);
         sizes.push(if e.rounded_down { last / 2 } else { last.div_ceil(2) });
     }
@@ -847,13 +927,16 @@ pub fn example_with(e: &Example) -> Vec<u8> {
         .map(|&s| {
             let k = size / s;
             let n = s.div_ceil(tile);
+            // A strip is `tile` rows as wide as the image (the last one what is left).
+            let (count, cw) = if e.strips { (n, s) } else { (n * n, tile) };
             let mut chunks = Vec::new();
             for plane in 0..planes {
-                for i in 0..n * n {
-                    let (tx, ty) = (i % n, i / n);
-                    let mut c = Vec::with_capacity((tile * tile * per_chunk) as usize);
-                    for p in 0..tile * tile {
-                        let (x, y) = (tx * tile + p % tile, ty * tile + p / tile);
+                for i in 0..count {
+                    let (tx, ty) = if e.strips { (0, i) } else { (i % n, i / n) };
+                    let ch = if e.strips { tile.min(s - i * tile) } else { tile };
+                    let mut c = Vec::with_capacity((cw * ch * per_chunk) as usize);
+                    for p in 0..cw * ch {
+                        let (x, y) = (tx * cw + p % cw, ty * tile + p / cw);
                         for b in 0..per_chunk {
                             let band = if e.planar { plane } else { b };
                             let v = if x < s && y < s { value(x * k, y * k, band) } else { 0 };
@@ -898,7 +981,7 @@ pub fn example_with(e: &Example) -> Vec<u8> {
         };
     let mut ifds: Vec<Vec<(u16, V)>> = Vec::new();
     for (i, &s) in sizes.iter().enumerate() {
-        let n = (s.div_ceil(tile) * s.div_ceil(tile) * planes) as usize;
+        let n = (if e.strips { s.div_ceil(tile) } else { s.div_ceil(tile) * s.div_ceil(tile) } * planes) as usize;
         let tagged_huge = e.huge || (e.huge_overviews && i > 0);
         let mut t = vec![
             (254u16, V::L(vec![if i == 0 { 0 } else { 1 }])),
@@ -921,11 +1004,13 @@ pub fn example_with(e: &Example) -> Vec<u8> {
             (262, V::S(vec![if e.classes && !(e.stray && i == 0) { 3 } else { e.photometric }])),
             (277, V::S(vec![nb as u16])),
             (284, V::S(vec![if e.planar { 2 } else { 1 }])),
-            (322, V::L(vec![tile])),
-            (323, V::L(vec![tile])),
-            (324, V::L(vec![0; n])),
-            (325, V::L(images.get(i).map_or(vec![chunk_len; n], |c| c.iter().map(|c| c.len() as u32).collect()))),
         ];
+        let counts = V::L(images.get(i).map_or(vec![chunk_len; n], |c| c.iter().map(|c| c.len() as u32).collect()));
+        if e.strips {
+            t.extend([(273, V::L(vec![0; n])), (278, V::L(vec![tile])), (279, counts)]);
+        } else {
+            t.extend([(322, V::L(vec![tile])), (323, V::L(vec![tile])), (324, V::L(vec![0; n])), (325, counts)]);
+        }
         // The samples past the colour ones (three of an RGB image, else one): the first alpha
         // when asked, the others undefined.
         let colours = if e.photometric == 2 { 3 } else { 1 };
@@ -950,7 +1035,11 @@ pub fn example_with(e: &Example) -> Vec<u8> {
                 t.push((33550, V::D(vec![px, px, 0.0])));
                 t.push((33922, V::D(vec![0.0, 0.0, 0.0, 10.0, 46.0, 0.0])));
             }
-            t.push((34735, V::S(vec![1, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, 4326])));
+            if e.no_epsg {
+                t.push((34735, V::S(vec![1, 1, 0, 1, 1024, 0, 1, 2])));
+            } else {
+                t.push((34735, V::S(vec![1, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, 4326])));
+            }
             if e.classes {
                 let xml = if e.lossy {
                     r#"<GDALMetadata><Item name="CLASS_3">Forest Formation</Item><Item name="CLASS_70000">Far</Item></GDALMetadata>"#
@@ -995,7 +1084,7 @@ pub fn example_with(e: &Example) -> Vec<u8> {
     out.extend_from_slice(&header_len.to_le_bytes());
     for (lvl, t) in ifds.iter_mut().enumerate() {
         for (tag, v) in t.iter_mut() {
-            if *tag == 324
+            if (*tag == 324 || *tag == 273)
                 && let V::L(offs) = v
             {
                 for (j, o) in offs.iter_mut().enumerate() {
@@ -1108,6 +1197,52 @@ pub(crate) mod tests {
         assert!(take_tiles(&mut allowance, MAX_TILES).is_ok() && take_tiles(&mut allowance, MAX_TILES).is_ok());
         // All the levels together past the budget: refused.
         assert!(take_tiles(&mut allowance, 1).is_err());
+    }
+
+    /// What reading the file whole says of its header, reading it in place says too: a datum
+    /// assumed for a geographic file without an EPSG code; a clean file says nothing and has no
+    /// copyright, and one written with a copyright keeps it.
+    #[test]
+    fn a_layout_says_an_assumed_datum_and_keeps_the_copyright() {
+        let layout_of = |file: Vec<u8>| match layout(&Sparse::default().with(0, file)) {
+            Ok(Parse::Done(l)) => l,
+            _ => panic!("not a COG"),
+        };
+        let clean = layout_of(example(64, 32));
+        assert!(clean.lost.is_empty() && clean.copyright.is_none(), "{:?}", clean.lost);
+        let assumed = layout_of(example_with(&Example { size: 64, tile: 32, no_epsg: true, ..Example::default() }));
+        assert_eq!(
+            assumed.lost.iter().map(|n| (n.text.as_str(), n.loss)).collect::<Vec<_>>(),
+            [(super::super::geotiff::NO_EPSG_GEOGRAPHIC, Some(crate::loss::LossCode::AssumedCrs))]
+        );
+        let mut r = crate::raster::Raster::new(
+            "credited",
+            64,
+            64,
+            vec![vec![1.0; 64 * 64]],
+            crate::raster::GeoTransform { origin_x: 10.0, origin_y: 46.0, pixel_width: 0.01, pixel_height: -0.01 },
+            crate::raster::Crs::LonLat,
+            None,
+            crate::raster::ColorHint::Gray,
+            "UInt8",
+        )
+        .unwrap();
+        r.copyright = Some("Example Survey".into());
+        let file = super::super::cogwrite::write(&r, 0).unwrap();
+        let credited = layout_of(file.clone());
+        assert_eq!(credited.copyright.as_deref(), Some("Example Survey"));
+        // Everything but the tag's own bytes held: the layout asks for them rather than say the
+        // copyright is lost, and reads it once they are in.
+        let at = file.windows(14).position(|w| w == b"Example Survey").unwrap();
+        let held = Sparse::default().with(0, file[..at].to_vec()).with((at + 14) as u64, file[at + 14..].to_vec());
+        match layout(&held).unwrap() {
+            Parse::Need(a, b) => assert!(a <= at as u64 && b > at as u64, "asks for {a}..{b}, the tag at {at}"),
+            _ => panic!("the copyright's bytes weren't asked for"),
+        }
+        match layout(&held.with(at as u64, file[at..at + 14].to_vec())).unwrap() {
+            Parse::Done(l) => assert_eq!((l.copyright.as_deref(), l.lost.len()), (Some("Example Survey"), 0)),
+            _ => panic!("not read once its bytes are in"),
+        }
     }
 
     #[test]
@@ -1304,15 +1439,63 @@ pub(crate) mod tests {
         let entry = (0..n).map(|k| 10 + k * 12).find(|&e| bad[e..e + 2] == [0x80, 0xA4]).unwrap();
         bad[entry + 8..entry + 12].copy_from_slice(&(len + 1000).to_le_bytes());
         let Parse::Done(l) = layout(&Sparse::default().with_len(u64::from(len)).with(0, bad)).unwrap() else { panic!("not read") };
-        let said: Vec<&String> = l.lost.iter().chain(l.described.iter().flat_map(|d| d.lost.iter())).collect();
+        let said: Vec<&str> = l.lost.texts().chain(l.described.iter().flat_map(|d| d.lost.texts())).collect();
         assert!(said.iter().any(|x| x.contains("band and class names and wavelengths are left out")), "{said:?}");
     }
 
+    /// A GeoTIFF in strips (#2592) is laid out as tiles as wide as the image and a strip's rows
+    /// tall: each decodes to its rows, the last strip's rows past the image NaN.
     #[test]
-    fn strips_and_junk_are_refused() {
+    fn strips_are_tiles_as_wide_as_the_image() {
+        let file = example_strips(37, 11, 4);
+        let Parse::Done(l) = layout(&Sparse::default().with(0, file.clone())).unwrap() else { panic!("not read in place") };
+        let full = &l.levels[0];
+        assert!(l.strips && !l.planar);
+        assert_eq!((l.levels.len(), full.width, full.height, full.tile_width, full.tile_height, full.tiles()), (1, 37, 11, 37, 4, 3));
+        assert_eq!((l.data_type, l.bands, l.transform.origin_x, l.transform.pixel_width), ("Int16", 1, 10.0, 0.01));
+        // The header read whole, as a small file's first read is: its IFD comes after the strips.
+        let header = Sparse::default().with(0, file.clone());
+        assert!(u32::from_le_bytes(file[4..8].try_into().unwrap()) as u64 > full.offsets[2]);
+        for strip in 0..3u32 {
+            let (at, n) = (full.offsets[strip as usize] as usize, full.counts[strip as usize] as usize);
+            let bands = decode_tile(&header, &l, 0, strip, file[at..at + n].to_vec()).unwrap();
+            for (i, v) in bands[0].iter().enumerate() {
+                let (x, y) = (i as u32 % 37, strip * 4 + i as u32 / 37);
+                if y < 11 {
+                    assert_eq!(*v, (7 * x as i32 - 3 * y as i32) as f32, "cell ({x}, {y})");
+                } else {
+                    assert!(v.is_nan(), "row {y} is past the image");
+                }
+            }
+        }
+        // A file RustGIS writes, in strips too, and one strip for the whole image.
+        let own = crate::raster::geotiff::tests_support::strip_tiff();
+        assert!(matches!(layout(&Sparse::default().with(0, own)).unwrap(), Parse::Done(l) if l.strips));
+        let one = example_strips(5, 3, 100);
+        assert!(matches!(layout(&Sparse::default().with(0, one)).unwrap(), Parse::Done(l) if l.levels[0].tile_height == 3));
+    }
+
+    /// Strips too large to decode one at a time are read whole, as before, and said so.
+    #[test]
+    fn strips_too_large_to_read_in_place_are_read_whole() {
+        let mut file = example_strips(16, 8, 8);
+        // The image made 1,048,576 rows tall, in one strip of them all: 64 MiB once read.
+        let ifd = u32::from_le_bytes(file[4..8].try_into().unwrap()) as usize;
+        let n = u16::from_le_bytes(file[ifd..ifd + 2].try_into().unwrap()) as usize;
+        for e in (0..n).map(|i| ifd + 2 + i * 12) {
+            let tag = u16::from_le_bytes(file[e..e + 2].try_into().unwrap());
+            if tag == 257 || tag == 278 {
+                assert_eq!(u16::from_le_bytes(file[e + 2..e + 4].try_into().unwrap()), 4, "tag {tag} is a LONG");
+                file[e + 8..e + 12].copy_from_slice(&(1u32 << 20).to_le_bytes());
+            }
+        }
+        let Parse::NotTiled(why) = layout(&Sparse::default().with(0, file)).unwrap() else { panic!("read in place") };
+        assert!(why.starts_with("strips of 1048576 rows take 64 MiB each") && why.contains("too large to read in place"), "{why}");
+    }
+
+    #[test]
+    fn rotated_images_and_junk_are_refused() {
         assert!(is_tiff(b"II*\0") && is_tiff(b"MM\0+") && !is_tiff(b"PK\x03\x04"));
-        let strips = crate::raster::geotiff::tests_support::strip_tiff();
-        assert!(matches!(layout(&Sparse::default().with(0, strips)).unwrap(), Parse::NotTiled(_)));
         // A rotated image is read whole, and turned north-up then (issue #251).
         let m = [30.0, 5.0, 0.0, 400_000.0, 3.0, -30.0, 0.0, 5_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
         let rotated = crate::raster::geotiff::tests_support::matrix_tiff(m, false);

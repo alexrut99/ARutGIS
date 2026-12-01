@@ -34,14 +34,14 @@ pub fn commands() -> Vec<C> {
             .roles(&[])
             .effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .view()
-            .when(need_scene)
+            .when(need_scene_export)
             .params(r#"{"path": "*.png", "width"?, "height"?: pixels, 64 to 8192 (default 1600 × 1000), "smooth"?: 1 to 3 (samples a pixel each way; default 2)}"#),
         C::new("scene.exportOrbit", "Export Scene Orbit", "View › Scene", |s, p| super::exports::write_here(s, p, "scene.exportOrbit"))
             .inputs(scene_inputs)
             .roles(&[])
             .effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .view()
-            .when(need_scene)
+            .when(need_scene_export)
             .params(r#"{"path": "*.gif" | "*.zip" (PNG frames), "frames"?: 2 to 720 (default 72), "turn"?: degrees the heading turns by over the frames (default 360; negative turns the other way), "width"?, "height"?: pixels, 64 to 2048 (default 800 × 500), "speed"?: milliseconds a frame shows for (default 60)}"#),
     ]
 }
@@ -49,6 +49,15 @@ pub fn commands() -> Vec<C> {
 /// The scene's map is the active map: its sources are what the scene drapes.
 fn scene_inputs(input: &super::InputContext<'_>, _: &Value) -> Result<super::Inputs, String> {
     Ok(super::tiles::render_inputs(input.map()))
+}
+
+/// A scene's export: refused where files are downloaded, as an orbit and a block are, before
+/// it asks for a scene.
+fn need_scene_export(s: &Session) -> Option<&'static str> {
+    if s.downloads_files() {
+        return Some("the web app can't export a scene; open the project in the desktop app and export it there");
+    }
+    need_scene(s)
 }
 
 pub(crate) fn need_scene(s: &Session) -> Option<&'static str> {
@@ -417,8 +426,9 @@ fn path_of(p: &Value, exts: &[&str]) -> Result<String, String> {
 
 /// Writes the scene from its camera as a PNG.
 pub(crate) fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
-    if cfg!(target_arch = "wasm32") {
-        return Err("exporting a scene needs the desktop app".into());
+    // Refused where files are downloaded, as an orbit and a block are.
+    if cfg!(target_arch = "wasm32") || s.downloads_files() {
+        return Err("the web app can't export a scene; open the project in the desktop app and export it there".into());
     }
     let path = path_of(p, &[".png"])?;
     let (w, h) = (pixels(p, "width", 1600, (64, 8192))?, pixels(p, "height", 1000, (64, 8192))?);
@@ -449,8 +459,9 @@ pub(crate) fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work
 
 /// Turns the scene's camera about its point, a frame a step, as an animated GIF or a zip of PNGs.
 pub(crate) fn orbit_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
-    if cfg!(target_arch = "wasm32") {
-        return Err("exporting a scene needs the desktop app".into());
+    // Refused where files are downloaded, as an orbit and a block are.
+    if cfg!(target_arch = "wasm32") || s.downloads_files() {
+        return Err("the web app can't export a scene; open the project in the desktop app and export it there".into());
     }
     let path = path_of(p, &[".gif", ".zip"])?;
     let gif = path.to_ascii_lowercase().ends_with(".gif");

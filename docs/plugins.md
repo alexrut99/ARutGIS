@@ -198,6 +198,16 @@ cargo build --release --target wasm32-unknown-unknown
   Ask only for what you use.
 - `commands[].params`: a string describing the command's parameters for scripts and agents,
   not a JSON object or a form definition; it defaults to `"{}"`.
+- `tools[].toolbox`: where the tool sits in the **Tools** pane, under **Plugins**. Separate levels
+  with ` › `: `1. Grid and isolines › Variograms` makes a **1. Grid and isolines** group with a
+  **Variograms** group in it, up to eight levels counting **Plugins**. A tool with no toolbox sits
+  in a group named after the plugin. Groups are sorted by their toolbox text as written in
+  `plugin.json`, with spaces at either end of a level trimmed, in whatever order the tools come
+  (a level shown translated, as command search shows it, still sorts by that text); empty levels
+  are skipped. The order is by character code: ASCII capitals
+  come before lowercase letters, and accented or other non-ASCII letters after both. Numbered
+  groups sort as text, so write the numbers with leading zeros (`01.`, `02.`, … `10.`) to keep
+  their order.
 - `commands[].icon`: the name of one of RustGIS's own icons (`stats`, `zoom_full`, `bookmark`,
   `buffer`…), or a puzzle piece when it isn't one.
 - `commands[].form` (optional) gives the command a dialog of its own: its ribbon button (tab
@@ -646,7 +656,7 @@ Inside a request, `host::call(op, params)` sends one of these to RustGIS:
 | Request | Answer |
 |---|---|
 | `host.info` | `{rustgis, abi, plugin, permissions}`: version, ABI, plugin id and permissions |
-| `host.layers` | `[{id, name, raster, visible, geometry, features, selected, active, extent, transparency, group, crs, fields: [{name, type}]}]`, top first: `crs` is the layer's own coordinate system, `"EPSG:32637"` (its WKT when it has no EPSG code, else its PROJ definition; `null` only for a raster not yet read), the one `share.exportLayer` keeps. A vector layer that carries no coordinate system is reported as `"EPSG:4326"`: RustGIS assumes WGS 84 for it, as it does everywhere, so that is a fallback, not a system the file declared; `extent` is `[west, south, east, north]` in longitude/latitude, rounded outwards to six decimals so it still holds every coordinate (`null` when empty or a raster not yet read), `transparency` the layer's own, 0 (opaque) to 100 (its groups' transparency applies on top), `group` the name of the group it is in or `null`. The web tile layers, groups, tables and layouts (with their page size) are in `info.project` |
+| `host.layers` | `[{id, name, raster, visible, geometry, features, loaded, streamed, selected, active, extent, transparency, group, crs, fields: [{name, type}]}]`, top first: `features` is the layer's size (for a layer read in place, `streamed: true`, its source's total, or `null` when the source can't say, whatever a definition query keeps; an estimate for a large PostGIS table, the planner's row count, and `null` for a FlatGeobuf whose header says 0), `loaded` the features held in memory now (a layer read in place holds only its last view); `crs` is the layer's own coordinate system, `"EPSG:32637"` (its WKT when it has no EPSG code, else its PROJ definition; `null` only for a raster not yet read), the one `share.exportLayer` keeps. A vector layer that carries no coordinate system is reported as `"EPSG:4326"`: RustGIS assumes WGS 84 for it, as it does everywhere, so that is a fallback, not a system the file declared; `extent` is `[west, south, east, north]` in longitude/latitude, rounded outwards to six decimals so it still holds every coordinate (`null` when empty or a raster not yet read), `transparency` the layer's own, 0 (opaque) to 100 (its groups' transparency applies on top), `group` the name of the group it is in or `null`. The web tile layers, groups, tables and layouts (with their page size) are in `info.project` |
 | `host.features` `{layer, selected?, limit?, crs?}` | the layer's features as GeoJSON; each feature has its `row`. With `crs` omitted, null or empty, coordinates retain the default longitude/latitude response without a `crs` member: WGS 84 for Earth layers, but the source body’s degrees for planetary layers. An explicit `"EPSG:4326"` (or `"4326"`), or `"layer"` resolving to WGS 84, also uses that response without a `crs` member. This preserves the existing numeric coordinates for planetary layers; it does not convert them to Earth’s WGS 84. Other `crs` values ask for: `"layer"` (the layer's own, as `host.layers` gives it: metres for a UTM layer), `"map"` (the map's projection; Web Mercator on the globe) or an EPSG code (`"EPSG:32637"`, or `"32637"`; WKT and PROJ text are refused, so a plugin can't add coordinate systems to the session). A non-default answer then has a GeoJSON `crs` member (`{"type": "name", "properties": {"name": "EPSG:32637"}}`), which `host.addLayer` reads back. A `crs` that is unknown, not text (except null), an unsupported form, has no EPSG code (a layer or map in a custom system), is geocentric, belongs to another body than the layer, or can't hold a feature (outside its area, or beyond Web Mercator's latitude of 85.05°) is an error starting with `crs:` (naming the feature count where it applies); nothing is dropped silently or moved. The request runs on the calling thread (the window's, in the app) like every host request |
 | `host.view` | `{center: [lon, lat], scale, projection, bearing, pitch}` (bearing and pitch in degrees, 0 for a flat north-up map) |
 | `host.notify` `{text, error?}` | shows a message in the status bar |
@@ -698,6 +708,29 @@ answering `{"pending": true, "url": …}`, and leaves a feature layer or a cover
 the way, once for each document at most, and a map layer is added by the run that has them. Up to
 16 documents are read at a time, and asking for more fails. In the web app
 `service.add` still refuses to download.
+
+`overture.add` does the same on the desktop when it adds an area's files: each GeoParquet file is
+left to download as `layer.addUrl` does, and while any is under way it answers `{"pending": true,
+"files": n, "layers": [...]}` (the layers already in; none on the first run), so the command can
+return and runs again once they are added, when `overture.add` answers the ids of the layers it
+added. Where it adds the files in the same run (the command line, the assistant) it adds all of an
+area's files or none. When they are left to download, a file that fails stops the command with an
+error that says how many landed before it. Those stay, each its own undo step.
+It also fetches the catalog on each run, which waits with the window held.
+
+`cube.reduce` and `cube.trend` over a STAC collection (`"collection"`, or a catalogue's `"cube"`
+entry of one) do the same on the desktop: the call checks its parameters and searches the
+collection, with the window held as before, then answers `{"pending": true}` and leaves the slices
+to read on a thread of their own. The status bar names the command, with the read's progress and a
+Cancel. Once the read has landed the command runs again, and the same call, with the same
+parameters, adds the layers at once and answers them as it would have (`{"layers", "dates"}`):
+they are part of the command's own undo step. Cancelled, or failed, the read is that call's error.
+Several in one call are read one after another, and the command runs again once all have landed;
+up to 4 wait at a time, read or landed, and asking for more fails. Their layers are made on the
+read's thread and held in memory until the command has run again, which adds those same layers; a
+read that would hold more than the memory there is room for is refused, saying to take a smaller
+area or a coarser cell size. A project opened meanwhile stops the reads of the one before. A cube of layers, bands or a Zarr store is read in the call, as before, and
+`rustgis-cli`, a script or a task waits for the read.
 
 While a command waits the window answers, so the user can work and the project can change. The
 status bar says the command is running, and asking for it again with the same parameters does
@@ -759,6 +792,17 @@ that needs it left out.
   `host.fetch` answers from what was kept. A command that walks a chain of documents, each
   address taken from the one before, runs once per step, up to 64 times. The browser follows
   redirects itself, and the server must allow requests from web pages (CORS).
+
+The commands a plugin runs follow the same rule. A web address it gives one as a parameter that
+connects (the `url` of `stac.search`, `portal.add`, `layer.addUrl`, `map.addTiles` or
+`osm.download`, a portal's address, a service or catalogue to discover) must be on the internet,
+or the command is refused before anything is read; an address inside another parameter is refused
+when it is read, naming it, as every request such a command makes connects only to the internet,
+wherever its name resolves: the address itself, the requests made from it (a listing, a search,
+the next page), those a saved connection sends, and the documents read from it, any `text` the
+plugin supplies and everything they name. A catalogue's answer is the exception to naming: its
+links to this computer or the local network (in a document read from the internet, or `text` the
+plugin supplies) are left out of the records and counted in the answer's `notes`, not named.
 
 Use `host::call("host.fetch", json!({"url": url}))` in the Rust SDK, or
 `host::call("host.fetch", json!({"url": url, "json": false}))` for the text only.
@@ -1003,7 +1047,7 @@ its standard input and output: no port, no token, nothing another program can jo
 - When the map changes, the desktop app sends `{"event": "view", "view": {center, scale,
   projection, bearing, pitch}}` (the view, as `host.view` answers it), `{"event": "layers"}` (layers added,
   removed, reordered, made active, renamed, shown or hidden, restyled, made more or less transparent, their
-  fields or features changed, and web tile layers changed), `{"event": "selection"}` or `{"event": "project"}` (another project
+  fields or features changed, the source count of a layer read in place changed, and web tile layers changed), `{"event": "selection"}` or `{"event": "project"}` (another project
   opened). Ask for what changed with host requests. Changes the program made itself are told too: a view it set comes back as
   a `view` event, so compare before following it. An event can arrive while the program waits
   for an answer: match answers by their `id`. While the program is behind in reading its input,

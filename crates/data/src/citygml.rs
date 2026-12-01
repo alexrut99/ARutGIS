@@ -99,7 +99,7 @@ const WRAP_BUDGET: usize = 1 << 30;
 const LINK_READS: usize = 4;
 
 /// The namespace every CityGML version's core namespace starts with.
-const CITYGML: &str = "http://www.opengis.net/citygml/";
+pub(crate) const CITYGML: &str = "http://www.opengis.net/citygml/";
 
 /// CityGML 3.0's core namespace.
 const CITYGML_3: &str = "http://www.opengis.net/citygml/3.0";
@@ -341,7 +341,7 @@ fn read_with(file_name: &str, bytes: &[u8], given: Option<Crs>, keep_named: bool
     }
     let Reading { counts, mut built, rows, reach, mut said, relations, .. } = reading;
     said.object_links += relate(&mut built, relations);
-    let mut notes = Vec::new();
+    let mut notes = crate::loss::Notes::new();
     let crs = coordinate_system(file_name, given, named, index.vertical_named, &reach, &mut notes)?;
     if let Some(other) = &index.other {
         notes.push(format!(

@@ -4,16 +4,22 @@
 
 **Home › Select** picks features by clicking or dragging a box. Open **Select options** to choose
 **Select by Polygon** (click vertices; click the first vertex or double-click to finish), **Select by
-Lasso** (drag a freehand outline), or **Select by Radius** (drag from the centre to set a distance). Shift adds to the
-selection; Ctrl/Cmd removes; Esc cancels an unfinished outline. Area tools use even-odd fill, so a
-self-crossing outline selects its alternating filled regions. Radius uses the Neighborhood Explorer's
-local Mercator distance and retained geographic prefilter; its outline and readout are approximate
-and some features near the outline may be excluded. A feature reaching beyond 85.05°, where Web
-Mercator stops, is measured on the ground instead, so it may be selected outside the outline, which
-stops at 85.05°, or left out inside it. The main Select button remains click/rectangle selection.
+Lasso** (drag a freehand outline), or **Select by Radius**. For a radius, enter a distance (up to
+5,000 km) and click its centre, or drag from the centre to an edge. A drag replaces the box's value; click another
+centre to reuse that distance or edit the box to correct it. Bare numbers use metres or feet,
+following the measurement setting; `m`, `km`, `ft` and `mi` suffixes select units explicitly.
+Use a decimal point and no thousands separators. Shift adds to the selection; Ctrl/Cmd removes;
+Esc cancels an unfinished outline. Area tools use even-odd fill, so a self-crossing outline
+selects its alternating filled regions. Radius uses the Neighborhood Explorer's local Mercator
+distance and retained geographic prefilter; its outline and readout are approximate and some
+features near the outline may be excluded. The radius outline must stay between 85.05°S and
+85.05°N; a radius crossing that limit is refused. A feature reaching beyond 85.05°, where Web
+Mercator stops, is measured on the ground instead, so it may be selected outside the outline or
+left out inside it. The main Select button remains click/rectangle selection.
 All selection tools take only features that are drawn, in selectable layers: a definition query or
 a display filter hiding a feature keeps it out, and a click picks the feature drawn on top among the
-selectable layers. **Select By Attributes** takes a SQL clause and checks it as you type (buttons
+selectable layers. **Select By Attributes** takes a SQL clause and checks it as you type and shows how many rows
+match, saying "Counting matching rows…" until the desktop app has the number (buttons
 add a field or an operator, and the **Functions** and **Variables** menus add the language's
 functions and variables); **Select By Location** picks features that touch another layer's features or lie
 within a search distance of them (or, inverted, those that don't). Selected features draw in
@@ -31,6 +37,26 @@ ignoring letter case. The toolbar opens Select By Attributes and zooms to, switc
 deletes the selection, adds or calculates a field, and calculates geometry attributes.
 The first column, **Feature ID**, shows each feature's identifier, not its current row position
 after sorting or filtering. It is not a dataset field: do not use it as a geoprocessing field name.
+
+The cell last clicked is the current cell, shown with an outline. After a click or a scroll in the
+table, the **arrow keys** move it: up and down through the rows as the table sorts and filters them,
+left and right through the columns shown, **Feature ID** first. It stops at the edges, the table
+scrolls to keep it in view, and a held key keeps moving. With no current cell, or with its row or
+column no longer shown, an arrow starts at the first row or column shown. Moving it doesn't change
+the selection. **Enter** edits it, as a double-click does (Feature ID can't be edited). While the
+table is in use the arrow keys don't pan, turn or tilt the map or nudge a layout element; click or
+scroll the map or layout and they do again. While you type in a cell or in **Filter rows…**, the
+keys are the text box's. A shortcut you give an arrow key or Enter still runs its command.
+
+Right-click a row for **Zoom To**, **Remove from Selection**, **Copy** (the feature, as
+**Copy** in the ribbon does), **Copy Value** (the text of the cell clicked; a number is copied in
+full and a picture gives its stored data) and **Delete** (Undo brings the rows back; greyed while
+editing is off and on a layer read in place from its file). A right-click on a row that isn't selected selects it alone first, as a click
+on it does. One on a selected row keeps the selection, and Zoom To, Copy and Delete then act on the
+layer's whole selection, as their labels count it and as the table's toolbar does (selected rows a
+filter hides are among them); choosing one of them clears any selection in other layers.
+**Remove from Selection** takes out only the row clicked. In a standalone table only Copy Value
+can be chosen; the other rows are greyed.
 
 Right-click a column header for **Hide Column**, **Move Left**, **Move Right** and **Show All
 Columns**. A hidden column is only left out of the table: export, selection, expressions and the
@@ -98,8 +124,10 @@ that it cannot keep.
 Text that doesn't match becomes empty, and a notice counts those rows and shows the first
 few; undo brings the text back. Digits past the microsecond are rounded to it, and a notice
 counts those. A field with text and none of it a date is refused and stays text. A field with
-a domain, subtypes or contingent values, or one a definition query or display filter would no
-longer read as dates (comparing it with a number), is refused.
+a domain, subtypes, a subtype default, contingent values or a calculation rule, or one a
+definition query or display filter would no longer read as dates (comparing it with a number),
+is refused. Design names its field ignoring case, so with two fields named the same but for case
+it belongs to the first of them.
 
 #### Editing a standalone table
 
@@ -137,8 +165,9 @@ match ignoring case; an ambiguous name is refused. When two keys reach the same 
 names the key left out.
 
 A table's rows live in the project, as they were copied in when it was added: edits change the
-project, not the CSV or other file the table came from. **Export Table** (`share.exportTable`)
-writes the edited table to a file. Tables have no selection yet, so rows can't be deleted.
+project, not the CSV or other file the table came from. **Export Table** writes the edited table
+to a file: right-click the table in the Layers pane, or search for it in Command Search (scripts
+use `share.exportTable`). Tables have no selection yet, so rows can't be deleted.
 
 ```text
 edit.setValue={"table":"sites","row":0,"field":"street","value":"Rue Cler"}
@@ -197,7 +226,14 @@ world projection (World Mercator, Plate Carrée, Robinson, Equal Earth and the l
 the antimeridian as a seam and the poles as lines, is worked on in longitude/latitude, as Web
 Mercator is. If another input has a place that system can't hold, the tool works in
 longitude/latitude instead, and its message says so. A layer in longitude/latitude, Web Mercator or
-another geographic system is worked on in longitude/latitude, as before. In a projected system a
+another geographic system is worked on in longitude/latitude, as before. There, a feature with a place
+that can't be given in longitude/latitude (one far past where its layer's own system reaches) is read
+without its geometry, and the tool's message says how many of each layer were; a tool that updates
+its input in place, as Calculate Geometry Attributes does, leaves that feature's geometry as it was.
+A layer read in place from its file (streamed) holds only the part the map shows: an update of it
+worked in longitude/latitude that read such a feature without its geometry is refused until you
+Load All Features, since that feature's stored geometry may not be in that part.
+In a projected system a
 tool works in, distances in metres (Buffer's, Simplify's tolerance, Points Along Lines' spacing,
 Near's, and the search distances of Select Layer By Location and Spatial Join) are measured flat
 there, in its unit, as distances in a projected system are: a kilometre is 1000 of its metres, or
@@ -211,7 +247,10 @@ is given; Zonal Statistics and Tabulate Area place their zones on a raster in th
 are. A surface given another projected system, or a raster in one, gets the points or zones
 converted straight into it, by the transformation between the two datums where they differ; a raster
 in longitude/latitude or Web Mercator gets them through WGS 84. Their rasters aren't converted, and
-they don't count bent edges. Area, length and perimeter fields stay on the ellipsoid.
+they don't count bent edges. Area, length and perimeter fields stay on the ellipsoid. Calculate
+Geometry Attributes gives a point's `point_x` and `point_y` in that system's x and y, in its unit,
+as the layer holds them. Service Area and OD Cost Matrix still search the network on the ellipsoid,
+and the service area's lines are held in the network's system.
 
 In the desktop app a tool runs in the background, so the map and the rest of the window stay in
 use. While it runs, the Tools pane shows its name, a **Cancel** button and, for the tools that
@@ -422,8 +461,8 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Calculate Geometry Attributes | `calculateGeometry` | Data Management › Features |
 | Simplify | `simplify` | Cartography › Generalization |
 | Tissot's Indicatrix | `tissot` | Cartography › Projections |
-| A5 Grid | `a5Grid` | Analysis › DGGS |
-| Aggregate Points to A5 | `a5Aggregate` | Analysis › DGGS |
+| Generate Tessellation | `a5Grid` | Analysis › DGGS |
+| Aggregate Points to Grid | `a5Aggregate` | Analysis › DGGS |
 | Select Layer By Location | `selectByLocation` | Data Management › Layers and Table Views |
 | Select Layer By Attribute | `selectByAttributes` | Data Management › Layers and Table Views |
 | Summarize Within | `countPoints` | Analysis › Summarize |
@@ -437,6 +476,8 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Ordinary Kriging | `kriging` | Analysis › Interpolation |
 | Zonal Statistics | `zonalStats` | Analysis › Raster |
 | Tabulate Area | `tabulateArea` | Analysis › Raster |
+| Check DEM | `checkDem` | Analysis › Terrain |
+| Texture Shading | `textureShading` | Analysis › Terrain |
 | Kernel Density | `kernelDensity` | Analysis › Density |
 
 **Raster to PMTiles** (`rasterToPmtiles`) writes Web Mercator PNG tiles using the raster's current
@@ -490,7 +531,9 @@ vertex per ring allows for implicit ring closure. The work-limit error is distin
 the memory-limit error: simplify polygon rings, reduce the input extent, or narrow the zoom
 range. These limits reject the whole export rather than sampling or truncating it.
 Browser task, model and script runs can queue at most eight files or 256 MiB of archive bytes
-before downloads are submitted; split larger batches into separate runs. Browser success
+before downloads are submitted; split larger batches into separate runs, and start each run only after the previous run's downloads are submitted. A file still waiting when
+its script, model or task fails, or when another project replaces its own, is dropped with a
+notice, and its run is left out of the geoprocessing history. Browser success
 means the download was submitted, not confirmation that the browser saved it. Example:
 
 ```text
@@ -512,10 +555,11 @@ east–west), and the tool says how many features reach that far. For a layer in
 (see above), the tolerance is a length in that system, the same everywhere. A feature without
 geometry is left out, and the tool says how many. A tolerance of 0 leaves every line and polygon as
 it is. Otherwise a line or polygon with a coordinate missing, or a longitude too far out to place,
-is left as it was; a latitude past ±90° is taken as the pole; a line part of fewer than 2 vertices
-beside a longer one is left out; and, in a run that can't be canceled, a feature too intricate to
-simplify whole within the work allowed keeps more vertices than asked in part of it (a run you can
-cancel takes no limit, looking at Cancel within each feature). The tool says how many of each.
+is left as it was; in longitude/latitude, a latitude past ±90° is taken as the pole; a line part of
+fewer than 2 vertices beside a longer one is left out; and, in a run that can't be canceled, a
+feature too intricate to simplify whole within the work allowed keeps more vertices than asked in
+part of it (a run you can cancel takes no limit, looking at Cancel within each feature). The tool
+says how many of each.
 
 **Kernel Density** (`kernelDensity`) calculates a continuous magnitude-per-unit-area raster
 surface from point features using a Quartic (biweight, default) or Gaussian kernel (truncated at 3σ and
@@ -524,9 +568,10 @@ Points can optionally be weighted by a numeric population field (invalid or non-
 are excluded and reported in the tool messages; for multipoint features, each constituent point part
 receives the feature's weight, a part with a coordinate missing or infinite is left out and
 counted, and a feature with no finite part is skipped). Calculations are performed in the linear units
-of a projected coordinate system (defaults to the projected system the layer is held in, or else was read in; if the input layer lacks a
-coordinate system or is in degrees, or to project into a specific system, supply a projected system via `crs`,
-e.g. `EPSG:32618`). Geocentric systems such as `EPSG:4978` (X, Y and Z from the Earth's centre)
+of a projected coordinate system. By default this is the projected system the layer is held in,
+or else was read in. If the layer has no coordinate system or is in degrees, it uses the project's
+projected system and says so. When the project has none either, or to work in a specific system,
+supply a projected system via `crs`, e.g. `EPSG:32618`. Geocentric systems such as `EPSG:4978` (X, Y and Z from the Earth's centre)
 are refused, whether supplied via `crs` or inherited from the layer: their three axes do not
 define the two-dimensional projected plane Kernel Density needs.
 Because bandwidth and cell size are measured in coordinate-space linear units, global cylindrical
@@ -595,16 +640,18 @@ normalized in continuous longitude space, so non-polar regions larger than half 
 keep their full area and small antimeridian crossings stay small. Rings winding around a pole
 use the smaller polar region in either direction; reversing a ring does not select its global
 complement. Edges follow the shortest geodesics between vertices. The output fields remain
-`area_km2`, `perimeter_km` and `length_km`; point coordinates are unchanged.
+`area_km2`, `perimeter_km` and `length_km`; point coordinates are unchanged. A point layer gets
+`point_x` and `point_y`: longitude and latitude, or x and y in the projected system the layer is
+held in (see above). A feature with a place that can't be given in longitude/latitude, or lies
+beyond the poles (a latitude past ±90°), isn't measured, and a notice counts them.
 A ring through both poles can wind beyond one whole surface and bound no single
 region. Calculate Geometry Attributes refuses such input, with the numbers of affected rings
 and features, before changing any fields. The attribute table's Calculate Geometry does the
 same for its chosen rows. Spatial Join's Largest overlap refuses affected selected target or
 join features before writing output. Ordinary polar caps and whole-world rectangles remain
 measurable. Measure Area explains the ambiguity and still shows the perimeter.
-Spatial Join's **Largest overlap** still measures area on a sphere of radius 6,371 km; it can
-differ from the ellipsoid by up to about 0.9 % (a small area near a pole). The same WGS 84
-measure backs the attribute table's **Calculate Geometry** (`edit.calculateGeometry`), the
+Spatial Join's **Largest overlap** ranks overlaps by their area or length on the same ellipsoid.
+The same WGS 84 measure backs the attribute table's **Calculate Geometry** (`edit.calculateGeometry`), the
 [expressions](expressions.md#values)' `$area`, `$perimeter` and `$length`, the map's
 **Measure** tools on the Earth, and every network tool's edge and route lengths, so all of these
 read the same number for the same geometry, with one exception. A polygon ring with a full-turn
@@ -727,7 +774,10 @@ gp.run={"tool":"pointsAlongLines","params":{"input":"Rivers","distance":500,"uni
 cell by 1/distanceᴾ, where P is the distance coefficient (2 by default). Lines and polygons
 contribute their vertices. Leave the extent empty to use the input's, or give it as
 `xmin,ymin,xmax,ymax`. `pixelSize` sets the cell size; when omitted it starts at 300 cells
-across the extent and coarsens for large inputs. The result is a Float32 GeoTIFF layer. The
+across the extent and coarsens for large inputs. The result is a Float32 GeoTIFF layer. Features
+with no geometry, or whose field isn't a finite number, and coordinates that aren't finite numbers,
+are left out and said, once for each kind with its count (`dropped.feature`, `dropped.geometry`);
+when fewer than two points are left, the error says how many were left out. The
 **Geostatistical Wizard** is a separate IDW workflow, with its coordinate system from Environments
 (below): it uses 12 nearest neighbours by default (`neighbors`), rather than every point.
 
@@ -735,8 +785,10 @@ IDW Interpolation and Ordinary Kriging make their raster in the projected coordi
 as `crs` (such as `EPSG:32616` for UTM zone 16N, or a State Plane code), and then take the
 extent, pixel size and Kriging's `range` in its units, usually metres or feet. Without `crs`
 they use the projected system the layer is held in (or else was read in), as Kernel Density
-does without a note, and say so, naming it; a layer read in longitude and latitude gives a
-raster in degrees, with all three in degrees.
+does without a note, and say so, naming it; a layer read in longitude and latitude, or with no
+system, gives a raster in the project's coordinate system when it has a projected one (said, as
+the Geostatistical Wizard does when Environments sets none), else in degrees, with all three in
+degrees.
 `crs: "EPSG:4326"` makes it in degrees whatever the layer was read in, as these tools always did
 before `crs` was there; so does a layer read in a system that can't hold a raster's cells (a
 geocentric one) or that this version can't project to, with a notice saying which. A script
@@ -751,8 +803,10 @@ override the defaults: zero nugget, the sample variance (1 for near-constant val
 third of the extent's diagonal. `range`, `extent` and `pixelSize` are in the units of `crs`, or
 in degrees without it (see above). Points at the same location are averaged; multipoints
 contribute their points, while lines and polygons contribute their bounding-box centres. At least
-two distinct locations with numeric values are needed. It adds **two separate Float32 GeoTIFF
-layers**: the prediction, named by `output`, and `<output>_variance`.
+two distinct locations with numeric values are needed. Features with no geometry or no numeric
+value, and coordinates that aren't finite numbers, are left out and said, as for IDW
+Interpolation. It adds **two separate Float32 GeoTIFF layers**: the prediction, named by
+`output`, and `<output>_variance`.
 
 **Clip** (`clip`) keeps the parts of `input` inside the `clip` polygons. It gives one notice with
 the count of output polygon features whose total area is less than one millionth (`1e-6`) of
@@ -1202,23 +1256,45 @@ gp.run={"tool":"tabulateIntersection","params":{"zones":"parcels","classes":"flo
     They are measured against the WGS 84 ellipsoid. For a world projection the map draws on a sphere (Mollweide, Robinson…), they can be off by a few tenths of a percent.
 - **Making a distortion map:** color the circles by `area_scale` or `max_angle`.
 
-**A5 Grid** and **Aggregate Points to A5** use [A5](https://a5geo.org), a discrete global grid of
-pentagonal cells that all have the same area at a given resolution. A count per cell is therefore
-already a density, and stays comparable between regions, unlike a grid of cells that change size
-with latitude or the map's projection.
+**Generate Tessellation** and **Aggregate Points to Grid** build a discrete global grid, or count
+points by its cells, in one of four grid systems chosen with **System**, so the same place can be
+compared in several grids. System is **A5** unless another is chosen; the tools were A5 Grid and
+Aggregate Points to A5 before they took a system, and keep their ids (`a5Grid`, `a5Aggregate`),
+so a model or script saved before gets A5, as it did. A project, model or web tool that saves a
+run in another system can't be opened in a release before this one, which would make A5 cells
+instead.
 
-- **A5 Grid** makes the cells at a resolution (0–30; each step divides a cell into four: 5 is
-  about 33,000 km², 9 about 130 km², 12 about 2 km²) over the map's extent, an input layer's
-  polygons (or the extent of its points and lines), or the whole world. **Cells: Overlapping**
-  covers the area without gaps; **Center** keeps the cells whose centre is inside. A run makes at
-  most 200,000 cells.
-- **Aggregate Points to A5** counts a point layer's points (its selection, when there is one) by the
-  cell holding them, and keeps only the cells that hold any. It adds `count` and
-  `density_per_km2`, and a numeric field's `_sum` and `_mean`, where a feature's value counts
-  once in each cell (a multipoint's, however many of its points fall there).
-- Both write `a5` (the cell's 64-bit id in hex, as other A5 tools read it: DuckDB, PostgreSQL,
-  Python's `pya5`, R), `resolution` and `area_km2`. A cell across the antimeridian, or round a pole, is
-  split at ±180° into two parts of one polygon, each within −180° to 180°.
+| System | Cells | Resolutions | Id field |
+|---|---|---|---|
+| **A5** (Felix Palmer, [a5geo.org](https://a5geo.org)) | pentagons that all have the same area at a resolution, so a count per cell is already a density | 0–30, each step a quarter: 5 is about 33,000 km², 9 about 130 km², 12 about 2 km² | `a5`, the cell's 64-bit id in hex, as other A5 tools read it (DuckDB, PostgreSQL, Python's `pya5`, R) |
+| **H3** (Uber) | hexagons (and twelve pentagons a resolution), whose areas vary by about two to one | 0–15, each about a seventh of the one before: 5 is about 250 km², 9 about 0.1 km² | `h3`, H3's own hex text (`8966…fff`), as DuckDB, PostgreSQL and Python's `h3` read it |
+| **S2** (Google) | quadrilaterals from the faces of a cube | 0–30, each a quarter: 10 is about 80 km², 14 about 0.3 km² | `s2`, the cell's S2 token |
+| **Hexagon** | flat hexagons on the map's projection | 0–24, each a quarter; a cell at a resolution has an A5 cell's area there on the map's plane | `hex`, its axial coordinates `q,r` |
+
+- **Generate Tessellation** makes the cells at a resolution over the map's extent, an input
+  layer's polygons (or the extent of its points and lines), or the whole world. **Cells:
+  Overlapping** covers the area without gaps (H3, by its own rule, also keeps a cell that only
+  touches the area's outline); **Center** keeps the cells whose centre is inside.
+- **Aggregate Points to Grid** counts a point layer's points (its selection, when there is one) by
+  the cell holding them, and keeps only the cells that hold any. It adds `count` and
+  `density_per_km2` (by that cell's area, since H3, S2 and hexagon cells differ in size), and a
+  numeric field's `_sum` and `_mean`, where a feature's value counts once in each cell (a
+  multipoint's, however many of its points fall there). In the same system and resolution the two
+  tools give the same ids, so their layers join on the id field.
+- **Every layer** writes the cell's id, `resolution` and `area_km2`, the cell's own area on the
+  ground, measured on the authalic sphere (the one with the WGS 84 ellipsoid's total area), so it
+  differs from the ellipsoid's by under 1%. A cell across the antimeridian, or round a pole, is split at ±180° into two parts of one
+  polygon, each within −180° to 180°.
+- **The hexagon grid** is laid on the active map's projection (Web Mercator when the map is a
+  globe), anchored at that projection's origin rather than at a layer's corner, so a place falls in
+  the same cell whatever layer or extent it's gridded with. Its ids only mean something in that
+  projection, which the `plane` field names. In a projection local to the area (a national or UTM
+  system), every cell has about the same area on the ground; in Web Mercator, cells shrink on the
+  ground away from the equator, and stop at 85.05° north and south: an area past it is cut there,
+  and a point past it left out, each said in the run's message. A cell whose corners the
+  projection can't take back to longitudes and latitudes is left out, and counted too.
+- **Limits:** a run makes at most 200,000 cells, and one whose area would need far more is refused
+  before it's covered, with the count in the message.
 
 ### Network tools
 
@@ -1227,7 +1303,8 @@ network, as the Network Analysis workflow's route does: lines join where their v
 line's length is measured on the WGS 84 ellipsoid, and a **Cost Field** multiplies it (a line with
 no number there costs its length, and one costing 0 or less is closed; each is counted in a
 notice). Every line can be travelled both ways. The network's selection is honoured, and the graph
-is reused while the lines don't change, shared with routes.
+is reused while the lines don't change, shared with routes: a network held in a projected system
+is converted to longitude/latitude only to build it, not on every run.
 
 Points are moved onto the nearest line, at most **Snap Distance** metres (1,000 by default). A
 feature farther away, with no point, or with several (a multipoint) is left out and counted in a
@@ -1454,14 +1531,18 @@ The suite is an optional download, so RustGIS itself stays small: the **GeoLibre
 single `geolibre` program (about 20 MB to download). In the Tools pane, click
 **Install Whitebox and GeoLibre tools** under *Whitebox and GeoLibre tools*: RustGIS downloads the runner for your
 platform from the geolibre-rust release it was built and tested with
-([1.8.0](https://github.com/opengeos/geolibre-rust/releases/tag/v1.8.0), the same runner the browser
+([1.8.3](https://github.com/opengeos/geolibre-rust/releases/tag/v1.8.3), the same runner the browser
 uses), checks it against its published SHA-256 checksum (which catches a corrupted download; the
 release itself is trusted as when you download it by hand), checks that it starts and reports a
 version RustGIS works with, and only then installs it in its data folder
 (by default `~/.local/share/rustgis/geolibre` on Linux, `~/Library/Application Support/RustGIS/geolibre`
 on macOS, `%LOCALAPPDATA%\RustGIS\geolibre` on Windows). `RUSTGIS_APP_DATA_DIR` overrides the
 data folder; Linux also honours `XDG_DATA_HOME`. From the command line, `gp.installGeolibre`
-does the same.
+installs the same runner synchronously. The desktop install card shows download progress and
+**Cancel**, then **Cancelling…** while a cancelled read unwinds. Cancellation is checked
+between network reads and before the runner replaces an installed copy; a blocked read must end
+or time out first. A notice reports success with the tool count, or failure, even if the Tools
+pane was closed while the installation ran.
 
 To remove it, click **Uninstall** beside *GeoLibre* at the top of the Tools pane, then
 **Confirm uninstall** (`gp.uninstallGeolibre` from the command line): RustGIS deletes the runner
@@ -1469,6 +1550,19 @@ it installed and removes the `geolibre` folder only if it is empty. Other files 
 you located yourself, and one on your `PATH` are left alone; RustGIS looks for a runner again.
 You can install the tools again at any time. In the browser,
 **Remove** unloads the tools and stops loading them when RustGIS starts.
+
+An existing desktop runner is kept when RustGIS updates. To update a runner installed by RustGIS
+in place, run `gp.installGeolibre` from the command line in the updated RustGIS build, as the
+same user as the desktop app and with the same `RUSTGIS_APP_DATA_DIR` (and on Linux
+`XDG_DATA_HOME`), or none when the app uses the default folder; another folder installs a second
+runner the app doesn't use. It downloads
+and checks the replacement before changing the installed program, so a download or verification
+failure leaves the installed runner in place. Restart the desktop app afterwards to reload its
+tools. For a runner you located yourself, download the new release and use **Locate…**.
+
+Runner 1.8.3 corrects the OSGB36 datum conversion that offset stream vectors from their raster.
+Rerun **Raster Streams to Vector** to create a corrected layer, then remove the old offset layer
+after checking the result. Save the project or export the corrected layer as needed.
 
 **In your language.** The tools' names, descriptions, parameters and toolboxes come in English.
 GeoLibre translates them into some twenty languages, in
@@ -1564,13 +1658,15 @@ click them on the map:
 | --- | --- |
 | Raster Functions | Slope in degrees or percent, aspect, hillshade (8-bit shades from 1 to 255, with 0 for no data), NDVI, band math (`(b4-b3)/(b4+b3)`), remapping, thresholds, resampling |
 | Function Editor | Chains raster functions, each on the previous output |
+| Process | Clips a raster to the view or to a polygon layer, or resamples it ([below](#zonal-statistics-and-polygon-clipping)) |
+| Mosaic Rasters | Joins tiles of one grid into one raster, in the order listed, and can write it to a GeoTIFF ([under Imagery](#imagery)) |
 | Suitability Modeler | Scores rasters 1–10 and adds them with weights |
 | Visibility Analysis | A viewshed from a point on an elevation raster, with the Earth's curvature and the refraction of visible light (1/7, as `gdal_viewshed`). The ground along each ray is the cell each point falls in by default; `heights: "bilinear"` (**Ground heights › Between cells (bilinear)** in the Workflows pane) reads it between the cells' centres instead. Both are estimates of the ground between cell centres; between cells is closer on ground that bulges (a hill seen from its top), where the nearest cell can hide cells just inside the horizon. With no radius, or one longer than the raster's diagonal, the viewshed covers the whole raster. The map's **Viewshed N km Here** reads the ground as the Workflows pane's **Ground heights** says. On a raster round the whole Earth the rays don't cross its east–west edge, which the analysis says when the radius reaches it and the way across is shorter: the ground just across the edge is left out, worked out the long way round where the radius reaches the far edge through the raster too (always with no radius), or partly both, near the observer's row and not farther from it. The observer's height must be from 0 to 10,000 m. Ground with no data hides nothing, and next to it bilinear heights take the nearest cell's height; the analysis says how many cells this touched, in a notice. The answer gives both counts (0 when there is nothing to say): `acrossNoData` counts the visible cells whose rays crossed ground with no data (a hidden cell stays hidden whatever that ground is, so it isn't counted, and 0 doesn't mean no ray crossed any); `readNearest` counts every cell, visible or hidden, whose ray took a nearest height next to no data in bilinear mode |
 | Exploratory 3D Analysis | A line of sight between two points, split into seen and hidden parts, with the same curvature and refraction |
 | Geostatistical Wizard | An IDW surface from feature values, using 12 nearest neighbours by default |
 | Network Analysis | The shortest (or cheapest, by a cost field) route over a line layer |
 | Neighborhood Explorer | What lies within a distance of a point, with sums of numeric fields |
-| Simulation | Random points in polygons (a fixed number, or from a field × rate) |
+| Simulation | Random points in polygons (a fixed number, or from a field × rate), spread in the layer's own coordinates when it is held in a projected system, else in longitude/latitude (then held in the project's coordinate system when it has one, other than a geocentric one; a polygon with a place that can't be given in longitude/latitude gets no points, and a notice counts them) |
 | Data Engineering | Counts, nulls, distinct values, min, max and mean of every field |
 | Exploratory Analysis | Histograms and correlations of numeric fields |
 | Embeddings | The features most like the selected one, by their numeric attributes |
@@ -1618,6 +1714,14 @@ keeps degree output. Percent slope is `100 × tan(slope × π / 180)` (the angle
 statistics; converting a mean angle would not give the mean percent. The result's band is
 named **Slope (degrees)** or **Slope (percent)**, which `raster.info` shows and a saved project
 or GeoTIFF export keeps; a later step in a chain names it again.
+
+Slope, aspect and hillshade keep a missing centre cell as NoData. At the raster boundary,
+they use the nearest edge cell for a neighbour outside the grid. An invalid neighbour inside
+the grid is replaced by the centre cell's elevation. A notice names the function and counts
+the valid output cells using each treatment; a cell can appear in both counts. These choices
+also apply in the Function Editor. A function run in blocks counts only kept output cells.
+For an intermediate terrain step in a tiled chain, the notice gives an upper bound that can
+include repeated margin evaluations needed by later steps; it says when this applies.
 
 Slope, aspect and hillshade need the cell size in the elevation's unit. On a projected DEM the
 cell size is taken as it is, so elevations must be in the same unit as the coordinates (feet
@@ -1679,11 +1783,17 @@ computer's memory, or on Linux the lowest memory limit of the control groups Rus
 own and those above it (set by a container runtime, or by systemd's `MemoryMax` for a service),
 when it is lower: each plans for a quarter of it, never below the web app's fixed limits and never
 above a ceiling. `limits.memorySource` says what they follow: `computer`, `container` (such a limit, lower than the computer's memory),
-`override` or `unknown`. For tests, or to reproduce a smaller computer, set the environment
+`phone`, `override` or `unknown`. For tests, or to reproduce a smaller computer, set the environment
 variable `RUSTGIS_MEMORY_BYTES` to the memory in bytes (such as `8589934592` for 8 GiB) before
 starting RustGIS: it replaces the memory read from the computer and any container limit, and the
 command line says so on every run. It isn't a way to go faster: a value above the computer's
 memory raises every limit past what it has, and a large job can then run out of memory.
+
+On a phone the limits plan the same way from what its system allows: on Android, the memory the
+device has, and no more than is free before Android starts ending processes; on iOS, what iOS says
+the app may still use. Where the web app's floor is lower (`rasterSamples`, `bufferBytes`), a
+phone takes it. There `undoBytes` plans for what is free too, once as RustGIS starts, and
+`threadScratchBytes` is the web app's 256 MiB (see [Memory](field-work.md#memory)).
 
 The limits below other than `threadScratchBytes`, `undoBytes` and `projectBytes` plan for less
 when memory is short, never below their floors. They plan for the smallest of three figures:
@@ -1750,7 +1860,7 @@ on a grid of any coordinate system, cell size and extent, and Polygons to Raster
 (`raster.rasterize`) burns polygons onto the same grids; Raster Functions › Resample matches a
 target raster's grid.
 
-The **Script** pane runs commands from text, one per line (`id {json}`); its box grows with the script down to the bottom of the pane,
+The **Script** pane runs commands from text, one per line (`id {json}`, or `id={json}` as on the command line); its box grows with the script down to the bottom of the pane,
 short of the buttons, and then scrolls, so **Run** stays in view; Ctrl+Enter (⌘+Enter on macOS)
 in the box runs the script too. Above a run's results, a line tells its number, how long it took
 and when it started (`Run #2 (0.84 s)`, and `14:04 UTC` on the right), so a run made again by
@@ -1765,12 +1875,15 @@ off with nothing to clear, and while a run is under way. **Load…**, off then t
 from a file (a `.txt` file in the browser; any file on the desktop and phone) in place of the pane's, emptying its
 results as Clear does, and Ctrl+Z (⌘+Z) brings the old script back; in the browser it uses the
 browser's file picker. A file that isn't UTF-8 text, or is over 1 MB, is refused with a notice
-naming it, and the script stays. Opening a
+naming it, and the script stays. A paste into the box that would take the script over 1 MB is
+refused too, with a notice: nothing is pasted, rather than part of it (a script already over 1 MB
+takes a paste that doesn't make it larger). Opening a
 project (New, Open, the sample, a template, or the same one again), from the app, a script, the
 assistant or an agent, starts the pane blank: the script, its results, the count and the Details
-window go with the old project. A script that opens a project itself stays, with its results, as
-the new project's Run #1. On the desktop, a script's tools, models and batches, with selections, layer
-renames and definition queries, the environment, the projection and spectral zones between them, are worked out
+window go with the old project, and the find bar closes, forgetting what was in it. A script that
+opens a project itself stays, with its results, as the new project's Run #1. On the desktop, a
+script's tools, models and batches, with selections, layer renames and definition queries, the
+environment, the projection and spectral zones between them, are worked out
 in the background first, so the map and the rest of the window stay in use: the status bar shows
 **Run Script** and **Cancel**, and the results say **Running…** until the run is added. From the
 first line of any other kind (an edit, Add Data, a save, an export, a style or a zoom, a plugin
@@ -1785,7 +1898,9 @@ opens a list of the commands it starts, under the cursor: ↑/↓ to move, Enter
 Escape to close, or a click; Ctrl+Space opens it with nothing typed yet (on an empty line, every
 command), or again after Escape closed it (on macOS, where Ctrl+Space may switch the input source,
 type the first letter instead). Beside it, the highlighted command's help: its signature (keys with `?`
-may be left out), its name, its parameters one per line, and where it sits in the interface.
+may be left out), its name, its parameters one per line, and where it sits in the interface. Page Up
+and Page Down scroll a help longer than its box. With a screen reader, each entry the highlight
+moves to is read with a short form of its help.
 Accepting a command on a line of its own adds its braces: with its required keys ready for their
 values, the cursor at the first (`map.goToXY {"lon": , "lat": }`), or empty with the cursor inside
 when every key may be left out; a command with no parameters gets none, and a line that has
@@ -1843,6 +1958,23 @@ so does a `"` where a string can start (after a space, `{`, `[`, `,` or `:`). A 
 before the same one steps over it, as does a `"` typed before the quote that ends its string, and
 Backspace in an empty `{}`, `[]` or `""` deletes both. The lists open in a quote that closed
 itself, and accepting keeps that quote. Pasting adds nothing.
+
+Ctrl+F (⌘+F on macOS) in the Script box opens a find bar over the box's top right, as a code editor
+does, with the selected text, if it is one line of up to 200 characters (the most each field takes:
+a longer paste is cut, and the bar and Messages say how many characters were left out), in its
+field. Every match is highlighted in the box, the current one stronger and outlined, and the bar
+says which it is (`3 of 12`, or `No results`). Enter and Shift+Enter (or F3 and Shift+F3), or the up
+and down arrows, go to the next and the previous match, round the ends, and scroll it into view. Two
+toggles inside the field make capitals count (**Aa**) and match only whole words (**ab** under a
+bracket: no letter, digit or `_` against the match); the search is plain text, without patterns. The
+arrow at the bar's left (or Ctrl+H, ⌥⌘F on macOS) shows a second field, for what to replace with,
+and two buttons: Replace changes the current match and Replace All every one, each as one step of
+the box's Undo (Ctrl+Z); both are off while a run is under way, and Replace All is off too when
+there are more matches than the bar keeps (10,000); one that would make the script larger than 1 MB
+replaces nothing and says so in Messages. The bar's shortcuts work from its fields, its buttons and
+the box. Escape in the bar, or the close button, closes it and leaves the current match selected in
+the box. Escape in the box closes it too, once no list or help is open over the box, and the cursor
+stays where it is.
 
 ## ModelBuilder
 
@@ -1934,7 +2066,10 @@ save and run models without the canvas:
 ## Imagery
 
 The Imagery tab's groups open their tools in the Workflows pane. The tab belongs to the Imagery
-[extension](index.md#extensions): turn it on in Plugins › Extensions to show the tab:
+[extension](index.md#extensions): turn it on in Plugins › Extensions to show the tab. Three
+commands described here aren't on the tab or part of the extension, and run whether or not it is on:
+**Mosaic Rasters**, **Project Raster** and **Polygons to Raster**. So does
+[Process](#zonal-statistics-and-polygon-clipping), on the Analyze tab.
 
 - **Ortho Mapping** and **Reality Mapping** workspaces mosaic georeferenced images into an
   orthomosaic, or elevation rasters into a surface model that exports as a 3D mesh (OBJ).
@@ -1947,8 +2082,23 @@ The Imagery tab's groups open their tools in the Workflows pane. The tab belongs
   images are in another geographic system (NAD83, say), the run says so. A geographic `crs` other
   than EPSG:4326 is refused.
 - **Georeference** places a raster from control points (column, row, longitude, latitude) or
-  stretches it over the map view. Those only shift and scale a north-up grid, as RustGIS's
-  geotransform has no rotation. With `transform` (`raster.georeference`) the points are fitted by any
+  stretches it over the map view (**Fit To Map View**, `"extent": "view"`). Those only shift and
+  scale a north-up grid, as RustGIS's geotransform has no rotation. Fitted to the view, the raster
+  is placed in the map's own system on a flat map of the Earth (Web Mercator's EPSG:3857, the map's
+  EPSG or ESRI code, or a preset's definition), so it fills the view as drawn; on the globe and
+  another body's map, over the longitude and latitude box the view shows. A turned or tilted map
+  is refused (Reset North first), as is a Web Mercator view wider than the world or across the
+  antimeridian; a view of a world copy past it is fitted to the same place within ±180°. Control
+  points without `transform` are longitude and latitude, and `pointsCrs` or `crs` with them is
+  refused. An `extent` of four
+  numbers is in degrees, or in `crs` when given (`{"extent": [2599000, 1199000, 2601000, 1201000],
+  "crs": "EPSG:2056"}`), and the raster is placed in that system; an entry that isn't a number is
+  refused, not passed over. An extent goes without control points, `transform` and `pointsCrs`:
+  any of them beside it is refused, as none would be used. So are `name`, `path`, `cellSize` and
+  `resampling` without `transform`, as only a warp makes a new raster; without one the layer itself
+  is placed. The `extent` it answers is in longitude/latitude, whatever system the raster is
+  placed in.
+  With `transform` (`raster.georeference`) the points are fitted by any
   of the Control Point Fit transforms and the raster is warped onto a new north-up grid covering the
   warped image: `{"layer": "scan", "transform": "spline", "points": [[column, row, x, y], …],
   "pointsCrs": "EPSG:4326", "crs": 32613, "resampling": "bilinear", "cellSize": 5, "name": "warped",
@@ -1988,20 +2138,19 @@ The Imagery tab's groups open their tools in the Workflows pane. The tab belongs
   every answer has the band names and, when the file gives any, `"wavelengths"` in nanometres.
   After GeoLibre's spectral profile.
 - **Change Detection** (difference, ratio, percent), **Indices** (NDVI, NDWI, SAVI, NBR, NDBI,
-  EVI), **Process** (clip to the view, to a box, or to a polygon layer's selected or all polygons,
-  with the cells outside them no-data; resample) and the **Pixel Editor** (set the pixels inside a
-  polygon). As in Project Raster, the cells outside the polygons are see-through instead (0, with
-  alpha 0) in an image with an alpha band, and a three-band colour image with neither alpha nor
-  no-data gains one for them, so an 8-bit image stays 8-bit when it is exported. A colour image
-  with a fourth band of data and no alpha (RGB and near-infrared) gets no-data there as before
-  (−3.4e38 when it has none). Project Raster doesn't give it an alpha band either: a colour image's
-  alpha is read from its fourth band, which holds its data. A clip that gained an alpha band has
-  four bands, so Mosaic Rasters refuses it beside three-band tiles, saying how many bands each
-  has: clip the others the same way, or mosaic first and clip the result.
+  EVI) and the **Pixel Editor** (set the pixels inside a polygon).
 - **Mosaic Rasters** (`raster.mosaic`) merges tiles of one grid, such as the 1 km tiles of a state
   elevation model, into one raster in their own coordinate system and cell size, optionally
   written to a GeoTIFF: `{"inputs": ["dgm_1.tif", "dgm_2.tif", …], "path": "dem.tif"}`. Inputs
-  are layers or file paths; where they overlap, the first one with data wins. Tiles in different
+  are layers or file paths; where they overlap, the first one with data wins. Its section in the
+  Workflows pane (Analyze › Workflows, or Command Search) lists them in that order: **Add** puts a
+  raster layer at the end, **Add File…** a file read as the mosaic runs and not added to the map,
+  and ↑ and ↓ move one. **Name** is the new layer's (by default the first input's, with
+  `_mosaic`), and **GeoTIFF › Choose…** writes the file too (none by default). In the desktop app
+  it runs on a thread of its own, its progress and Cancel in the pane, and a GeoTIFF it writes
+  replaces the file only once it is done (Cancel leaves the file as it was). The web app's section
+  joins layers only. From the Script pane, the AI Assistant, the command line or Python it runs in
+  place. Tiles in different
   coordinate systems or cell sizes, or opened from an overview, are refused rather than quietly
   resampled, as are tiles whose cells don't line up; the mosaic has to fit in memory (120 million
   values, cells times bands, or more on a computer with more memory: see Environments).
@@ -2030,7 +2179,11 @@ The Imagery tab's groups open their tools in the Workflows pane. The tab belongs
     value (of those tied, the one that reaches the top count first, the pixels taken row by row, as
     in GDAL), which is what a coarser grid of elevation or land-cover classes should hold. A
     cell no pixel centre falls in, on a grid finer than the raster, takes the pixel under its
-    centre. Classes take `nearest` or `mode`, continuous values `bilinear` or `cubic`, or `average`
+    centre. A cell across the antimeridian of a source that spans -180° to 180° takes the pixels on
+    both sides of it (in an output whose x grows eastward; a cell over half the globe wide in one
+    that runs east to west can't be told from one across it). A source that runs from 0° to 360°
+    is not wrapped, and `bilinear` and `cubic` still clamp at the seam instead of reading across
+    it. Classes take `nearest` or `mode`, continuous values `bilinear` or `cubic`, or `average`
     going coarser. A whole-number pixel type keeps its type, so its mean is rounded. On a colour
     image the colours count as much as their pixels are opaque, and `mode` is taken band by band
     (each channel's most frequent value among the pixels that show). Class names are kept with
@@ -2054,9 +2207,12 @@ The Imagery tab's groups open their tools in the Workflows pane. The tab belongs
   is a new layer (`name`, by default the layer's name with "raster"), and with `path` a
   cloud-optimised GeoTIFF too.
   - **The grid** is given as for Project Raster: `"grid"`, another raster's grid taken exactly, or
-    `crs` (by default the layer's), `cellSize` (required), `origin` (`[0, 0]` by default, so the
-    result lines up with any raster projected with the same `crs` and `cellSize`) and `extent` (by
-    default the polygons' bounds).
+    `crs` (by default the projected system the layer holds its coordinates in, else the one it was
+    read in), `cellSize` (required), `origin` (`[0, 0]` by default, so the result lines up with any
+    raster projected with the same `crs` and `cellSize`) and `extent` (by default the polygons'
+    bounds). The polygons are burned from their own coordinates: as they are on a grid in their
+    layer's system, else converted straight into the grid's, by the transformation between the
+    two datums where they differ. Raster clip and a spectral zone take a polygon the same way.
   - **What a cell takes:** a cell takes a polygon's value when its centre falls inside it, holes
     cut out. A numeric `field` gives its values; a text `field` gives codes 1 to n, in sorted order
     of its values. A table named after the result with "classes" (`code`, `value`), numbered if
@@ -2079,11 +2235,15 @@ The Imagery tab's groups open their tools in the Workflows pane. The tab belongs
     million cells, or more on a computer with more memory; 32 million in the web app): a grid past
     that is refused before anything is burned. A layer read in place (only the part in view loaded)
     is refused until all its features are loaded. Taken from a raster read from its overview, the
-    grid is the overview's, and a notice says so. The command runs where it is called, with no Cancel
-    yet and no cap on its work: each polygon fills the cells it covers, so many large polygons on a
-    fine grid take time in proportion.
+    grid is the overview's, and a notice says so. Run from Command Search in the desktop app, it
+    runs on a thread of its own, its progress and Cancel in the Workflows pane, as the Analysis
+    workflows that make a raster do, and a GeoTIFF it writes replaces the file only once it is done
+    (Cancel leaves the file as it was). There is no cap on its work: each polygon fills the cells
+    it covers, so many large polygons on a fine grid take time in proportion.
 - **Classification Wizard** (unsupervised k-means) and **Classification Tools** (minimum distance
-  from training polygons).
+  from training polygons). Training polygons held in a coordinate system of their own are read as
+  they are: a pixel's centre is converted into their system to be tested, straight by the
+  transformation between the two datums where they differ, as for Deep Learning Tools.
 - **Mensuration**: distances along the surface, heights between two points, areas, and volumes
   above or below a base height, with a list of results.
 
@@ -2185,10 +2345,20 @@ an even count), **min**, **max**, **sum**, **std** (the population standard devi
 of values, or **countAbove** a threshold (`"above"`), as Summarise over time does for a Zarr
 variable (see [Data](data.md)); or **first**, each cell's value at its first date with one, in the
 order `"order"` gives: `"date"` (the earliest first, the default without a mask), `"-date"` (the
-latest first) or `"clear"` (below). The median holds every date's value of the cells being read,
-within the run's 64 million values on the desktop and 16 million in the web app (cells × dates,
+latest first) or `"clear"` (below); or **firstDate**, the date of the value first takes in each
+cell, as the number of days since 1970-01-01 (empty where no date has a value), its legend naming
+each date held, a colour each (past 256 dates, the default stretch, the dates still named in the
+band; a day before 1970 is labelled by its number). A band's names are indexed by day, so a run's
+layers hold 2 million of them in all, about a hundred layers of today's dates: the layers past
+that keep their days unnamed, drawn as a stretch, and that is said. First and firstDate read the dates in that order and leave out what can't change a cell: a
+date whose cells all hold a better date's value is not read, nor a STAC item whose mask lets
+through only such cells (an item whose mask file doesn't cover all of its part of the area is
+read, so the pixels outside it are counted and said; and nothing is left out when `"minValid"`
+asks a cell for more than one date), so a dry season's composite reads little past its clearest
+dates. The median holds every date's value of
+the cells being read, within the run's 64 million values on the desktop and 16 million in the web app (cells × dates,
 4 bytes each: up to 256 MB; a STAC collection is read in pieces that keep to it), and like first
-is the data cube summary's only.
+and firstDate is the data cube summary's only.
 
 - **Cloud-free composites:** a STAC collection's dates can be masked by each item's own quality band
   with `"mask"`: `{"asset": "SCL", "keep": [4, 5, 6]}` takes a cell at a date only where the same
@@ -2208,6 +2378,18 @@ is the data cube summary's only.
   first and median, a cell no date has clear is left empty; the counts give 0 there (see Missing
   values below). The example below keeps SCL's dark areas (2) and unclassified pixels (7), which a
   hilly area needs (they can hold shadows or low cloud): drop them for a stricter mask.
+
+- **Several bands:** `"assets": ["B04", "B03", "B02"]` (instead of `"asset"`) reads 2 to 16 of a
+  collection's bands from the same items and makes one layer of a band for each, drawn as RGB when
+  there are three. It takes **mean**, **median**, **first** and **firstDate** (one band: the date
+  all of them were taken at), which keep each cell's bands
+  together: a pixel goes in at a date only with a value in every band (one with a value in only
+  some is left out at that date, and said with how many), so an averaged cell's bands are the mean
+  of the same pixels, first takes all its bands from the
+  same date, and median takes them from one date too, the one whose bands' sum is the middle (the
+  lower of the two middle ones for an even count), not each band's own middle, which can mix dates
+  into a colour no date had. The bands have to be on one grid of pixels (one cell size); a
+  band on another is refused, and an item without all of them is left out and said.
 
 - **Classes:** a series of categorical rasters, such as yearly land-cover maps (MapBiomas, ESA
   WorldCover), is summarised as classes with eight more statistics:
@@ -2250,7 +2432,10 @@ is the data cube summary's only.
   outputs hold up to 32 million values (cells times groups; 8 million in the web app). A summary by
   month keeps every month's totals while it reads, up to five times the outputs' memory for
   **std** (three for mean, min, max, sum and countAbove), so a large area by month may need a
-  coarser cell size or a smaller area. `rustgis-cli run` takes a STAC collection's search up to
+  coarser cell size or a smaller area. First and firstDate read one group after another, so they
+  hold the totals of the groups of the dates being read, one at a time read in turn (16 bytes a
+  cell, and 4 more for the best date's rank).
+  `rustgis-cli run` takes a STAC collection's search up to
   10,000 items, as for a trend (the app and Python 2,000), and prints a summary's progress
   (`cube.reduce: 42%`). The layers
   are named after what they hold (`NDVI mean 2001`, `NDVI mean 2001–2025 month 03`, or the
@@ -2261,6 +2446,7 @@ rustgis-cli run --cmd 'cube.reduce={"layers":["ndvi_2015","ndvi_2016","ndvi_2017
 rustgis-cli run --data cobertura_1985.tif --data cobertura_1986.tif --data cobertura_1987.tif --cmd 'cube.reduce={"layers":["cobertura_1985","cobertura_1986","cobertura_1987"],"stat":"changes"}'
 rustgis-cli run --cmd 'cube.reduce={"url":"https://data.inpe.br/bdc/stac/v1","collection":"mod13q1-6.1","asset":"NDVI","bbox":[-44.8,-7.5,-44.3,-7.0],"start":"2001","end":"2025","cellSize":1000,"stat":"mean","by":"year","minValid":0.5,"name":"NDVI"}' --save urucui.rgis
 rustgis-cli run --cmd 'cube.reduce={"url":"https://data.inpe.br/bdc/stac/v1","collection":"S2-16D-2","asset":"B04","mask":{"asset":"SCL","keep":[2,4,5,6,7]},"bbox":[-43.003,-20.838,-42.754,-20.655],"start":"2025-06-01","end":"2025-08-31","stat":"first","name":"B04 cloud-free"}' --save vicosa.rgis
+rustgis-cli run --cmd 'cube.reduce={"url":"https://data.inpe.br/bdc/stac/v1","collection":"S2-16D-2","assets":["B04","B03","B02"],"mask":{"asset":"SCL","keep":[2,4,5,6,7]},"bbox":[-43.003,-20.838,-42.754,-20.655],"start":"2025-06-01","end":"2025-08-31","stat":"median","name":"RGB cloud-free"}' --save vicosa_rgb.rgis
 ```
 
 ## Categorical raster area by zone
@@ -2316,6 +2502,55 @@ the background with progress and Cancel; independent zones use several threads w
 mask memory budget. Each zone's mask is filled as one step before its cells are scanned, so
 Cancel can wait for that mask fill to finish.
 
+## Checking an elevation model
+
+**Check DEM** (`checkDem`) finds what a relief shading shows glaring and a stretched grey raster
+hides: seams between tiles, voids filled at another level, cliffs at a reservoir's edge in a
+surface model, spikes, pits, and no-data the file doesn't declare. It writes a point per finding,
+with `kind` (`step`, `spike`, `pit`, `out of range` or `flat run`), `size` and the `elevation`
+there, and a summary of the counts and the share of the cells with a value affected, each cell
+once. It reports and changes nothing.
+
+A **step** is a drop to a neighbour of more than `stepHeight` (default 20) and more than
+`stepRatio` (default 5) times the larger of the drops just before and after it on the same line. A
+cliff whose face goes on dropping, cell after cell, is not one; a face one cell high between
+flatter ground is. Its `size` is the drop. A **spike** or a **pit** is a cell more than
+`spikeHeight` (default 30) above or below the median of its eight neighbours; its `size` is how
+far. A run of **out of range** values along a row lies below `lowest` (default −500) or above
+`highest` (default 9,000), such as −32768 or −9999 written for no-data; those values are left out
+of the rules above, so a hole of them isn't also a ring of pits. A **flat run** is a run of at
+least `runLength` (default 100) cells along a row at the band's lowest or highest value in range: a
+no-data of 0, or the sea held at 0, which the summary names so that you look before masking it. A
+lake held level at any other value is not one. A run is placed on its middle cell; its `size` is
+its length in cells, and its `elevation` the run's first value. Heights are in the model's
+elevation unit. Cells at the edge, or next to no-data or a value out of range, can't follow every
+line, and the summary says how many; the spike and pit rule skips a cell missing one of its eight
+neighbours. The layer holds the first 100,000 findings, from the top row down; the rest are
+counted. On a 1-second SRTM tile of the Quadrilátero Ferrífero, 82% of the steps lie within a cell
+of where SRTM and the Copernicus 30 m model differ by more than 10 m, and 88% of the spikes and
+pits; the clean ANADEM terrain model of the Serra do Brigadeiro has 16 steps per million cells, and
+no spikes or pits. On the desktop it runs in the background with progress and Cancel.
+
+## Texture shading
+
+**Texture Shading** (`textureShading`) draws the drainage network and the ridges between the
+valleys at every scale at once, with no light direction: Leland Brown's texture shading, the
+fractional Laplacian of the elevation model. In frequency it multiplies the elevations by `|k|^α`,
+with `alpha` (default 0.5) more than 0 and at most 1: 0.8 sharpens the small valleys, lower values
+keep more of the large ones. Ridges come out light and valleys dark. The result is stretched to 0–1
+between the `lowPercent` and `highPercent` percentiles of its cells (defaults 0.5 and 99.5), and
+written as a 32-bit raster on the model's grid, to draw in grey, multiply with a hillshade or
+classify. The model's mean is removed and its edges are mirrored 64 cells out before the filter,
+so one edge doesn't bleed onto the other. Cells are measured in metres, a geographic model at its
+middle's latitude, as the hillshade does, and the tool says so. A cell with no value stays without
+one; the texture around it takes it as level ground at the model's mean, and the tool says how many
+there are. A no-data value near Float32's limit that the model doesn't declare overflows the
+texture and is refused: set it as the file's no-data value first. Percentiles that both fall on
+one value of a texture that isn't flat are refused too: widen them. At its peak it holds two
+working grids of 16 bytes for each cell of the model and its margins, about 8 times a Float32 model
+and more by its margins; the stretch after them holds 8 bytes a cell. On the desktop it runs in the
+background with progress and Cancel.
+
 ## Zonal statistics and polygon clipping
 
 Open **Zonal Statistics** through Command Search, or choose it in the Workflows pane.
@@ -2327,12 +2562,23 @@ statistics. If a part subsequently fails projection onto the raster grid, it is 
 statistics cover the remaining valid parts. Large
 overlapping zones each require a separate pass over their raster window.
 
+**Process** (`raster.process`, Analyze › Raster) clips a raster to the view, to a box, or to a
+polygon layer's selected or all polygons, with the cells outside them no-data, or resamples it.
+As in [Project Raster](#imagery), the cells outside the polygons are see-through instead (0, with
+alpha 0) in an image with an alpha band, and a three-band colour image with neither alpha nor
+no-data gains one for them, so an 8-bit image stays 8-bit when it is exported. A colour image
+with a fourth band of data and no alpha (RGB and near-infrared) gets no-data there as before
+(−3.4e38 when it has none). Project Raster doesn't give it an alpha band either: a colour image's
+alpha is read from its fourth band, which holds its data. A clip that gained an alpha band has
+four bands, so Mosaic Rasters refuses it beside three-band tiles, saying how many bands each
+has: clip the others the same way, or mosaic first and clip the result.
+
 For `raster.process` polygon clipping, `selectedOnly: true` requires a selection,
 `selectedOnly: false` uses every polygon, and omitting it uses the selection when present.
-The Process pane initially checks Selected only when the chosen layer has a selection, and sends
-the choice explicitly. Clipping and Zonal Statistics share
-polygon transformation rules so a failed hole cannot silently enlarge the sampled area.
-A malformed ring or a failed projection rejects its complete polygon part in all raster masking
+The Process section of the Workflows pane (Analyze › Raster › Process) initially checks Selected
+only when the chosen layer has a selection, and sends the choice explicitly. Clipping and Zonal
+Statistics share polygon transformation rules so a failed hole cannot silently enlarge the sampled
+area. A malformed ring or a failed projection rejects its complete polygon part in all raster masking
 operations. Clipping skips invalid features and reports their count in the command result;
 its output bounds cover the valid polygons only.
 
@@ -2349,8 +2595,9 @@ the wrong field.
 ## Deep learning and hosted imagery
 
 **Imagery › Deep Learning Tools** trains a neural network (a multilayer perceptron) on the pixels
-under training polygons and classifies every pixel, adding a class raster with a confidence band
-and reporting the accuracy on held-back pixels. Run from its pane in the desktop app, it trains
+under training polygons (tested in the system their layer holds them in, as for Classification
+Tools) and classifies every pixel, adding a class raster with a confidence band and reporting the
+accuracy on held-back pixels. Run from its pane in the desktop app, it trains
 on every sampled pixel for all the epochs asked, however long that takes, and can be cancelled;
 elsewhere it keeps to a few seconds of work (see the limits above). Trained models stay in the project; **Publish ›
 Share As › Deep Learning** saves one as a package to apply in other projects. **Imagery › Create

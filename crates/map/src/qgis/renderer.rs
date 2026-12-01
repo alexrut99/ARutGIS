@@ -16,6 +16,11 @@ use crate::symbology::{ClassMethod, LineStroke, Renderer, Symbol};
 /// The most classes a renderer is imported with: every feature is matched against them.
 pub(super) const MAX_CLASSES: usize = 4096;
 
+/// Renderer `r`'s reference scale (`referencescale`), QGIS's own, if it has one.
+pub(super) fn reference_scale(r: Node) -> Option<f64> {
+    r.attribute("referencescale").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0)
+}
+
 /// Reads the renderer `r` into `style`: its renderer, a line layer's strokes, and its reference
 /// scale and symbol levels.
 pub(super) fn read(r: Node, layer: &str, style: &mut Style, report: &mut Report) {
@@ -24,7 +29,7 @@ pub(super) fn read(r: Node, layer: &str, style: &mut Style, report: &mut Report)
 
 fn read_depth(r: Node, layer: &str, style: &mut Style, report: &mut Report, depth: usize) {
     // QGIS's reference scale (its own scale, at 96 dpi): kept for sizes in map units.
-    let reference = r.attribute("referencescale").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+    let reference = reference_scale(r);
     if let Some(s) = reference {
         style.reference_scale = Some((s * QGIS_SCALE).clamp(1.0, 1e9));
     }
@@ -163,9 +168,7 @@ fn categorized(r: Node, layer: &str, style: &mut Style, report: &mut Report, sym
                     "as nothing: no category is drawn"
                 };
                 // (Quoted up to 80 characters: one too long to read is longer than `expr::MAX_LEN`.)
-                let a = attr.trim();
-                let shown: String = a.chars().take(80).collect();
-                let shown = if shown.len() < a.len() { format!("{shown}…") } else { shown };
+                let shown = super::quoted_expression(attr);
                 report.approximated(
                     layer,
                     format!("its classes by the expression `{shown}`, empty or too long to read: every feature drawn {drawn}"),
@@ -249,6 +252,7 @@ fn categorized(r: Node, layer: &str, style: &mut Style, report: &mut Report, sym
         class_fills,
         other_fills,
         expression,
+        keep_order: false,
     });
     // Its boolean categories, matched to the layer's field or the expression's value where the
     // layer is added (each value once).
@@ -481,6 +485,7 @@ fn unique(
         class_fills,
         other_fills,
         expression,
+        keep_order: false,
     });
 }
 

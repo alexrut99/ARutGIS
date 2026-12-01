@@ -69,7 +69,7 @@ fn osm_download(s: &mut Session, p: &Value) -> CmdResult {
     let url = q.url(ps(p, "url"))?;
     let bytes = match ps(p, "answer") {
         Some(a) => a.as_bytes().to_vec(),
-        None => fetch(&url)?,
+        None => fetch(&url)?.0,
     };
     let answer = overpass::parse(&bytes)?;
     let name = ps(p, "name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| q.title());
@@ -179,8 +179,11 @@ pub fn overture_features(fields: &[rustgis_data::Field], features: rustgis_data:
 #[cfg(not(target_arch = "wasm32"))]
 fn overture_buildings(area: [f64; 4]) -> Result<Vec<Value>, String> {
     use crate::render::rustgis_tiles::overture;
-    let release = overture::parse_latest(&fetch(&overture::catalog_url())?)?;
-    let files = overture::parse_collection(&fetch(&overture::collection_url(&release, "buildings", "building"))?)?;
+    // Each file named by the answer before it, reached no wider than that answer was.
+    let (catalog, reach) = fetch(&overture::catalog_url())?;
+    let release = overture::parse_latest(&catalog)?;
+    let (collection, reach) = fetch_within(&overture::collection_url(&release, "buildings", "building"), reach)?;
+    let files = overture::parse_collection(&collection)?;
     let hits = overture::files_in(&files, area);
     if hits.is_empty() {
         return Err("Overture has no buildings in this area".into());
@@ -189,10 +192,14 @@ fn overture_buildings(area: [f64; 4]) -> Result<Vec<Value>, String> {
         return Err(format!("the area takes {} of Overture's building files (up to {}): zoom in", hits.len(), overture::MAX_FILES));
     }
     let [w, s, e, n] = area;
-    let req = rustgis_data::source::Request { extent: Some(rustgis_data::Extent::new(w, s, e, n)), limit: rustgis_data::source::MAX_LIMIT };
+    let req = rustgis_data::source::Request {
+        extent: Some(rustgis_data::Extent::new(w, s, e, n)),
+        limit: rustgis_data::source::MAX_LIMIT,
+        own: None,
+    };
     let mut out = Vec::new();
     for f in hits {
-        let url = overture::parse_item(&fetch(&f.item)?)?;
+        let url = overture::parse_item(&fetch_within(&f.item, reach)?.0)?;
         let (fields, batch) =
             rustgis_data::source::query_url_blocking(&url, vec!["names.primary".into()], req).map_err(|e| format!("Overture: {e}"))?;
         out.extend(overture_features(&fields, batch.features.into()));
@@ -216,7 +223,7 @@ fn buildings_3d(s: &mut Session, p: &Value) -> CmdResult {
             let (q, narrowed) = buildings_query(s, p)?;
             let bytes = match ps(p, "answer") {
                 Some(a) => a.as_bytes().to_vec(),
-                None => fetch(&q.url(ps(p, "url"))?)?,
+                None => fetch(&q.url(ps(p, "url"))?)?.0,
             };
             let answer = overpass::parse_with(&bytes, |t| buildings3d::properties_with(t, allow))?;
             (answer.polygons, answer.notes, q.bbox, narrowed)
@@ -322,8 +329,10 @@ fn boundaries_add(s: &mut Session, p: &Value) -> CmdResult {
     let (text, title) = match ps(p, "text") {
         Some(t) => (t.to_string(), None),
         None => {
-            let meta = boundaries::parse_meta(&fetch(&boundaries::meta_url(&country, &level))?)?;
-            let bytes = fetch(&meta.geojson)?;
+            let (meta, reach) = fetch(&boundaries::meta_url(&country, &level))?;
+            let meta = boundaries::parse_meta(&meta)?;
+            // The answer names where the boundaries are: they are read no further than it was.
+            let (bytes, _) = fetch_within(&meta.geojson, reach)?;
             (String::from_utf8(bytes).map_err(|_| "the boundaries aren't UTF-8 text".to_string())?, Some(meta.name))
         }
     };
@@ -351,7 +360,7 @@ fn boundaries_thai(s: &mut Session, p: &Value) -> CmdResult {
     let text = match ps(p, "text") {
         Some(t) => t.to_string(),
         None => {
-            String::from_utf8(fetch(&thai_boundaries::url(source, level))?).map_err(|_| "the boundaries aren't UTF-8 text".to_string())?
+            String::from_utf8(fetch(&thai_boundaries::url(source, level))?.0).map_err(|_| "the boundaries aren't UTF-8 text".to_string())?
         }
     };
     let name = ps(p, "name")
@@ -378,7 +387,7 @@ fn boundaries_thai(s: &mut Session, p: &Value) -> CmdResult {
 }
 
 fn boundaries_countries(_s: &mut Session, _p: &Value) -> CmdResult {
-    let list = boundaries::parse_countries(&fetch(&boundaries::countries_url())?)?;
+    let list = boundaries::parse_countries(&fetch(&boundaries::countries_url())?.0)?;
     Ok(json!({"count": list.len(), "countries": list.iter().map(|(iso, name)| json!({"iso": iso, "name": name})).collect::<Vec<_>>()}))
 }
 
@@ -420,7 +429,10 @@ pub fn dataset_json(d: &portal::Dataset) -> Value {
 fn portal_search(s: &mut Session, p: &Value) -> CmdResult {
     let (portal, query, area, limit) = portal_query(s, p)?;
     let url = portal.search_url(&query, area, limit);
-    let found = portal.parse(&url, &fetch(&url)?, area, &query)?;
+    let (bytes, reach) = fetch(&url)?;
+    let mut refused = portal::Refused::default();
+    let found = portal.parse(reach, &mut refused, &bytes, area, &query)?;
+    say_refused(s, &refused);
     Ok(json!({"portal": portal.label(), "count": found.len(), "datasets": found.iter().map(dataset_json).collect::<Vec<_>>()}))
 }
 
@@ -433,9 +445,12 @@ pub fn files_query(p: &Value) -> Result<(Portal, String), String> {
     Ok((portal, url))
 }
 
-fn portal_files(_s: &mut Session, p: &Value) -> CmdResult {
+fn portal_files(s: &mut Session, p: &Value) -> CmdResult {
     let (portal, url) = files_query(p)?;
-    let files = portal.parse_listing(&url, &fetch(&url)?)?;
+    let (bytes, reach) = fetch(&url)?;
+    let mut refused = portal::Refused::default();
+    let files = portal.parse_listing(&url, reach, &mut refused, &bytes)?;
+    say_refused(s, &refused);
     let list: Vec<Value> = files
         .iter()
         .map(|r| match &r.using {
@@ -515,11 +530,40 @@ fn first_layer(s: &mut Session, url: &str, kind: &str) -> Result<String, String>
         .ok_or_else(|| crate::sources::message_with_address(url, "the service lists no layer RustGIS can add"))
 }
 
+/// Says how many addresses a portal's answer gave that were left out for pointing where RustGIS
+/// won't fetch for it (into the local network from an answer read from the internet, or a
+/// forbidden address from any answer), with the first and why.
+pub fn refused_notice(refused: &portal::Refused) -> Option<String> {
+    let first = refused.first.as_deref()?;
+    Some(match refused.count {
+        1 => format!("1 address the portal listed is left out: {first}"),
+        n => format!("{n} addresses the portal listed are left out, such as {first}"),
+    })
+}
+
+fn say_refused(s: &mut Session, refused: &portal::Refused) {
+    if let Some(notice) = refused_notice(refused) {
+        s.notify(notice, false);
+    }
+}
+
 /// A fetch the command waits for (the command line and the assistant; the app fetches off the
-/// frame and passes the answer).
+/// frame and passes the answer), with the reach it was read at: the addresses the answer gives are
+/// judged by it.
+fn fetch(url: &str) -> Result<(Vec<u8>, crate::render::rustgis_tiles::address::Reach), String> {
+    fetch_within(url, crate::render::rustgis_tiles::address::Reach::Local)
+}
+
+/// [`fetch`], connecting no wider than `ceiling` (the reach of the answer that named `url`).
 #[cfg(not(target_arch = "wasm32"))]
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    crate::render::rustgis_tiles::cache::download_blocking(url).map_err(|e| {
+fn fetch_within(
+    url: &str,
+    ceiling: crate::render::rustgis_tiles::address::Reach,
+) -> Result<(Vec<u8>, crate::render::rustgis_tiles::address::Reach), String> {
+    use crate::render::rustgis_tiles::cache;
+    let fetched = cache::download_blocking_with_origin_within(url, cache::MAX_DOWNLOAD, cache::BLOCKING_TIMEOUT, &[], ceiling)
+        .map_err(cache::large_file_hint);
+    fetched.map(|f| (f.bytes, f.origin.reach())).map_err(|e| {
         if e.contains("timeout") || e.contains("timed out") {
             "the server didn't answer within a minute (it may be busy): try again later, or a smaller area".to_string()
         } else if e.contains("504") || e.contains("429") {
@@ -531,7 +575,10 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn fetch(_url: &str) -> Result<Vec<u8>, String> {
+fn fetch_within(
+    _url: &str,
+    _: crate::render::rustgis_tiles::address::Reach,
+) -> Result<(Vec<u8>, crate::render::rustgis_tiles::address::Reach), String> {
     Err("in the web app, use Home › Add › Web Data › OpenStreetMap…, Boundaries… or Search Open Data…".into())
 }
 

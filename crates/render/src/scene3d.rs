@@ -2228,7 +2228,7 @@ mod tests {
             count: Some(ds.features.len() as u64),
             crs: "EPSG:4326".into(),
             indexed: true,
-            notes: Vec::new(),
+            notes: Default::default(),
             zm_dropped: false,
         };
         // Nothing read yet, and hidden in the map (so the drape doesn't read it).

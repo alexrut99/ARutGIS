@@ -449,18 +449,24 @@ fn blend_row(app: &mut RustGisApp, ui: &mut Ui, l: &Layer) {
     });
 }
 
-/// The polygon layer the layer shows only inside (`layer.mask`), as the ribbon's Masking menu
-/// offers it.
+/// The polygon layer the layer shows only inside, or the raster whose values it shows by
+/// (`layer.mask`), as the ribbon's Masking menu offers them.
 fn mask_row(app: &mut RustGisApp, ui: &mut Ui, l: &Layer) {
     let choices = crate::ribbon::mask_choices(app, l);
+    let unmasked = l.mask.is_none() && l.raster_mask.is_none();
     ui.horizontal(|ui| {
         let input_label = ui.label(tl!("Masking"));
         let none = tl!("No mask").to_string();
+        let shown = match (&l.mask, &l.raster_mask) {
+            (Some(n), _) => n.clone(),
+            (None, Some(m)) => crate::i18n::fmt("{raster} values", &[("raster", &m.raster)]),
+            (None, None) => none.clone(),
+        };
         egui::ComboBox::from_id_salt("layer_properties_mask")
-            .selected_text(l.mask.clone().unwrap_or_else(|| none.clone()))
+            .selected_text(shown)
             .width(130.0)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(l.mask.is_none(), none).clicked() && l.mask.is_some() {
+                if ui.selectable_label(unmasked, none).clicked() && !unmasked {
                     run(app, "layer.mask", json!({"layer": l.id, "mask": null}));
                 }
                 for n in &choices {
@@ -473,6 +479,10 @@ fn mask_row(app: &mut RustGisApp, ui: &mut Ui, l: &Layer) {
             .response
             .labelled_by(input_label.id);
     });
+    egui::CollapsingHeader::new(tl!("Mask by a raster's values"))
+        .id_salt(("layer_properties_raster_mask", l.id))
+        .default_open(l.raster_mask.is_some())
+        .show(ui, |ui| crate::ribbon::raster_mask_form(ui, app, l));
 }
 
 /// The layer's binding to the time slider (`time.bind`, `time.unbind`), as the slider's Layers
@@ -826,6 +836,30 @@ mod tests {
         assert!(h.query_by_role_and_label(Role::Button, "Define Projection…").is_some(), "here, not in the layer menu");
         open_tab(&mut h, "Query");
         assert!(h.query_by_role_and_label(Role::MultilineTextInput, "Where").is_some());
+    }
+
+    /// #2678: the Source tab gives a layer read in place its source's feature count, not the
+    /// view's (none is read here).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_source_tab_counts_a_layer_read_in_place_by_its_source() {
+        use rustgis_engine::data::{Coord, Dataset, Field, FieldType, Geometry, GeometryType, Value as V, raster::Crs, source::gpkg};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.gpkg");
+        let mut data = Dataset::new("places", GeometryType::Point, vec![Field::new("name", FieldType::Text)]);
+        for i in 0..7 {
+            data.push(Some(Geometry::Point(Coord::new(f64::from(i), 20.0))), vec![V::Text("a".into())]);
+        }
+        gpkg::write_in(&data, &path, Crs::LonLat).unwrap();
+        let mut app = RustGisApp::with_sample();
+        app.run("layer.addData", json!({"path": &path, "stream": true, "name": "Places"})).unwrap();
+        let places = layer_id(&app, "Places");
+        app.session.run("layer.select", &json!({"layer": places})).unwrap();
+        assert!(app.session.map().layer(places).is_some_and(|l| l.is_streamed() && l.dataset.features.is_empty()));
+        let mut h = harness(app);
+        h.run();
+        open_tab(&mut h, "Source");
+        assert!(h.query_by_label("7").is_some(), "the Features row doesn't say 7");
     }
 
     /// A raster layer of 2 × 2 cells, added to the map; its id.

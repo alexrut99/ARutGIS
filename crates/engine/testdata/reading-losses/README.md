@@ -149,10 +149,41 @@ OID `id=7` and string `name=Place`. `feature-xy.pbf` (100 bytes) is clean.
 `hasM`, a third coordinate 37, and that component's unit scale/zero translation.
 The clean file serves both pairs. This tests separate dimension flags, not renamed files.
 
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `feature-xy.pbf` | 100 | `c02aea6cf56166128686f1a6c8034844739965a64a823f60b04e2464b9e8744f` |
+| `feature-xyz.pbf` | 121 | `f0fec1f171e722353b82905c467a3371d98e32e807f4a073ac1018bdd393e463` |
+| `feature-xym.pbf` | 121 | `bf2bb92583b29a78993694e108260d86b9bebcb00b474c4a175e8a8524fe437e` |
+
 The corpus checks exact geometry, feature ID, field names/types and attributes through
 `esripbf::read` and `layer.addData`, with no skipped features. The native and command
 messages must be exactly the one-feature Z/M drop message for XYZ/XYM and absent for XY.
 Other geometry and attribute losses and network paging are outside these fixtures.
+
+## XML partial-geometry notices
+
+The inline KML/KMZ pairs import with counted notices for unreadable coordinate tuples,
+unreadable polygon holes, polygons without usable outer rings, short line parts and excess
+Point coordinates. The tuple and short-part notices also cover `gx:Track`. GPX reports short
+segments omitted from track lines while retaining their usable points in the track-points
+layer. GeoRSS reports excess Point coordinate pairs; LandXML reports parcels without
+`CoordGeom`. Clean counterparts give none of these notices. Native regressions assert retained
+coordinates and attributes, and the command corpus compares retained data and exact native
+notices through `layer.addData`. Ten logical cases have seventeen rows with the KMZ twins; they do
+not establish completeness for these formats or cover the gaps below.
+
+## Standalone DBF
+
+The harness independently encodes two dBASE III tables directly from the header and
+field-descriptor layout: one record, character `name` (4 bytes) and date `day` (8 bytes).
+Both keep ASCII `name=kept`; the date is `20260228` or the nonexistent `20260230`.
+The language driver is explicitly Windows-1252 and all text is ASCII, so the pair
+exercises invalid-date reporting, without an encoding assumption or decoding loss.
+No exporter or external program is used. Both imports must succeed as one standalone
+table with exactly the declared fields, one row and no geometry. Native `io::read_path`
+and `layer.addData` retain the clean date as a date and read only the invalid one as Null,
+with exactly the existing one-value notice naming `day`. This is not coverage of other
+dBASE types, names or encoding losses.
 
 ## Coverage boundaries
 
@@ -165,11 +196,11 @@ but not covered here, not necessarily a known bug. CRS assumptions remain separa
 
 | Reader dispatch | Paired corpus coverage | Remaining applicable families |
 | --- | --- | --- |
-| GeoJSON | Z, unreadable geometry | M, members/holes, attributes |
+| GeoJSON | Z, M (null-Z measure, later vertex), unreadable geometry | Members/holes, attributes |
 | TopoJSON | Z, missing arcs, bad quantized positions, nested members | M, other parts, attributes |
 | Delimited text (CSV/TSV/TXT/DAT, gzip wrapper) | CSV WKT Z, bad WKT/XY, later WKT members, extra cells | M, holes/curves, types/names/encoding, wrapper parity |
 | Shapefile | Point Z/M, line Z/ZM | Other shapes/parts, attributes; DBF encoding tracked in #2325 |
-| Standalone DBF | None | Names/types/encoding; geometry and Z/M inapplicable |
+| Standalone DBF | Invalid date read as Null | Other types/names/encoding; geometry and Z/M inapplicable |
 | KML/KMZ | Z, missing geometry, bad coordinate/hole/part, excess point coordinates | Other parts, attributes |
 | GPX | Bad waypoint, short track segment | Elevation attributes, other parts, attributes |
 | GeoRSS (RSS/Atom/GeoRSS, sniffed XML) | Unreadable place/hole, excess coordinate pairs | GML dimensions, other members, attributes |

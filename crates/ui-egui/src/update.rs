@@ -268,7 +268,7 @@ fn start_download(install: Install, file: &Asset, sums: &Asset, ctx: &egui::Cont
     let done: Slot<Result<std::path::PathBuf, String>> = Slot::default();
     let (file, sums, ctx) = (file.clone(), sums.clone(), ctx.clone());
     let (p, out) = (progress.clone(), done.clone());
-    std::thread::spawn(move || {
+    let spawned = std::thread::Builder::new().name("update download".into()).spawn(move || {
         let r = (|| -> Result<std::path::PathBuf, String> {
             let text = registry::fetch(&sums.url, MAX_BYTES)?;
             let want = sum_for(&String::from_utf8_lossy(&text), &file.name)
@@ -312,6 +312,10 @@ fn start_download(install: Install, file: &Asset, sums: &Asset, ctx: &egui::Cont
         }
         ctx.request_repaint();
     });
+    // No thread for it: said as the download's own failure.
+    if let Err(e) = spawned {
+        *done.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Err(format!("the download couldn't start: {e}")));
+    }
     Get::Downloading { progress, done }
 }
 

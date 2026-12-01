@@ -495,6 +495,7 @@ impl Domain {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "a cap's radius is an angle on the sphere, so the sphere decides what it holds")]
     pub fn contains(&self, c: Coord) -> bool {
         match *self {
             Domain::World => true,
@@ -754,6 +755,12 @@ impl Projector {
         self.engine.to_lonlat(m).filter(|c| c.y.abs() <= 90.0 + 1e-9)
     }
 
+    /// Which way its map coordinates point
+    /// ([`rustgis_data::raster::Transformer::axis_directions`]): east, then north, for most.
+    pub fn axis_directions(&self) -> [(f64, f64); 2] {
+        self.engine.axis_directions()
+    }
+
     pub fn to_meter(&self) -> f64 {
         self.to_meter
     }
@@ -762,6 +769,7 @@ impl Projector {
     /// bar's direction; north-south on the projection's edge) compared with the great-circle
     /// distance it covers, on the sphere Web Mercator's scale uses so both agree. Falls back to
     /// the unit size where no step stays in the projection.
+    #[expect(clippy::disallowed_methods, reason = "Web Mercator's scale is the sphere's: with `MERCATOR_R` this matches its scale factor")]
     pub fn ground_per_unit(&self, at: Coord) -> f64 {
         let Some(c) = self.inverse(at) else { return self.to_meter };
         let step = 1000.0 / self.to_meter;
@@ -1014,6 +1022,7 @@ impl Flat {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
 #[cfg(test)]
 mod tests {
     use super::*;

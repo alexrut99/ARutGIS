@@ -15,6 +15,7 @@ use rustgis_engine::map::layout::TextAlign;
 use rustgis_engine::map::projection::Flat;
 use rustgis_engine::map::{Camera, Globe, Projection};
 use rustgis_engine::render::rustgis_tiles::Unfinished;
+use rustgis_engine::render::rustgis_tiles::{address::Reach, cache};
 use rustgis_engine::render::{PlacedLabel, Rendered, View};
 use serde_json::{Value, json};
 
@@ -106,18 +107,35 @@ pub struct Ask {
     /// The other layers waiting for the same capabilities: fetched and read once for all.
     also: Vec<String>,
     capabilities: bool,
-    /// The GetFeatureInfo request asked (none for capabilities): its answer format tells what to
-    /// ask next after the service's error.
+    /// The GetFeatureInfo request asked, whose answer format tells what to ask next after the
+    /// service's error; or the capabilities asked for, which only layers of that service take.
     request: Option<String>,
-    slot: crate::Slot<Result<Vec<u8>, String>>,
+    /// The answer, with the reach it was read at.
+    slot: crate::Slot<Result<(Vec<u8>, Reach), String>>,
+}
+
+/// Asks for a request identify listed, within the layer's reach (`"public"`: a document read from
+/// the internet listed the layer, or its capabilities were read from there).
+fn ask_within(a: &Value, url: &str) -> crate::Slot<Result<(Vec<u8>, Reach), String>> {
+    let ceiling = if a["public"] == true { Reach::Public } else { Reach::Local };
+    crate::fetch_within(url, rustgis_engine::data::ogc::MAX_INFO_BYTES, None, ceiling)
 }
 
 impl Popup {
     /// A popup for what identify found at `at`, asking the WMS layers it lists.
     pub fn new(info: Value, at: Coord, map: usize, opened: u64) -> Popup {
         let mut asks: Vec<Ask> = Vec::new();
-        // The capabilities each fetch is for: layers of one service share it.
+        // The capabilities each fetch is for: layers of one service share it, asked within the
+        // narrowest reach of those layers (any listed by a document read from the internet holds
+        // the fetch there).
         let mut fetched: Vec<(String, usize)> = Vec::new();
+        let held: std::collections::HashSet<&str> = info["featureInfo"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["public"] == true)
+            .filter_map(|a| a["capabilities"].as_str())
+            .collect();
         for a in info["featureInfo"].as_array().into_iter().flatten() {
             let Some(layer) = a["tileLayer"].as_str().map(str::to_string) else { continue };
             let (url, capabilities) = match (a["url"].as_str(), a["capabilities"].as_str()) {
@@ -134,8 +152,8 @@ impl Popup {
             if capabilities {
                 fetched.push((url.to_string(), asks.len()));
             }
-            let slot = crate::fetch_into_limited(url, rustgis_engine::data::ogc::MAX_INFO_BYTES);
-            let request = (!capabilities).then(|| url.to_string());
+            let slot = if capabilities && held.contains(url) { ask_within(&json!({"public": true}), url) } else { ask_within(a, url) };
+            let request = Some(url.to_string());
             asks.push(Ask { layer, also: Vec::new(), capabilities, request, slot });
         }
         Popup { info, at, index: 0, map, opened, asks, since: web_time::Instant::now() }
@@ -222,6 +240,13 @@ pub struct Toast {
     pub id: u64,
 }
 
+impl Toast {
+    /// Whether it still shows at `now`: errors stay longer.
+    pub(crate) fn live(&self, now: f64) -> bool {
+        now - self.at < if self.error { 6.0 } else { 3.0 }
+    }
+}
+
 /// A selection outline belongs to one unchanged view, not just to a tool code.
 struct SelectionGesture {
     tool: Tool,
@@ -283,6 +308,12 @@ pub struct MapView {
     sketch: Vec<Coord>,
     selection_gesture: Option<SelectionGesture>,
     radius_preview: Option<(Coord, f64, Vec<Option<Pos2>>)>,
+    radius_text: String,
+    /// The selection mode and input time of the last click that selected with a typed radius: the
+    /// second click of a double-click right after it selects again only with another mode (Shift
+    /// then Ctrl, say).
+    radius_click: Option<(&'static str, f64)>,
+    radius_imperial: bool,
     /// A finished measurement stays on screen until the next click.
     sketch_done: bool,
     /// The next click splits the selected lines there (Editing pane › Split).
@@ -295,6 +326,16 @@ pub struct MapView {
     pub vertex_drag: Option<crate::vertexedit::VertexDrag>,
     /// Non-owning source identity for the held vertex gesture; never persisted with the project.
     pub(crate) vertex_drag_owner: Option<crate::vertexedit::DragOwner>,
+    /// The selected features Edit Vertices last said it can't give handles to (their place can't
+    /// be given in longitude/latitude), by map index, live layer ([`rustgis_engine::map::Layer::instance_id`])
+    /// and row, so it says so once per selection.
+    pub(crate) vertex_unplaced_said: Vec<(usize, u64, usize)>,
+    /// Whether there were more than those, the notice saying "at least" so many.
+    pub(crate) vertex_unplaced_more: bool,
+    /// How many of each layer's selected rows that scan went through, by live layer.
+    pub(crate) vertex_unplaced_visited: Vec<(u64, usize)>,
+    /// What those features were last looked for under, so they aren't looked for each frame.
+    pub(crate) vertex_unplaced_seen: Option<u64>,
     /// Session-only opt-in for coincident polygon moves; never saved with a project or preference.
     pub move_shared_vertices: bool,
     /// A sketch vertex clicked on an edge follows that edge from the previous vertex (Trace);
@@ -426,12 +467,19 @@ impl Default for MapView {
             sketch: Vec::new(),
             selection_gesture: None,
             radius_preview: None,
+            radius_text: String::new(),
+            radius_click: None,
+            radius_imperial: false,
             sketch_done: false,
             split_mode: false,
             vertex: None,
             vertex_owner: None,
             vertex_drag: None,
             vertex_drag_owner: None,
+            vertex_unplaced_said: Vec::new(),
+            vertex_unplaced_more: false,
+            vertex_unplaced_visited: Vec::new(),
+            vertex_unplaced_seen: None,
             move_shared_vertices: false,
             trace_edges: false,
             sketch_full_said: false,
@@ -443,7 +491,7 @@ impl Default for MapView {
             kept_lonlat: None,
             menu_lonlat: None,
             menu_text: None,
-            coord_format: crate::CoordReadout::Decimal,
+            coord_format: crate::CoordReadout::default(),
             render_ms: 0,
             notices_seen: 0,
             toasts: Vec::new(),
@@ -505,6 +553,10 @@ impl MapView {
             self.split_gpu = None;
             self.live_rev = None;
             self.gpu_turn_declined = None;
+            self.vertex_unplaced_said.clear();
+            self.vertex_unplaced_more = false;
+            self.vertex_unplaced_visited.clear();
+            self.vertex_unplaced_seen = None;
             self.labels.clear();
             self.label_lonlat.clear();
             self.label_map.clear();
@@ -564,6 +616,34 @@ impl MapView {
         let live = self.frame_times.back().is_some_and(|t| *t > now - 0.5);
         live.then(|| self.frame_times.iter().filter(|t| **t > now - 1.0).count())
     }
+    /// Drops what the map keeps only to draw sooner, for a system short of memory: the moving
+    /// globe's and tilted map's drapes, and what [`MapView::drop_gpu`] does.
+    pub(crate) fn release_memory(&mut self) {
+        self.drape.clear();
+        self.tilt_drape.clear();
+        self.drop_gpu();
+        // A frame drawn mid-motion, finished or stopped, would put back the drawing copies of
+        // its map when taken: it is let go untaken.
+        let relay = self.motion_frame.relay.clone();
+        self.motion_frame = Default::default();
+        self.motion_frame.relay = relay;
+        self.motion_dropped = false;
+    }
+
+    /// Drops the GPU renderer's scenes, textures and buffers (the renderer itself too): a frame
+    /// drawn on the GPU after this makes them again.
+    pub(crate) fn drop_gpu(&mut self) {
+        self.gpu_renderer = None;
+        self.gpu_frame = None;
+        // (No live GPU scene is left to keep the tile key for.)
+        self.live_rev = None;
+        self.split_gpu = None;
+        for target in [&self.gpu_target, &self.gpu_target_split] {
+            *target.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        self.invalidate();
+    }
+
     /// Forces a re-render on the next frame; also drops the GPU frame (the backend toggle
     /// relies on it).
     pub fn invalidate(&mut self) {
@@ -581,6 +661,11 @@ impl MapView {
     /// The camera the last full render was drawn with (diagnostics and tests).
     pub fn full_frame_camera(&self) -> Camera {
         self.tex_camera
+    }
+
+    /// The camera the GPU scene on screen is drawn for now (diagnostics and tests).
+    pub fn scene_camera(&self) -> Option<Camera> {
+        self.gpu_frame.as_ref().map(|f| f.camera())
     }
 
     /// Whether the map shown is a GPU scene that moves with the camera (vector meshes and raster
@@ -629,6 +714,12 @@ impl MapView {
         if self.drag.is_some_and(|(_, kind)| matches!(kind, DragKind::Label { .. })) {
             self.drag = None;
         }
+    }
+
+    /// Adds a point to the unfinished sketch.
+    #[cfg(test)]
+    pub(crate) fn add_sketch_point_for_tests(&mut self, point: Coord) {
+        self.sketch.push(point);
     }
 
     #[cfg(test)]
@@ -758,15 +849,7 @@ pub(crate) fn leave_gpu_if_out_of_memory(app: &mut RustGisApp) {
         return;
     }
     app.map.gpu_enabled = false;
-    app.map.gpu_renderer = None;
-    app.map.gpu_frame = None;
-    // (No live GPU scene is left to keep the tile key for.)
-    app.map.live_rev = None;
-    app.map.split_gpu = None;
-    for target in [&app.map.gpu_target, &app.map.gpu_target_split] {
-        *target.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-    app.map.invalidate();
+    app.map.drop_gpu();
     app.session.notify(
         tl!(
             "The graphics card ran out of memory, so the map is now drawn without it (CPU), which is slower. Click CPU in the status bar to try the graphics card again, with a smaller window or fewer layers."
@@ -785,12 +868,17 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
     app.map.follow_project(app.session.opened);
     let t = Tokens::get(ui.ctx());
     crate::modelbuilder::follow_view(app);
-    view_tabs(app, ui, &t);
+    // A shell with its own interface (the touch interface) switches views itself.
+    if app.chrome.is_none() {
+        view_tabs(app, ui, &t);
+    }
+    app.ui.in_use.drawn(crate::inuse::Pane::View, ui.layer_id(), ui.available_rect_before_wrap());
     crate::vertexedit::cancel_stale_drag(app);
     if !crate::sceneview::shown(app) {
         // A scene no longer shown stops building and drawing.
         crate::sceneview::idle(app);
     }
+    crate::vertexedit::say_unplaced(app);
     if app.mb.shown() {
         crate::modelbuilder::show(app, ui);
         return;
@@ -951,6 +1039,7 @@ fn split_view(app: &mut RustGisApp, ui: &mut Ui, other: usize, rect: Rect, t: &T
     }
 }
 
+/// Draws the interactive map and its active tool controls before dispatching pointer gestures.
 fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     let t = *t;
     let rect = ui.available_rect_before_wrap();
@@ -969,6 +1058,12 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     let time = now(ui);
     app.map.record_frame(time);
 
+    if app.session.tool == Tool::SelectRadius {
+        sync_radius_units(app);
+        if !app.map.hide_overlays {
+            radius_panel(app, ui, rect);
+        }
+    }
     interact(app, ui, &resp, rect);
 
     // Render when the map changed and we're not in the middle of a pan/zoom: meanwhile the flat
@@ -987,7 +1082,7 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     // pictures drawn on the CPU (tiles, rasters…). Vector scenes re-project in the vertex
     // shader; image scenes shift and scale as cached pictures while navigating.
     // A decline holds at its revision and zoom level (what it shows depends on both).
-    let rev = (app.session.revision, (cam.res.max(1e-9).log2().round()) as i32);
+    let rev = declined_at(app.session.revision, &cam);
     let turned_view = View { width: w, height: h, pixels_per_point: ppp as f64, camera: cam, sky: true };
     let gpu_ok = app.map.gpu_enabled
         && app.map.render_state.is_some()
@@ -1134,7 +1229,22 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         // A frame the worker couldn't draw (it panicked, or the system refused its thread) is
         // drawn on the UI thread, as before: a refused thread costs smoothness, not the frame.
         && !app.map.tilt_settle.failed(key);
-    let settling = (tilted || globe_view || tiled_flat || flat_settle) && !moving && app.ws.playing.is_none() && !hold;
+    // A turned or tilted map on the GPU re-projects its scene as the camera moves, but only so far
+    // (`SceneBuffers::fits`): turned or tilted half a degree, zoomed by 0.7 or 1.4 or panned a quarter
+    // of the view, it needs a scene of its own. Made on the UI thread, each one stopped the window
+    // for as long as tessellating every layer took, again and again through a turn, a tilt or a
+    // quick zoom. So, like a flat map's frames (#1750), it is made off the UI thread, while it
+    // moves and once it rests, and the scene on screen follows the camera meanwhile (ground it
+    // left out shows the map's background until the new one lands). The browser has one thread.
+    let turned_off = cfg!(not(target_arch = "wasm32"))
+        && !app.map.inline_frames
+        && gpu_ok
+        && !globe_view
+        && (cam.bearing != 0.0 || cam.pitch != 0.0)
+        && app.map.gpu_frame.as_ref().is_some_and(|f| !f.has_images && f.follows(&cam))
+        && app.map.key.is_some_and(|k| k.rev == key.rev && k.size == key.size && k.sources == key.sources && (k.cam != key.cam || k.draft))
+        && !app.map.tilt_settle.failed(key);
+    let settling = (tilted || globe_view || tiled_flat || flat_settle || turned_off) && !moving && app.ws.playing.is_none() && !hold;
     let mut tilt_draped = tilt_draped;
     // A frame finishing during a new gesture is obsolete. Drain it now so it neither holds
     // the worker slot nor keeps screenshot/idle waiters waiting for a frame we will not show;
@@ -1190,6 +1300,11 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                 app.map.motion_cost = full_cost(done.ms as f64, &done.view, (w, h), ppp);
                 match r {
                     rustgis_engine::render::RenderOutput::Cpu(r) => {
+                        // A turned or tilted view the GPU declined stays on the CPU, as when it is
+                        // drawn here, until the map or its data change.
+                        if !globe_view && (done.view.camera.bearing != 0.0 || done.view.camera.pitch != 0.0) && gpu_ok {
+                            app.map.gpu_turn_declined = Some(declined_at(k.rev, &done.view.camera));
+                        }
                         app.map.gpu_frame = None;
                         show_frame(app, ui.ctx(), r, &done.view, (w, h), k, time, globe_view);
                         // Over terrain the settled frame's mesh is finer than the drape's
@@ -1221,9 +1336,18 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             let upload = gpu_upload(app, gpu_ok);
             app.map.tilt_settle.start_prepared(ui.ctx(), key, app.session.map().clone(), view, backend, upload);
             // A worker the system refused wakes no frame: the next draws it here.
-            if flat_settle && app.map.tilt_settle.failed(key) {
+            if (flat_settle || turned_off) && app.map.tilt_settle.failed(key) {
                 ui.ctx().request_repaint();
             }
+        }
+        // A turned or tilted scene follows a camera that jumped (a zoom box, a bookmark) while
+        // the worker makes the scene for it, as it does while the map moves.
+        if turned_off
+            && app.map.key != Some(key)
+            && let (Some(gf), Some(rs)) = (&app.map.gpu_frame, &app.map.render_state)
+            && gf.camera() != cam
+        {
+            gf.set_camera(&rs.queue, &cam);
         }
         let shown = (app.map.texture.is_some() || app.map.gpu_frame.is_some())
             && app.map.key.is_some_and(|k| same_view(Key { draft: false, ..k }, key));
@@ -1237,7 +1361,7 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             } else if app.map.preview_attempt != Some(key)
                 && !reprojects
                 // The last frame, shifted, stands in while the worker draws; if it couldn't, a preview.
-                && !(flat_settle && app.map.tilt_settle.busy())
+                && !((flat_settle || turned_off) && app.map.tilt_settle.busy())
                 && !(keep_frame && app.map.tilt_settle.busy())
             {
                 // A kept frame waits for the exact one; if that couldn't be drawn, a preview.
@@ -1272,7 +1396,10 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     // as it lands, while the map still moves: the camera has moved on since, so it is shifted and
     // scaled like the frame it replaces. Once the map rests or changes it is stopped and dropped:
     // the exact frame follows.
-    if flat_settle && interacting && !app.map.motion_dropped {
+    // A worker's frame that came back on the CPU because the GPU declined its turned or tilted
+    // view: the frame shown now is that one, and the next decides again whether to try the GPU.
+    let mut declined_now = false;
+    if (flat_settle || turned_off) && interacting && !app.map.motion_dropped {
         if let Some((k, done)) = app.map.motion_frame.take() {
             app.session.map_mut().adopt_caches(&done.map);
             if k.rev == key.rev
@@ -1285,6 +1412,11 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                 app.map.motion_cost = full_cost(done.ms as f64, &done.view, (w, h), ppp);
                 match r {
                     rustgis_engine::render::RenderOutput::Cpu(r) => {
+                        if gpu_ok && (done.view.camera.bearing != 0.0 || done.view.camera.pitch != 0.0) {
+                            app.map.gpu_turn_declined = Some(declined_at(k.rev, &done.view.camera));
+                            declined_now = true;
+                            ui.ctx().request_repaint();
+                        }
                         app.map.gpu_frame = None;
                         show_frame(app, ui.ctx(), r, &done.view, (w, h), k, time, false);
                     }
@@ -1406,14 +1538,16 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     let mut motion_off = false;
     if stale
         && !fast_engaged
-        && flat_settle
+        && ((flat_settle && !turning) || turned_off)
         && interacting
-        && !turning
         && !hold
         && !app.map.motion_dropped
+        // The frame that just came back was declined by the GPU: a new GPU job now would only be
+        // declined again and thrown away.
+        && !declined_now
         && (motion.is_some() || gpu_vector)
         // The scene on screen follows the camera while its successor is drawn.
-        && (!gpu_vector || (cam_only && app.map.gpu_frame.as_ref().is_some_and(|f| !f.has_images && f.fits(&cam))))
+        && (!gpu_vector || (cam_only && app.map.gpu_frame.as_ref().is_some_and(|f| !f.has_images && f.follows(&cam))))
     {
         let job = Key { draft: motion.is_some(), ..key };
         if !app.map.motion_frame.busy() {
@@ -1433,6 +1567,7 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     if stale
         && !fast_engaged
         && !motion_off
+        && !declined_now
         && !settling
         && !hold
         && !draped
@@ -1552,6 +1687,19 @@ fn main_view(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     // vector-only scenes re-project in their shaders. Both draw inside egui's wgpu pass. The GPU
     // backend only serves flat maps, so the globe's drape never meets it.
     // Not under the tilted map's drape: a flat GPU frame from before the tilt would cover it.
+    // A scene that re-projects is drawn for the view's camera. One that followed a camera jump
+    // (a zoom box, a bookmark) while the worker made the scene for it stayed at that camera when
+    // the view came back to the one it was made for before that scene landed: then nothing above
+    // is out of date, and nothing else moves it back.
+    if app.map.key == Some(key)
+        && !tilt_draped
+        && let (Some(gf), Some(rs)) = (&app.map.gpu_frame, &app.map.render_state)
+        && !gf.has_images
+        && gf.follows(&cam)
+        && gf.camera() != cam
+    {
+        gf.set_camera(&rs.queue, &cam);
+    }
     if let (Some(gf), Some(gr)) = (app.map.gpu_frame.as_ref().filter(|_| !tilt_draped), &app.map.gpu_renderer) {
         // A scene with pictures (or drawn for another size, a pane being dragged) is shown as a
         // picture of itself, shifted and scaled until it is drawn again.
@@ -1695,7 +1843,13 @@ fn casts_shadows(m: &rustgis_engine::map::Map) -> bool {
 /// Whether the map has raster layers read in place: the part in view arrives a tile at a time,
 /// through the tile cache, and the map is drawn again as it does.
 fn reads_in_place(m: &rustgis_engine::map::Map) -> bool {
-    m.layers.iter().any(|l| l.raster.as_ref().is_some_and(|r| r.in_place))
+    m.layers.iter().any(|l| l.raster.as_ref().is_some_and(|r| r.reads_in_place()))
+}
+
+/// What a turned or tilted view the GPU declined is held at (`gpu_turn_declined`): the map's
+/// revision and the camera's zoom level, what the decline depends on.
+fn declined_at(revision: u64, cam: &Camera) -> (u64, i32) {
+    (revision, (cam.res.max(1e-9).log2().round()) as i32)
 }
 
 /// The GPU scene buffers a worker uploaded for its frame (see [`gpu_upload`]), if it did.
@@ -1849,69 +2003,15 @@ fn show_frame(
 /// Says a tile layer's error ("{layer}: {why}", its kinds joined by "; ") once a project for each
 /// layer and kind of error, each kind a notice of its own: the count of tiles in the view a kind
 /// may carry ("12 tiles left out: …") changes with every pan or zoom, so it is said under its kind
-/// ([`tile_error_kind`]), with the count it had then, rather than again for each new count.
+/// ([`rustgis_engine::render::tile_error_kind`]), with the count it had then, rather than again for each new count.
 /// Another kind of error, or another layer's, is said all the same. `said` is the map view's
 /// [`MapView::tile_errors`].
 pub(crate) fn say_tile_error(said: &mut std::collections::HashSet<String>, session: &mut rustgis_engine::Session, error: String) {
-    let (layer, why) = error.split_once(": ").map_or(("", error.as_str()), |(l, w)| (l, w));
-    for kind in why.split("; ") {
-        let notice = if layer.is_empty() { kind.to_string() } else { format!("{layer}: {kind}") };
-        // The layer's name as it is: only the reason loses its counts.
-        if said.insert(format!("{layer}\0{}", tile_error_kind(kind))) {
+    for (key, notice) in rustgis_engine::render::tile_error_notices(session.map(), &error) {
+        if said.insert(key) {
             session.notify(notice, true);
         }
     }
-}
-
-/// Tile error reason `e` without its counts of tiles ("12 tiles left out", "3 tiles are partial",
-/// "2 warped tile components left out" each become `#`) or what follows the host in the
-/// addresses it names (each tile's differs, by its z/x/y): what it says beside them, the layer,
-/// the server and the reason, is its kind.
-fn tile_error_kind(e: &str) -> String {
-    let unaddressed = without_urls(e);
-    let mut out = String::with_capacity(unaddressed.len());
-    let mut rest = unaddressed.as_str();
-    while let Some(i) = rest.find(|c: char| c.is_ascii_digit()) {
-        let (head, tail) = rest.split_at(i);
-        out.push_str(head);
-        let n = tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len());
-        let (digits, after) = tail.split_at(n);
-        let starts_word = !out.ends_with(|c: char| c.is_alphanumeric() || c == '.' || c == ',');
-        if starts_word && (after.starts_with(" tiles ") || after.starts_with(" warped tile")) {
-            out.push('#');
-        } else {
-            out.push_str(digits);
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// `e` with the rest of each web address in it after its host (`http://` or `https://`, any case,
-/// up to the next space or its end) replaced by `/…`: the path and query, which name the tile,
-/// go; the server stays, so another server's failure is a kind of its own.
-fn without_urls(e: &str) -> String {
-    let mut out = String::with_capacity(e.len());
-    let mut rest = e;
-    loop {
-        // ASCII lower case keeps each byte where it is.
-        let lower = rest.to_ascii_lowercase();
-        let Some(i) = lower.find("http://").into_iter().chain(lower.find("https://")).min() else { break };
-        let (head, tail) = rest.split_at(i);
-        out.push_str(head);
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-        let (url, after) = tail.split_at(end);
-        let host_from = url.find("://").map_or(0, |n| n + 3);
-        let host_end = url[host_from..].find(['/', '?', '#']).map_or(url.len(), |n| host_from + n);
-        out.push_str(&url[..host_end]);
-        if host_end < url.len() {
-            out.push_str("/…");
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Says, once a project each, what the map view's frames drew otherwise than their layers ask
@@ -1921,7 +2021,7 @@ fn without_urls(e: &str) -> String {
 fn say_approximations(app: &mut RustGisApp) {
     let relays = [&app.map.tilt_settle.relay, &app.map.motion_frame.relay, &app.map.tilt_drape.relay];
     for (kind, e) in rustgis_engine::render::take_approximations(&relays) {
-        if app.map.tile_errors.insert(format!("approximated\0{kind}")) {
+        if app.map.tile_errors.insert(rustgis_engine::render::notice_key(&kind)) {
             app.session.warn(e);
         }
     }
@@ -2390,6 +2490,10 @@ pub(crate) fn text_graphic_at(app: &RustGisApp, ctx: &egui::Context, rect: Rect,
         let to_lonlat = l.dataset.lonlat_conversion().ok()?;
         (0..l.dataset.features.len()).rev().filter(|r| drawn.get(*r) == Some(&true)).find_map(|row| {
             let g = l.dataset.features.get(row)?.geometry.as_ref()?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "View Clipping's draw distance: picks only what the renderer draws, by its test (`within_view_distance`)"
+            )]
             if let Some((centre, d)) = clip {
                 // No extent (an empty geometry, or one whose conversion isn't a number): nothing
                 // of it is drawn, and clamping to its extent would panic.
@@ -2604,6 +2708,47 @@ fn finish_area_selection(app: &mut RustGisApp, ui: &Ui, rect: Rect) {
     }
 }
 
+/// Preserves the entered physical distance on unit changes, even while the editor is hidden.
+fn sync_radius_units(app: &mut RustGisApp) {
+    let imperial = app.ui.measurement_imperial;
+    if imperial != app.map.radius_imperial {
+        if app.map.radius_text.trim().parse::<f64>().is_ok()
+            && let Ok(Some(m)) = crate::measure_units::parse_distance(&app.map.radius_text, app.map.radius_imperial)
+        {
+            app.map.radius_text = format!("{m} m");
+        }
+        app.map.radius_imperial = imperial;
+    }
+}
+
+/// Keeps radius entry clear of the map's navigation controls and below dialogs.
+fn radius_panel(app: &mut RustGisApp, ui: &Ui, rect: Rect) {
+    let imperial = app.ui.measurement_imperial;
+    egui::Area::new(egui::Id::unique("select_radius_entry"))
+        .fixed_pos(pos2((rect.max.x - 260.0).max(rect.min.x + 70.0), rect.min.y + 12.0))
+        .constrain_to(rect)
+        .order(egui::Order::Middle)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let label = ui.label(tl!("Radius"));
+                    ui.add(egui::TextEdit::singleline(&mut app.map.radius_text).desired_width(120.0).hint_text(if imperial {
+                        tl!("ft / mi")
+                    } else {
+                        tl!("m / km")
+                    }))
+                    .labelled_by(label.id);
+                });
+                ui.small(tl!("Approximate · click centre or drag"));
+                if let Err(error) = crate::measure_units::parse_distance(&app.map.radius_text, imperial) {
+                    ui.colored_label(crate::theme::Tokens::get(ui.ctx()).red, error);
+                }
+            });
+        });
+}
+
+/// Handles polygon/lasso gestures and typed or dragged radius selection.
+/// Clicks on the radius entry belong to its own area.
 fn selection_interact(app: &mut RustGisApp, ui: &Ui, resp: &egui::Response, rect: Rect) {
     let tool = app.session.tool;
     // While a shortcut is being captured, Escape cancels the capture, not the sketch.
@@ -2627,6 +2772,45 @@ fn selection_interact(app: &mut RustGisApp, ui: &Ui, resp: &egui::Response, rect
             }
         }
         return;
+    }
+    // A double-click's second click selects again only when its mode changed (egui's double-click
+    // doesn't look at the modifiers); with the same mode it would add a second, identical step.
+    // Only a radius click within the double-click delay counts, so a mode kept from an older click
+    // (another tool, a refused radius) never skips one.
+    let mode = selection_mode(ui);
+    let now = ui.input(|i| i.time);
+    // egui times a double-click from the first release to the second press; twice its delay
+    // covers the second click's own length.
+    let window = 2.0 * ui.ctx().options(|o| o.input_options.max_double_click_delay);
+    let repeated = resp.double_clicked() && app.map.radius_click.is_some_and(|(was, at)| was == mode && now - at <= window);
+    if tool == Tool::SelectRadius && resp.clicked() && !repeated && !app.map.radius_text.trim().is_empty() {
+        // Kept only once the selection is sent below: a refused radius leaves none.
+        app.map.radius_click = None;
+        let result = (|| {
+            let radius = crate::measure_units::parse_distance(&app.map.radius_text, app.ui.measurement_imperial)?;
+            let Some(radius) = radius else {
+                return Ok(());
+            };
+            if radius > 5_000_000.0 {
+                return Err(tl!("Radius must be at most 5,000 km (approximate).").to_string());
+            }
+            let point = resp.interact_pointer_pos().ok_or_else(invalid_selection)?;
+            let center = selection_coord(app, rect, point, &Flat::of(&app.session.map().projection))?;
+            radius_outline(app, rect, center, radius)?;
+            // The app dispatcher reports command failures; only pre-dispatch errors escape here.
+            let _ = app.run("select.byRadius", json!({"lon":center.x,"lat":center.y,"radius":radius,"mode":mode}));
+            app.map.radius_click = Some((mode, now));
+            Ok(())
+        })();
+        app.map.cancel_sketch();
+        if let Err(error) = result {
+            app.session.notify(error, true);
+        }
+        return;
+    }
+    // The mode kept is only ever the last click's that selected by radius.
+    if resp.clicked() {
+        app.map.radius_click = None;
     }
     // Both drag tools consume ordinary clicks and double-clicks without identifying or zooming.
     if resp.double_clicked() {
@@ -2677,6 +2861,11 @@ fn selection_interact(app: &mut RustGisApp, ui: &Ui, resp: &egui::Response, rect
                     _ => radius_outline(app, rect, center, radius).is_ok(),
                 };
                 if valid {
+                    app.map.radius_text = if app.ui.measurement_imperial {
+                        format!("{} ft", radius / rustgis_engine::geom::METRES_PER_FOOT)
+                    } else {
+                        format!("{radius} m")
+                    };
                     let _ =
                         app.run("select.byRadius", json!({"lon": center.x, "lat": center.y, "radius": radius, "mode": selection_mode(ui)}));
                 } else {
@@ -2859,6 +3048,11 @@ fn interact(app: &mut RustGisApp, ui: &mut Ui, resp: &egui::Response, rect: Rect
         app.map.kept_lonlat = Some((c, app.session.map().instance_id(), app.session.opened));
     }
     let tool = app.session.tool;
+    // A radius click's mode is for the next click of a typed-radius double-click only: any other
+    // tool ends it (a click the radius branch doesn't take ends it there).
+    if tool != Tool::SelectRadius {
+        app.map.radius_click = None;
+    }
     if resp.secondary_clicked()
         && let Some(c) = resp.interact_pointer_pos().and_then(|p| screen_to_lonlat(app, rect, p))
     {
@@ -2953,8 +3147,10 @@ fn interact(app: &mut RustGisApp, ui: &mut Ui, resp: &egui::Response, rect: Rect
     }
     // Arrow keys pan; Shift+Left and Shift+Right turn the map, Shift+Up and Shift+Down tilt it
     // (as in MapLibre). With Alt or Mod held the arrows are shortcuts (Alt+Shift+arrows move the
-    // active layer in the Layers pane's outline, #836), not map moves.
-    if !ui.ctx().egui_wants_keyboard_input() {
+    // active layer in the Layers pane's outline, #836), not map moves. With the attribute table
+    // in use they move its current cell, and the map stays: held keys are read here, so the
+    // table taking the key presses wouldn't stop them.
+    if !ui.ctx().egui_wants_keyboard_input() && crate::inuse::pane(app) != crate::inuse::Pane::Table {
         let (mut dx, mut dy, mut turn, mut tilt) = (0.0, 0.0, 0.0, 0.0);
         ui.input(|i| {
             if i.modifiers.alt || i.modifiers.command {
@@ -3601,7 +3797,8 @@ pub fn finish_graphic(app: &mut RustGisApp, shape: &str, pts: Vec<Coord>) {
         return;
     }
     let coords: Vec<[f64; 2]> = pts.iter().map(|c| [c.x, c.y]).collect();
-    let ok = app.run("graphics.add", json!({"shape": shape, "points": coords})).is_ok();
+    // Built as the view faces, as the drag previewed it.
+    let ok = app.run("graphics.add", json!({"shape": shape, "points": coords, "frame": "view"})).is_ok();
     app.map.cancel_sketch();
     // A failed graphic (a click without a drag) keeps the tool; the error is in the notices.
     if ok && !app.session.keep_tool {
@@ -3754,8 +3951,9 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
             let cam = app.session.map().camera;
             let key = [c.x, c.y, cam.center.x + cam.center.y * 1e-3, cam.res, app.session.revision as f64];
             match (&app.map.vertex_drag, &app.map.snap) {
-                // A dragged vertex has snapped already (leaving its own feature out).
-                (Some(d), _) => d.snapped.then_some(d.at),
+                // A dragged vertex has snapped already (leaving its own feature out), in view
+                // coordinates.
+                (Some(d), _) => d.snapped_lonlat,
                 (None, Some((k, at))) if *k == key => *at,
                 _ => {
                     // Asked directly, not as a command: commands mark the map changed.
@@ -3781,31 +3979,40 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
     if !app.map.sketch.is_empty()
         && let Some(shape) = drag_shape(tool).filter(|s| !matches!(*s, "freehand" | "lasso"))
     {
-        // Rectangles, circles and ellipses preview as their outline between the two points.
-        if let (Some(a), Some(b)) = (
+        // Rectangles, circles, ellipses and pictures preview as the outline they are added with
+        // (`"frame": "view"`): on a map in another projection, or turned, that is what was dragged.
+        let green = Color32::from_rgb(0x16, 0x9A, 0x5A);
+        let stroke = Stroke::new(2.0, green);
+        let outline = rustgis_engine::cmd::graphics::dragged_outline(&app.session, shape, &app.map.sketch);
+        let pts: Vec<Pos2> = outline.iter().flatten().filter_map(|c| lonlat_to_screen(app, rect, *c)).collect();
+        // A picture is drawn upright on screen between its box's north-west and south-east
+        // corners (render's picture graphics), so it previews as that, turned map or not.
+        let picture = outline
+            .as_deref()
+            .filter(|_| shape == "picture")
+            .map(|cs| {
+                cs.iter().fold(Extent::EMPTY, |mut e, c| {
+                    e.expand(*c);
+                    e
+                })
+            })
+            .filter(|e| !e.is_empty())
+            .and_then(|e| {
+                Some((
+                    lonlat_to_screen(app, rect, Coord::new(e.min_x, e.max_y))?,
+                    lonlat_to_screen(app, rect, Coord::new(e.max_x, e.min_y))?,
+                ))
+            });
+        if let Some((a, b)) = picture {
+            p.rect_stroke(Rect::from_two_pos(a, b), 0.0, stroke, egui::StrokeKind::Middle);
+        } else if shape != "picture" && pts.len() == outline.as_ref().map_or(0, Vec::len) && pts.len() >= 3 {
+            p.add(egui::Shape::closed_line(pts, stroke));
+        } else if let (Some(a), Some(b)) = (
             app.map.sketch.first().and_then(|c| lonlat_to_screen(app, rect, *c)),
             app.map.sketch.last().and_then(|c| lonlat_to_screen(app, rect, *c)),
         ) {
-            let green = Color32::from_rgb(0x16, 0x9A, 0x5A);
-            let stroke = Stroke::new(2.0, green);
-            match shape {
-                "circle" => {
-                    p.circle_stroke(a, (b - a).length(), stroke);
-                }
-                "ellipse" => {
-                    let r = Rect::from_two_pos(a, b);
-                    let pts: Vec<Pos2> = (0..72)
-                        .map(|i| {
-                            let t = i as f32 / 72.0 * std::f32::consts::TAU;
-                            pos2(r.center().x + r.width() / 2.0 * t.cos(), r.center().y + r.height() / 2.0 * t.sin())
-                        })
-                        .collect();
-                    p.add(egui::Shape::closed_line(pts, stroke));
-                }
-                _ => {
-                    p.rect_stroke(Rect::from_two_pos(a, b), 0.0, stroke, egui::StrokeKind::Middle);
-                }
-            }
+            // Not a shape yet (a click without a drag), or partly off the map: the drag itself.
+            p.rect_stroke(Rect::from_two_pos(a, b), 0.0, stroke, egui::StrokeKind::Middle);
         }
         previewed = true;
     }
@@ -3843,10 +4050,12 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
             // On the map's body: the Earth measures on the WGS 84 ellipsoid, so the panel agrees
             // with the geoprocessing tools (#939); another body measures on its sphere and scales.
             let body = app.session.map().body();
+            #[expect(clippy::disallowed_methods, reason = "another body measures on its sphere, scaled by `Body`")]
             let measure_length = |pts: &[Coord]| {
                 if body.is_earth() { wgs84_length_m(pts) } else { body.length(geodesic_length_m(pts)) }
             };
             // Perimeter and area in the map body's measurement model.
+            #[expect(clippy::disallowed_methods, reason = "another body measures on its sphere, scaled by `Body`")]
             let measure_ring = |ring: &[Coord]| {
                 if body.is_earth() {
                     wgs84_ring_perimeter_area_m2(ring)
@@ -3912,7 +4121,7 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
             Some("Click vertices · click the start or double-click to select · Shift adds · Ctrl/Cmd removes · Esc cancels")
         }
         Tool::SelectLasso => Some("Drag an area · release to select · Shift adds · Ctrl/Cmd removes · Esc cancels"),
-        Tool::SelectRadius => Some("Drag from the centre · release to select · Shift adds · Ctrl/Cmd removes · Esc cancels"),
+        Tool::SelectRadius => Some("Type a radius and click the centre, or drag · Shift adds · Ctrl/Cmd removes · Esc cancels"),
         Tool::EditVertices if app.map.vertex.is_some() => {
             Some("Drag a vertex to move it · click an edge to add one · Delete removes the chosen vertex")
         }
@@ -3979,7 +4188,15 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
         p.rect_filled(r, CornerRadius::same(3), t.ribbon.gamma_multiply(0.75));
         p.galley(r.min + vec2(5.0, 2.0), g, t.text_dim);
     }
-    // Navigation buttons (zoom in/out/full) in the top-right corner.
+    // Navigation buttons (zoom in/out/full) in the top-right corner. A shell with its own
+    // interface has none: a finger pinches to zoom, and the shell offers Full Extent.
+    if app.chrome.is_none() {
+        navigation(app, ui, p, rect, t);
+    }
+}
+
+/// The map's Zoom In, Zoom Out and Full Extent buttons, in the top-right corner of `rect`.
+fn navigation(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t: &Tokens) {
     let mut y = rect.min.y + 12.0;
     for (icon, id, tip) in
         [("zoom_in", "map.zoomIn", "Zoom in"), ("zoom_out", "map.zoomOut", "Zoom out"), ("zoom_full", "map.zoomFull", "Full extent")]
@@ -3998,6 +4215,11 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
 }
 
 fn scale_bar(app: &RustGisApp, p: &egui::Painter, rect: Rect, t: &Tokens) {
+    // A map too short for both, such as the strip above a phone's full-height sheet, keeps the
+    // north arrow: the bar would sit on it.
+    if rect.height() < SCALE_BAR_MIN_HEIGHT {
+        return;
+    }
     let m_per_pt = app.session.map().ground_res();
     let d = crate::measure_units::scale_distance(m_per_pt * 130.0, app.ui.measurement_imperial);
     if d <= 0.0 {
@@ -4022,6 +4244,10 @@ fn scale_bar(app: &RustGisApp, p: &egui::Painter, rect: Rect, t: &Tokens) {
         t.text,
     );
 }
+
+/// The shortest map with room for the north arrow (top left, to 51 points down) and the scale
+/// bar (its 42 points at the bottom left) apart.
+const SCALE_BAR_MIN_HEIGHT: f32 = 100.0;
 
 fn north_arrow_rect(rect: Rect) -> Rect {
     Rect::from_center_size(pos2(rect.min.x + 30.0, rect.min.y + 34.0), vec2(34.0, 34.0))
@@ -4147,13 +4373,37 @@ fn follow_asks(app: &mut RustGisApp, ctx: &egui::Context) {
     let exists = |app: &RustGisApp, layer: &str| app.session.map().tiles.iter().any(|t| t.name == layer && t.draws());
     for (layer, also, capabilities, request, r) in landed {
         // Layers removed, renamed or hidden while the answer came: nothing to show, nothing to
-        // tell. The first of a service's layers still there takes the capabilities for the rest.
-        let mut group = std::iter::once(layer).chain(also).filter(|l| exists(app, l));
+        // tell. The first of a service's layers still there takes the capabilities for the rest;
+        // capabilities go only to layers still of the service they were asked of (not another
+        // layer since given the same name).
+        let of_service = |app: &RustGisApp, l: &str| {
+            !capabilities
+                || app
+                    .session
+                    .map()
+                    .tiles
+                    .iter()
+                    .find(|t| t.name == l)
+                    .and_then(|t| rustgis_engine::data::ogc::wms_layer_of(&t.url))
+                    .map(|(c, _)| c)
+                    == request
+        };
+        let mut group = std::iter::once(layer).chain(also).filter(|l| exists(app, l) && of_service(app, l));
         let Some(layer) = group.next() else { continue };
         let also: Vec<String> = group.collect();
         // The fetch's failure, or an answer that isn't text, is told here; the command tells its
         // own errors (naming the layer).
-        let text = match r.and_then(|bytes| rustgis_engine::data::ogc::answer_text(&bytes).map(std::borrow::Cow::into_owned)) {
+        let text = match r.and_then(|(bytes, reach)| {
+            // Capabilities read from the internet hold the requests they name there, as identify's
+            // own read does (the layer then lists them with `"public"`).
+            if capabilities
+                && reach == Reach::Public
+                && let Some(caps) = &request
+            {
+                cache::restrict_to_public(caps);
+            }
+            rustgis_engine::data::ogc::answer_text(&bytes).map(std::borrow::Cow::into_owned)
+        }) {
             Ok(text) => text,
             Err(e) => {
                 app.session.notify(crate::i18n::fmt("{layer}: {e}", &[("layer", &layer), ("e", &e)]), true);
@@ -4164,13 +4414,14 @@ fn follow_asks(app: &mut RustGisApp, ctx: &egui::Context) {
         if capabilities {
             let p = json!({"layer": layer, "lon": lon, "lat": lat, "capabilities": text, "request": true});
             replies.push((layer, app.session.run("identify.featureInfo", &p)));
-            // The service's other layers learned their requests from the same capabilities.
-            if replies.iter().all(|(_, r)| r.is_ok()) {
-                for other in also {
-                    let p = json!({"layer": other, "lon": lon, "lat": lat, "request": true});
-                    let r = app.session.run("identify.featureInfo", &p);
-                    replies.push((other, r));
-                }
+            // The service's other layers learned their requests from the same capabilities: each is
+            // asked whatever became of the first's (one refused, for reaching past its layer, is
+            // said by its own command; capabilities that couldn't be read leave the others nothing
+            // to ask).
+            for other in also {
+                let p = json!({"layer": other, "lon": lon, "lat": lat, "request": true});
+                let r = app.session.run("identify.featureInfo", &p);
+                replies.push((other, r));
             }
         } else {
             // With the request and the point: the service's error in one answer format asks again
@@ -4179,9 +4430,11 @@ fn follow_asks(app: &mut RustGisApp, ctx: &egui::Context) {
             replies.push((layer.clone(), app.session.run("identify.featureInfo", &p)));
         }
         for (layer, r) in replies {
+            // A failure (a request refused because it reaches past the layer, too) was told by the
+            // command, as every command's error is.
             let Ok(v) = r else { continue };
             if let Some(url) = v["url"].as_str() {
-                let slot = crate::fetch_into_limited(url, rustgis_engine::data::ogc::MAX_INFO_BYTES);
+                let slot = ask_within(&v, url);
                 next.push(Ask { layer, also: Vec::new(), capabilities: false, request: Some(url.to_string()), slot });
             }
             found.extend(v["results"].as_array().cloned().unwrap_or_default());
@@ -4303,6 +4556,7 @@ fn popup(app: &mut RustGisApp, ui: &mut Ui, rect: Rect) {
     // Keyed by the feature: egui remembers an area's (and a scroll area's and grid's) size, and
     // the next popup mustn't start from the last one's.
     let key = (&layer, &title, attrs.len());
+    let mut drawn = None;
     egui::Area::new(egui::Id::unique(("identify_popup", key))).fixed_pos(pos).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
         let frame = egui::Frame::NONE
             .fill(t.menu)
@@ -4488,7 +4742,12 @@ fn popup(app: &mut RustGisApp, ui: &mut Ui, rect: Rect) {
             new_limit = Some(vec2(limit.x + d.x, r.height() + d.y).clamp(vec2(240.0, 120.0), space));
         }
         ui.ctx().data_mut(|d| d.insert_temp(shown_id, r.height()));
+        drawn = Some((ui.layer_id(), r));
     });
+    // The pop-up is the map's: a press in it leaves the layer list, as one on the map does.
+    if let Some((layer, r)) = drawn {
+        app.ui.in_use.drawn(crate::inuse::Pane::View, layer, r);
+    }
     if let Some(l) = new_limit {
         ui.ctx().data_mut(|d| d.insert_temp(limit_id, l));
     }
@@ -4639,12 +4898,89 @@ fn navigator(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t
     }
 }
 
+/// Width of the New Map button after the view tabs.
+const NEW_TAB_W: f32 = 22.0;
+
+/// ModelBuilder's view tab, while it is open: its model's name.
+fn model_tab_name(app: &RustGisApp) -> Option<String> {
+    app.mb.open.then(|| if app.mb.name.trim().is_empty() { tl!("Untitled model").to_string() } else { app.mb.name.trim().to_string() })
+}
+
+/// A view tab's width: its name, icon, padding and close button.
+fn view_tab_w(ui: &Ui, name: &str) -> f32 {
+    crate::widgets::text_w(ui, name, regular(12.0)) + 46.0 + TAB_CLOSE_W
+}
+
+/// Takes the next view tab's room in the row, `w` wide, and returns its rectangle below the
+/// strip's top margin.
+fn alloc_view_tab(ui: &mut Ui, w: f32) -> Rect {
+    let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    Rect::from_min_max(pos2(r.min.x, r.min.y + 4.0), r.max)
+}
+
 /// View tabs above the map, one per map in the project, like document tabs.
+///
+/// The tabs scroll between arrow buttons when the window is too narrow for them, as the ribbon's
+/// tab strip does ([`crate::ribbon::arrow_scroll_area`]), and the one in view scrolls into sight
+/// when it changes, however it was opened (a click, the Browser, a script, a command), or when the
+/// strip's room or the tabs' widths do. The New Map button stays out of the scrolled part, so it
+/// is always in sight.
 fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    app.ui.in_use.drawn(crate::inuse::Pane::Tabs, ui.layer_id(), r);
     ui.painter().rect_filled(r, 0.0, t.tab_strip);
     ui.painter().line_segment([pos2(r.min.x, r.max.y - 0.5), pos2(r.max.x, r.max.y - 0.5)], Stroke::new(1.0, t.border));
-    let mut x = r.min.x + 6.0;
+    // The tabs take the strip but the New Map button's room and the gaps around it.
+    let room = (r.width() - 6.0 - 4.0 - NEW_TAB_W - 4.0).max(60.0);
+    let p = &app.session.project;
+    let model = model_tab_name(app);
+    let in_view = if app.mb.shown() { (2, 0) } else { app.session.active_layout.map_or((0, p.active_map), |i| (1, i)) };
+    // Where the tab in view starts in the row, and how wide it is: it moves when a tab before it
+    // changes width, even when the row's total width doesn't (two names swapped across it).
+    let tabs = p.maps.iter().enumerate().map(|(i, m)| ((0, i), &m.name));
+    let tabs = tabs.chain(p.layouts.iter().enumerate().map(|(i, l)| ((1, i), &l.name))).chain(model.iter().map(|n| ((2, 0), n)));
+    let (mut start, mut span) = (0.0, (0.0, 0.0));
+    for (tab, n) in tabs {
+        let w = view_tab_w(ui, n) + 2.0;
+        if tab == in_view {
+            span = (start, w);
+        }
+        start += w;
+    }
+    let key = (in_view, room.round() as i32, span.0.round() as i32, span.1.round() as i32);
+    let follow = crate::ribbon::follow_active(ui, egui::Id::unique("view_tabs_active"), key);
+    let strip = Rect::from_min_size(pos2(r.min.x + 6.0, r.min.y), vec2(room, r.height()));
+    let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(egui::Layout::left_to_right(egui::Align::Min)));
+    let area = egui::ScrollArea::horizontal().id_salt("view_tabs").max_width(room);
+    let tips = [tl!("Scroll the map tabs left"), tl!("Scroll the map tabs right")];
+    let mut close = None;
+    let strip_area = crate::ribbon::arrow_scroll_area(&mut tabs_ui, t, "view_tabs", area, tips, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+            close = view_tab_row(app, ui, t, follow);
+        });
+    });
+    crate::widgets::yield_touch_drag(ui.ctx(), strip_area);
+    // Right after the tabs, or at the strip's right edge once they scroll.
+    let x = tabs_ui.min_rect().max.x + 2.0;
+    let pr = Rect::from_min_size(pos2(x + 2.0, r.min.y + 6.0), vec2(NEW_TAB_W, 20.0));
+    let resp = ui.interact(pr, egui::Id::unique("maptab_new"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("New Map")));
+    if resp.hovered() {
+        ui.painter().rect_filled(pr, CornerRadius::same(4), t.hover);
+    }
+    ui.painter().text(pr.center(), Align2::CENTER_CENTER, "+", regular(15.0), t.text_dim);
+    if resp.on_hover_text(tl!("New Map")).clicked() {
+        let _ = app.run("map.new", Value::Null);
+    }
+    if close.is_some() {
+        app.map.deleting = close;
+    }
+}
+
+/// The view tabs in a row: maps, layouts, then ModelBuilder. The one in view scrolls into sight
+/// while `follow` says so. The map or layout whose close button was clicked, to confirm.
+fn view_tab_row(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens, follow: bool) -> Option<Deletion> {
     let names: Vec<String> = app.session.project.maps.iter().map(|m| m.name.clone()).collect();
     let active = if app.session.active_layout.is_some() || app.mb.shown() || crate::sceneview::shown(app) {
         usize::MAX
@@ -4653,13 +4989,18 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     };
     // A tab's close button asks to delete its map or layout.
     let mut close: Option<Deletion> = None;
+    let mut map_tabs = Vec::with_capacity(names.len());
     for (i, n) in names.iter().enumerate() {
-        let w = crate::widgets::text_w(ui, n, regular(12.0)) + 46.0 + TAB_CLOSE_W;
-        let tr = Rect::from_min_size(pos2(x, r.min.y + 4.0), vec2(w, r.height() - 4.0));
-        let resp = ui.interact(tr, egui::Id::unique(("maptab", i)), Sense::click());
+        let tr = alloc_view_tab(ui, view_tab_w(ui, n));
+        let resp = ui.interact(tr, egui::Id::unique(("maptab", i)), crate::widgets::reorder_sense(ui, true));
         // Painted, so named for screen readers (and tests).
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, n));
+        let dragging = drag_tab(ui, &resp, false, n);
+        map_tabs.push(tr);
         let is = i == active;
+        if is && follow {
+            crate::ribbon::scroll_tab_into_view(ui, tr);
+        }
         // A project keeps at least one map (`map.remove` refuses the last).
         let last = names.len() < 2;
         let tip = if last { tl!("A project keeps at least one map") } else { tl!("Delete Map") };
@@ -4670,7 +5011,7 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                 CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 },
                 t.accent,
             );
-        } else if resp.contains_pointer() {
+        } else if resp.contains_pointer() || dragging {
             ui.painter().rect_filled(tr, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, t.hover);
         }
         icons::paint(ui.painter(), Rect::from_center_size(pos2(tr.min.x + 15.0, tr.center().y), vec2(15.0, 15.0)), "map", t.icon, t.accent);
@@ -4697,16 +5038,20 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             let _ = app.run("ui.dialog", json!({"name": "renameMap", "target": n}));
         }
         resp.context_menu(|ui| crate::panes::map_menu(app, ui, n));
-        x += w + 2.0;
     }
     // Layouts, after the maps.
     let layouts: Vec<String> = app.session.project.layouts.iter().map(|l| l.name.clone()).collect();
+    let mut layout_tabs = Vec::with_capacity(layouts.len());
     for (i, n) in layouts.iter().enumerate() {
-        let w = crate::widgets::text_w(ui, n, regular(12.0)) + 46.0 + TAB_CLOSE_W;
-        let tr = Rect::from_min_size(pos2(x, r.min.y + 4.0), vec2(w, r.height() - 4.0));
-        let resp = ui.interact(tr, egui::Id::unique(("layouttab", i)), Sense::click());
+        let tr = alloc_view_tab(ui, view_tab_w(ui, n));
+        let resp = ui.interact(tr, egui::Id::unique(("layouttab", i)), crate::widgets::reorder_sense(ui, true));
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, n));
+        let dragging = drag_tab(ui, &resp, true, n);
+        layout_tabs.push(tr);
         let is = app.session.active_layout == Some(i) && !app.mb.shown();
+        if is && follow {
+            crate::ribbon::scroll_tab_into_view(ui, tr);
+        }
         if is {
             ui.painter().rect_filled(tr, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, t.ribbon);
             ui.painter().rect_filled(
@@ -4714,7 +5059,7 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                 CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 },
                 t.accent,
             );
-        } else if resp.contains_pointer() {
+        } else if resp.contains_pointer() || dragging {
             ui.painter().rect_filled(tr, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, t.hover);
         }
         icons::paint(
@@ -4745,13 +5090,11 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             let _ = app.run("ui.dialog", json!({"name": "renameLayout", "target": n}));
         }
         resp.context_menu(|ui| crate::panes::layout_menu(app, ui, n));
-        x += w + 2.0;
     }
     // The active map's 3D scene (ARutGIS), after the layouts.
     if app.session.map().scene.is_some() {
         let n = format!("{} · {}", tl!("3D Scene"), app.session.map().name);
-        let w = crate::widgets::text_w(ui, &n, regular(12.0)) + 46.0 + TAB_CLOSE_W;
-        let tr = Rect::from_min_size(pos2(x, r.min.y + 4.0), vec2(w, r.height() - 4.0));
+        let tr = alloc_view_tab(ui, view_tab_w(ui, &n));
         let resp = ui.interact(tr, egui::Id::unique("scenetab"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &n));
         let is = crate::sceneview::shown(app);
@@ -4786,15 +5129,16 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         if resp.clicked() && !is {
             let _ = app.run("ui.scene", Value::Null);
         }
-        x += w + 2.0;
     }
     // ModelBuilder, after the layouts.
-    if app.mb.open {
-        let n = if app.mb.name.trim().is_empty() { tl!("Untitled model").to_string() } else { app.mb.name.trim().to_string() };
-        let w = crate::widgets::text_w(ui, &n, regular(12.0)) + 46.0 + TAB_CLOSE_W;
-        let tr = Rect::from_min_size(pos2(x, r.min.y + 4.0), vec2(w, r.height() - 4.0));
+    if let Some(n) = model_tab_name(app) {
+        let tr = alloc_view_tab(ui, view_tab_w(ui, &n));
         let resp = ui.interact(tr, egui::Id::unique("modeltab"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &n));
         let is = app.mb.shown();
+        if is && follow {
+            crate::ribbon::scroll_tab_into_view(ui, tr);
+        }
         if is {
             ui.painter().rect_filled(tr, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, t.ribbon);
             ui.painter().rect_filled(
@@ -4825,19 +5169,85 @@ fn view_tabs(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         if resp.clicked() && !is {
             let _ = app.run("ui.modelBuilder", Value::Null);
         }
-        x += w + 2.0;
     }
-    let pr = Rect::from_min_size(pos2(x + 2.0, r.min.y + 6.0), vec2(22.0, 20.0));
-    let resp = ui.interact(pr, egui::Id::unique("maptab_new"), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(pr, CornerRadius::same(4), t.hover);
+    let layout = egui::DragAndDrop::payload::<DraggedTab>(ui.ctx()).is_some_and(|d| d.layout);
+    let (tabs, names) = if layout { (layout_tabs, layouts) } else { (map_tabs, names) };
+    tab_drop(app, ui, t, &tabs, &names, layout, false);
+    close
+}
+
+/// A map or layout tab, or its row in the Browser (#2829), being dragged to another place among
+/// its kind (#2802): which of the two, and its name, so a list that changes during the drag (an
+/// undo, a script) moves the same one.
+struct DraggedTab {
+    layout: bool,
+    name: String,
+}
+
+/// Starts dragging the map or layout tab or row `name` when `resp` starts a drag; whether that one
+/// is being dragged.
+pub(crate) fn drag_tab(ui: &Ui, resp: &egui::Response, layout: bool, name: &str) -> bool {
+    if crate::widgets::reorder_drag(ui, resp, true) {
+        egui::DragAndDrop::set_payload(ui.ctx(), DraggedTab { layout, name: name.to_string() });
     }
-    ui.painter().text(pr.center(), Align2::CENTER_CENTER, "+", regular(15.0), t.text_dim);
-    if resp.on_hover_text(tl!("New Map")).clicked() {
-        let _ = app.run("map.new", Value::Null);
+    egui::DragAndDrop::payload::<DraggedTab>(ui.ctx()).is_some_and(|d| d.layout == layout && d.name == name)
+}
+
+/// While an item is dragged over a list that scrolls (the view tabs, the Browser or the Layers
+/// pane), scrolls the list `ui` is in when the `pointer` is near its edge along the axis
+/// (`vertical`, else horizontal), faster the closer it is, and asks for a frame to go on (#2957).
+/// `view` is the list's visible rectangle: a `pointer` outside it scrolls nothing.
+pub(crate) fn edge_scroll(ui: &Ui, view: Rect, pointer: egui::Pos2, vertical: bool) {
+    if !view.contains(pointer) {
+        return;
     }
-    if close.is_some() {
-        app.map.deleting = close;
+    let a = usize::from(vertical);
+    let edge = 28.0;
+    let push = ((view.min[a] + edge - pointer[a]).max(0.0) - (pointer[a] - (view.max[a] - edge)).max(0.0)) / edge;
+    if push != 0.0 {
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        let step = push * 600.0 * dt;
+        ui.scroll_with_delta_animation(if vertical { vec2(0.0, step) } else { vec2(step, 0.0) }, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+}
+
+/// While a map or layout tab is dragged over the strip, or its row over the Browser's list
+/// (`vertical`): a mark where it would land among the others of its kind (`tabs`, named `names`;
+/// layouts with `layout`, else maps), which `map.move` or `layout.move` takes it to when let go;
+/// one of the other kind lands nowhere. On the strip a map dragged past the maps lands last among
+/// them, a layout dragged before the layouts first; in the list, let go off its kind's rows it
+/// lands nowhere. Near the strip's or list's ends they scroll, faster the closer the pointer is,
+/// as the Layers pane does.
+pub(crate) fn tab_drop(app: &mut RustGisApp, ui: &Ui, t: &Tokens, tabs: &[Rect], names: &[String], layout: bool, vertical: bool) {
+    let Some(dragged) = egui::DragAndDrop::payload::<DraggedTab>(ui.ctx()).filter(|d| d.layout == layout) else { return };
+    let view = ui.clip_rect();
+    let Some(pointer) = ui.ctx().pointer_interact_pos().filter(|p| view.contains(*p)) else { return };
+    // Along the row (x) or the list (y).
+    let a = usize::from(vertical);
+    edge_scroll(ui, view, pointer, vertical);
+    let (Some(from), Some(first), Some(last)) = (names.iter().position(|n| *n == dragged.name), tabs.first(), tabs.last()) else {
+        return;
+    };
+    if vertical && (pointer.y < first.min.y || pointer.y > last.max.y) {
+        return;
+    }
+    // The tabs or rows whose middle is before the pointer go before it.
+    let slot = tabs.iter().filter(|r| r.center()[a] < pointer[a]).count();
+    let to = if slot > from { slot - 1 } else { slot };
+    if to == from {
+        return;
+    }
+    let at = tabs.get(slot).map_or(last.max[a] + 1.0, |r| r.min[a] - 1.0);
+    let mark = if vertical {
+        [pos2(last.min.x + 2.0, at), pos2(last.max.x - 2.0, at)]
+    } else {
+        [pos2(at, last.min.y + 2.0), pos2(at, last.max.y - 2.0)]
+    };
+    ui.painter().line_segment(mark, Stroke::new(2.0, t.accent));
+    if ui.input(|i| i.pointer.primary_released()) {
+        let cmd = if layout { "layout.move" } else { "map.move" };
+        let _ = app.run(cmd, json!({"name": dragged.name, "to": to}));
     }
 }
 
@@ -5090,7 +5500,8 @@ mod tile_redraw_tests {
     /// layer and kind; another kind or another layer's is said all the same (#2639).
     #[test]
     fn tile_errors_are_said_once_a_layer_and_kind_whatever_their_counts() {
-        use super::{say_tile_error, tile_error_kind};
+        use super::say_tile_error;
+        use rustgis_engine::render::tile_error_kind;
         assert_eq!(tile_error_kind("Tiles: 12 tiles left out: refused"), "Tiles: # tiles left out: refused");
         assert_eq!(tile_error_kind("Tiles: 3 tiles are partial (first: HTTP 404)"), "Tiles: # tiles are partial (first: HTTP 404)");
         assert_eq!(tile_error_kind("Layer 12: 2 warped tile components left out: x"), "Layer 12: # warped tile components left out: x");
@@ -5128,6 +5539,21 @@ mod tile_redraw_tests {
         say_tile_error(&mut app.map.tile_errors, &mut app.session, "2024 tiles west: missing source".into());
         say_tile_error(&mut app.map.tile_errors, &mut app.session, "2025 tiles west: missing source".into());
         assert_eq!(said(&app, mark).len(), 2);
+        // And those whose names share what comes before their first colon, each kind of both.
+        for name in ["Imagery: 2020", "Imagery: 2021"] {
+            app.session.map_mut().tiles.push(rustgis_engine::map::TileLayer::new(
+                name,
+                rustgis_engine::map::TileKind::Raster,
+                "https://tiles.test/{z}/{x}/{y}.png",
+            ));
+        }
+        let mark = app.session.notice_mark();
+        for name in ["Imagery: 2020", "Imagery: 2021"] {
+            say_tile_error(&mut app.map.tile_errors, &mut app.session, format!("{name}: 3 tiles left out: refused; sprite left out"));
+        }
+        let kinds = ["3 tiles left out: refused", "sprite left out"];
+        let each: Vec<String> = ["Imagery: 2020", "Imagery: 2021"].iter().flat_map(|n| kinds.map(|k| format!("{n}: {k}"))).collect();
+        assert_eq!(said(&app, mark), each);
     }
 
     /// What the map view's frames approximated is said once a project each (#2639).
@@ -5552,6 +5978,11 @@ mod tests {
             rock: None,
             ambient: None,
             balanced: false,
+            shadow_softness: None,
+            aerial: 0.0,
+            terrain_type: 0.0,
+            flats: None,
+            generalize: 0.0,
         };
         let set = |map: &mut Map, shadow: f64, visible: bool| {
             let l = map.layer_mut(id).unwrap();
@@ -5617,6 +6048,182 @@ mod tests {
         }
     }
 
+    /// The WMS requests identify lists are fetched within the layer's reach (`"public"`: only the
+    /// internet), and capabilities read from the internet are recorded so the requests they name
+    /// are held there; read on the local network, neither.
+    #[test]
+    fn identify_requests_are_fetched_within_the_layers_reach() {
+        use rustgis_engine::render::rustgis_tiles::address::Origin;
+        for observed in [Reach::Public, Reach::Local] {
+            let _turn = crate::fetching::turn();
+            let host = if observed == Reach::Public { "identify-web.example" } else { "identify-intranet.example" };
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = asked.clone();
+            cache::set_fetcher_with_origin(move |url, ceiling, done, _| {
+                let clean = cache::split_download_limit(&url).0.to_string();
+                log.lock().unwrap().push((clean.clone(), ceiling));
+                let origin = Origin::with_observed_reach(&clean, observed.min(ceiling)).unwrap();
+                done(Ok(cache::Fetched { bytes: b"<WMS_Capabilities version=\"1.3.0\"/>".to_vec(), origin }));
+            });
+            let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+            let template = format!(
+                "https://{host}/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=over&STYLES=&CRS=EPSG:3857&BBOX={{bbox-epsg-3857}}&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng"
+            );
+            s.run("map.addTiles", &json!({"url": template, "name": "Over", "overlay": true})).unwrap();
+            let caps = rustgis_engine::data::ogc::wms_layer_of(&template).unwrap().0;
+            let (map, opened) = (s.project.active_map, s.opened);
+            let mut app = RustGisApp::new(s);
+            let request = format!("https://{host}/info?REQUEST=GetFeatureInfo");
+            let info = json!({"featureInfo": [
+                {"tileLayer": "Over", "url": request, "public": observed == Reach::Public},
+                {"tileLayer": "Over", "capabilities": caps},
+            ]});
+            app.map.popup = Some(Popup::new(info, Coord::new(8.6, 46.65), map, opened));
+            {
+                let asked = asked.lock().unwrap();
+                assert_eq!(asked.len(), 2, "{asked:?}");
+                assert_eq!(asked[0], (request.clone(), observed), "the request, listed within {observed:?}");
+                assert_eq!(asked[1], (caps.clone(), Reach::Local), "the capabilities of the user's own layer");
+            }
+            follow_asks(&mut app, &egui::Context::default());
+            assert_eq!(cache::ceiling_for(&caps), observed, "capabilities observed {observed:?}");
+        }
+    }
+
+    /// A layer held to the internet whose capabilities name a GetFeatureInfo request on the local
+    /// network isn't asked there, and the pop-up says so, naming the request.
+    #[test]
+    fn a_refused_identify_request_is_said() {
+        use rustgis_engine::render::rustgis_tiles::address::Origin;
+        let _turn = crate::fetching::turn();
+        const CAPS: &str = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms" xmlns:xlink="http://www.w3.org/1999/xlink">
+<Service><Title>Test WMS</Title></Service>
+<Capability><Request><GetMap><Format>image/png</Format><DCPType><HTTP><Get><OnlineResource xlink:href="https://identify-refused.example/wms?"/></Get></HTTP></DCPType></GetMap>
+<GetFeatureInfo><Format>application/geo+json</Format><DCPType><HTTP><Get><OnlineResource xlink:href="http://192.168.7.5/info?"/></Get></HTTP></DCPType></GetFeatureInfo></Request>
+<Layer queryable="1"><Title>Root</Title><CRS>EPSG:3857</CRS><Layer><Name>over</Name><Title>Over</Title></Layer></Layer></Capability></WMS_Capabilities>"#;
+        cache::set_fetcher_with_origin(move |url, ceiling, done, _| {
+            let origin = Origin::with_observed_reach(cache::split_download_limit(&url).0, ceiling).unwrap();
+            done(Ok(cache::Fetched { bytes: CAPS.as_bytes().to_vec(), origin }));
+        });
+        let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+        let template = "https://identify-refused.example/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=over&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng";
+        s.run("map.addTiles", &json!({"url": template, "name": "Over", "overlay": true})).unwrap();
+        // Listed by a document read from the internet.
+        cache::restrict_to_public(template);
+        s.run("map.goToXY", &json!({"lon": 8.6, "lat": 46.65, "scale": 10000})).unwrap();
+        let caps = rustgis_engine::data::ogc::wms_layer_of(template).unwrap().0;
+        let (map, opened) = (s.project.active_map, s.opened);
+        let mut app = RustGisApp::new(s);
+        let info = json!({"featureInfo": [{"tileLayer": "Over", "capabilities": caps, "public": true}]});
+        app.map.popup = Some(Popup::new(info, Coord::new(8.6, 46.65), map, opened));
+        let mark = app.session.notice_mark();
+        follow_asks(&mut app, &egui::Context::default());
+        let told: Vec<_> = app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert!(told.iter().any(|t| t.contains("http://192.168.7.5/info") && t.contains("local network")), "{told:?}");
+    }
+
+    /// Layers sharing capabilities have them asked once, within the narrowest of their reaches: one
+    /// listed by a document read from the internet holds the fetch there, though the first layer
+    /// asking is the user's own.
+    #[test]
+    fn shared_capabilities_are_asked_within_the_narrowest_reach() {
+        use rustgis_engine::render::rustgis_tiles::address::Origin;
+        let _turn = crate::fetching::turn();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        cache::set_fetcher_with_origin(move |url, ceiling, done, _| {
+            log.lock().unwrap().push(ceiling);
+            let origin = Origin::with_observed_reach(cache::split_download_limit(&url).0, ceiling).unwrap();
+            done(Ok(cache::Fetched { bytes: b"<WMS_Capabilities version=\"1.3.0\"/>".to_vec(), origin }));
+        });
+        let caps = "https://shared-caps.example/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0";
+        let info = json!({"featureInfo": [
+            {"tileLayer": "Mine", "capabilities": caps},
+            {"tileLayer": "Listed", "capabilities": caps, "public": true},
+        ]});
+        let pp = Popup::new(info, Coord::new(8.6, 46.65), 0, 0);
+        assert_eq!(pp.asks.len(), 1, "asked once for both");
+        assert_eq!(asked.lock().unwrap().clone(), [Reach::Public]);
+    }
+
+    /// A service's other layers are asked whatever became of the first's request: one refused for
+    /// reaching past its layer is said, and the next layer, whose request is within its own, is
+    /// asked.
+    #[test]
+    fn a_services_other_layers_are_asked_when_the_first_is_refused() {
+        use rustgis_engine::render::rustgis_tiles::address::Origin;
+        let _turn = crate::fetching::turn();
+        cache::set_fetcher_with_origin(move |url, ceiling, done, _| {
+            let origin = Origin::with_observed_reach(cache::split_download_limit(&url).0, ceiling).unwrap();
+            done(Ok(cache::Fetched { bytes: b"{}".to_vec(), origin }));
+        });
+        let host = "others-asked.example";
+        let caps = format!(
+            r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms" xmlns:xlink="http://www.w3.org/1999/xlink">
+<Service><Title>Test WMS</Title></Service>
+<Capability><Request><GetMap><Format>image/png</Format><DCPType><HTTP><Get><OnlineResource xlink:href="https://{host}/wms?"/></Get></HTTP></DCPType></GetMap>
+<GetFeatureInfo><Format>application/geo+json</Format><DCPType><HTTP><Get><OnlineResource xlink:href="http://192.168.9.5/info?"/></Get></HTTP></DCPType></GetFeatureInfo></Request>
+<Layer queryable="1"><Title>Root</Title><CRS>EPSG:3857</CRS><Layer><Name>a</Name><Title>A</Title></Layer><Layer><Name>b</Name><Title>B</Title></Layer></Layer></Capability></WMS_Capabilities>"#
+        );
+        let template = |layer: &str| {
+            format!(
+                "https://{host}/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=EPSG:3857&BBOX={{bbox-epsg-3857}}&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng"
+            )
+        };
+        let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+        s.run("map.addTiles", &json!({"url": template("a"), "name": "A", "overlay": true})).unwrap();
+        s.run("map.addTiles", &json!({"url": template("b"), "name": "B", "overlay": true})).unwrap();
+        // A was listed by a document read from the internet; B is the user's own.
+        cache::restrict_to_public(&template("a"));
+        s.run("map.goToXY", &json!({"lon": 8.6, "lat": 46.65, "scale": 10000})).unwrap();
+        let caps_url = rustgis_engine::data::ogc::wms_layer_of(&template("a")).unwrap().0;
+        let (map, opened) = (s.project.active_map, s.opened);
+        let mut app = RustGisApp::new(s);
+        let info = json!({"featureInfo": [{"tileLayer": "A", "capabilities": caps_url}, {"tileLayer": "B", "capabilities": caps_url}]});
+        let mut pp = Popup::new(info, Coord::new(8.6, 46.65), map, opened);
+        // The capabilities answer as the service gives them.
+        pp.asks[0].slot = std::sync::Arc::new(std::sync::Mutex::new(Some(Ok((caps.into_bytes(), Reach::Local)))));
+        app.map.popup = Some(pp);
+        let mark = app.session.notice_mark();
+        follow_asks(&mut app, &egui::Context::default());
+        let told: Vec<_> = app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert!(told.iter().any(|t| t.starts_with("A: ") && t.contains("local network")), "{told:?}");
+        let asked: Vec<_> = app.map.popup.as_ref().map(|pp| pp.asks.iter().map(|a| a.layer.clone()).collect()).unwrap_or_default();
+        assert_eq!(asked, ["B"], "B is asked");
+    }
+
+    /// Capabilities answer only the service they were asked of: a layer replaced meanwhile by
+    /// another service's, under the same name, neither learns from them nor has its own
+    /// capabilities held to the internet by them.
+    #[test]
+    fn capabilities_answer_only_the_service_they_were_asked_of() {
+        use rustgis_engine::render::rustgis_tiles::address::Origin;
+        let _turn = crate::fetching::turn();
+        cache::set_fetcher_with_origin(move |url, ceiling, done, _| {
+            let origin = Origin::with_observed_reach(cache::split_download_limit(&url).0, ceiling.min(Reach::Public)).unwrap();
+            done(Ok(cache::Fetched { bytes: b"<WMS_Capabilities version=\"1.3.0\"/>".to_vec(), origin }));
+        });
+        let template = |host: &str| {
+            format!(
+                "https://{host}/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=over&STYLES=&CRS=EPSG:3857&BBOX={{bbox-epsg-3857}}&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng"
+            )
+        };
+        let (first, second) = (template("caps-asked.example"), template("caps-replacement.example"));
+        let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+        s.run("map.addTiles", &json!({"url": first, "name": "Over", "overlay": true})).unwrap();
+        let (asked, replacement) =
+            (rustgis_engine::data::ogc::wms_layer_of(&first).unwrap().0, rustgis_engine::data::ogc::wms_layer_of(&second).unwrap().0);
+        let (map, opened) = (s.project.active_map, s.opened);
+        let mut app = RustGisApp::new(s);
+        app.map.popup =
+            Some(Popup::new(json!({"featureInfo": [{"tileLayer": "Over", "capabilities": asked}]}), Coord::new(8.6, 46.65), map, opened));
+        // The layer is replaced by another service's, with the same name, while the answer comes.
+        app.session.map_mut().tiles[0].url = second.clone();
+        follow_asks(&mut app, &egui::Context::default());
+        assert_eq!(cache::ceiling_for(&replacement), Reach::Local, "the replacement's own capabilities aren't held by another's answer");
+        assert!(app.session.map().tiles[0].feature_info.is_none(), "nor learned from it");
+    }
+
     /// Answers that land while the pop-up waits open it on the top result, with its feature
     /// selected: drawn over Countries, Over's feature comes first, and Switzerland, selected by the
     /// click, no longer is.
@@ -5636,7 +6243,7 @@ mod tests {
         let mut app = RustGisApp::new(s);
         let mut pp = Popup::new(info, Coord::new(8.6, 46.65), map, opened);
         let answer = br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Bern"},"geometry":null}]}"#;
-        let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(Ok(answer.to_vec()))));
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(Ok((answer.to_vec(), Reach::Local)))));
         pp.asks.push(Ask { layer: "Over".into(), also: Vec::new(), capabilities: false, request: None, slot });
         app.map.popup = Some(pp);
         follow_asks(&mut app, &egui::Context::default());
@@ -6113,6 +6720,181 @@ mod tests {
         }
     }
 
+    /// Map-only relay captures hide the editor; ordinary and later frames retain it.
+    /// Set the capture flag after logic, as the relay does, without opening a listener.
+    #[test]
+    fn radius_entry_respects_map_only_capture() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+        app.run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 860.0)).build_ui_state(
+            |ui, (app, hide): &mut (RustGisApp, bool)| {
+                app.logic(ui.ctx());
+                app.map.hide_overlays = *hide;
+                app.ui(ui);
+            },
+            (app, false),
+        );
+        h.run();
+        assert!(h.query_by_label("Radius").is_some());
+        h.state_mut().0.map.radius_text = "1000".into();
+        h.state_mut().0.ui.measurement_imperial = true;
+        h.state_mut().1 = true;
+        h.run();
+        assert!(h.query_by_label("Radius").is_none(), "map-only snapshots hide the radius editor");
+        assert_eq!(
+            crate::measure_units::parse_distance(&h.state().0.map.radius_text, true).unwrap(),
+            Some(1000.0),
+            "hidden controls preserve the entered physical distance"
+        );
+        h.state_mut().1 = false;
+        h.run();
+        assert!(h.query_by_label("Radius").is_some(), "normal selection keeps its editor");
+    }
+
+    /// A command refused after UI validation is reported once by the app dispatcher.
+    #[test]
+    fn typed_radius_command_failure_is_reported_once() {
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.state_mut().map.radius_text = "1 km".into();
+        h.state_mut().session.registry.commands.retain(|c| c.id != "select.byRadius");
+        let mark = h.state().session.notice_mark();
+        selection_click(&mut h, [0.5, 0.5]);
+        let errors: Vec<_> = h.state().session.notices_since(mark).iter().filter(|n| n.error).collect();
+        assert_eq!(errors.len(), 1, "a command refusal must produce one error notice");
+        assert!(errors[0].text.contains("select.byRadius"), "the notice names the refused command");
+        assert!(selection_rows(&h).is_empty());
+    }
+
+    /// A double-click with a typed radius selects once: the second click of the pair is the
+    /// double-click, which the tool takes without selecting again.
+    #[test]
+    fn typed_radius_double_click_selects_once() {
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.state_mut().map.radius_text = "1000".into();
+        h.run();
+        let depth = h.state().session.undo_depth();
+        selection_click(&mut h, [0.5, 0.5]);
+        selection_click(&mut h, [0.5, 0.5]);
+        assert_eq!(h.state().session.undo_depth(), depth + 1, "one selection step for the pair");
+    }
+
+    /// A click whose radius was refused keeps no mode: a quick same-mode click after the radius is
+    /// fixed still selects.
+    #[test]
+    fn typed_radius_refused_click_keeps_no_mode() {
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.state_mut().map.radius_text = "99999 km".into();
+        h.run();
+        let at = selection_screen(&h, [0.5, 0.5]);
+        selection_pointer(&mut h, at, Some(true), egui::Modifiers::NONE);
+        selection_pointer(&mut h, at, Some(false), egui::Modifiers::NONE);
+        assert!(selection_rows(&h).is_empty(), "over 5,000 km is refused");
+        h.state_mut().map.radius_text = "1000".into();
+        selection_pointer(&mut h, at, Some(true), egui::Modifiers::NONE);
+        selection_pointer(&mut h, at, Some(false), egui::Modifiers::NONE);
+        assert_eq!(selection_rows(&h), vec![0]);
+    }
+
+    /// Another tool in between ends a radius click's mode: a quick same-mode radius click after
+    /// switching back still selects.
+    #[test]
+    fn typed_radius_mode_ends_with_another_tool() {
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.state_mut().map.radius_text = "1000".into();
+        h.run();
+        let at = selection_screen(&h, [0.5, 0.5]);
+        selection_pointer(&mut h, at, Some(true), egui::Modifiers::NONE);
+        selection_pointer(&mut h, at, Some(false), egui::Modifiers::NONE);
+        assert_eq!(selection_rows(&h), vec![0]);
+        h.state_mut().run("select.clear", json!({})).unwrap();
+        h.state_mut().run("tool.set", json!({"tool":"explore"})).unwrap();
+        h.step();
+        assert!(h.state().map.radius_click.is_none(), "another tool ends it");
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        selection_pointer(&mut h, at, Some(true), egui::Modifiers::NONE);
+        selection_pointer(&mut h, at, Some(false), egui::Modifiers::NONE);
+        assert_eq!(selection_rows(&h), vec![0], "the quick click after switching back selects");
+    }
+
+    /// A quick second click with another mode (Ctrl to remove) is its own selection, though egui
+    /// reads the pair as a double-click.
+    #[test]
+    fn typed_radius_quick_click_with_another_mode_selects_again() {
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.state_mut().map.radius_text = "1000".into();
+        h.run();
+        let at = selection_screen(&h, [0.5, 0.5]);
+        selection_pointer(&mut h, at, Some(true), egui::Modifiers::NONE);
+        selection_pointer(&mut h, at, Some(false), egui::Modifiers::NONE);
+        assert_eq!(selection_rows(&h), vec![0]);
+        selection_pointer(&mut h, at, Some(true), egui::Modifiers::COMMAND);
+        selection_pointer(&mut h, at, Some(false), egui::Modifiers::COMMAND);
+        assert!(selection_rows(&h).is_empty(), "the Ctrl click removed it: {:?}", selection_rows(&h));
+    }
+
+    /// A circle near a local projection's boundary has valid extrema but an invalid arc.
+    #[test]
+    fn typed_radius_rejects_the_same_projection_boundary_as_drag() {
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.state_mut().run("select.rows", json!({"layer":"Points", "rows":[0]})).unwrap();
+        h.state_mut().run("map.projection", json!({"type":"local:0,45"})).unwrap();
+        h.state_mut().run("map.zoomToExtent", json!({"extent":[4,-61,6,-59]})).unwrap();
+        h.run();
+        let center = Coord::new(5.0, -60.0);
+        let rect = h.state().map.view_rect.unwrap().0;
+        assert!(validate_radius(h.state(), center, 2_250_000.0).is_ok(), "four extrema alone miss the projection boundary crossing");
+        assert!(radius_outline(h.state(), rect, center, 2_250_000.0).is_err(), "dragging rejects the sampled arc");
+        h.state_mut().map.radius_text = "2250 km".into();
+        let mark = h.state().session.notice_mark();
+        selection_click(&mut h, [5.0, -60.0]);
+        let errors: Vec<_> = h.state().session.notices_since(mark).iter().filter(|n| n.error).collect();
+        assert_eq!(errors.len(), 1, "typed circles must reject the same unsupported arc as a drag");
+        assert_eq!(errors[0].text, invalid_selection());
+        assert_eq!(selection_rows(&h), vec![0], "invalid input preserves selection");
+    }
+
+    /// Typed distances reach the real map handler in metres, preserve fractional values,
+    /// and obey the same add/remove modifiers as dragged radii.
+    #[test]
+    fn selection_tools_typed_radius_clicks_and_validation() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = selection_harness();
+        h.state_mut().run("tool.set", json!({"tool":"selectRadius"})).unwrap();
+        h.run();
+        h.get_by_label("Radius").click();
+        h.run();
+        h.event(egui::Event::Text("120.125 km".into()));
+        h.step();
+        selection_click(&mut h, [0.5, 0.5]);
+        assert_eq!(selection_rows(&h), vec![0]);
+        assert_eq!(crate::measure_units::parse_distance(&h.state().map.radius_text, false).unwrap(), Some(120125.0));
+        let at = selection_screen(&h, [2.5, 0.5]);
+        let add = egui::Modifiers { shift: true, ..egui::Modifiers::NONE };
+        selection_pointer(&mut h, at, Some(true), add);
+        selection_pointer(&mut h, at, Some(false), add);
+        assert_eq!(selection_rows(&h), vec![0, 2]);
+        let remove = egui::Modifiers { ctrl: true, command: true, ..egui::Modifiers::NONE };
+        selection_pointer(&mut h, at, Some(true), remove);
+        selection_pointer(&mut h, at, Some(false), remove);
+        assert_eq!(selection_rows(&h), vec![0]);
+        h.state_mut().map.radius_text = "NaN".into();
+        let mark = h.state().session.notice_mark();
+        selection_click(&mut h, [2., 2.]);
+        assert_eq!(selection_rows(&h), vec![0]);
+        assert_eq!(h.state().session.notices_since(mark).iter().filter(|n| n.error && n.text.contains("positive distance")).count(), 1);
+        h.state_mut().map.radius_text = "1000".into();
+        h.state_mut().ui.measurement_imperial = true;
+        h.step();
+        assert_eq!(crate::measure_units::parse_distance(&h.state().map.radius_text, true).unwrap(), Some(1000.0));
+    }
+
     #[test]
     fn selection_tools_radius_release_metric_and_plain_clicks() {
         let mut h = selection_harness();
@@ -6133,7 +6915,9 @@ mod tests {
             assert_eq!(selection_rows(&h), vec![0]);
             assert_eq!(h.state().session.tool, Tool::SelectRadius);
             assert!(h.state().map.radius_preview.is_none());
+            assert!(crate::measure_units::parse_distance(&h.state().map.radius_text, false).unwrap().is_some());
         }
+        h.state_mut().map.radius_text.clear();
         for tool in ["selectLasso", "selectRadius"] {
             h.state_mut().run("tool.set", json!({"tool": tool})).unwrap();
             selection_click(&mut h, [2., 2.]);
