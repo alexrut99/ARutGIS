@@ -89,27 +89,25 @@ impl rustgis_engine::data::progress::Probe for Stop {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<K, T: Send + 'static> Job<K, T> {
-    /// Runs `work` on a thread with its Cancel installed, the frame asked again when it lands.
-    fn spawn(what: K, ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Job<K, T> {
+    /// Runs `work` on a thread with its Cancel installed, the frame asked again when it lands. A
+    /// thread the system refuses ends the job with `refused` of why, as its answer: the work
+    /// isn't run on the UI thread, which would freeze the window without its Cancel.
+    fn spawn(what: K, ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static, refused: impl FnOnce(String) -> T) -> Job<K, T> {
         let (slot, stop): (crate::Slot<T>, _) = (Default::default(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let (out, probe, repaint) = (slot.clone(), Stop(stop.clone()), ctx.clone());
-        // Kept here too, so a thread the system refuses leaves the work to this one.
-        let work = Arc::new(std::sync::Mutex::new(Some(work)));
-        let taken = work.clone();
         let spawned = std::thread::Builder::new().name("3D scene".into()).spawn(move || {
             let _probe = rustgis_engine::data::progress::install(Some(Arc::new(probe)));
-            let Some(work) = taken.lock().ok().and_then(|mut w| w.take()) else { return };
             let r = work();
             if let Ok(mut o) = out.lock() {
                 *o = Some(r);
             }
             repaint.request_repaint();
         });
-        if spawned.is_err()
-            && let Some(work) = work.lock().ok().and_then(|mut w| w.take())
+        if let Err(e) = spawned
             && let Ok(mut o) = slot.lock()
         {
-            *o = Some(work());
+            let why = crate::i18n::fmt("The system refused a thread to do this on ({error}); try again", &[("error", &e.to_string())]);
+            *o = Some(refused(why));
         }
         Job { what, slot, stop }
     }
@@ -276,7 +274,7 @@ fn keep_built(app: &mut RustGisApp, scene: &Scene, ctx: &egui::Context) {
         if !current && app.scene3d.failed.as_ref() != Some(&key) && app.scene3d.building.is_none() {
             let map = app.session.map().detached();
             let s = scene.clone();
-            app.scene3d.building = Some(Job::spawn(key, ctx, move || scene3d::build(map, &s, Detail::SCREEN)));
+            app.scene3d.building = Some(Job::spawn(key, ctx, move || scene3d::build(map, &s, Detail::SCREEN), Err));
         }
         if app.scene3d.building.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
@@ -1120,7 +1118,7 @@ fn keep_picked(app: &mut RustGisApp, ctx: &egui::Context, b: &Arc<Built>, at: Po
         let want = (at.drawn.clone(), at.point);
         if !have(app) && app.scene3d.picking.as_ref().is_none_or(|j| j.what != want) {
             let b = b.clone();
-            app.scene3d.picking = Some(Job::spawn(want, ctx, move || looked(&b, &at)));
+            app.scene3d.picking = Some(Job::spawn(want, ctx, move || looked(&b, &at), Err));
         }
     }
     #[cfg(target_arch = "wasm32")]
@@ -1184,12 +1182,18 @@ fn keep_drawn(app: &mut RustGisApp, ctx: &egui::Context, b: &Arc<Built>, drawn: 
         let wanted = app.scene3d.texture.as_ref().is_none_or(|(d, _)| *d != drawn) && app.scene3d.undrawn.as_ref() != Some(&drawn);
         if wanted && app.scene3d.drawing.is_none() {
             let (b, cam) = (b.clone(), *cam);
-            app.scene3d.drawing = Some(Job::spawn(drawn, ctx, move || {
-                let start = web_time::Instant::now();
-                scene3d::draw_with(&b, &cam, look, w, h, ppp, 1).ok().map(|pm| {
-                    (egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], pm.data()), start.elapsed().as_secs_f32())
-                })
-            }));
+            app.scene3d.drawing = Some(Job::spawn(
+                drawn,
+                ctx,
+                move || {
+                    let start = web_time::Instant::now();
+                    scene3d::draw_with(&b, &cam, look, w, h, ppp, 1).ok().map(|pm| {
+                        (egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], pm.data()), start.elapsed().as_secs_f32())
+                    })
+                },
+                // Not drawn: the view says so, and doesn't ask again for this picture.
+                |_| None,
+            ));
         }
     }
     #[cfg(target_arch = "wasm32")]
