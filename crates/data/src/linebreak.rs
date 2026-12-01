@@ -112,7 +112,9 @@ mod tests {
         // Lao too; text too long to look at has none, and the same text is found the same again.
         assert!(!breaks("ຫຼວງພະບາງເມືອງມໍລະດົກໂລກ").is_empty());
         assert!(breaks(&"แผนที่".repeat(2000)).is_empty());
-        assert_eq!(breaks("แผนที่แสดง"), breaks("แผนที่แสดง"));
+        let first = breaks("แผนที่แสดง");
+        assert!(!first.is_empty());
+        assert_eq!(breaks("แผนที่แสดง"), first);
         for junk in ["\u{0E48}\u{0E48}\u{0E48}", "เ", "ก\u{0}ข", "แ แ แ"] {
             let _ = pieces(junk);
         }

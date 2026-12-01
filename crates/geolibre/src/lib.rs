@@ -36,6 +36,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use rustgis_analysis::{Inputs, Output, OutputLayer, ParamKind, ParamSpec, ToolResult, ToolSpec};
+use rustgis_data::loss::{LossCode, LossMessage, Note};
 use rustgis_data::raster::{Crs, Transformer};
 use rustgis_data::{Coord, Dataset, Extent, Geometry};
 use serde_json::{Value, json};
@@ -458,8 +459,8 @@ pub struct Job {
     /// (file name, layer name) for each declared output.
     outputs: Vec<(String, String)>,
     crs: Crs,
-    /// Problems found while staging that don't stop the run.
-    notes: Vec<String>,
+    /// Problems found while staging that don't stop the run; a loss keeps its code to [`finish`].
+    notes: Vec<Note>,
 }
 
 impl Job {
@@ -535,7 +536,10 @@ fn stage(inputs: &dyn Inputs, value: &str, data: Data, tf: &Transformer, job: &m
         }
         let (bytes, lost) = vector_bytes(ds, inputs.selection(value), job.crs, tf)?;
         if lost > 0 {
-            job.notes.push(format!("{value}: {lost} features lie outside the working coordinate system and were passed without geometry"));
+            job.notes.push(Note::loss(
+                LossCode::DroppedGeometry,
+                format!("{value}: {lost} features lie outside the working coordinate system and were passed without geometry"),
+            ));
         }
         return Ok(job.stage(value, "geojson", bytes));
     }
@@ -772,7 +776,7 @@ fn prepare_with(spec: &ToolSpec, meta: &Meta, inputs: &dyn Inputs, params: &Valu
                 {
                     let (order, note) = calculator_order(expression, list, inputs).map_err(|e| format!("{}: {e}", spec.name))?;
                     list = order;
-                    job.notes.extend(note.map(|n| format!("{}: {n}", spec.name)));
+                    job.notes.extend(note.map(|n| Note::plain(format!("{}: {n}", spec.name))));
                 }
                 let files = list.into_iter().map(|n| stage(inputs, n, p.data, &tf, &mut job)).collect::<Result<Vec<_>, _>>()?;
                 if !files.is_empty() {
@@ -813,17 +817,25 @@ fn prepare_with(spec: &ToolSpec, meta: &Meta, inputs: &dyn Inputs, params: &Valu
     }
     // One notice per kind, with a count.
     if !renamed.is_empty() {
-        job.notes.push(format!("{}: {} output name(s) in use already, so numbered: {}", spec.name, renamed.len(), renamed.join(", ")));
+        job.notes.push(Note::plain(format!(
+            "{}: {} output name(s) in use already, so numbered: {}",
+            spec.name,
+            renamed.len(),
+            renamed.join(", ")
+        )));
     }
     if shortened {
-        job.notes.push(format!("{}: the output name is cut to fit each output's own name within {MAX_OUTPUT_NAME} characters", spec.name));
+        job.notes.push(Note::plain(format!(
+            "{}: the output name is cut to fit each output's own name within {MAX_OUTPUT_NAME} characters",
+            spec.name
+        )));
     }
     Ok(job)
 }
 
 /// The layer name given in [`OUTPUT`], trimmed, or `None` for the tool's own name. Cut to
 /// [`MAX_OUTPUT_NAME`] characters, which is said.
-fn output_name(spec: &ToolSpec, params: &Value, notes: &mut Vec<String>) -> Result<Option<String>, String> {
+fn output_name(spec: &ToolSpec, params: &Value, notes: &mut Vec<Note>) -> Result<Option<String>, String> {
     let name = match params.get(OUTPUT) {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(s)) => s.trim(),
@@ -834,7 +846,9 @@ fn output_name(spec: &ToolSpec, params: &Value, notes: &mut Vec<String>) -> Resu
     }
     let n = name.chars().count();
     if n > MAX_OUTPUT_NAME {
-        notes.push(format!("{}: the output name is cut from {n} to {MAX_OUTPUT_NAME} characters", spec.name));
+        // Plain: the layer's name is the tool's own naming, not data a file or layer holds, and the
+        // fix for a cut (a format that holds more text) isn't one for a name.
+        notes.push(Note::plain(format!("{}: the output name is cut from {n} to {MAX_OUTPUT_NAME} characters", spec.name)));
     }
     Ok(Some(name.chars().take(MAX_OUTPUT_NAME).collect()))
 }
@@ -861,14 +875,184 @@ fn looks_projected(ds: &Dataset) -> bool {
     ds.extent().beyond_lonlat()
 }
 
+/// `bytes` without a byte-order mark, when they start as a JSON object (after white space) rather
+/// than with a TIFF's signature (which never starts with `{`).
+fn json_not_tiff(bytes: &[u8]) -> Option<&[u8]> {
+    let json = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
+    (json.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')).then_some(json)
+}
+
+/// A JSON object (after white space; [`json_not_tiff`] has left out a byte-order mark) whose own
+/// `type` ([`own_type`]) is one of GeoJSON's (a feature collection, a feature or a geometry),
+/// TopoJSON's or CityJSON's, which RustGIS reads as layers. Whether the document parses doesn't
+/// matter: GeoJSON cut short while it was written is read, so the reader's error is shown rather
+/// than its text. Anything else is a report: a list, plain text, or an object with no `type`, with
+/// a `type` that isn't text, or with another one.
+fn is_geojson(json: &[u8]) -> bool {
+    const TYPES: [&str; 11] = [
+        "FeatureCollection",
+        "Topology",
+        "CityJSON",
+        "Feature",
+        "Point",
+        "MultiPoint",
+        "LineString",
+        "MultiLineString",
+        "Polygon",
+        "MultiPolygon",
+        "GeometryCollection",
+    ];
+    json.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') && own_type(json).is_some_and(|t| TYPES.contains(&t.as_str()))
+}
+
+/// The `type` member of the JSON object `json` starts with, when its value is a string: among the
+/// object's own members, wherever it comes (after a `crs`, after the features), not one nested in
+/// them; names and values with their escapes decoded (`"\u0074ype"` is `"type"`). The first `type`
+/// counts, should there be two. One pass, stopping at the `type` or at the object's end, and the
+/// same whether the document is whole or cut short.
+fn own_type(json: &[u8]) -> Option<String> {
+    /// What the last of the object's own tokens was, as far as finding `"type": "…"` goes.
+    #[derive(PartialEq)]
+    enum Last {
+        Other,
+        TypeName,
+        TypeColon,
+    }
+    let (mut depth, mut i, mut last) = (0usize, 0usize, Last::Other);
+    while let Some(&b) = json.get(i) {
+        match b {
+            b'"' => {
+                let (text, next) = json_string(json, i + 1, depth == 1);
+                i = next;
+                if depth == 1 {
+                    if last == Last::TypeColon {
+                        return text;
+                    }
+                    last = if text.as_deref() == Some("type") { Last::TypeName } else { Last::Other };
+                }
+                continue;
+            }
+            b'{' | b'[' => {
+                depth += 1;
+                if depth == 2 {
+                    last = Last::Other;
+                }
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return None;
+                }
+            }
+            b':' if depth == 1 => last = if last == Last::TypeName { Last::TypeColon } else { Last::Other },
+            _ if b.is_ascii_whitespace() => {}
+            _ if depth == 1 => last = Last::Other,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The JSON string whose text starts at `json[start]` (after its opening quote), its escapes
+/// decoded when `decode` (else `None`, only skipped), and where after its closing quote the
+/// document goes on (its end, when it is cut short inside the string).
+fn json_string(json: &[u8], start: usize, decode: bool) -> (Option<String>, usize) {
+    let mut out = Vec::new();
+    let mut i = start;
+    while let Some(&b) = json.get(i) {
+        match b {
+            b'"' => return (decode.then(|| String::from_utf8_lossy(&out).into_owned()), i + 1),
+            b'\\' => {
+                let Some(&e) = json.get(i + 1) else { break };
+                i += 2;
+                if !decode {
+                    continue;
+                }
+                match e {
+                    b'u' => {
+                        let hex = |at: usize| {
+                            json.get(at..at + 4)
+                                .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+                                .and_then(|h| std::str::from_utf8(h).ok())
+                                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                        };
+                        let Some(mut code) = hex(i) else { continue };
+                        i += 4;
+                        // A pair of surrogates is one character.
+                        if (0xD800..0xDC00).contains(&code)
+                            && json.get(i..i + 2) == Some(b"\\u".as_slice())
+                            && let Some(low) = hex(i + 2).filter(|l| (0xDC00..0xE000).contains(l))
+                        {
+                            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                            i += 6;
+                        }
+                        let c = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
+                        out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                    }
+                    b'n' => out.push(b'\n'),
+                    b't' => out.push(b'\t'),
+                    b'r' => out.push(b'\r'),
+                    b'b' => out.push(0x08),
+                    b'f' => out.push(0x0C),
+                    other => out.push(other),
+                }
+                continue;
+            }
+            _ => {
+                if decode {
+                    out.push(b);
+                }
+            }
+        }
+        i += 1;
+    }
+    (decode.then(|| String::from_utf8_lossy(&out).into_owned()), json.len())
+}
+
 /// Reads one output file back as a layer, table or message. `dir` is the native working folder,
 /// for formats read with their sidecar files (shapefiles).
-fn load(file_name: &str, bytes: &[u8], layer_name: &str, job: &Job, dir: Option<&Path>, messages: &mut Vec<String>) -> Option<OutputLayer> {
-    let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+fn load(
+    file_name: &str,
+    bytes: &[u8],
+    layer_name: &str,
+    job: &Job,
+    dir: Option<&Path>,
+    messages: &mut Vec<String>,
+    losses: &mut Vec<LossMessage>,
+) -> Option<OutputLayer> {
+    let mut ext = Path::new(file_name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    // A tool whose manifest calls its vector output a raster writes GeoJSON into the `.tif` it is
+    // given (Longest Flowpath, #2762): read by what it holds, GeoJSON as `.json` and another JSON
+    // document (a report) as text. A JSON object is taken without its byte-order mark, which the
+    // JSON reader refuses; whether it is a layer ([`is_geojson`]) is worked out once, in a pass
+    // over its members up to its `type`, and only where it decides something (not for a `.geojson`).
+    let object = if matches!(ext.as_str(), "tif" | "tiff" | "json" | "geojson") { json_not_tiff(bytes) } else { None };
+    let layer = matches!(ext.as_str(), "tif" | "tiff" | "json") && object.is_some_and(is_geojson);
+    let renamed;
+    // The name the tool wrote: the reader's errors and notes say it, not the renamed one the user
+    // never sees (which only picks the reader's format).
+    let original = file_name;
+    let (file_name, bytes) = match object {
+        Some(json) if matches!(ext.as_str(), "tif" | "tiff") => {
+            ext = if layer { "json" } else { "txt" }.into();
+            renamed = Path::new(file_name).with_extension(&ext).display().to_string();
+            (renamed.as_str(), json)
+        }
+        // A `.json` object that isn't GeoJSON (the reader would take it for a feature without a
+        // geometry) is shown as a report, as it is from a `.tif`.
+        Some(json) if ext == "json" && !layer => {
+            ext = "txt".into();
+            (file_name, json)
+        }
+        Some(json) => (file_name, json),
+        None if matches!(ext.as_str(), "json" | "geojson") => (file_name, bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes)),
+        None => (file_name, bytes),
+    };
     match ext.as_str() {
         "tif" | "tiff" | "asc" => match rustgis_data::raster::read_bytes(file_name, bytes) {
             Ok(grey) => {
-                let bytes = if ext == "asc" { bytes.to_vec() } else { colours_split(&grey, bytes, layer_name, messages) };
+                let bytes = if ext == "asc" { bytes.to_vec() } else { colours_split(&grey, bytes, layer_name, messages, losses) };
                 Some(OutputLayer::Raster { name: layer_name.to_string(), file_name: file_name.to_string(), bytes })
             }
             Err(e) => {
@@ -877,13 +1061,28 @@ fn load(file_name: &str, bytes: &[u8], layer_name: &str, job: &Job, dir: Option<
             }
         },
         "geojson" | "json" | "shp" | "csv" => {
+            // Only the name a message starts with, as the readers name the file: the same text
+            // elsewhere in it (a `crs` name, a value) is the file's own and kept.
+            let as_written = |text: String| match text.strip_prefix(file_name) {
+                Some(rest) if file_name != original => format!("{original}{rest}"),
+                _ => text,
+            };
             let read = match (ext.as_str(), dir) {
                 ("shp", Some(d)) => rustgis_data::io::read_path(&d.join(file_name)),
                 _ => rustgis_data::io::read_bytes(file_name, bytes),
             };
             match read {
-                Ok((mut ds, _)) => {
+                Ok((mut ds, report)) => {
                     ds.name = layer_name.to_string();
+                    // What the reader left out or assumed (features without a geometry it reads, Z
+                    // values, a `crs` it doesn't know) is said, as when the file is added.
+                    for note in report.messages {
+                        let note = note.map_text(as_written).prefixed(layer_name);
+                        match note.loss {
+                            Some(code) => losses.push(LossMessage { code, text: note.text }),
+                            None => messages.push(note.text),
+                        }
+                    }
                     // An output that says its system (a .prj, a GeoJSON `crs`) is held in it as
                     // read; one in the working system that doesn't is relabelled to it.
                     if job.crs != Crs::LonLat && ds.coord_crs() == Crs::LonLat && looks_projected(&ds) {
@@ -891,15 +1090,30 @@ fn load(file_name: &str, bytes: &[u8], layer_name: &str, job: &Job, dir: Option<
                             Ok(to) => {
                                 ds.held_in = job.crs;
                                 ds.crs = Some(job.crs);
-                                // Every place the layer keeps has one in longitude/latitude, as when
-                                // it was converted there: a feature with one that hasn't is kept
-                                // without geometry. Each place is converted to be checked; the layer
-                                // keeps its own.
-                                let lost = convert_features(&mut ds, |c| to.point(c).filter(|l| l.is_finite()).map(|_| c));
-                                if lost > 0 {
+                                // A feature with a place that can't be given in longitude/latitude
+                                // is kept as read, and counted: it doesn't draw (#2032 C2f-4b). Each
+                                // place is converted to be checked; the layer keeps its own.
+                                let (mut lost, mut beyond, mut placed) = (0usize, 0usize, 0usize);
+                                for g in ds.features.rows().filter_map(|r| r.geometry()) {
+                                    match Dataset::converted_to_lonlat(&to, g) {
+                                        Some(l) => {
+                                            placed += 1;
+                                            beyond += usize::from(l.extent().beyond_lonlat());
+                                        }
+                                        None => lost += 1,
+                                    }
+                                }
+                                if beyond > 0 {
+                                    let have = if beyond == 1 { "feature has" } else { "features have" };
                                     messages.push(format!(
-                                        "{layer_name}: {lost} features couldn't be converted to longitude/latitude and have no geometry"
+                                        "{layer_name}: {beyond} {have} coordinates that come out beyond longitude/latitude once converted from {}: it may not be their coordinate system, and they may draw out of place",
+                                        job.crs.label()
                                     ));
+                                }
+                                // In the words every reader uses, with Define Projection's
+                                // advice when none of them has a place.
+                                if let Some(note) = rustgis_data::io::kept_unplaced_note("features", lost, placed == 0, job.crs) {
+                                    messages.push(format!("{layer_name}: {note}"));
                                 }
                             }
                             // Not held in a system it can't be converted from: kept as read, and said.
@@ -912,19 +1126,19 @@ fn load(file_name: &str, bytes: &[u8], layer_name: &str, job: &Job, dir: Option<
                     }
                     Some(if ds.features.iter().all(|f| f.geometry.is_none()) { OutputLayer::Table(ds) } else { OutputLayer::Vector(ds) })
                 }
-                // A JSON report rather than GeoJSON: show it.
-                Err(_) if ext == "json" => {
-                    text_message(bytes, layer_name, messages);
+                // A JSON report rather than GeoJSON: show it. GeoJSON that can't be read says why.
+                Err(_) if ext == "json" && !layer => {
+                    text_message(bytes, layer_name, false, messages);
                     None
                 }
                 Err(e) => {
-                    messages.push(format!("{layer_name}: {e}"));
+                    messages.push(format!("{layer_name}: {}", as_written(e.to_string())));
                     None
                 }
             }
         }
         "txt" | "html" | "htm" => {
-            text_message(bytes, layer_name, messages);
+            text_message(bytes, layer_name, ext != "txt", messages);
             None
         }
         _ => {
@@ -938,7 +1152,13 @@ fn load(file_name: &str, bytes: &[u8], layer_name: &str, job: &Job, dir: Option<
 /// `0xAABBGGRR`, as Panchromatic Sharpening writes by default) rewritten as red, green, blue and
 /// alpha byte bands before anything holds it as `f32`, which drops the red byte (#2594), and said;
 /// any other as the tool wrote it. `grey` is the file as read.
-fn colours_split(grey: &rustgis_data::raster::Raster, bytes: &[u8], layer_name: &str, messages: &mut Vec<String>) -> Vec<u8> {
+fn colours_split(
+    grey: &rustgis_data::raster::Raster,
+    bytes: &[u8],
+    layer_name: &str,
+    messages: &mut Vec<String>,
+    losses: &mut Vec<LossMessage>,
+) -> Vec<u8> {
     use rustgis_data::raster::geotiff;
     match geotiff::unpack_rgba(grey, bytes).and_then(|r| r.map(|r| geotiff::write_all(&r)).transpose()) {
         Ok(Some(rgba)) => {
@@ -946,10 +1166,23 @@ fn colours_split(grey: &rustgis_data::raster::Raster, bytes: &[u8], layer_name: 
                 "{layer_name}: its one band of packed colours (alpha, blue, green and red bytes) was split into red, green and blue bands, see-through where alpha is 0 or the pixel is no-data"
             ));
             // What reading the tool's file left out, which the rewritten file no longer shows.
-            messages.extend(grey.lost.iter().map(|l| format!("{layer_name}: {l}")));
+            for note in grey.lost.iter().cloned() {
+                let note = note.prefixed(layer_name);
+                match note.loss {
+                    Some(code) => losses.push(LossMessage { code, text: note.text }),
+                    None => messages.push(note.text),
+                }
+            }
             rgba
         }
         Ok(None) => bytes.to_vec(),
+        // Undecided: the band may not be colour at all, so no loss is claimed.
+        Err(rustgis_data::DataError::Unsupported(why)) => {
+            messages.push(format!(
+                "{layer_name}: its one band couldn't be checked for packed colours ({why}): it is kept as written; if it holds packed colours, their red byte is lost"
+            ));
+            bytes.to_vec()
+        }
         Err(e) => {
             messages.push(format!(
                 "{layer_name}: its one band of packed colours couldn't be split into red, green and blue bands ({e}): it is kept as one band of 32-bit floats, which lose the red byte"
@@ -959,12 +1192,11 @@ fn colours_split(grey: &rustgis_data::raster::Raster, bytes: &[u8], layer_name: 
     }
 }
 
-/// The start of a text or HTML report as a message.
-fn text_message(bytes: &[u8], layer_name: &str, messages: &mut Vec<String>) {
-    let text = String::from_utf8_lossy(bytes);
+/// `html` without its tags.
+fn strip_tags(html: &str) -> String {
     let mut plain = String::new();
     let mut in_tag = false;
-    for c in text.chars() {
+    for c in html.chars() {
         match c {
             '<' => in_tag = true,
             '>' => in_tag = false,
@@ -972,9 +1204,43 @@ fn text_message(bytes: &[u8], layer_name: &str, messages: &mut Vec<String>) {
             _ => {}
         }
     }
-    let lines: Vec<&str> = plain.lines().map(str::trim).filter(|l| !l.is_empty()).take(30).collect();
+    plain
+}
+
+/// The most lines of a report shown.
+const REPORT_LINES: usize = 30;
+/// The most characters of a report's line shown (a JSON report may be one long line).
+const REPORT_LINE_CHARS: usize = 500;
+
+/// The start of a text, JSON or (`html`) HTML report as a message, its tags left out, saying how many
+/// more lines it has.
+fn text_message(bytes: &[u8], layer_name: &str, html: bool, messages: &mut Vec<String>) {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim_start_matches('\u{feff}');
+    let plain: std::borrow::Cow<str> = if html { strip_tags(text).into() } else { text.into() };
+    // The first lines kept, the rest only counted, so a large report costs no more than its text.
+    let mut rest = plain.lines().map(str::trim).filter(|l| !l.is_empty());
+    let shown: Vec<&str> = rest.by_ref().take(REPORT_LINES).collect();
+    let more = rest.count();
+    let mut cut = 0;
+    let lines: Vec<String> = shown
+        .iter()
+        .map(|l| match l.char_indices().nth(REPORT_LINE_CHARS) {
+            Some((at, _)) => {
+                cut += 1;
+                format!("{}…", l.get(..at).unwrap_or(l))
+            }
+            None => l.to_string(),
+        })
+        .collect();
     if !lines.is_empty() {
         messages.push(format!("{layer_name}:\n{}", lines.join("\n")));
+    }
+    if more > 0 {
+        messages.push(format!("{layer_name}: the report's other {more} non-empty lines aren't shown"));
+    }
+    if cut > 0 {
+        messages.push(format!("{layer_name}: lines of the report cut at {REPORT_LINE_CHARS} characters: {cut}"));
     }
 }
 
@@ -990,7 +1256,14 @@ pub fn finish(job: &Job, files: &[(String, Vec<u8>)], lines: &[String], dir: Opt
         }
         _ => serde_json::Map::new(),
     };
-    let mut messages = job.notes.clone();
+    let mut messages = Vec::new();
+    let mut losses = Vec::new();
+    for note in job.notes.iter().cloned() {
+        match note.loss {
+            Some(code) => losses.push(LossMessage { code, text: note.text }),
+            None => messages.push(note.text),
+        }
+    }
     messages.extend(lines.into_iter().take(40).map(str::to_string));
 
     let mut layers = Vec::new();
@@ -1004,7 +1277,7 @@ pub fn finish(job: &Job, files: &[(String, Vec<u8>)], lines: &[String], dir: Opt
             })
         });
         if let Some((f, bytes)) = found
-            && let Some(l) = load(f, bytes, name, job, dir, &mut messages)
+            && let Some(l) = load(f, bytes, name, job, dir, &mut messages, &mut losses)
         {
             layers.push(l);
         }
@@ -1024,10 +1297,10 @@ pub fn finish(job: &Job, files: &[(String, Vec<u8>)], lines: &[String], dir: Opt
         let text: String = text.chars().take(2000).collect();
         messages.push(format!("{}: {text}", label_of(k)));
     }
-    if layers.is_empty() && messages.is_empty() {
+    if layers.is_empty() && messages.is_empty() && losses.is_empty() {
         messages.push(format!("{} finished without output", job.name));
     }
-    ToolResult { losses: Vec::new(), output: Output::Layers(layers), messages }
+    ToolResult { losses, output: Output::Layers(layers), messages }
 }
 
 /// Runs a tool to completion: natively through the `geolibre` program; in the browser the

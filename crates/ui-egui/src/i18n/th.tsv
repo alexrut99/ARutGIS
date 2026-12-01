@@ -4404,7 +4404,6 @@ Title type	รูปแบบตัวอักษรหัวเรื่อง
 Layer name type	รูปแบบตัวอักษรชื่อชั้นข้อมูล
 Label type	รูปแบบตัวอักษรคำอธิบาย
 Legend items	รายการในคำอธิบายสัญลักษณ์
-Type the text the legend shows; empty shows the layer's own. Symbology changes the symbols.	พิมพ์ข้อความที่จะแสดงในคำอธิบายสัญลักษณ์ เว้นว่างเพื่อใช้ชื่อเดิมของชั้นข้อมูล กดปุ่มสัญลักษณ์เพื่อเปลี่ยนสัญลักษณ์
 Symbology…	สัญลักษณ์…
 Change this layer's symbols and labels	เปลี่ยนสัญลักษณ์และป้ายกำกับของชั้นข้อมูลนี้
 Shown as	แสดงเป็น
@@ -6161,3 +6160,658 @@ Track	เส้นทาง
 {n} positions were left out of the track: each was alone between two breaks, too few for a line.	ไม่ได้รวม {n} ตำแหน่งในเส้นทาง: แต่ละตำแหน่งอยู่ลำพังระหว่างช่วงขาด น้อยเกินไปที่จะเป็นเส้น
 {n} positions were left out of the track: each was less exact than {m} m.	ไม่ได้รวม {n} ตำแหน่งในเส้นทาง: แต่ละตำแหน่งแม่นยำน้อยกว่า {m} m
 {n} positions	{n} ตำแหน่ง
+(linked)	(เชื่อมโยง)
+(linked, {note})	(เชื่อมโยง, {note})
+18TWL8395907350 · 2600000 mE 1200000 mN EPSG:2056	18TWL8395907350 · 2600000 mE 1200000 mN EPSG:2056
+A country's administrative boundaries from geoBoundaries (CC BY 4.0): the country itself (ADM0), its first-level divisions (ADM1) and finer ones.	ขอบเขตการปกครองของประเทศจาก geoBoundaries (CC BY 4.0): ตัวประเทศ (ADM0) เขตการปกครองระดับแรก (ADM1) และระดับที่ละเอียดกว่า
+A key entered now will be kept for this session only.	คีย์ที่ป้อนตอนนี้จะเก็บไว้เฉพาะในเซสชันนี้
+a layer isn't cut: copy it, then remove it with Delete	ตัดชั้นข้อมูลไม่ได้: ให้คัดลอก แล้วลบด้วย Delete
+a number is too large to read ({e})	ตัวเลขใหญ่เกินกว่าจะอ่านได้ ({e})
+A picture of the results is left out: {first}	ไม่ได้รวมภาพของผลลัพธ์: {first}
+A PNG, JPEG or SVG file as the marker	ไฟล์ PNG, JPEG หรือ SVG เป็นสัญลักษณ์จุด
+A raster file, read as the mosaic runs: it isn't added to the map	ไฟล์ราสเตอร์ ที่อ่านขณะต่อภาพโมเสก: ไม่ถูกเพิ่มลงในแผนที่
+Add a raster to mask by its values.	เพิ่มราสเตอร์เพื่อมาสก์ตามค่าของมัน
+Add a raster's profile beside the map frame, along one of its section lines.	เพิ่มภาพตัดขวางของราสเตอร์ข้างกรอบแผนที่ ตามเส้นตัดขวางเส้นหนึ่งของกรอบ
+Add File…	เพิ่มไฟล์…
+Add Point	เพิ่มจุด
+Add this asset to the map	เพิ่มรายการนี้ลงในแผนที่
+Add to map	เพิ่มลงในแผนที่
+Add to: {layer}	เพิ่มลงใน: {layer}
+Add two or more rasters	เพิ่มราสเตอร์ตั้งแต่สองชุดขึ้นไป
+ADM1 — first-level divisions	ADM1 — เขตการปกครองระดับแรก
+ADM2 — second-level divisions	ADM2 — เขตการปกครองระดับที่สอง
+ADM3 — third-level divisions	ADM3 — เขตการปกครองระดับที่สาม
+ADM4 — fourth-level divisions	ADM4 — เขตการปกครองระดับที่สี่
+ADM5 — fifth-level divisions	ADM5 — เขตการปกครองระดับที่ห้า
+Aerial perspective	มุมมองทางอากาศ
+Agent threads stopped: {n}.	หยุดเธรดของเอเจนต์แล้ว: {n}
+Agents on this computer can still control RustGIS: that isn't part of the extension. Click its status in the status bar to stop it.	เอเจนต์บนคอมพิวเตอร์นี้ยังควบคุม ARutGIS ได้: ส่วนนั้นไม่ได้อยู่ในส่วนขยายนี้ คลิกสถานะของมันในแถบสถานะเพื่อหยุด
+Aggregate Points to Grid	รวมจุดลงกริด
+Another layer has a listed layer's name: rename one of them	ชั้นข้อมูลอื่นมีชื่อเดียวกับชั้นข้อมูลในรายการ: เปลี่ยนชื่อชั้นใดชั้นหนึ่ง
+ArcGIS Pro connection file	ไฟล์การเชื่อมต่อของ ArcGIS Pro
+As listed	ตามลำดับที่ระบุ
+Ask OpenRouter to exclude endpoints that collect request data. Turning this off permits more endpoints, subject to your OpenRouter account settings.	ขอให้ OpenRouter ไม่ใช้ปลายทางที่เก็บข้อมูลคำขอ ปิดตัวเลือกนี้จะยอมให้ใช้ปลายทางได้มากขึ้น ตามการตั้งค่าบัญชี OpenRouter ของคุณ
+Assets	รายการ
+At most {count} messages wait for the assistant: this one isn't sent.	ข้อความที่รอผู้ช่วยมีได้ไม่เกิน {count} ข้อความ: ข้อความนี้จึงไม่ถูกส่ง
+At the default address: {description}	ที่ที่อยู่เริ่มต้น: {description}
+Availability for {level} couldn't be read ({error}); this level remains offered without unit counts.	อ่านข้อมูลที่มีของระดับ {level} ไม่ได้ ({error}) ระดับนี้ยังให้เลือกได้แต่ไม่มีจำนวนหน่วย
+By name	ตามชื่อ
+Case	ตัวพิมพ์
+Cells of a grid system (H3 hexagons, S2 quadrilaterals, A5 pentagons, or flat hexagons anchored on the map's plane) at a resolution, over the map's extent, a layer or the world, as polygons with their ids.	เซลล์ของระบบกริด (หกเหลี่ยม H3 สี่เหลี่ยม S2 ห้าเหลี่ยม A5 หรือหกเหลี่ยมบนระนาบของแผนที่) ที่ความละเอียดหนึ่ง ครอบคลุมขอบเขตแผนที่ ชั้นข้อมูล หรือทั้งโลก เป็นรูปหลายเหลี่ยมพร้อมรหัสของเซลล์
+Check DEM	ตรวจ DEM
+Choose a PostGIS layer	เลือกชั้นข้อมูล PostGIS
+Choose an image, or the grid without an image (Web Mercator grid metres, or the layer's own grid), before drawing.	เลือกภาพ หรือกริดโดยไม่มีภาพ (เมตรกริด Web Mercator หรือกริดของชั้นข้อมูลเอง) ก่อนวาด
+Clearance	ระยะเว้น
+Clip a raster to polygons or the view, or resample it.	ตัดราสเตอร์ตามรูปหลายเหลี่ยมหรือมุมมอง หรือสุ่มค่าใหม่
+Conflicts	ความขัดแย้ง
+Conflicts: {area}	ความขัดแย้ง: {area}
+Connect even though the server's certificate isn't from an authority this computer trusts, as ArcGIS Pro and SQL Server Management Studio do with Trust server certificate. SQL Server's own self-signed certificate needs it. Tick it only for your organisation's server.	เชื่อมต่อแม้ใบรับรองของเซิร์ฟเวอร์ไม่ได้มาจากผู้ออกใบรับรองที่คอมพิวเตอร์นี้เชื่อถือ เหมือนที่ ArcGIS Pro และ SQL Server Management Studio ทำเมื่อเลือก Trust server certificate ใบรับรองที่ SQL Server ลงนามเองต้องใช้ตัวเลือกนี้ เลือกเฉพาะกับเซิร์ฟเวอร์ขององค์กรคุณเท่านั้น
+Coordinate system (blank: longitude/latitude)	ระบบพิกัด (ว่าง: ลองจิจูด/ละติจูด)
+Coordinates in	พิกัดใน
+Coordinates in {format}. Click to switch: map coordinates, decimal degrees, DMS, UTM, MGRS, layer coordinates. Map coordinates are in the map's coordinate system, named beside them, and in degrees on the globe and on another body's map. Layer coordinates are in the projected coordinate system the active layer was read in, named beside them, and in degrees for a layer in degrees, with no layer active and on another body's map. UTM and MGRS are grids of the Earth, read in UPS north of 84° N and south of 80° S.	พิกัดแบบ {format} คลิกเพื่อสลับ: พิกัดแผนที่ องศาทศนิยม องศา-ลิปดา-ฟิลิปดา UTM MGRS พิกัดชั้นข้อมูล พิกัดแผนที่อยู่ในระบบพิกัดของแผนที่ซึ่งระบุชื่อไว้ข้าง ๆ และเป็นองศาเมื่อเป็นลูกโลกหรือแผนที่ของดาวดวงอื่น พิกัดชั้นข้อมูลอยู่ในระบบพิกัดฉายที่ใช้อ่านชั้นข้อมูลที่เลือกอยู่ ซึ่งระบุชื่อไว้ข้าง ๆ และเป็นองศาเมื่อชั้นข้อมูลเป็นองศา เมื่อไม่ได้เลือกชั้นข้อมูล และบนแผนที่ของดาวดวงอื่น UTM และ MGRS เป็นกริดของโลก ซึ่งใช้ UPS ทางเหนือของ 84° N และทางใต้ของ 80° S
+Coordinates use the system below, independently of the map. A new Points layer is saved in the project.	พิกัดใช้ระบบด้านล่าง โดยไม่ขึ้นกับแผนที่ ชั้นข้อมูลจุดใหม่จะบันทึกไว้ในโปรเจกต์
+Copied.	คัดลอกแล้ว
+Copy coordinates to the clipboard. The active layer's coordinate system doesn't reach here, so latitude and longitude are copied	คัดลอกพิกัดไปยังคลิปบอร์ด ระบบพิกัดของชั้นข้อมูลที่เลือกอยู่ใช้ที่ตำแหน่งนี้ไม่ได้ จึงคัดลอกเป็นละติจูดและลองจิจูด
+Copy coordinates to the clipboard. The map's coordinate system doesn't reach here, so latitude and longitude are copied	คัดลอกพิกัดไปยังคลิปบอร์ด ระบบพิกัดของแผนที่ใช้ที่ตำแหน่งนี้ไม่ได้ จึงคัดลอกเป็นละติจูดและลองจิจูด
+Copy into the project	คัดลอกเข้าโปรเจกต์
+Copy JSON	คัดลอก JSON
+Copy link	คัดลอกลิงก์
+Copy the diagnostics and open a new bug report on GitHub with the version and system filled in. Paste the diagnostics into it; nothing is posted until you submit it.	คัดลอกข้อมูลวินิจฉัยและเปิดรายงานข้อบกพร่องใหม่บน GitHub โดยกรอกรุ่นและระบบไว้ให้ วางข้อมูลวินิจฉัยลงไป จะไม่มีอะไรถูกโพสต์จนกว่าคุณจะกดส่ง
+Copy the diagnostics to paste into a bug report	คัดลอกข้อมูลวินิจฉัยเพื่อนำไปวางในรายงานข้อบกพร่อง
+Counting matching rows…	กำลังนับแถวที่ตรงกัน…
+Counts a layer's points by the cell of a grid system (H3, S2, A5 or anchored hexagons) holding them, with the density by each cell's area and a field's sum and mean.	นับจุดของชั้นข้อมูลตามเซลล์ของระบบกริด (H3, S2, A5 หรือหกเหลี่ยมบนระนาบ) ที่จุดตกอยู่ พร้อมความหนาแน่นตามพื้นที่เซลล์ และผลรวมกับค่าเฉลี่ยของฟิลด์
+Create a feature by drawing or by coordinates.	สร้างฟีเจอร์ด้วยการวาดหรือด้วยพิกัด
+Create options	ตัวเลือกการสร้าง
+Create Point by Coordinates	สร้างจุดจากพิกัด
+data approximated	ข้อมูลถูกประมาณ
+data changed	ข้อมูลถูกเปลี่ยน
+data left out	ข้อมูลถูกตัดออก
+Data losses	การสูญเสียข้อมูล
+Database user	ผู้ใช้ฐานข้อมูล
+Degrees (longitude, latitude)	องศา (ลองจิจูด, ละติจูด)
+Degrees as decimals or degrees, minutes and seconds; or a UTM or MGRS reference, or an easting and northing with their system as the map's right-click menu copies them, in place of both.	องศาทศนิยม หรือองศา ลิปดา ฟิลิปดา หรือใส่รหัส UTM หรือ MGRS หรือค่าตะวันออกและค่าเหนือพร้อมระบบพิกัด แบบที่เมนูคลิกขวาของแผนที่คัดลอกไว้ แทนทั้งสองช่อง
+Deleted in the field after a change in the map	ถูกลบในภาคสนามหลังจากมีการแก้ไขในแผนที่
+Deleted in the field, kept for a change in the map	ถูกลบในภาคสนาม เก็บไว้เพราะมีการแก้ไขในแผนที่
+Detail (Alpha)	รายละเอียด (Alpha)
+Dismiss	ปิด
+Dismiss All	ปิดทั้งหมด
+Dismiss Conflicts	ปิดความขัดแย้ง
+downloaded font cannot draw its script	ฟอนต์ที่ดาวน์โหลดวาดอักษรของภาษานี้ไม่ได้
+Draw one label of a text where features of this class with the same text lie closer than this.	วาดป้ายชื่อเพียงป้ายเดียวสำหรับข้อความเดียวกันเมื่อฟีเจอร์ของคลาสนี้อยู่ใกล้กันกว่าระยะนี้
+Drawn in upper or lower case once its dynamic text is filled in; the text is kept as typed	แสดงเป็นตัวพิมพ์ใหญ่หรือเล็กหลังเติมข้อความแบบไดนามิกแล้ว ข้อความยังเก็บไว้ตามที่พิมพ์
+Easting (X)	ค่าตะวันออก (X)
+Editable. The project file grows with its data.	แก้ไขได้ ไฟล์โปรเจกต์จะใหญ่ขึ้นตามข้อมูล
+Edited in both: the field's version went in	แก้ไขทั้งสองฝั่ง: ใช้ฉบับจากภาคสนาม
+Edited in the field, deleted in the map meanwhile	แก้ไขในภาคสนาม ระหว่างนั้นถูกลบในแผนที่
+Elevation Raster	ราสเตอร์ความสูง
+Enable Editing	เปิดการแก้ไข
+Enter a positive distance in m, km, ft or mi.	ป้อนระยะทางเป็นบวกในหน่วย m, km, ft หรือ mi
+Enter an address instead	ป้อนที่อยู่แทน
+Enterprise geodatabase {release}, {tables}	ฐานข้อมูลภูมิศาสตร์องค์กร {release}, {tables}
+Enterprise geodatabase, {tables}	ฐานข้อมูลภูมิศาสตร์องค์กร, {tables}
+Enterprise Geodatabase…	ฐานข้อมูลภูมิศาสตร์องค์กร…
+Export Table…	ส่งออกตาราง…
+Extensions are optional parts of RustGIS: nothing to download. Turn one off to hide its buttons and commands.	ส่วนขยายเป็นส่วนเสริมของ ARutGIS ที่ไม่ต้องดาวน์โหลด ปิดส่วนใดเพื่อซ่อนปุ่มและคำสั่งของมัน
+fallback font	ฟอนต์สำรอง
+Feather	ขอบนุ่ม
+Feature #{id} is no longer in the map '{map}'.	ฟีเจอร์ #{id} ไม่อยู่ในแผนที่ '{map}' แล้ว
+feature dataset	ชุดข้อมูลฟีเจอร์
+Fill the form from an ArcGIS Pro connection file	กรอกแบบฟอร์มจากไฟล์การเชื่อมต่อของ ArcGIS Pro
+Find	ค้นหา
+Finds steps (seams, voids filled at another level, reservoir edges), spikes, pits and runs of values no elevation has in an elevation model, as points with a summary; it changes nothing.	ค้นหาขั้น (รอยต่อ ช่องว่างที่เติมคนละระดับ ขอบอ่างเก็บน้ำ) ยอดแหลม หลุม และช่วงค่าที่ไม่ใช่ความสูงจริงในแบบจำลองความสูง เป็นจุดพร้อมสรุป โดยไม่เปลี่ยนแปลงข้อมูล
+Flat Run Length	ความยาวช่วงราบ
+Flat-area detail	รายละเอียดพื้นที่ราบ
+Flat-area size	ขนาดพื้นที่ราบ
+font URL has no file name	URL ของฟอนต์ไม่มีชื่อไฟล์
+Footprint	รอยฐาน
+Formatted	จัดรูปแบบ
+From .sde file…	จากไฟล์ .sde…
+Generate Tessellation	สร้างเทสเซลเลชัน
+geoBoundaries has no {level} for {country}	geoBoundaries ไม่มีระดับ {level} ของ {country}
+Geodatabase on {server}	ฐานข้อมูลภูมิศาสตร์บน {server}
+Go to line {line}	ไปที่บรรทัด {line}
+Greatest	มากที่สุด
+Grid units of {system}: grid x is its x, grid y minus its y; angle clockwise from grid x.	หน่วยกริดของ {system}: x กริดคือ x ของระบบ y กริดคือลบ y ของระบบ มุมวัดตามเข็มนาฬิกาจากแกน x กริด
+Group as	จัดกลุ่มเป็น
+Group Classes	จัดกลุ่มคลาส
+High Percentile	เปอร์เซ็นไทล์บน
+Highest Elevation	ความสูงสูงสุด
+How close two labels of one text may be before the one placed later is left out.	ป้ายชื่อของข้อความเดียวกันสองป้ายอยู่ใกล้กันได้แค่ไหน ก่อนที่ป้ายที่วางทีหลังจะถูกตัดออก
+How many cells around each cell its height is compared with, from 1 to 32	จำนวนเซลล์รอบแต่ละเซลล์ที่ใช้เทียบความสูง ตั้งแต่ 1 ถึง 32
+How soft the edges of the cast shadows are: half the sun's apparent size, from 0.5° (crisp) to 15°	ขอบเงาที่ทอดลงนุ่มเพียงใด: ครึ่งหนึ่งของขนาดปรากฏของดวงอาทิตย์ ตั้งแต่ 0.5° (คม) ถึง 15°
+How the layer's pictures are drawn when zoomed past or short of their own pixels: each pixel a crisp block, or blended smooth.	วิธีวาดภาพของชั้นข้อมูลเมื่อซูมเกินหรือไม่ถึงพิกเซลของภาพเอง: แต่ละพิกเซลเป็นบล็อกคม หรือผสมให้เรียบ
+How the sun lights slopes gentler or steeper than 30°: above 0 brings out low hills, below 0 stresses steep ground, from -1 to 1	แสงอาทิตย์ส่องลาดที่ชันน้อยหรือมากกว่า 30° อย่างไร: มากกว่า 0 ทำให้เนินเตี้ยเด่นขึ้น น้อยกว่า 0 เน้นพื้นที่ชัน ตั้งแต่ -1 ถึง 1
+ID	ID
+Image pixels are the default when an image is selected.	เมื่อเลือกภาพ ค่าเริ่มต้นคือพิกเซลของภาพ
+In {place}.	ใน {place}
+Item	รายการ
+its shape	รูปร่างของมัน
+Join tiles of one grid into one raster	ต่อไทล์ของกริดเดียวกันเป็นราสเตอร์เดียว
+JSON	JSON
+Kept in the order you give them, with ▲ and ▼	เรียงตามลำดับที่คุณกำหนด ด้วย ▲ และ ▼
+Keys are listed in alphabetical order, and a repeated key keeps its last value.	คีย์เรียงตามตัวอักษร คีย์ที่ซ้ำจะใช้ค่าสุดท้าย
+larger than {n} MB	ใหญ่กว่า {n} MB
+layer coordinates	พิกัดชั้นข้อมูล
+Layer statistic	สถิติของชั้นข้อมูล
+Layer {layer} ({system})	ชั้นข้อมูล {layer} ({system})
+Layer's own grid ({system})	กริดของชั้นข้อมูลเอง ({system})
+Layout\nWizard…	ตัวช่วย\nจัดหน้า…
+Layout Wizard…	ตัวช่วยจัดหน้า…
+Least	น้อยที่สุด
+Legend label of the group	ป้ายในคำอธิบายสัญลักษณ์ของกลุ่ม
+Levees, terraces and shallow channels on ground flatter than 4°, lit by their height above the ground around them, from 0 (none) to 1	คันดิน ขั้นบันได และร่องน้ำตื้นบนพื้นที่ราบกว่า 4° โดยให้แสงตามความสูงเหนือพื้นที่รอบข้าง ตั้งแต่ 0 (ไม่มี) ถึง 1
+Line spacing	ระยะห่างบรรทัด
+Link to the file	เชื่อมโยงไปยังไฟล์
+Linked to {path}: read in place, a view at a time. The project keeps where the file is, not its features: to edit it or define its projection, Load All Features first.	เชื่อมโยงกับ {path}: อ่านจากที่เดิมทีละมุมมอง โปรเจกต์เก็บตำแหน่งไฟล์ ไม่ได้เก็บฟีเจอร์ หากต้องการแก้ไขหรือกำหนดเส้นโครงแผนที่ ให้โหลดฟีเจอร์ทั้งหมดก่อน
+Links	ลิงก์
+Ln {line}, Col {col}	บรรทัด {line}, คอลัมน์ {col}
+Ln {line}, Col {col} ({n} selected)	บรรทัด {line}, คอลัมน์ {col} (เลือก {n})
+Look at the versions that lost when an offline area's edits came back.	ดูฉบับที่ถูกแทนที่เมื่อการแก้ไขของพื้นที่ออฟไลน์กลับมา
+Low ground, by its height on the stretch, lit with less contrast and hazed, so the high ground stands out, from 0 (none) to 1	พื้นที่ต่ำตามความสูงในช่วงที่แสดง ให้แสงคอนทราสต์น้อยลงและเป็นหมอก เพื่อให้พื้นที่สูงเด่นขึ้น ตั้งแต่ 0 (ไม่มี) ถึง 1
+Low Percentile	เปอร์เซ็นไทล์ล่าง
+Lowest Elevation	ความสูงต่ำสุด
+Make a publication sheet or figure of the map view, asked step by step.	ทำแผ่นงานตีพิมพ์หรือภาพประกอบจากมุมมองแผนที่ โดยถามทีละขั้น
+map coordinates	พิกัดแผนที่
+Map: {name}	แผนที่: {name}
+Mask by a raster's values	มาสก์ตามค่าของราสเตอร์
+Mask by Values	มาสก์ตามค่า
+Match Case	ตรงตัวพิมพ์
+Match Whole Word	ตรงทั้งคำ
+More in the guide	อ่านเพิ่มในคู่มือ
+Mosaic	โมเสก
+Move Layout	ย้ายหน้าจัดพิมพ์
+Move Map	ย้ายแผนที่
+Name (optional)	ชื่อ (ไม่บังคับ)
+Name uses a text field named name. Leave it blank if the selected layer has no such field.	ชื่อใช้ฟิลด์ข้อความชื่อ name เว้นว่างไว้ถ้าชั้นข้อมูลที่เลือกไม่มีฟิลด์นี้
+New Points layer	ชั้นข้อมูลจุดใหม่
+Next match (Enter)	ผลถัดไป (Enter)
+No address: it can't be read or resolved against the document's address	ไม่มีที่อยู่: อ่านไม่ได้หรือหาเทียบกับที่อยู่ของเอกสารไม่ได้
+No conflicts are kept for the offline area '{area}'.	ไม่มีความขัดแย้งที่เก็บไว้สำหรับพื้นที่ออฟไลน์ '{area}'
+no element is selected	ไม่ได้เลือกองค์ประกอบใด
+No place at this position: {reason}	ไม่พบสถานที่ที่ตำแหน่งนี้: {reason}
+No results	ไม่มีผลลัพธ์
+no shape	ไม่มีรูปร่าง
+Northing (Y)	ค่าเหนือ (Y)
+not JSON: {e}	ไม่ใช่ JSON: {e}
+Nothing to replace	ไม่มีอะไรให้แทนที่
+number out of range	ตัวเลขเกินช่วง
+on {target}	บน {target}
+Open this map to change its coordinate system	เปิดแผนที่นี้เพื่อเปลี่ยนระบบพิกัด
+Opened the bug report form. Paste the diagnostics from the clipboard into its logs field.	เปิดแบบฟอร์มรายงานข้อบกพร่องแล้ว วางข้อมูลวินิจฉัยจากคลิปบอร์ดลงในช่อง logs
+Or position	หรือตำแหน่ง
+Order Classes	เรียงลำดับคลาส
+over the limit	เกินขีดจำกัด
+Past an end, the layer fades in or out over the feather, in the raster's units.	เลยจุดปลายไป ชั้นข้อมูลจะค่อย ๆ จางเข้าหรือออกตลอดระยะขอบนุ่ม ในหน่วยของราสเตอร์
+Platform	แพลตฟอร์ม
+Point by Coordinates…	จุดจากพิกัด…
+Previous match (Shift+Enter)	ผลก่อนหน้า (Shift+Enter)
+Private routing	การส่งต่อแบบส่วนตัว
+Put the instance in Server, not in Options	ใส่ชื่ออินสแตนซ์ในช่องเซิร์ฟเวอร์ ไม่ใช่ในตัวเลือก
+Rasters	ราสเตอร์
+Reading for {command}…	กำลังอ่านสำหรับ {command}…
+Reading the item…	กำลังอ่านรายการ…
+recursion limit	เกินขีดจำกัดการเรียกซ้ำ
+Remove duplicates	ลบรายการซ้ำ
+Replace (Enter)	แทนที่ (Enter)
+Replace All	แทนที่ทั้งหมด
+Replace All would make the script larger than 1 MB: nothing was replaced	แทนที่ทั้งหมดจะทำให้สคริปต์ใหญ่เกิน 1 MB: จึงไม่ได้แทนที่อะไร
+Replace every match (one step of Undo)	แทนที่ทุกผลที่พบ (เลิกทำได้ในขั้นเดียว)
+Report a\nProblem	รายงาน\nปัญหา
+Report a Problem	รายงานปัญหา
+Report on GitHub…	รายงานบน GitHub…
+Resampling: {how}	การสุ่มค่าใหม่: {how}
+Resolution	ความละเอียด
+Save Group File…	บันทึกไฟล์กลุ่ม…
+Search countries	ค้นหาประเทศ
+See the diagnostics a bug report needs, then copy them or open a bug report on GitHub	ดูข้อมูลวินิจฉัยที่รายงานข้อบกพร่องต้องใช้ แล้วคัดลอกหรือเปิดรายงานข้อบกพร่องบน GitHub
+See the diagnostics a bug report needs, then copy them or open a bug report on GitHub.	ดูข้อมูลวินิจฉัยที่รายงานข้อบกพร่องต้องใช้ แล้วคัดลอกหรือเปิดรายงานข้อบกพร่องบน GitHub
+Select the feature in the map and zoom to it.	เลือกฟีเจอร์ในแผนที่และซูมไปที่ฟีเจอร์นั้น
+Server or server\\instance	เซิร์ฟเวอร์ หรือ เซิร์ฟเวอร์\\อินสแตนซ์
+Shadow softness	ความนุ่มของเงา
+Show it outside the range	แสดงเมื่ออยู่นอกช่วง
+Show the layer only inside another layer's polygons, or where a raster's values are in a range.	แสดงชั้นข้อมูลเฉพาะภายในรูปหลายเหลี่ยมของอีกชั้นหนึ่ง หรือที่ค่าของราสเตอร์อยู่ในช่วง
+Showing the first {shown} of {total} bytes; Copy takes all of it	แสดง {shown} ไบต์แรกจาก {total} ไบต์ การคัดลอกจะเอาทั้งหมด
+something assumed	มีการสันนิษฐานบางอย่าง
+Sorted by name, or by number when the values are numbers	เรียงตามชื่อ หรือตามตัวเลขเมื่อค่าเป็นตัวเลข
+Spike Height	ความสูงของยอดแหลม
+Step Height	ความสูงของขั้น
+Step Ratio	อัตราส่วนขั้น
+System	ระบบ
+Table name	ชื่อตาราง
+Takes back this command's changes	ยกเลิกการเปลี่ยนแปลงของคำสั่งนี้
+Takes back this command's changes and the {n} after it	ยกเลิกการเปลี่ยนแปลงของคำสั่งนี้และ {n} คำสั่งหลังจากนั้น
+Terrain type	ชนิดภูมิประเทศ
+Text typed for a graphic on another map or project was not saved.	ข้อความที่พิมพ์ให้กราฟิกบนแผนที่หรือโปรเจกต์อื่นไม่ได้ถูกบันทึก
+Text typed for a graphic that is no longer there was not saved.	ข้อความที่พิมพ์ให้กราฟิกที่ไม่มีอยู่แล้วไม่ได้ถูกบันทึก
+Texture Shading	การให้เงาตามพื้นผิว (Texture Shading)
+That approval was no longer waiting, so nothing was run or declined.	การอนุมัตินั้นไม่ได้รออยู่แล้ว จึงไม่มีอะไรถูกเรียกใช้หรือปฏิเสธ
+The active project or map changed; reopen the PostGIS dialog for the intended layer.	โปรเจกต์หรือแผนที่ที่ใช้อยู่เปลี่ยนไป เปิดกล่อง PostGIS ใหม่สำหรับชั้นข้อมูลที่ต้องการ
+the address answered with a document that is not a single item (its type is not Feature)	ที่อยู่นั้นตอบกลับเป็นเอกสารที่ไม่ใช่รายการเดียว (ชนิดไม่ใช่ Feature)
+the address answered with a document that is not this item (it has no id)	ที่อยู่นั้นตอบกลับเป็นเอกสารที่ไม่ใช่รายการนี้ (ไม่มี id)
+the address answered with a document that is not this item ({found})	ที่อยู่นั้นตอบกลับเป็นเอกสารที่ไม่ใช่รายการนี้ ({found})
+the address answered with an item of another collection ({found})	ที่อยู่นั้นตอบกลับเป็นรายการของคอลเลกชันอื่น ({found})
+The address's other options, as written, such as encrypt=strict or ca=…: they stay in the address.	ตัวเลือกอื่นของที่อยู่ตามที่เขียนไว้ เช่น encrypt=strict หรือ ca=…: ยังอยู่ในที่อยู่
+The AI Assistant is off. Pictures not attached: {n}.	ผู้ช่วย AI ปิดอยู่ ภาพที่ไม่ได้แนบ: {n}
+The AI Assistant's conversation is kept until RustGIS closes: turn the extension on again to see it.	บทสนทนาของผู้ช่วย AI เก็บไว้จนกว่าจะปิด ARutGIS: เปิดส่วนขยายอีกครั้งเพื่อดู
+The AI Assistant's running request was stopped; what it had already done stays.	คำขอที่ผู้ช่วย AI กำลังทำถูกหยุดแล้ว สิ่งที่ทำไปแล้วยังคงอยู่
+The certificate choice and the options were for the previous server, and were cleared. {next}	ตัวเลือกใบรับรองและตัวเลือกอื่นเป็นของเซิร์ฟเวอร์ก่อนหน้า จึงถูกล้าง {next}
+The ChatGPT sign-in under way was cancelled.	ยกเลิกการเข้าสู่ระบบ ChatGPT ที่กำลังทำอยู่แล้ว
+The cursor's line and column, and how many characters are selected	บรรทัดและคอลัมน์ของเคอร์เซอร์ และจำนวนอักขระที่เลือก
+The database's table names for completion couldn't be read: {reason}	อ่านชื่อตารางของฐานข้อมูลสำหรับการเติมคำไม่ได้: {reason}
+the deletion	การลบ
+The distance between lines, as a multiple of the usual	ระยะห่างระหว่างบรรทัด เป็นเท่าของระยะปกติ
+the document is more than {n} MB once laid out	เอกสารใหญ่เกิน {n} MB เมื่อจัดวางแล้ว
+the document is nested too deeply to read ({e})	เอกสารซ้อนลึกเกินกว่าจะอ่านได้ ({e})
+The easting and northing in the system chosen; or a UTM or MGRS reference, or an easting and northing with their system, in place of both.	ค่าตะวันออกและค่าเหนือในระบบที่เลือก หรือใส่รหัส UTM หรือ MGRS หรือค่าตะวันออกและค่าเหนือพร้อมระบบพิกัด แทนทั้งสองช่อง
+The feature was deleted from the map.	ฟีเจอร์ถูกลบออกจากแผนที่แล้ว
+The Find field takes {max} characters: {n} left out	ช่องค้นหารับได้ {max} อักขระ: ตัดออก {n} อักขระ
+The form can't show this address ({why}): keep using the address.	แบบฟอร์มแสดงที่อยู่นี้ไม่ได้ ({why}): ใช้ที่อยู่ต่อไป
+The form can't show this address's database name: keep using the address.	แบบฟอร์มแสดงชื่อฐานข้อมูลของที่อยู่นี้ไม่ได้: ใช้ที่อยู่ต่อไป
+the geodatabase catalog couldn't be read: {why}	อ่านแคตตาล็อกของฐานข้อมูลภูมิศาสตร์ไม่ได้: {why}
+the item's id or collection is too long to check against its document	รหัสหรือคอลเลกชันของรายการยาวเกินกว่าจะตรวจกับเอกสารของมันได้
+The item's own document was not read: {e}. This is what RustGIS read of it instead: the first 100 plain properties, long text cut.	ไม่ได้อ่านเอกสารของรายการเอง: {e} นี่คือสิ่งที่ ARutGIS อ่านได้แทน: คุณสมบัติธรรมดา 100 รายการแรก ข้อความยาวถูกตัด
+The label goes where it fits best inside the polygon; if that is taken, where it goes without this.	ป้ายชื่อจะไปอยู่ตำแหน่งที่เหมาะที่สุดภายในรูปหลายเหลี่ยม ถ้าตำแหน่งนั้นถูกใช้แล้ว จะไปอยู่ตำแหน่งที่ได้หากไม่มีตัวเลือกนี้
+The map from side to side of the page; a kicker and title over it, the footer under a thin rule.	แผนที่เต็มความกว้างหน้า มีคำนำหัวเรื่องและชื่อเรื่องอยู่ด้านบน ส่วนท้ายอยู่ใต้เส้นบาง
+The map's system ({system})	ระบบของแผนที่ ({system})
+The message is in the message box, above what was being written: send it from there.	ข้อความอยู่ในช่องข้อความ เหนือสิ่งที่กำลังเขียนอยู่: ส่งจากตรงนั้น
+The messages waiting for the assistant are at most {size} KiB together: this one isn't sent.	ข้อความที่รอผู้ช่วยรวมกันได้ไม่เกิน {size} KiB: ข้อความนี้จึงไม่ถูกส่ง
+The paste would make the script larger than 1 MB: nothing was pasted	การวางจะทำให้สคริปต์ใหญ่เกิน 1 MB: จึงไม่ได้วาง
+the preview	ตัวอย่าง
+the project has no standalone tables	โปรเจกต์ไม่มีตารางเดี่ยว
+The project keeps where the file is. Read in place, a view at a time: to edit it or define its projection, Load All Features first.	โปรเจกต์เก็บตำแหน่งของไฟล์ อ่านจากที่เดิมทีละมุมมอง หากต้องการแก้ไขหรือกำหนดเส้นโครงแผนที่ ให้โหลดฟีเจอร์ทั้งหมดก่อน
+The project or map changed. Choose an image again, or the grid without an image (Web Mercator grid metres, or the layer's own grid), before drawing.	โปรเจกต์หรือแผนที่เปลี่ยนไป เลือกภาพอีกครั้ง หรือเลือกกริดโดยไม่มีภาพ (เมตรของกริด Web Mercator หรือกริดของชั้นข้อมูลเอง) ก่อนวาด
+The Replace field takes {max} characters: {n} left out	ช่องแทนที่รับได้ {max} อักขระ: ตัดออก {n} อักขระ
+The room this class's labels keep free of other labels.	ระยะที่ป้ายชื่อของคลาสนี้กันไม่ให้ป้ายชื่ออื่นเข้ามา
+The selected layer is read in place. Points will go into a new layer instead.	ชั้นข้อมูลที่เลือกอ่านจากที่เดิม จุดจะถูกใส่ในชั้นข้อมูลใหม่แทน
+The selected PostGIS layer is no longer available; choose a layer	ชั้นข้อมูล PostGIS ที่เลือกไม่มีอยู่แล้ว เลือกชั้นข้อมูลใหม่
+The service import was cancelled because the map or project in view changed.	การนำเข้าบริการถูกยกเลิกเพราะแผนที่หรือโปรเจกต์ที่แสดงอยู่เปลี่ยนไป
+The system refused a thread to do this on ({error}); try again	ระบบไม่ให้เธรดสำหรับงานนี้ ({error}) ลองอีกครั้ง
+the system refused a thread to read them on ({error})	ระบบไม่ให้เธรดสำหรับอ่านข้อมูลเหล่านี้ ({error})
+The trend	แนวโน้ม
+The value of 1 feature isn't listed: longer than {max} characters, with a line break or other control character, or too large	ไม่ได้แสดงค่าของ 1 ฟีเจอร์: ยาวเกิน {max} อักขระ มีการขึ้นบรรทัดหรืออักขระควบคุมอื่น หรือใหญ่เกินไป
+The values of {n} features aren't listed: longer than {max} characters, with a line break or other control character, or too large	ไม่ได้แสดงค่าของ {n} ฟีเจอร์: ยาวเกิน {max} อักขระ มีการขึ้นบรรทัดหรืออักขระควบคุมอื่น หรือใหญ่เกินไป
+The version that lost	ฉบับที่ถูกแทนที่
+The versions that lost when edits came back to the map '{map}'. Dismiss one once it has been dealt with; Undo brings it back.	ฉบับที่ถูกแทนที่เมื่อการแก้ไขกลับมายังแผนที่ '{map}' ปิดแต่ละรายการเมื่อจัดการแล้ว เลิกทำจะนำกลับมา
+The vertex can't be placed there: that place has no longitude/latitude	วางจุดยอดตรงนั้นไม่ได้: ตำแหน่งนั้นไม่มีลองจิจูด/ละติจูด
+There is no offline area '{name}'.	ไม่มีพื้นที่ออฟไลน์ '{name}'
+These diagnostics help someone find what went wrong: this RustGIS and computer, the bugs met, the last commands as a script that runs them again, and Messages. Logins and secrets RustGIS recognises are taken out, but not every password can be told from other text, and file paths and layer names stay. Read them first, and delete anything you don't want to share: Copy and Report on GitHub use the text as you leave it.	ข้อมูลวินิจฉัยนี้ช่วยให้หาสาเหตุของปัญหาได้: รุ่น ARutGIS และคอมพิวเตอร์ ข้อบกพร่องที่พบ คำสั่งล่าสุดในรูปสคริปต์ที่เรียกซ้ำได้ และข้อความ ข้อมูลเข้าสู่ระบบและความลับที่ ARutGIS รู้จักถูกนำออกแล้ว แต่ไม่ใช่ทุกรหัสผ่านที่แยกจากข้อความอื่นได้ และเส้นทางไฟล์กับชื่อชั้นข้อมูลยังอยู่ อ่านก่อน และลบสิ่งที่ไม่ต้องการแบ่งปัน: คัดลอกและรายงานบน GitHub จะใช้ข้อความตามที่คุณเหลือไว้
+This address has a password or key in it, which the form doesn't show: take it out of the address and type the password in the Password box, or keep using the address.	ที่อยู่นี้มีรหัสผ่านหรือคีย์อยู่ ซึ่งแบบฟอร์มไม่แสดง: นำออกจากที่อยู่แล้วพิมพ์รหัสผ่านในช่องรหัสผ่าน หรือใช้ที่อยู่ต่อไป
+This address names an empty instance, which the form can't show: name the instance or take it out, or keep using the address.	ที่อยู่นี้ระบุอินสแตนซ์ว่าง ซึ่งแบบฟอร์มแสดงไม่ได้: ระบุชื่ออินสแตนซ์หรือนำออก หรือใช้ที่อยู่ต่อไป
+This file signs in as the Windows user: Save, or Test to check the connection.	ไฟล์นี้เข้าสู่ระบบด้วยผู้ใช้ Windows: บันทึก หรือทดสอบเพื่อตรวจการเชื่อมต่อ
+This image can't be a marker: it is an SVG that isn't UTF-8 text	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่ไม่ใช่ข้อความ UTF-8
+This image can't be a marker: it is an SVG too small to draw	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่เล็กเกินกว่าจะวาด
+This image can't be a marker: it is an SVG whose style sheets, element attributes, namespaces or entities take more to read than RustGIS allows	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่สไตล์ชีต แอตทริบิวต์ เนมสเปซ หรือเอนทิตีต้องอ่านมากเกินกว่าที่ ARutGIS ยอม
+This image can't be a marker: it is an SVG with a radius whose size RustGIS can't know (in em or ex, or in % of a size in em or ex, or of a nested size in % over 100%)	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่มีรัศมีซึ่ง ARutGIS ไม่รู้ขนาด (เป็น em หรือ ex หรือ % ของขนาดที่เป็น em หรือ ex หรือของขนาดซ้อนที่เป็น % เกิน 100%)
+This image can't be a marker: it is an SVG with filters, text, images, animation or links to other files, which RustGIS doesn't draw in marker images	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่มีฟิลเตอร์ ข้อความ ภาพ ภาพเคลื่อนไหว หรือลิงก์ไปไฟล์อื่น ซึ่ง ARutGIS ไม่วาดในภาพสัญลักษณ์
+This image can't be a marker: it is an SVG with more than 40,000 XML nodes or nested deeper than 64 levels	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่มีโหนด XML เกิน 40,000 โหนด หรือซ้อนลึกเกิน 64 ระดับ
+This image can't be a marker: it is an SVG with more to draw than a {side} × {side} image	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: เป็น SVG ที่มีสิ่งที่ต้องวาดมากกว่าภาพขนาด {side} × {side}
+This image can't be a marker: it is longer than {mib} MiB as base64; make it smaller	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: ยาวเกิน {mib} MiB ในรูป base64 ให้ลดขนาดลง
+This image can't be a marker: it isn't a readable PNG, JPEG or SVG	ใช้ภาพนี้เป็นสัญลักษณ์จุดไม่ได้: ไม่ใช่ PNG, JPEG หรือ SVG ที่อ่านได้
+This item has no address of its own to read, so this is what RustGIS read of it: the first 100 plain properties, long text cut.	รายการนี้ไม่มีที่อยู่ของตัวเองให้อ่าน นี่จึงเป็นสิ่งที่ ARutGIS อ่านได้: คุณสมบัติธรรมดา 100 รายการแรก ข้อความยาวถูกตัด
+This item's own address is too long to read (over 2,000 characters), so this is what RustGIS read of it: the first 100 plain properties, long text cut.	ที่อยู่ของรายการนี้ยาวเกินกว่าจะอ่านได้ (เกิน 2,000 อักขระ) นี่จึงเป็นสิ่งที่ ARutGIS อ่านได้: คุณสมบัติธรรมดา 100 รายการแรก ข้อความยาวถูกตัด
+Tick Trust the server's certificate instead of typing it in Options	เลือก "เชื่อถือใบรับรองของเซิร์ฟเวอร์" แทนการพิมพ์ในตัวเลือก
+Tick two or more classes to group them	เลือกคลาสตั้งแต่สองคลาสขึ้นไปเพื่อจัดกลุ่ม
+Toggle Replace	สลับการแทนที่
+Too large to read whole: it can only be linked.	ใหญ่เกินกว่าจะอ่านทั้งหมด: เชื่อมโยงได้อย่างเดียว
+Too many matches to replace at once (more than {n})	ผลที่พบมากเกินกว่าจะแทนที่ในครั้งเดียว (มากกว่า {n})
+Trust the server's certificate	เชื่อถือใบรับรองของเซิร์ฟเวอร์
+Try other places inside the polygon	ลองตำแหน่งอื่นภายในรูปหลายเหลี่ยม
+Turn editing on to add points.	เปิดการแก้ไขเพื่อเพิ่มจุด
+Type the password in the Password box, not in Options	พิมพ์รหัสผ่านในช่องรหัสผ่าน ไม่ใช่ในตัวเลือก
+Type the password, then Save.	พิมพ์รหัสผ่าน แล้วบันทึก
+Type the server	พิมพ์ชื่อเซิร์ฟเวอร์
+Type the user and the password, then Save.	พิมพ์ชื่อผู้ใช้และรหัสผ่าน แล้วบันทึก
+Type the user name, or choose Windows sign-in	พิมพ์ชื่อผู้ใช้ หรือเลือกเข้าสู่ระบบด้วย Windows
+Undo to before this	เลิกทำกลับไปก่อนหน้านี้
+Until you choose, each table follows its own size: large ones are linked, small ones copied.	จนกว่าคุณจะเลือก แต่ละตารางจะเป็นไปตามขนาดของมัน: ตารางใหญ่จะเชื่อมโยง ตารางเล็กจะคัดลอก
+Use the form instead	ใช้แบบฟอร์มแทน
+Vertical alignment	การจัดแนวตั้ง
+Wait for the request under way to finish, then add the asset	รอให้คำขอที่กำลังทำเสร็จก่อน แล้วจึงเพิ่มรายการ
+Weight	น้ำหนัก
+What happened	สิ่งที่เกิดขึ้น
+What to do	สิ่งที่ต้องทำ
+Where a raster's values are in a range:	ที่ค่าของราสเตอร์อยู่ในช่วง:
+Where labels compete for a place, the heavier class's label wins, whatever its layer's place.	เมื่อป้ายชื่อแย่งตำแหน่งกัน ป้ายของคลาสที่น้ำหนักมากกว่าจะชนะ ไม่ว่าชั้นข้อมูลจะอยู่ลำดับใด
+Where the lines sit down the box; a text taller than its box starts at its top	ตำแหน่งของบรรทัดในแนวตั้งของกล่อง ข้อความที่สูงกว่ากล่องจะเริ่มที่ด้านบน
+Where tiles overlap, the first in the list with data wins.	ที่ไทล์ซ้อนกัน ไทล์แรกในรายการที่มีข้อมูลจะถูกใช้
+White	ขาว
+Will skip {count} shortcut binding kept by the native menu: {keys}	จะข้ามปุ่มลัด {count} ปุ่มที่เมนูของระบบใช้อยู่: {keys}
+Will skip {count} shortcut bindings kept by the native menu: {keys}	จะข้ามปุ่มลัด {count} ปุ่มที่เมนูของระบบใช้อยู่: {keys}
+Write no file	ไม่เขียนไฟล์
+Write the mosaic to a GeoTIFF too	เขียนภาพโมเสกเป็น GeoTIFF ด้วย
+Writes the texture of an elevation model (Leland Brown's texture shading, a fractional Laplacian): ridges light and valleys dark at every scale, with no light direction, stretched to 0–1.	เขียนพื้นผิวของแบบจำลองความสูง (Texture Shading ของ Leland Brown, Laplacian แบบเศษส่วน): สันเขาสว่างและหุบเขามืดในทุกมาตราส่วน โดยไม่มีทิศทางแสง ยืดค่าเป็น 0–1
+X / Longitude	X / ลองจิจูด
+Y / Latitude	Y / ละติจูด
+RustGIS has no window to type in yet.	ARutGIS ยังไม่มีหน้าต่างให้พิมพ์
+the file can't be written to	เขียนไฟล์ไม่ได้
+the system didn't let it be written	ระบบไม่ยอมให้เขียน
+the system no longer lets RustGIS reach it	ระบบไม่ให้ ARutGIS เข้าถึงแล้ว
+{name} wasn't saved: it is being saved already.	ไม่ได้บันทึก {name}: กำลังบันทึกอยู่แล้ว
+The text box couldn't be opened just now: try again.	เปิดช่องข้อความไม่ได้ในตอนนี้: ลองอีกครั้ง
+The text box wasn't opened: this system doesn't hide what is typed in it.	ไม่ได้เปิดช่องข้อความ: ระบบนี้ไม่ซ่อนสิ่งที่พิมพ์ลงไป
+The text box couldn't be opened: {error}	เปิดช่องข้อความไม่ได้: {error}
+The text copied wasn't put on the system's clipboard, so other apps can't paste it: {error}	ข้อความที่คัดลอกไม่ได้อยู่บนคลิปบอร์ดของระบบ แอปอื่นจึงวางไม่ได้: {error}
+This device didn't say how much memory RustGIS may use, so its limits plan for 1.5 GiB.	อุปกรณ์นี้ไม่ได้บอกว่า ARutGIS ใช้หน่วยความจำได้เท่าใด ขีดจำกัดจึงวางแผนไว้ที่ 1.5 GiB
+another file is being chosen or saved	กำลังเลือกหรือบันทึกไฟล์อื่นอยู่
+the app ended before it was written	แอปปิดก่อนเขียนเสร็จ
+the app's storage can't be written to	เขียนลงที่เก็บข้อมูลของแอปไม่ได้
+the file doesn't hold all of the project after writing it	ไฟล์ไม่มีโปรเจกต์ครบทั้งหมดหลังเขียน
+the file took no more bytes	ไฟล์ไม่รับข้อมูลเพิ่มแล้ว
+{name} may be damaged where it was opened from: {reason}. A copy of it as saved is kept at {kept}.	{name} อาจเสียหายที่ตำแหน่งที่เปิดมา: {reason} สำเนาตามที่บันทึกเก็บไว้ที่ {kept}
+{name} may be damaged where it was opened from: {reason}. The project is still open: Save again to choose where to save it. A copy of it as saved is kept at {kept}.	{name} อาจเสียหายที่ตำแหน่งที่เปิดมา: {reason} โปรเจกต์ยังเปิดอยู่: บันทึกอีกครั้งเพื่อเลือกที่บันทึก สำเนาตามที่บันทึกเก็บไว้ที่ {kept}
+{name} wasn't saved where it was opened from: {reason}. The file wasn't changed.	ไม่ได้บันทึก {name} ที่ตำแหน่งที่เปิดมา: {reason} ไฟล์ไม่ได้ถูกเปลี่ยน
+{name} wasn't saved where it was opened from: {reason}. The file wasn't changed: Save again to choose where to save it.	ไม่ได้บันทึก {name} ที่ตำแหน่งที่เปิดมา: {reason} ไฟล์ไม่ได้ถูกเปลี่ยน: บันทึกอีกครั้งเพื่อเลือกที่บันทึก
+it was kept by a newer RustGIS: update RustGIS to use it	ARutGIS รุ่นใหม่กว่าเป็นผู้เก็บไว้: อัปเดต ARutGIS เพื่อใช้
+the kept secret can't be decrypted	ถอดรหัสความลับที่เก็บไว้ไม่ได้
+the kept secret can't be decrypted: the keystore no longer has its key	ถอดรหัสความลับที่เก็บไว้ไม่ได้: ที่เก็บคีย์ไม่มีคีย์ของมันแล้ว
+the kept secret is damaged	ความลับที่เก็บไว้เสียหาย
+If it happens again with the same data, try a smaller part of it, such as by filtering or clipping it first.	หากเกิดอีกกับข้อมูลเดิม ให้ลองใช้ข้อมูลส่วนที่เล็กลง เช่น กรองหรือตัดก่อน
+RustGIS didn't close normally last time, between commands.	ครั้งก่อน ARutGIS ไม่ได้ปิดตามปกติ ระหว่างคำสั่ง
+RustGIS didn't close normally last time, while running {what}.	ครั้งก่อน ARutGIS ไม่ได้ปิดตามปกติ ขณะกำลังทำ {what}
+With no crash report, it was most likely stopped from outside (the computer running out of memory, a forced quit or a power cut) or by a crash RustGIS can't catch, such as a stack overflow.	เมื่อไม่มีรายงานการขัดข้อง ส่วนใหญ่น่าจะถูกหยุดจากภายนอก (คอมพิวเตอร์หน่วยความจำไม่พอ การบังคับปิด หรือไฟดับ) หรือจากการขัดข้องที่ ARutGIS จับไม่ได้ เช่น สแตกล้น
+{command} on {target}, started {at} UTC	{command} บน {target} เริ่มเมื่อ {at} UTC
+{command}, started {at} UTC	{command} เริ่มเมื่อ {at} UTC
+{name}: another layer has this name, and the mosaic reads the first layer with it: rename one of them	{name}: มีชั้นข้อมูลอื่นใช้ชื่อนี้ และภาพโมเสกจะอ่านชั้นข้อมูลแรกที่ใช้ชื่อนี้: เปลี่ยนชื่ออันใดอันหนึ่ง
+{tool} didn't start	{tool} ไม่ได้เริ่มทำงาน
+{from}–{to} of {count}	{from}–{to} จาก {count}
+Delete the certificate option from Options and tick Trust the server's certificate instead	ลบตัวเลือกใบรับรองออกจากตัวเลือก แล้วเลือก เชื่อถือใบรับรองของเซิร์ฟเวอร์ แทน
+Delete the certificate option from Options: leaving Trust the server's certificate unticked does the same	ลบตัวเลือกใบรับรองออกจากตัวเลือก: การไม่เลือก เชื่อถือใบรับรองของเซิร์ฟเวอร์ ให้ผลเหมือนกัน
+The certificate option in Options has a value SQL Server doesn't take: delete it from Options, and tick Trust the server's certificate if you want it	ตัวเลือกใบรับรองในตัวเลือกมีค่าที่ SQL Server ไม่รับ: ลบออกจากตัวเลือก และเลือก เชื่อถือใบรับรองของเซิร์ฟเวอร์ หากต้องการ
+The instance after the backslash is empty: name it, or take the backslash out	อินสแตนซ์หลังแบ็กสแลชว่างอยู่: ตั้งชื่อ หรือนำแบ็กสแลชออก
+The password typed is kept: Save, or Test to check the connection.	เก็บรหัสผ่านที่พิมพ์ไว้แล้ว: บันทึก หรือทดสอบเพื่อตรวจการเชื่อมต่อ
+This address isn't a SQL Server address (mssql://…), so the form can't be filled from it. Fix it, or keep using the address.	ที่อยู่นี้ไม่ใช่ที่อยู่ SQL Server (mssql://…) จึงกรอกแบบฟอร์มจากที่อยู่นี้ไม่ได้ แก้ไข หรือใช้ที่อยู่ต่อไป
+Takes back this command's changes and those of the command after it	ย้อนการเปลี่ยนแปลงของคำสั่งนี้และของคำสั่งถัดไป
+Takes back this command's changes and those of the {n} commands after it	ย้อนการเปลี่ยนแปลงของคำสั่งนี้และของ {n} คำสั่งถัดไป
+Preview: {values}	ตัวอย่าง: {values}
+fraction dropped	ตัดเศษทิ้ง
+not a finite number	ไม่ใช่ตัวเลขที่มีค่าจำกัด
+not a number	ไม่ใช่ตัวเลข
+not a value the field holds	ไม่ใช่ค่าที่ฟิลด์เก็บได้
+past the 64-bit integer range	เกินช่วงจำนวนเต็ม 64 บิต
+rounded	ปัดเศษ
+time dropped	ตัดเวลาทิ้ง
+{name} ({k} of {n})	{name} ({k} จาก {n})
+{n} more systems of layers not listed; map.goToXY takes any by its layer's name	มีระบบพิกัดของชั้นข้อมูลอีก {n} ระบบที่ไม่ได้แสดง map.goToXY รับระบบใดก็ได้ตามชื่อชั้นข้อมูล
+{value} (refused: {why})	{value} (ปฏิเสธ: {why})
+ · rows of the index left out, as their date, address or footprint can't be read: {n} of those read	 · แถวของดัชนีที่ข้ามไป เพราะอ่านวันที่ ที่อยู่ หรือขอบเขตไม่ได้: {n} จากที่อ่าน
+ · rows of the index left out, as their date, address or footprint can't be read: {n}	 · แถวของดัชนีที่ข้ามไป เพราะอ่านวันที่ ที่อยู่ หรือขอบเขตไม่ได้: {n}
+{read} is queued or running: wait for it, or cancel it, then export.	{read} อยู่ในคิวหรือกำลังทำ: รอ หรือยกเลิก แล้วจึงส่งออก
+{name} is off: its buttons and commands are hidden.	{name} ปิดอยู่: ปุ่มและคำสั่งของมันถูกซ่อน
+Click a field, or put the cursor in one, to list its values	คลิกฟิลด์ หรือวางเคอร์เซอร์ในฟิลด์ เพื่อแสดงค่าของมัน
+Not added: a value follows the cursor already. Put the cursor where none is, or delete that one	ไม่ได้เพิ่ม: มีค่าตามหลังเคอร์เซอร์อยู่แล้ว วางเคอร์เซอร์ที่ไม่มีค่า หรือลบค่านั้น
+Not added: an operator follows the cursor. Put the cursor after it, where its value goes	ไม่ได้เพิ่ม: มีตัวดำเนินการตามหลังเคอร์เซอร์ วางเคอร์เซอร์หลังตัวดำเนินการ ตรงที่ใส่ค่า
+Not added: the clause would be longer than {max} characters	ไม่ได้เพิ่ม: เงื่อนไขจะยาวเกิน {max} อักขระ
+Not added: the clause wouldn't read with it there. Put the cursor where a value or a comparison goes	ไม่ได้เพิ่ม: เงื่อนไขจะอ่านไม่ได้หากใส่ตรงนั้น วางเคอร์เซอร์ตรงที่ใส่ค่าหรือการเปรียบเทียบ
+Not added: the quote at the cursor is never closed, so the rest of the clause is in it. Close it first	ไม่ได้เพิ่ม: เครื่องหมายคำพูดที่เคอร์เซอร์ไม่ได้ปิด ส่วนที่เหลือของเงื่อนไขจึงอยู่ในนั้น ปิดก่อน
+Not added: {field} is already a value here. Type an operator after it, or put the cursor after one	ไม่ได้เพิ่ม: {field} เป็นค่าตรงนี้อยู่แล้ว พิมพ์ตัวดำเนินการหลังค่านั้น หรือวางเคอร์เซอร์หลังตัวดำเนินการ
+Values ▾	ค่า ▾
+{field} has no values to list	{field} ไม่มีค่าให้แสดง
+{value} has a % or _, which matches more than itself after LIKE: use = for it	{value} มี % หรือ _ ซึ่งหลัง LIKE จะตรงกับค่าอื่นด้วย: ใช้ = แทน
+within	ภายใน
+{raster} values	ค่าของ {raster}
+Show the map view's extent in this frame	แสดงขอบเขตของมุมมองแผนที่ในกรอบนี้
+Bar outline	เส้นขอบแท่ง
+Hide labels	ซ่อนป้ายชื่อ
+Mirror	กลับด้าน
+Move {name} down	เลื่อน {name} ลง
+Move {name} up	เลื่อน {name} ขึ้น
+A line across the frame through its centre's place, named at both ends.	เส้นตัดผ่านกรอบผ่านตำแหน่งกึ่งกลาง มีชื่อที่ปลายทั้งสองข้าง
+Direction	ทิศทาง
+Extent Indicators	ตัวแสดงขอบเขต
+Not drawn: {why}	ไม่ได้วาด: {why}
+Number them	ใส่หมายเลข
+Remove Section Line	ลบเส้นแนวตัด
+Section Lines	เส้นแนวตัด
+Feature counts	จำนวนฟีเจอร์
+Hide the labels of {name}	ซ่อนป้ายชื่อของ {name}
+How a point layer's marker sizes are drawn: a row each, or one inside another on a common base	วิธีวาดขนาดสัญลักษณ์ของชั้นข้อมูลจุด: แยกแถวละขนาด หรือซ้อนกันบนฐานเดียวกัน
+Label of {class} in {name}	ป้ายชื่อของ {class} ใน {name}
+Label of {name}	ป้ายชื่อของ {name}
+Layer names	ชื่อชั้นข้อมูล
+Leave out every layer shown	ไม่แสดงทุกชั้นข้อมูลที่แสดงอยู่
+List every layer again in the map's order	แสดงทุกชั้นข้อมูลอีกครั้งตามลำดับในแผนที่
+List every layer shown	แสดงทุกชั้นข้อมูลที่แสดงอยู่
+Show the labels of {name}	แสดงป้ายชื่อของ {name}
+Subtitle	หัวเรื่องย่อย
+The columns its rows are laid in; a fit that adds columns starts from these	จำนวนคอลัมน์ที่จัดแถว การปรับให้พอดีที่เพิ่มคอลัมน์จะเริ่มจากค่านี้
+The name over each layer's classes; a layer drawn in one symbol keeps its name	ชื่อเหนือคลาสของแต่ละชั้นข้อมูล ชั้นข้อมูลที่วาดด้วยสัญลักษณ์เดียวคงชื่อไว้
+The number of features after each class, and after the name of a layer drawn in one symbol	จำนวนฟีเจอร์หลังแต่ละคลาส และหลังชื่อของชั้นข้อมูลที่วาดด้วยสัญลักษณ์เดียว
+What gives way when the rows don't fit the box: the text's size, the columns, or nothing, leaving the last rows out	สิ่งที่ยอมเปลี่ยนเมื่อแถวไม่พอดีกับกล่อง: ขนาดตัวอักษร จำนวนคอลัมน์ หรือไม่เปลี่ยน โดยตัดแถวสุดท้ายออก
+No file	ไม่มีไฟล์
+Read the picture from a PNG or JPEG file, and remember the file	อ่านภาพจากไฟล์ PNG หรือ JPEG และจำไฟล์ไว้
+Filter fields	กรองฟิลด์
+Header	หัวตาราง
+Leave out every field listed	ไม่แสดงทุกฟิลด์ในรายการ
+No fields match your search.	ไม่มีฟิลด์ที่ตรงกับคำค้น
+Show every field again in the layer's order	แสดงทุกฟิลด์อีกครั้งตามลำดับในชั้นข้อมูล
+Show every field listed	แสดงทุกฟิลด์ในรายการ
+Show this field in the table	แสดงฟิลด์นี้ในตาราง
+The field names over the rows	ชื่อฟิลด์เหนือแถว
+{what} failed unexpectedly, a bug in RustGIS (incident {id}). The details are in Messages; please include them in a bug report	{what} ล้มเหลวโดยไม่คาดคิด เป็นข้อบกพร่องของ ARutGIS (เหตุการณ์ {id}) รายละเอียดอยู่ในข้อความ โปรดแนบไปกับรายงานข้อบกพร่อง
+{agent}: the system refused a thread to talk to it on ({error})	{agent}: ระบบไม่ให้เธรดสำหรับติดต่อ ({error})
+Approximate · click centre or drag	โดยประมาณ · คลิกจุดศูนย์กลางหรือลาก
+Radius must be at most 5,000 km (approximate).	รัศมีต้องไม่เกิน 5,000 กม. (โดยประมาณ)
+Scroll the map tabs left	เลื่อนแท็บแผนที่ไปทางซ้าย
+Scroll the map tabs right	เลื่อนแท็บแผนที่ไปทางขวา
+ft / mi	ฟุต / ไมล์
+m / km	ม. / กม.
+Counting the matching rows failed unexpectedly	การนับแถวที่ตรงกันล้มเหลวโดยไม่คาดคิด
+{n} pictures of the results are left out, such as {first}	ไม่ได้แสดงภาพของผลลัพธ์ {n} ภาพ เช่น {first}
+GeoLibre installation cancelled	ยกเลิกการติดตั้ง GeoLibre แล้ว
+Legend label of the group (blank: the values joined)	ป้ายคำอธิบายของกลุ่ม (เว้นว่าง: ค่าต่าง ๆ ต่อกัน)
+Lights the relief from its heights smoothed over this many metres, so gullies fade and valleys and ranges stay; the colours keep each cell's height. 0 (none) to 10 000	ให้แสงภูมิประเทศจากความสูงที่ปรับเรียบในระยะเท่านี้เมตร ร่องน้ำเล็กจะจางไป แต่หุบเขาและเทือกเขายังอยู่ สีคงตามความสูงของแต่ละเซลล์ 0 (ไม่ปรับ) ถึง 10 000
+geoBoundaries {levels}: 1 country's unit count couldn't be read (not a non-negative whole number), so its level is offered without a count	geoBoundaries {levels}: อ่านจำนวนหน่วยของ 1 ประเทศไม่ได้ (ไม่ใช่จำนวนเต็มไม่ติดลบ) จึงแสดงระดับโดยไม่มีจำนวน
+geoBoundaries {levels}: {n} countries' unit counts couldn't be read (not a non-negative whole number), so their levels are offered without a count	geoBoundaries {levels}: อ่านจำนวนหน่วยของ {n} ประเทศไม่ได้ (ไม่ใช่จำนวนเต็มไม่ติดลบ) จึงแสดงระดับโดยไม่มีจำนวน
+Pick a colour of your own	เลือกสีเอง
+Starts from the colour picked last, or the style's own accent colour; the swatch shows the colour the layout takes.	เริ่มจากสีที่เลือกครั้งล่าสุด หรือสีเน้นของสไตล์ ช่องสีแสดงสีที่หน้ากระดาษจะใช้
+The style's own colour.	สีของสไตล์เอง
+A figure draws no locator.	ภาพเต็มแผนที่ไม่วาดแผนที่บอกตำแหน่ง
+Bottom left	ล่างซ้าย
+Bottom right	ล่างขวา
+Create also keeps it with the app's preferences as the favourite arrangement.	การสร้างจะเก็บการจัดวางนี้ไว้ในค่ากำหนดของแอปเป็นแบบโปรดด้วย
+Favourite	แบบโปรด
+Favourite: {name}	แบบโปรด: {name}
+Legend right	คำอธิบายสัญลักษณ์ด้านขวา
+Legend top	คำอธิบายสัญลักษณ์ด้านบน
+Make this my favourite	ตั้งเป็นแบบโปรด
+Mirrored	แบบกลับด้าน
+North arrow	ลูกศรทิศเหนือ
+Scale bar	มาตราส่วน
+The arrangement picked is no longer saved: pick the placement again.	การจัดวางที่เลือกไม่ได้บันทึกไว้แล้ว: เลือกตำแหน่งอีกครั้ง
+The arrangement that moves the surrounds least off their corners and covers the map least.	การจัดวางที่ทำให้องค์ประกอบประกอบแผนที่เลื่อนจากมุมน้อยที่สุดและบังแผนที่น้อยที่สุด
+The locator and legend sit in this style's column: only the north arrow and scale bar take these corners.	แผนที่บอกตำแหน่งและคำอธิบายสัญลักษณ์อยู่ในคอลัมน์ของสไตล์นี้: มีเพียงลูกศรทิศเหนือและมาตราส่วนที่อยู่มุมเหล่านี้
+Top left	บนซ้าย
+Top right	บนขวา
+custom corners	มุมที่กำหนดเอง
+A map of the whole globe draws no scale bar.	แผนที่ทั้งโลกไม่วาดมาตราส่วน
+Advanced ({count})	ขั้นสูง ({count})
+Advanced	ขั้นสูง
+Always on a box	มีกล่องเสมอ
+Always	เสมอ
+Auto (none from 20°)	อัตโนมัติ (ไม่วาดเมื่อกว้างตั้งแต่ 20°)
+Columns: {count}	คอลัมน์: {count}
+Comma (1,5)	จุลภาค (1,5)
+Context layers listed	แสดงชั้นข้อมูลบริบท
+Decimal comma	จุลภาคเป็นจุดทศนิยม
+Decimal mark	เครื่องหมายทศนิยม
+Decimal point	จุดทศนิยม
+Default (globe)	ค่าเริ่มต้น (ลูกโลก)
+Default: Globe	ค่าเริ่มต้น: ลูกโลก
+Default: None	ค่าเริ่มต้น: ไม่มี
+Drawn when the map's top raster has a colour scale.	วาดเมื่อราสเตอร์บนสุดของแผนที่มีแถบสี
+Every layer is left out of the legend.	ทุกชั้นข้อมูลถูกตัดออกจากคำอธิบายสัญลักษณ์
+Frame grid	กริดของกรอบ
+In this style the legend has a box of its own.	ในสไตล์นี้คำอธิบายสัญลักษณ์มีกล่องของตัวเอง
+In this style the map isn't veiled.	ในสไตล์นี้แผนที่ไม่ถูกทำให้จาง
+Inset and globe	แผนที่ย่อและลูกโลก
+Inset	แผนที่ย่อ
+Leave out of the legend	ไม่แสดงในคำอธิบายสัญลักษณ์
+Left out: {layers}	ตัดออก: {layers}
+List the context layers	แสดงชั้นข้อมูลบริบท
+No frame grid	ไม่มีกริดของกรอบ
+No north arrow is drawn.	ไม่วาดลูกศรทิศเหนือ
+No scale bar is drawn.	ไม่วาดมาตราส่วน
+No veil	ไม่ทำให้จาง
+None when the extent spans 20° or more.	ไม่วาดเมื่อขอบเขตกว้างตั้งแต่ 20° ขึ้นไป
+Point (1.5)	จุด (1.5)
+The map has no layer the legend lists.	แผนที่ไม่มีชั้นข้อมูลที่คำอธิบายสัญลักษณ์แสดง
+The map has no raster with a colour scale.	แผนที่ไม่มีราสเตอร์ที่มีแถบสี
+The top raster couldn't be read.	อ่านราสเตอร์บนสุดไม่ได้
+The top raster is still being read.	กำลังอ่านราสเตอร์บนสุดอยู่
+There is no legend or colorbar to box.	ไม่มีคำอธิบายสัญลักษณ์หรือแถบสีให้ใส่กล่อง
+There is no legend or colorbar to make room for.	ไม่มีคำอธิบายสัญลักษณ์หรือแถบสีให้เว้นที่
+There is no legend to leave it out of.	ไม่มีคำอธิบายสัญลักษณ์ให้ตัดออก
+There is no legend to list them in.	ไม่มีคำอธิบายสัญลักษณ์ให้แสดง
+There is no legend to split.	ไม่มีคำอธิบายสัญลักษณ์ให้แบ่ง
+There is no legend to title.	ไม่มีคำอธิบายสัญลักษณ์ให้ใส่ชื่อเรื่อง
+Veil the map outside the extent if the legend needs room	ทำให้แผนที่นอกขอบเขตจางลง หากคำอธิบายสัญลักษณ์ต้องการที่
+A map on the globe takes no coordinates: pick another map extent.	แผนที่บนลูกโลกไม่รับพิกัด: เลือกขอบเขตแผนที่อื่น
+An area typed as easting and northing in the map's coordinate system.	พื้นที่ที่พิมพ์เป็นค่าตะวันออกและค่าเหนือในระบบพิกัดของแผนที่
+An area typed as longitude and latitude (WGS 84), in decimal degrees.	พื้นที่ที่พิมพ์เป็นลองจิจูดและละติจูด (WGS 84) เป็นองศาทศนิยม
+Coordinates	พิกัด
+Easting and northing in {crs} ({unit})	ค่าตะวันออกและค่าเหนือใน {crs} ({unit})
+Easting and northing in {crs}	ค่าตะวันออกและค่าเหนือใน {crs}
+Layer: {layer}	ชั้นข้อมูล: {layer}
+Map extent	ขอบเขตแผนที่
+No part of the area typed has a place in the map's new system: the coordinates start again on the view.	ไม่มีส่วนใดของพื้นที่ที่พิมพ์อยู่ในระบบใหม่ของแผนที่: พิกัดเริ่มใหม่จากมุมมอง
+Nothing is selected in the map.	ไม่มีสิ่งที่เลือกในแผนที่
+Nothing is selected: pick the map extent again.	ไม่มีสิ่งที่เลือก: เลือกขอบเขตแผนที่อีกครั้ง
+Part of the area typed has no place in the map's new system: it is left out of the box.	บางส่วนของพื้นที่ที่พิมพ์ไม่อยู่ในระบบใหม่ของแผนที่: จึงไม่อยู่ในกรอบ
+The area typed crosses ±180°: it is cut there.	พื้นที่ที่พิมพ์ข้าม ±180°: จึงถูกตัดตรงนั้น
+The coordinates typed were out of order and can't be converted: they start again on the view.	พิกัดที่พิมพ์เรียงลำดับผิดและแปลงไม่ได้: พิกัดเริ่มใหม่จากมุมมอง
+The layer picked is no longer in the map: pick the map extent again.	ชั้นข้อมูลที่เลือกไม่อยู่ในแผนที่แล้ว: เลือกขอบเขตแผนที่อีกครั้ง
+The map was switched or renamed since the map extent was picked: pick it again.	แผนที่ถูกสลับหรือเปลี่ยนชื่อหลังเลือกขอบเขตแผนที่: เลือกอีกครั้ง
+The map's coordinate system changed since the coordinates were typed: go back to the Map step	ระบบพิกัดของแผนที่เปลี่ยนไปหลังพิมพ์พิกัด: กลับไปที่ขั้นตอนแผนที่
+The selected features.	ฟีเจอร์ที่เลือก
+The view	มุมมอง
+There is nothing to frame there: pick another map extent.	ไม่มีอะไรให้ใส่กรอบตรงนั้น: เลือกขอบเขตแผนที่อื่น
+West must be less than East, and South less than North.	ตะวันตกต้องน้อยกว่าตะวันออก และใต้ต้องน้อยกว่าเหนือ
+West {west}, South {south}, East {east}, North {north} ({crs})	ตะวันตก {west}, ใต้ {south}, ตะวันออก {east}, เหนือ {north} ({crs})
+West {west}, South {south}, East {east}, North {north}	ตะวันตก {west}, ใต้ {south}, ตะวันออก {east}, เหนือ {north}
+What the map view shows.	สิ่งที่มุมมองแผนที่แสดงอยู่
+{name} (numbered: a layout has that name)	{name} (ใส่หมายเลข: มีหน้ากระดาษชื่อนี้แล้ว)
+A figure is the map edge to edge: its title, texts and style go in its caption.	ภาพคือแผนที่เต็มขอบ: ชื่อเรื่อง ข้อความ และสไตล์อยู่ในคำบรรยายภาพ
+Accent	สีเน้น
+Each field takes at most {limit} characters.	แต่ละช่องรับได้ไม่เกิน {limit} อักขระ
+Elements	องค์ประกอบ
+Insert Statistic	แทรกตัวเลขสถิติ
+Layout Wizard	ตัวช่วยจัดหน้า
+Made with ARutGIS · {date}	สร้างด้วย ARutGIS · {date}
+Reference	อ้างอิง
+Review	ตรวจทาน
+Sources and reference	แหล่งที่มาและอ้างอิง
+Sources	แหล่งที่มา
+Step {n} of {count}: {step}	ขั้นตอนที่ {n} จาก {count}: {step}
+Texts	ข้อความ
+The statistic wasn't added: each field takes at most {limit} characters.	ไม่ได้เพิ่มตัวเลขสถิติ: แต่ละช่องรับได้ไม่เกิน {limit} อักขระ
+today's date	วันที่วันนี้
+(none; the line typed isn't used)	(ไม่มี ไม่ใช้บรรทัดที่พิมพ์)
+(none; the lines typed aren't used)	(ไม่มี ไม่ใช้บรรทัดที่พิมพ์)
+Auto: the way the map comes out larger	อัตโนมัติ: แบบที่แผนที่ออกมาใหญ่กว่า
+Column heading	หัวคอลัมน์
+Create makes this arrangement the favourite	การสร้างจะตั้งการจัดวางนี้เป็นแบบโปรด
+Credit line	บรรทัดเครดิต
+Figures	ตัวเลข
+Kicker	คำนำหัวเรื่อง
+Note	หมายเหตุ
+Reference heading	หัวข้ออ้างอิง
+Sources heading	หัวข้อแหล่งที่มา
+The default: projection and datum, filled in on the sheet	ค่าเริ่มต้น: เส้นโครงแผนที่และพื้นหลักฐาน กรอกบนแผ่น
+The default: projection, datum and graticule, filled in on the sheet	ค่าเริ่มต้น: เส้นโครงแผนที่ พื้นหลักฐาน และเส้นกริดภูมิศาสตร์ กรอกบนแผ่น
+The style's own	ของสไตล์เอง
+{label} (label without a value isn't used)	{label} (ไม่ใช้ป้ายที่ไม่มีค่า)
+{text} (not used: no reference)	{text} (ไม่ใช้: ไม่มีอ้างอิง)
+{text} (not used: no sources)	{text} (ไม่ใช้: ไม่มีแหล่งที่มา)
+{text} (not used: not an edge or panel sheet)	{text} (ไม่ใช้: ไม่ใช่แผ่นแบบขอบหรือแบบแผง)
+{text} (not used: not an edge sheet)	{text} (ไม่ใช้: ไม่ใช่แผ่นแบบขอบ)
+{text} (not used: not an editorial sheet)	{text} (ไม่ใช้: ไม่ใช่แผ่นแบบบทความ)
+The way the map comes out larger.	แบบที่แผนที่ออกมาใหญ่กว่า
+At most {limit} lines.	ไม่เกิน {limit} บรรทัด
+No cartographic reference	ไม่มีอ้างอิงทางแผนที่
+{style}: outline	{style}: เค้าโครง
+Figure {n} label	ป้ายตัวเลขที่ {n}
+Figure {n} value	ค่าตัวเลขที่ {n}
+Headline figures	ตัวเลขเด่น
+No credit line	ไม่มีบรรทัดเครดิต
+No title	ไม่มีชื่อเรื่อง
+A read	การอ่าน
+A map frame outlines at most {max} other frames	กรอบแผนที่หนึ่งแสดงเส้นขอบของกรอบอื่นได้ไม่เกิน {max} กรอบ
+Page color	สีหน้ากระดาษ
+{done} of {total} · {size}	{done} จาก {total} · {size}
+{dpi} dpi	{dpi} dpi
+{n} of {all}	{n} จาก {all}
+1 catalog link was left out because its address is missing, invalid or not HTTP(S)	ข้ามลิงก์แคตตาล็อก 1 ลิงก์ เพราะที่อยู่ขาดหาย ไม่ถูกต้อง หรือไม่ใช่ HTTP(S)
+1 catalog link was left out because the listing limit was reached	ข้ามลิงก์แคตตาล็อก 1 ลิงก์ เพราะถึงขีดจำกัดของรายการแล้ว
+1 catalog link was refused by the document's network reach	ลิงก์แคตตาล็อก 1 ลิงก์ถูกปฏิเสธโดยขอบเขตเครือข่ายของเอกสาร
+1 more is not shown: see JSON	ไม่ได้แสดงอีก 1 รายการ: ดู JSON
+1 number has more digits than are kept and is shown rounded.	ตัวเลข 1 ค่ามีหลักมากกว่าที่เก็บได้ จึงแสดงแบบปัดเศษ
+Showing {n} items (1 catalog link was refused)	แสดง {n} รายการ (ลิงก์แคตตาล็อก 1 ลิงก์ถูกปฏิเสธ)
+Showing {n} items (1 catalog link was skipped)	แสดง {n} รายการ (ข้ามลิงก์แคตตาล็อก 1 ลิงก์)
+{n} more are not shown: see JSON	ไม่ได้แสดงอีก {n} รายการ: ดู JSON
+{n} numbers have more digits than are kept and are shown rounded.	ตัวเลข {n} ค่ามีหลักมากกว่าที่เก็บได้ จึงแสดงแบบปัดเศษ
+{url} was not read: {e}. This is what RustGIS read of the item instead: the first 100 plain properties, long text cut.	ไม่ได้อ่าน {url}: {e} นี่คือสิ่งที่ ARutGIS อ่านได้จากรายการนี้แทน: คุณสมบัติธรรมดา 100 รายการแรก ข้อความยาวถูกตัด
+A standalone table has no features on the map.	ตารางเดี่ยวไม่มีฟีเจอร์บนแผนที่
+A standalone table has no selection.	ตารางเดี่ยวไม่มีการเลือก
+A standalone table's rows can't be copied as features.	คัดลอกแถวของตารางเดี่ยวเป็นฟีเจอร์ไม่ได้
+A standalone table's rows can't be deleted.	ลบแถวของตารางเดี่ยวไม่ได้
+Copy Value	คัดลอกค่า
+Copy {n} Rows	คัดลอก {n} แถว
+Delete {n} Rows	ลบ {n} แถว
+None of these rows has a shape to zoom to.	ไม่มีแถวใดมีรูปร่างให้ซูมไป
+Remove This Row from Selection	นำแถวนี้ออกจากการเลือก
+Remove from Selection	นำออกจากการเลือก
+This layer is read in place from its file. Use Load All Features in the Layers pane to edit it.	ชั้นข้อมูลนี้อ่านจากไฟล์ที่เดิม ใช้ โหลดฟีเจอร์ทั้งหมด ในแผงชั้นข้อมูลเพื่อแก้ไข
+This row has no shape to zoom to.	แถวนี้ไม่มีรูปร่างให้ซูมไป
+This row isn't selected.	แถวนี้ไม่ได้ถูกเลือก
+Zoom To {n} Rows	ซูมไปที่ {n} แถว
+{layers}: at least {count} of the selected features have a place that can't be given in longitude/latitude, so their vertices can't be edited there	{layers}: ฟีเจอร์ที่เลือกอย่างน้อย {count} รายการมีตำแหน่งที่บอกเป็นลองจิจูด/ละติจูดไม่ได้ จึงแก้ไขจุดยอดตรงนั้นไม่ได้
+{layers}: {count} of the selected features have a place that can't be given in longitude/latitude, so their vertices can't be edited there	{layers}: ฟีเจอร์ที่เลือก {count} รายการมีตำแหน่งที่บอกเป็นลองจิจูด/ละติจูดไม่ได้ จึงแก้ไขจุดยอดตรงนั้นไม่ได้
+{layer}: feature {id} has a place in {system} that can't be given in longitude/latitude, so its vertices can't be edited there	{layer}: ฟีเจอร์ {id} มีตำแหน่งใน {system} ที่บอกเป็นลองจิจูด/ละติจูดไม่ได้ จึงแก้ไขจุดยอดตรงนั้นไม่ได้
+A key comes from {url}	รับคีย์ได้จาก {url}
+API key, if it needs one	คีย์ API หากต้องใช้
+Ask about the map, or tell the Assistant what to do with it. It runs RustGIS's commands for you; every change it makes can be undone.	ถามเกี่ยวกับแผนที่ หรือบอกผู้ช่วยว่าจะให้ทำอะไรกับแผนที่ ผู้ช่วยจะเรียกคำสั่งของ ARutGIS ให้คุณ ทุกการเปลี่ยนแปลงเลิกทำได้
+Ask, or say what to do…	ถาม หรือบอกสิ่งที่ต้องทำ…
+Assistant	ผู้ช่วย
+Back to the conversation	กลับไปที่บทสนทนา
+Handed a task to a subagent	ส่งงานต่อให้ผู้ช่วยย่อย
+It is sent once the key and any picture are read.	จะส่งเมื่ออ่านคีย์และภาพ (ถ้ามี) เสร็จแล้ว
+Loaded a skill	โหลดสกิล
+Looked at the layers	ดูชั้นข้อมูล
+Looked at the map	ดูแผนที่
+Looked for a command	ค้นหาคำสั่ง
+Looked for a tool	ค้นหาเครื่องมือ
+Make the sheet shorter	ทำให้แผ่นเตี้ยลง
+Make the sheet taller	ทำให้แผ่นสูงขึ้น
+Message to the Assistant	ข้อความถึงผู้ช่วย
+Ran a tool	เรียกใช้เครื่องมือ
+Ran the tool {tool}	เรียกใช้เครื่องมือ {tool}
+Read about a tool	อ่านเกี่ยวกับเครื่องมือ
+Read features	อ่านฟีเจอร์
+Read the user guide	อ่านคู่มือผู้ใช้
+Reading the Assistant's settings…	กำลังอ่านการตั้งค่าของผู้ช่วย…
+Remember the key on this device	จำคีย์ไว้บนอุปกรณ์นี้
+Show the Assistant	แสดงผู้ช่วย
+Signing in with ChatGPT is set up in the desktop interface: More › Use the Desktop Interface.	การเข้าสู่ระบบด้วย ChatGPT ตั้งค่าได้ในหน้าจอเดสก์ท็อป: เพิ่มเติม › ใช้หน้าจอเดสก์ท็อป
+The Assistant sends your messages, and what it needs to know of the map, to the AI provider you choose.	ผู้ช่วยส่งข้อความของคุณ และสิ่งที่ต้องรู้เกี่ยวกับแผนที่ ไปยังผู้ให้บริการ AI ที่คุณเลือก
+The model's name	ชื่อโมเดล
+The provider's API key	คีย์ API ของผู้ให้บริการ
+The provider's address	ที่อยู่ของผู้ให้บริการ
+Waiting for your approval: tap to see it.	รอการอนุมัติของคุณ: แตะเพื่อดู
+Waiting to send: the key or a picture is still being read…	รอส่ง: ยังอ่านคีย์หรือภาพอยู่…
+What was typed wasn't kept: another field was opened while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: มีการเปิดช่องอื่นขณะพิมพ์
+What was typed wasn't kept: the AI Assistant was turned off while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: ผู้ช่วย AI ถูกปิดขณะพิมพ์
+What was typed wasn't kept: the Assistant's provider changed while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: ผู้ให้บริการของผู้ช่วยเปลี่ยนขณะพิมพ์
+What was typed wasn't kept: the message was sent while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: ข้อความถูกส่งขณะพิมพ์
+Working…	กำลังทำ…
+Writing its reply…	กำลังเขียนคำตอบ…
+paste the provider's key here	วางคีย์ของผู้ให้บริการที่นี่
+the model's name	ชื่อโมเดล
+the provider's address	ที่อยู่ของผู้ให้บริการ
+{step} · thinking…	{step} · กำลังคิด…
+… and {n} more characters.	… และอีก {n} อักขระ
+out of memory	หน่วยความจำไม่พอ
+ModelBuilder: {name}	ModelBuilder: {name}
+Set Up the Assistant	ตั้งค่าผู้ช่วย
+What was typed for {field} wasn't kept: Capture no longer adds to its layer, or the layer no longer has the field.	ไม่ได้เก็บสิ่งที่พิมพ์ให้ {field}: การเก็บข้อมูลไม่ได้เพิ่มลงชั้นข้อมูลแล้ว หรือชั้นข้อมูลไม่มีฟิลด์นั้นแล้ว
+Layers sets the text the legend shows; here a layer's name or a class's label takes a type of its own. Symbology changes the symbols.	ส่วนชั้นข้อมูลกำหนดข้อความที่คำอธิบายสัญลักษณ์แสดง ส่วนนี้ให้ชื่อชั้นข้อมูลหรือป้ายของคลาสมีแบบตัวอักษรของตัวเอง กดปุ่มสัญลักษณ์เพื่อเปลี่ยนสัญลักษณ์
+Administrative level	ระดับการปกครอง

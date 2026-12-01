@@ -99,8 +99,8 @@ fn run(mut c: Command, limit: Duration) -> Result<Output, Problem> {
         Err(e) => return Err(Problem::Said(e.to_string())),
     };
     // Both pipes are read while it runs: a full pipe would hold it until the time limit.
-    fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
+    fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::io::Result<std::thread::JoinHandle<Vec<u8>>> {
+        std::thread::Builder::new().name("printer output".into()).spawn(move || {
             let mut buf = Vec::new();
             let _ = pipe.read_to_end(&mut buf);
             buf
@@ -111,7 +111,16 @@ fn run(mut c: Command, limit: Duration) -> Result<Output, Problem> {
         let _ = child.wait();
         return Err(Problem::Said("the program's output could not be read".into()));
     };
-    let (out, err) = (drain(out), drain(err));
+    let (out, err) = match (drain(out), drain(err)) {
+        (Ok(out), Ok(err)) => (out, err),
+        // No thread to read it with: the program is stopped rather than left to fill its pipe.
+        (out, err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let why = out.err().or(err.err()).map(|e| e.to_string()).unwrap_or_default();
+            return Err(Problem::Said(format!("the program's output could not be read: {why}")));
+        }
+    };
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {

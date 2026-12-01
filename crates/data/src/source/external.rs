@@ -29,6 +29,19 @@ pub(crate) fn cache_dir(env: &str, sub: &str) -> Option<PathBuf> {
     crate::dirs::cache_dir().map(|b| b.join(sub))
 }
 
+/// Whether a test that needs a program runs (`here`: it is installed). Where it isn't, the test is
+/// skipped, unless the environment variable `require` is set, as in CI's job that installs the
+/// programs: then the `Err` says what is missing, and the test fails instead of passing unrun.
+pub(crate) fn test_runs(require: &str, what: &str, here: bool) -> std::result::Result<bool, String> {
+    if here {
+        Ok(true)
+    } else if std::env::var_os(require).is_some_and(|v| !v.is_empty()) {
+        Err(format!("{require} is set, but {what} wasn't found"))
+    } else {
+        Ok(false)
+    }
+}
+
 const RELOAD_PREFIX: &str = "reload-";
 const RELOAD_OWNER_MARKER: &[u8] = b"RustGIS reload workspace v1\n";
 
@@ -113,7 +126,9 @@ pub(crate) fn reload_workspace(cache: &Path) -> std::io::Result<std::sync::Arc<R
 }
 
 /// Runs a program, reading its output as it comes (so a chatty one can't block on a full pipe) and
-/// killing it if it runs past `timeout`. `what` names it in the timeout error.
+/// killing it if it runs past `timeout` or its run is cancelled ([`crate::progress`], which
+/// [`crate::DataError`] reports as `Cancelled`). `what` names it in the timeout error. Each of its two
+/// outputs keeps its first 64 MiB; the rest is read and dropped.
 pub(crate) fn output(c: Command, timeout: std::time::Duration, what: &str) -> std::io::Result<std::process::Output> {
     output_with_budget(c, timeout, what, None)
 }
@@ -148,6 +163,8 @@ pub(crate) fn output_with_budget(
     run(c, timeout, what, workspace, None)
 }
 
+use crate::process::PIPE_LIMIT;
+
 fn run(
     mut c: Command,
     timeout: std::time::Duration,
@@ -179,23 +196,31 @@ fn run(
             return Err(e);
         }
     }
-    let drain = |p: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = p {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
-        })
-    };
+    // Keeps the first `PIPE_LIMIT` bytes of each, so a program that prints without end can't
+    // fill the memory, and can't block on a full pipe either.
+    let drain =
+        |p: Option<Box<dyn Read + Send>>| crate::process::drain_bounded(p.unwrap_or_else(|| Box::new(std::io::empty())), PIPE_LIMIT);
     let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    // No thread to read its output with: the program is stopped, as without one to write with.
+    let (out, err) = match (out, err) {
+        (Ok(out), Ok(err)) => (out, err),
+        (Err(e), _) | (_, Err(e)) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+    };
     let start = std::time::Instant::now();
     let status = loop {
         if let Some((dir, max)) = workspace
             && let Err(e) = check_workspace(dir, max, what)
         {
             break Err(e);
+        }
+        // Cancel: the program is killed below, as for a timeout, and the run ends as cancelled.
+        if let Err(e) = crate::progress::check() {
+            break Err(std::io::Error::other(e));
         }
         match child.try_wait() {
             Ok(Some(st)) => {
@@ -223,8 +248,17 @@ fn run(
             return Err(e);
         }
     };
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    // A reader that stopped without an answer leaves nothing to trust: an error, not an empty one.
+    let unread = |pipe: &str| std::io::Error::other(format!("{what}'s {pipe} couldn't be read"));
+    let (stdout, out_cut) = out.join().map_err(|_| unread("output"))?;
+    let (stderr, err_cut) = err.join().map_err(|_| unread("messages"))?;
+    // Its output is parsed: a part of it is no answer. Its messages are only shown: cut, and said.
+    if out_cut {
+        return Err(std::io::Error::other(format!(
+            "{what}'s output couldn't be read to the end, or it printed more than {PIPE_LIMIT} bytes: narrow the request first (a smaller extent, a row limit or a filter)"
+        )));
+    }
+    let stderr = crate::process::marked_cut(stderr, err_cut, PIPE_LIMIT);
     Ok(std::process::Output { status, stdout, stderr })
 }
 
@@ -486,6 +520,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
     fn timeout_returns_while_a_grandchild_holds_the_pipes() {
         use std::time::{Duration, Instant};
         for budgeted in [false, true] {
@@ -533,5 +568,54 @@ mod tests {
         std::fs::write(outside.path().join("unrelated"), [0; 129]).unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
         assert!(check_workspace(dir.path(), 0, "GDAL").is_ok());
+    }
+
+    /// Cancel ends the program at the next 50 ms look, not at the timeout, and says so as `Cancelled`.
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_run_kills_the_program() {
+        use crate::progress::{self, tests::Counted};
+        use std::sync::{Arc, atomic::Ordering};
+        for budgeted in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let probe = Arc::new(Counted { after_checks: Some(3), ..Default::default() });
+            let _guard = progress::install(Some(probe.clone()));
+            let mut c = Command::new("sleep");
+            c.arg("60");
+            let start = std::time::Instant::now();
+            let workspace = budgeted.then_some((dir.path(), 1024));
+            let e = output_with_budget(c, std::time::Duration::from_secs(120), "sleep", workspace).unwrap_err();
+            assert!(matches!(crate::DataError::from(e), crate::DataError::Cancelled));
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "the program was killed when cancelled, not at its timeout");
+            assert!(probe.checks.load(Ordering::Relaxed) >= 4, "the loop asked at each poll");
+        }
+        let out = output(Command::new("true"), std::time::Duration::from_secs(60), "true").unwrap();
+        assert!(out.status.success(), "without a probe a program only runs");
+    }
+
+    /// A program that prints more than the limit still finishes (its pipes are read to the end):
+    /// output past it is an error, not a shorter answer; messages past it keep their start and
+    /// say they were cut.
+    #[cfg(unix)]
+    #[test]
+    fn output_past_the_limit_is_refused_and_the_program_finishes() {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "head -c 100000000 /dev/zero; head -c 70000000 /dev/zero >&2; echo done >&2"]);
+        let e = output(c, std::time::Duration::from_secs(120), "printer").unwrap_err();
+        assert!(
+            e.to_string().contains(&format!("printer's output couldn't be read to the end, or it printed more than {PIPE_LIMIT} bytes")),
+            "{e}"
+        );
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "echo small; head -c 70000000 /dev/zero >&2"]);
+        let out = output(c, std::time::Duration::from_secs(120), "printer").unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"small\n");
+        assert_eq!(out.stderr.len() as u64, PIPE_LIMIT, "the limit is per pipe");
+        assert!(out.stderr.ends_with(crate::process::CUT));
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "echo small; echo oops >&2"]);
+        let out = output(c, std::time::Duration::from_secs(60), "printer").unwrap();
+        assert_eq!((out.stdout.as_slice(), out.stderr.as_slice()), (&b"small\n"[..], &b"oops\n"[..]));
     }
 }

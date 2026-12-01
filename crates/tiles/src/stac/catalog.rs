@@ -543,6 +543,22 @@ fn collection_item(v: &Value, from: &str) -> Option<Value> {
 /// them off the frame): the walk, finished.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn walk_blocking(root: &str, filter: Filter, limit: usize) -> Walk {
+    walk_blocking_with(root, filter, limit, false)
+}
+
+/// A document read anonymously answers with its address wrapped ([`crate::s3::anonymous`]): its
+/// links resolve against the plain address, and each is wrapped again when it is read.
+#[cfg(not(target_arch = "wasm32"))]
+fn plain_origin(r: Result<crate::cache::Fetched, String>) -> Result<crate::cache::Fetched, String> {
+    r.map(|mut f| {
+        f.origin = f.origin.without_anonymous();
+        f
+    })
+}
+
+/// [`walk_blocking`], suppressing implicit S3 and web-service credentials when `anonymous` is true.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn walk_blocking_with(root: &str, filter: Filter, limit: usize, anonymous: bool) -> Walk {
     let mut w = Walk::new(root, filter, limit);
     loop {
         // A few documents at a time, each on its own thread.
@@ -550,24 +566,34 @@ pub fn walk_blocking(root: &str, filter: Filter, limit: usize) -> Walk {
         if urls.is_empty() {
             break;
         }
+        let read = |u: String, public: bool| {
+            let ceiling = if public { crate::address::Reach::Public } else { crate::address::Reach::Local };
+            let fetch_u = if anonymous { crate::s3::anonymous_once(&u) } else { u.clone() };
+            let r = crate::cache::download_blocking_with_origin_within(
+                &fetch_u,
+                crate::cache::MAX_DOWNLOAD,
+                std::time::Duration::from_secs(60),
+                &[],
+                ceiling,
+            );
+            (u, plain_origin(r))
+        };
         let answers: Vec<(String, Result<crate::cache::Fetched, String>)> = std::thread::scope(|s| {
             let handles: Vec<_> = urls
                 .into_iter()
                 .map(|(u, public)| {
-                    s.spawn(move || {
-                        let ceiling = if public { crate::address::Reach::Public } else { crate::address::Reach::Local };
-                        let r = crate::cache::download_blocking_with_origin_within(
-                            &u,
-                            crate::cache::MAX_DOWNLOAD,
-                            std::time::Duration::from_secs(60),
-                            &[],
-                            ceiling,
-                        );
-                        (u, r)
-                    })
+                    let again = (u.clone(), public);
+                    std::thread::Builder::new().spawn_scoped(s, move || read(u, public)).map_err(|_| again)
                 })
                 .collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            handles
+                .into_iter()
+                .filter_map(|h| match h {
+                    Ok(h) => h.join().ok(),
+                    // A thread the system refuses costs speed: its document is read here.
+                    Err((u, public)) => Some(read(u, public)),
+                })
+                .collect()
         });
         for (u, r) in answers {
             w.land_fetched(&u, r);
@@ -597,6 +623,22 @@ mod tests {
         json!({"type": "Feature", "id": id, "bbox": bbox, "geometry": null,
             "properties": {"datetime": date, "phase": phase, "eo:cloud_cover": 10},
             "assets": {"visual": {"href": format!("./{id}.tif"), "type": "image/tiff; application=geotiff"}}})
+    }
+
+    /// A catalog read anonymously comes back from an address wrapped for it: its relative child
+    /// links still resolve, against the plain address.
+    #[test]
+    fn an_anonymous_read_resolves_relative_links() {
+        let root = "https://x.org/catalog.json";
+        let doc = json!({"type": "Catalog", "id": "r", "links": [{"rel": "child", "href": "./b/collection.json"}]});
+        let mut w = Walk::new(root, Filter::default(), 50);
+        let (u, _) = w.next_request().unwrap();
+        assert_eq!(u, root);
+        let origin = crate::address::Origin::with_observed_reach(root, crate::address::Reach::Public).unwrap();
+        let wrapped = crate::address::Origin { url: crate::s3::anonymous(root), ..origin };
+        w.land_fetched(&u, plain_origin(Ok(crate::cache::Fetched { bytes: doc.to_string().into_bytes(), origin: wrapped })));
+        assert_eq!(w.next_request().map(|(u, _)| u).as_deref(), Some("https://x.org/b/collection.json"));
+        assert_eq!(w.failed, 0);
     }
 
     #[test]

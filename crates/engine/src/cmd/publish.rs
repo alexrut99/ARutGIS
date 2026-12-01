@@ -48,13 +48,18 @@ fn record(l: &rustgis_map::Layer) -> Result<(&rustgis_data::sync::Synced, &str),
 /// and its record is of the files written and those rows, so it reads `inSync`; the project then
 /// has a change to save.
 pub(crate) fn publish_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
+    const WEB: &str = "the web app can't write files on this computer; publish from the desktop app";
     let id = s.layer_id(p)?;
     let l = s.map().layer(id).ok_or("the layer no longer exists")?;
+    // The layer's own source is written, not a path a download could be named after.
+    if s.downloads_files() {
+        return Err(WEB.into());
+    }
     let (synced, path) = record(l)?;
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (synced, path);
-        Err("the web app can't write files on this computer".into())
+        Err(WEB.into())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -62,11 +67,20 @@ pub(crate) fn publish_work(s: &Session, p: &Value) -> Result<super::exports::Wor
         let (synced, path, dataset, instance, name) =
             (synced.clone(), path.to_string(), l.dataset.clone(), l.instance_id(), l.name.clone());
         Ok(Box::new(move || {
-            // Both kinds of digest, before anything is written: the record the publish makes may
-            // keep the other kind (an older release's record kept no native one), and Cancel must
-            // not leave a written file without its record.
-            let (lonlat_rows, native_rows) = rustgis_data::sync::digests(&dataset).map_err(|e| e.to_string())?;
-            let of_kind = |native: bool| if native { native_rows } else { Some(lonlat_rows) };
+            // The digests the record needs, before anything is written, so Cancel can't leave a
+            // written file without its record. A layer held in its own system is hashed as held
+            // (no conversion), and in longitude/latitude too only when its record is of that kind
+            // (an older release's kept no native one), in the same pass. A record of a kind not
+            // hashed here (a held layer read back in longitude/latitude) differs, so the layer
+            // takes what was read back: refreshed, never out of step.
+            let err = |e: rustgis_data::DataError| e.to_string();
+            let (lonlat_rows, native_rows) = if synced.native.is_none() || dataset.coord_crs() == rustgis_data::raster::Crs::LonLat {
+                let (rows, native) = rustgis_data::sync::digests(&dataset).map_err(err)?;
+                (Some(rows), native)
+            } else {
+                (None, Some(rustgis_data::sync::native_digest(&dataset).map_err(err)?))
+            };
+            let of_kind = |native: bool| if native { native_rows } else { lonlat_rows };
             let rows = of_kind(synced.native.is_some());
             let features = dataset.features.len();
             if rows == Some(synced.digest()) {
@@ -81,8 +95,9 @@ pub(crate) fn publish_work(s: &Session, p: &Value) -> Result<super::exports::Wor
                     answer: serde_json::json!({"layer": id, "path": path, "published": false, "features": features}),
                     diagnostics: Vec::new(),
                     refused_notes: Vec::new(),
-                    notes: vec![format!("{name} has no edits its file lacks, so {path} wasn't written")],
+                    notes: [format!("{name} has no edits its file lacks, so {path} wasn't written")].into_iter().collect(),
                     written_path: None,
+                    download: None,
                     then: None,
                     owner: None,
                     crs_used: Vec::new(),
@@ -91,34 +106,26 @@ pub(crate) fn publish_work(s: &Session, p: &Value) -> Result<super::exports::Wor
             let publish =
                 if path.to_ascii_lowercase().ends_with(".shp") { rustgis_data::publish::shapefile } else { rustgis_data::publish::geojson };
             let published = publish(&dataset, std::path::Path::new(&path), &synced).map_err(|e| e.to_string())?;
-            // The layer as the file now reads it, its features keeping their ids: what the layer
-            // holds once published, and its record (the file reads so next time too).
-            let mut held = dataset.clone();
-            let ids: Vec<u64> = dataset.features.iter().map(|f| f.id).collect();
-            held.features = published
-                .read
-                .features
-                .iter()
-                .zip(&ids)
-                .map(|(f, id)| rustgis_data::Feature { id: *id, ..f.clone() })
-                .collect::<Vec<_>>()
-                .into();
-            held.fields = published.read.fields.clone();
-            for field in &mut held.fields {
-                if let Some(was) = dataset.fields.iter().find(|was| was.name == field.name) {
-                    field.alias = was.alias.clone();
-                }
-            }
-            held.crs = published.read.crs;
-            // In the system the file is read in, which a layer a project saved before RustGIS
-            // kept a file's own coordinates (held in longitude/latitude) takes with them.
-            held.held_in = published.read.coord_crs();
             // Already hashed before the files were placed: Cancel must not leave a successful
             // write without its sync record. Feature ids do not contribute to the digest.
             let new = rustgis_data::sync::Synced { files: published.files, rows: published.rows, native: published.native };
             // Unchanged when the file reads as the layer is: compared by the digest of the kind
             // the new record keeps, hashed above.
-            let held = (of_kind(new.native.is_some()) != Some(new.digest())).then_some(held);
+            let held = (of_kind(new.native.is_some()) != Some(new.digest())).then(|| {
+                // The layer as the file now reads it, its features keeping their ids: move the
+                // freshly read dataset in place rather than cloning every feature.
+                let mut read = published.read;
+                read.features.copy_ids_from(&dataset.features);
+                for field in &mut read.fields {
+                    if let Some(was) = dataset.fields.iter().find(|was| was.name == field.name) {
+                        field.alias = was.alias.clone();
+                    }
+                }
+                // In the system the file is read in, which a layer a project saved before RustGIS
+                // kept a file's own coordinates (held in longitude/latitude) takes with them.
+                read.held_in = read.coord_crs();
+                read
+            });
             let (said, written_path) = (path.clone(), Some(path.clone()));
             let then: Then = Box::new(move |s: &mut Session, _: &mut Value| {
                 let mark = s.notice_mark();
@@ -157,8 +164,9 @@ pub(crate) fn publish_work(s: &Session, p: &Value) -> Result<super::exports::Wor
                 answer: serde_json::json!({"layer": id, "path": path, "published": true, "features": published.features}),
                 diagnostics: Vec::new(),
                 refused_notes: Vec::new(),
-                notes: published.notes,
+                notes: published.notes.into(),
                 written_path,
+                download: None,
                 then: Some(then),
                 owner: None,
                 crs_used: Vec::new(),

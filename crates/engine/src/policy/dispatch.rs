@@ -179,26 +179,47 @@ impl Session {
             let id = self.layer_id(&Value::Object(params.clone()))?;
             params.insert("layer".into(), json!(id));
         }
-        let mut op = self.authorize(command, &Value::Object(params))?;
-        self.check_read_command(&op)?;
-        let copy_command = matches!(command, "model.run" | "script.run") && self.policy_user();
-        if copy_command {
-            // A model's or script's native copy may read through several tools. Bind the original
-            // session's runtime stores, including web logins, before that copy exists.
-            let mut node = (*op.node).clone();
-            node.auth = Some(Arc::new(super::scope::RuntimeAccounts::capture(self)?));
-            op.node = Arc::new(node);
+        // A QGIS project's import runs on a copy that borrows the logins its services need: they
+        // are opened here, before its approval and its read record the accounts they are checked
+        // against (#2476).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.import_opened = None;
+            if command == "project.importQgis" && self.policy_user() {
+                self.import_opened = crate::cmd::qgis::open_import_logins(self, &Value::Object(params.clone()));
+            }
         }
-        let node = op.node.clone();
-        let mut owner = self.continuation_for(node.clone())?;
-        if copy_command {
-            owner.accounts = self.policy_accounts();
-            owner.s3 = Some(vec![crate::render::rustgis_tiles::s3::account_identity()?]);
+        // The opened import is let go on every way out, refused or prepared: logins it opened end
+        // again unless the import holding them lands (`service_logins::reclaim_held`).
+        let prepared = (|s: &mut Self| -> Result<crate::cmd::reads::ReadAhead, String> {
+            let mut op = s.authorize(command, &Value::Object(params))?;
+            s.check_read_command(&op)?;
+            let copy_command = matches!(command, "model.run" | "script.run") && s.policy_user();
+            if copy_command {
+                // A model's or script's native copy may read through several tools. Bind the original
+                // session's runtime stores, including web logins, before that copy exists.
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::service_logins::adopt_held(s);
+                let mut node = (*op.node).clone();
+                node.auth = Some(Arc::new(super::scope::RuntimeAccounts::capture(s)?));
+                op.node = Arc::new(node);
+            }
+            let node = op.node.clone();
+            let mut owner = s.continuation_for(node.clone())?;
+            if copy_command {
+                owner.accounts = s.policy_accounts();
+                owner.s3 = Some(vec![crate::render::rustgis_tiles::s3::account_identity()?]);
+            }
+            owner.check()?;
+            let current = owner.clone();
+            let still = Arc::new(move || current.check().is_ok());
+            s.with_node(node, |s| crate::render::rustgis_tiles::cache::with_still(still, || crate::cmd::reads::prepare(s, op, owner)))
+        })(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.import_opened = None;
         }
-        owner.check()?;
-        let current = owner.clone();
-        let still = Arc::new(move || current.check().is_ok());
-        self.with_node(node, |s| crate::render::rustgis_tiles::cache::with_still(still, || crate::cmd::reads::prepare(s, op, owner)))
+        prepared
     }
     /// Lands only the original read invocation; no result can be claimed by another command.
     pub(crate) fn finish_read(&mut self, read: crate::cmd::reads::Read) -> CmdResult {
@@ -210,18 +231,26 @@ impl Session {
             CommandOp::Registered { spec, params } => (spec.id, params.clone()),
             _ => return Err("not a registered read command".into()),
         };
+        // A project's import makes a map of its own: the user's own lands whichever map is shown by
+        // then, as a tool's project-wide output does, with every other check of its owner (#3120).
+        let project_wide = command == "project.importQgis" && owner.native_tool_owner();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.with_deferred_downloads(|s| {
                 s.command_epilogue(command, &params, |s| {
                     rustgis_data::provenance::record(inputs);
-                    s.check_delivery(&owner)?;
+                    if project_wide {
+                        s.check_delivery_owner(&owner)?;
+                        s.check_continuation_origin(&owner)?;
+                    } else {
+                        s.check_delivery(&owner)?;
+                    }
                     if let Some(source) = &source {
                         let layer = s.map().layer(s.layer_id(&params)?).ok_or("no such layer")?;
                         if !layer.source.as_ref().is_some_and(|current| current.same_opening(source)) {
                             return Err("the live source changed since this read started".into());
                         }
                     }
-                    s.resume(&owner, |s| {
+                    let land = |s: &mut Session| {
                         if !owner.native_tool_owner() && *op.node != s.command_node(command, &params)? {
                             return Err("the read command changed since it was authorized".into());
                         }
@@ -238,7 +267,8 @@ impl Session {
                             s.note_source(source);
                         }
                         result
-                    })?
+                    };
+                    if project_wide { s.resume_checked(&owner, land) } else { s.resume(&owner, land) }?
                 })
             })
         }));
@@ -336,6 +366,19 @@ impl Session {
     pub(crate) fn policy_user(&self) -> bool {
         self.policy.scopes.last().is_none_or(|s| matches!(s.kind, Kind::User))
     }
+    /// Whether a plugin's authority is in the active scope: one of its commands, or what its
+    /// session program asks between them, through any item it runs.
+    pub(crate) fn policy_plugin(&self) -> bool {
+        /// Looks through item narrowing for a plugin.
+        fn plugin(kind: &Kind) -> bool {
+            match kind {
+                Kind::Plugin { .. } => true,
+                Kind::Item { within, .. } => plugin(within),
+                _ => false,
+            }
+        }
+        self.policy.scopes.last().is_some_and(|s| plugin(&s.kind))
+    }
     /// Whether the active scope may exercise reserved connection/account authority.
     pub(crate) fn policy_allows_reserved(&self) -> bool {
         match &self.scope().kind {
@@ -402,16 +445,19 @@ impl Session {
             let plan = self.plan(scope, call)?;
             let decision = plan.decision(self, scope)?;
             /// Finds imports whose operations cannot be enumerated before external content is read.
-            fn generated(n: &Node) -> bool {
-                n.generated || n.children.iter().any(generated)
+            fn generated(n: &Node) -> Option<&str> {
+                if n.generated {
+                    return Some(n.id());
+                }
+                n.children.iter().find_map(generated)
             }
-            if generated(&plan.root) {
+            if let Some(id) = generated(&plan.root) {
                 return Err(format!(
                     "{}; RustGIS can't show its operations before reading it; import it yourself",
-                    if plan.root.id() == "project.importQgis" {
-                        "it adds the files and web addresses a QGIS project names"
-                    } else {
-                        "it adds the files and web addresses a GeoLibre project names"
+                    match id {
+                        "project.importQgis" => "it adds the files and web addresses a QGIS project names",
+                        "map.import" => "it adds the files and web addresses a map file names",
+                        _ => "it adds the files and web addresses a GeoLibre project names",
                     }
                 ));
             }
@@ -517,11 +563,18 @@ impl Session {
                 }
                 let node = self.admit(node)?;
                 // Its lines run nested: what they couldn't read as true or false is said here (#1600).
-                self.with_unread_bools(Some("script.run"), |s| {
+                let result = self.with_unread_bools(Some("script.run"), |s| {
                     s.with_node(node, |s| {
                         s.guarded("Run Script", true, |s| crate::cmd::workflows::run_script(s, &json!({"script":script})))
                     })
-                })
+                });
+                // Not a command, so no `command_epilogue`: its lines' declaration check is raised here.
+                #[cfg(any(test, feature = "declaration-check"))]
+                if self.depth == 0 {
+                    let broken = self.declaration_broken.take();
+                    assert!(broken.is_none(), "{}", broken.unwrap_or_default());
+                }
+                result
             }
             CallKind::Adapter { .. } => {
                 let node = self.call_node(&self.scope(), call)?;
@@ -691,6 +744,10 @@ impl Session {
         } else if decision != Decision::Allow {
             return Err("this operation needs your approval".into());
         }
+        // Plugins reach only the internet: so does every command one runs that connects.
+        if node.effects.contains(super::Effect::Network) {
+            self.hold_plugin_addresses(&node.params)?;
+        }
         Ok(Arc::new(node))
     }
     /// Keeps the admitted node and synchronous request predicate through nested execution; restores both on panic.
@@ -705,7 +762,12 @@ impl Session {
         }
         let still = continuation.map(|c| Arc::new(move || c.check().is_ok()) as crate::render::rustgis_tiles::cache::Still);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::render::rustgis_tiles::cache::with_optional_still(still, || f(self))
+            // Plugins reach only the internet: so does every request a command one runs makes,
+            // whether it declares Network directly or reads a file that names web addresses.
+            let held = self.plugin_held();
+            crate::render::rustgis_tiles::cache::with_optional_still(still, || {
+                crate::render::rustgis_tiles::cache::held_to_public(held, || f(self))
+            })
         }));
         let complete =
             if let Some(cursor) = &mut self.policy.cursor { cursor.frames.pop().is_none_or(|(n, at)| n.len() == at) } else { true };
@@ -964,7 +1026,10 @@ impl Session {
                         let add = |s: &mut Session| {
                             let before = crate::service_logins::before(s, spec.id, &params)?;
                             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| spec.run.call(s, &params)))
-                                .unwrap_or_else(|_| Err(format!("{} failed unexpectedly", spec.label)));
+                                .unwrap_or_else(|payload| {
+                                    let incident = rustgis_data::incident::caught(payload.as_ref());
+                                    Err(rustgis_data::incident::message(spec.label, spec.mutates, &incident.id))
+                                });
                             // A nested plugin command may fail after making additions. Its outer
                             // transaction owns rollback; mark those additions anonymous meanwhile.
                             if let Some(before) = before {
@@ -972,11 +1037,16 @@ impl Session {
                             }
                             result
                         };
+                        // An add command asked to read anonymously runs as an anonymous scope
+                        // does, so what it adds is marked so too and never adopts a login.
                         let anonymous = s.web_logins.is_anonymous()
-                            || (matches!(spec.id, "layer.addUrl" | "layer.addDownload")
+                            || (crate::service_logins::ADD_COMMANDS.contains(&spec.id)
                                 && params.get("anonymous").and_then(Value::as_bool) == Some(true));
                         let result = crate::service_logins::anonymously(s, anonymous, add)
-                            .unwrap_or_else(|_| Err(format!("{} failed unexpectedly", spec.label)))
+                            .unwrap_or_else(|payload| {
+                                let incident = rustgis_data::incident::caught(payload.as_ref());
+                                Err(rustgis_data::incident::message(spec.label, spec.mutates, &incident.id))
+                            })
                             .map_err(|e| crate::durable::generated_text(&e));
                         if let Ok(value) = &result {
                             s.trust_after(spec.id, &params, value, editor);
@@ -1010,8 +1080,10 @@ impl Session {
                     crate::cmd::project::take_first_layer_system(self, &before);
                 }
                 #[cfg(any(test, feature = "declaration-check"))]
-                if let Some(before) = declared {
-                    assert!(self.restored().layers == before, "{} doesn't mutate but changed the layers", spec.id);
+                if let Some(before) = declared
+                    && self.restored().layers != before
+                {
+                    self.declaration_broken.get_or_insert_with(|| format!("{} doesn't mutate but changed the layers", spec.id));
                 }
                 self.url_completion_landed(spec.id, &params, &result);
                 if result.is_ok() && (spec.mutates || spec.effects.contains(crate::policy::Effect::History)) && spec.id != "data.similar" {

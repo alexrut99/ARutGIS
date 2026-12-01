@@ -90,7 +90,7 @@ fn subject(s: &Session, what: What) -> Option<(String, (f64, f64), usize)> {
     match what {
         What::Layout(li) => {
             let l = s.project.layouts.get(li)?;
-            let pages = rustgis_engine::cmd::layout::series_info(s, li, 0).map_or(1, |i| i.0).max(1);
+            let pages = rustgis_engine::cmd::layout::series_info(s, li, 0).ok().flatten().map_or(1, |i| i.0).max(1);
             Some((l.name.clone(), (l.width, l.height), pages))
         }
         What::Map => Some((s.map().name.clone(), rustgis_engine::cmd::share::map_page_mm(s), 1)),
@@ -656,7 +656,7 @@ mod tests {
         let to = got.clone();
         let mut app = layout_app().with_services(crate::Services {
             download: Some(Box::new(move |_, bytes| {
-                *to.lock().unwrap() = bytes;
+                *to.lock().unwrap() = bytes.to_vec();
                 Ok(())
             })),
             ..Default::default()

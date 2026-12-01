@@ -582,6 +582,7 @@ mod download_tests {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod fetch_tests {
     use super::*;

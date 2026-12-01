@@ -93,6 +93,19 @@ pub const INTERNAL_ERROR: &str = "RustGIS ran into an internal error while handl
 const PICTURES_AS_NAMES: &str =
     "This model doesn't read images: the pictures go to it as their names only. Pick a model that reads images to show them.";
 
+/// An approval as the user was shown it ([`Agent::asking`]): the conversation, the run, the reply and the call it
+/// is about (its place in the reply as well as its id, which a reply may repeat), and the
+/// subagent's own when the call waiting is a subagent's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Asking {
+    conversation: u64,
+    generation: u64,
+    reply: u64,
+    place: usize,
+    call: String,
+    child: Option<Box<Asking>>,
+}
+
 pub struct Agent {
     pub config: Config,
     turns: Vec<Turn>,
@@ -103,6 +116,9 @@ pub struct Agent {
     last_context: String,
     /// Goes up when a run is stopped or cleared: responses to older requests are dropped.
     generation: u64,
+    /// The replies whose calls were queued so far: with the generation, it names the reply a
+    /// call waiting for approval came in ([`Asking`]), as call ids repeat from reply to reply.
+    replies: u64,
     /// Exact operations approved for the rest of this conversation and project generation.
     always: Vec<Remembered>,
     pending_policy: Option<Pending>,
@@ -158,7 +174,19 @@ pub struct Agent {
     /// Delegations for the app to start ([`Agent::take_delegations`]).
     delegations: Vec<Delegation>,
     /// Threads' reports waiting for the assistant to be free ([`Agent::deliver`]).
-    reports: Vec<(String, String, String, bool)>,
+    reports: Vec<Report>,
+}
+
+/// A thread's report waiting for the model, and the line the transcript shows for it, each cut
+/// from the report as written so that what a cut says counts what the thread wrote.
+struct Report {
+    thread: String,
+    label: String,
+    /// For the model: at most [`tools::MAX_RESULT`] characters.
+    text: String,
+    /// For the transcript: shorter, and saying when the thread failed.
+    note: String,
+    error: bool,
 }
 
 /// An agent thread on this computer: an ACP session that works in the background and takes
@@ -192,6 +220,7 @@ impl Agent {
             steps: 0,
             last_context: String::new(),
             generation: 0,
+            replies: 0,
             always: Vec::new(),
             pending_policy: None,
             conversation: CONVERSATIONS.fetch_add(1, Ordering::Relaxed),
@@ -262,7 +291,9 @@ impl Agent {
         let Some(t) = self.threads.iter_mut().find(|t| t.id == thread) else { return };
         t.working = false;
         let label = t.agent.label.to_string();
-        self.reports.push((thread.to_string(), label, tools::clip(&report, tools::MAX_RESULT), error));
+        let failed = if error { " failed" } else { "" };
+        let note = format!("{thread} ({label}){failed}: {}", tools::clip(&report, 600));
+        self.reports.push(Report { thread: thread.to_string(), label, text: tools::clip(&report, tools::MAX_RESULT), note, error });
     }
 
     /// A thread ended (stopped, closed, or its process exited): it takes no more follow-ups.
@@ -280,8 +311,8 @@ impl Agent {
             let mut message = String::from(
                 "(Not from the user: agent threads working in the background have reported. Tell the user briefly what came of it.)",
             );
-            for (id, label, report, error) in std::mem::take(&mut a.reports) {
-                a.transcript.push(Entry::Note(Note::text(format!("{id} ({label}): {}", tools::clip(&report, 600)))));
+            for Report { thread: id, label, text: report, note, error } in std::mem::take(&mut a.reports) {
+                a.transcript.push(Entry::Note(Note::text(note)));
                 let quoted = report.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
                 let quoted = tools::bounded_json(&serde_json::json!({"report":quoted}), a.config.tool_output_token_limit);
                 message.push_str(&format!(
@@ -409,6 +440,27 @@ impl Agent {
         self.pending_policy.as_ref().map(|p| p.review())
     }
 
+    /// Which call [`Agent::pending`] is about, for [`Agent::decide`] to answer that one only: an
+    /// answer given to an approval no longer waiting (a second tap, a card drawn frames before)
+    /// is refused.
+    pub fn asking(&self) -> Option<Asking> {
+        let State::Calls(q, done) = &self.state else { return None };
+        let call = q.front()?;
+        let child = match &self.child {
+            Some(child) => Some(Box::new(child.asking()?)),
+            None if self.local_delegation(call) || self.pending_policy.is_some() => None,
+            None => return None,
+        };
+        Some(Asking {
+            conversation: self.conversation,
+            generation: self.generation,
+            reply: self.replies,
+            place: done.len(),
+            call: call.id.clone(),
+            child,
+        })
+    }
+
     fn scope(&self) -> Scope {
         Scope::assistant(self.conversation, self.live.clone())
     }
@@ -451,6 +503,10 @@ impl Agent {
     /// most [`crate::attach::MAX_PER_MESSAGE`] (more are left out, and said). The transcript says
     /// each picture, and the size it went at when it was drawn smaller; a model known not to read
     /// images gets their captions, which is said too.
+    ///
+    /// While the agent is [`busy`](Self::busy) the message is not taken: this returns
+    /// [`Step::Done`] and records nothing, text and pictures alike. The caller checks `busy()`
+    /// first and tells the user, keeping their draft.
     pub fn ask_with(&mut self, text: &str, pictures: Vec<Picture>, s: &Session) -> Step {
         self.guard(|a| a.ask_unguarded(text, pictures, s))
     }
@@ -737,6 +793,8 @@ impl Agent {
         self.guard(|a| a.receive_unguarded(generation, resp, s))
     }
 
+    /// Discards stale generations, applies provider recovery and records privacy-policy refusals.
+    /// Content notices reach the transcript for both normal replies and compaction summaries.
     fn receive_unguarded(&mut self, generation: u64, resp: Result<HttpResponse, crate::Error>, s: &mut Session) -> Step {
         if generation != self.generation || !self.waiting() {
             return Step::Done;
@@ -748,6 +806,16 @@ impl Agent {
         }
         self.preview = None;
         let parsed = resp.as_ref().map_err(Clone::clone).and_then(|r| provider::parse_reply(self.config.api(), r));
+        if self.config.provider == "openrouter"
+            && matches!(&parsed, Err(e) if e.status == Some(404) && {
+                let detail = e.detail.to_ascii_lowercase();
+                detail.contains("data policy") || detail.contains("data collection") || detail.contains("privacy")
+            })
+        {
+            self.transcript.push(Entry::Note(Note::new(
+                "OpenRouter found no endpoint matching your data policy. Check Private routing in the Assistant settings or your OpenRouter privacy settings.",
+            )));
+        }
         // A model that doesn't read images refuses them every time (some servers with a 500):
         // asked again at once without them, not retried as an outage.
         let images_refused = matches!(&parsed, Err(e) if self.sent_images_to.as_ref().is_some_and(|to| !self.no_images.contains(to))
@@ -773,6 +841,9 @@ impl Agent {
             return Step::Retry(after);
         }
         self.retries = 0;
+        if let Ok(reply) = &parsed {
+            self.transcript.extend(reply.notes.iter().cloned().map(Entry::Note));
+        }
         if let State::Compacting { upto, resume } = self.state {
             return self.summarised(upto, resume, parsed);
         }
@@ -855,6 +926,7 @@ impl Agent {
             self.state = State::Idle;
             return Step::Done;
         }
+        self.replies = self.replies.wrapping_add(1);
         self.state = State::Calls(calls.into(), Vec::new());
         self.drain(s)
     }
@@ -913,6 +985,7 @@ impl Agent {
         let State::Calls(q, _) = &mut self.state else { return };
         let Some(call) = q.pop_front() else { return };
         let permit = self.pending_policy.take().filter(|_| allow).map(Pending::allow);
+        let was_on = s.extensions().is_on(rustgis_engine::extensions::ASSISTANT.id);
         let (content, error, images) = if allow {
             match self.run_tool(s, &call, tokens, permit) {
                 Ok((c, images)) => (c, false, images),
@@ -923,6 +996,13 @@ impl Agent {
         };
         let shown = if allow { content.clone() } else { "Declined".to_string() };
         self.record(call, content, shown, error, images);
+        // A call that turned the AI Assistant off ends its reply: the calls after it aren't run.
+        if was_on && !s.extensions().is_on(rustgis_engine::extensions::ASSISTANT.id) {
+            let why = "Not run: an earlier call turned the AI Assistant off.";
+            while matches!(&self.state, State::Calls(q, _) if !q.is_empty()) {
+                self.record_front(why.to_string(), why.to_string(), true);
+            }
+        }
     }
 
     /// Takes the first waiting call off the queue with its result (and what the transcript shows).
@@ -1039,6 +1119,9 @@ impl Agent {
         // Its steps count against this message's budget; its "always" approvals stay.
         self.steps = self.steps.saturating_add(child.steps);
         for key in &child.always {
+            if self.always.contains(key) {
+                continue;
+            }
             if self.always.len() >= 64 {
                 self.always.remove(0);
             }
@@ -1085,10 +1168,14 @@ impl Agent {
         }
     }
 
-    /// The user's answer about [`Agent::pending`]; `always` approves calls like it for the rest of
-    /// the conversation.
-    pub fn decide(&mut self, allow: bool, always: bool, s: &mut Session) -> Step {
-        self.guard(|a| a.decide_unguarded(allow, always, s))
+    /// The user's answer about the approval they were shown, `asked` ([`Agent::asking`]); `always`
+    /// approves calls like it for the rest of the conversation. `None`, and nothing done, when
+    /// that approval is no longer the one waiting: answered already, stopped, or another call's.
+    pub fn decide(&mut self, asked: &Asking, allow: bool, always: bool, s: &mut Session) -> Option<Step> {
+        if self.asking().as_ref() != Some(asked) {
+            return None;
+        }
+        Some(self.guard(|a| a.decide_unguarded(allow, always, s)))
     }
 
     fn decide_unguarded(&mut self, allow: bool, always: bool, s: &mut Session) -> Step {
@@ -1096,7 +1183,9 @@ impl Agent {
             return Step::Done;
         }
         if let Some(child) = self.child.as_mut() {
-            let step = child.decide(allow, always, s);
+            // The child's own approval was checked with this one's ([`Agent::asking`]); a panic
+            // in it ends the child, as its own guard says, not this run.
+            let step = child.guard(|c| c.decide_unguarded(allow, always, s));
             return self.after_child(step, s);
         }
         if allow
@@ -1108,6 +1197,7 @@ impl Agent {
         if allow
             && always
             && let Some(remembered) = self.pending_policy.as_ref().and_then(Pending::remember)
+            && !self.always.contains(&remembered)
         {
             if self.always.len() >= 64 {
                 self.always.remove(0);
@@ -1146,6 +1236,18 @@ impl Agent {
             self.child = None;
         }
         self.halt(Entry::Note(Note::new("Stopped.")), "Stopped by the user.", "Stopped by the user.");
+    }
+
+    /// Ends everything that would go on by itself, keeping the conversation: the run stops, and
+    /// the agent threads are forgotten. Reports waiting for the model stay in the transcript and
+    /// aren't sent to it.
+    pub fn suspend(&mut self) {
+        self.stop();
+        self.threads.clear();
+        self.delegations.clear();
+        for report in std::mem::take(&mut self.reports) {
+            self.transcript.push(Entry::Note(Note::text(report.note)));
+        }
     }
 
     /// Runs one step of the conversation. A bug in RustGIS that panics while reading a reply or
@@ -1358,7 +1460,10 @@ pub fn run_blocking_with<E: Into<crate::Error>>(
             }
             Step::Confirm => {
                 let allow = agent.pending(s).is_some_and(|(what, why, access)| confirm(&what, &why, access));
-                agent.decide(allow, false, s)
+                match agent.asking() {
+                    Some(asked) => agent.decide(&asked, allow, false, s).unwrap_or(Step::Done),
+                    None => Step::Done,
+                }
             }
             Step::Retry(after) => {
                 std::thread::sleep(after);
@@ -1372,5 +1477,91 @@ pub fn run_blocking_with<E: Into<crate::Error>>(
 impl Drop for Agent {
     fn drop(&mut self) {
         self.live.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::Config;
+    use rustgis_engine::{Project, Session};
+    use serde_json::json;
+
+    fn test_cfg() -> Config {
+        let mut c = Config::from_env("openai");
+        c.key = "k".into();
+        c
+    }
+
+    #[test]
+    fn repeated_subagent_delegation_does_not_duplicate_or_evict_always_approvals() {
+        let mut s = Session::new(Project::default());
+        let mut a = Agent::new(test_cfg(), &s);
+
+        let reply = |body: serde_json::Value| Ok(HttpResponse { status: 200, body: body.to_string().into_bytes(), headers: vec![] });
+        let call_msg = |id: &str, name: &str, args: serde_json::Value| {
+            reply(json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": null,
+                        "tool_calls": [{
+                            "id": id,
+                            "type": "function",
+                            "function": { "name": name, "arguments": args.to_string() }
+                        }]
+                    }
+                }]
+            }))
+        };
+        let say_msg = |text: &str| reply(json!({ "choices": [{ "message": { "role": "assistant", "content": text } }] }));
+
+        // Approve one action with always=true, then delegate to a subagent three times.
+        assert!(matches!(a.ask("add data", &s), Step::Send(_)));
+        let add = call_msg("e0", "run_command", json!({"command": "layer.addData", "params": {"path": "nonexistent-always.geojson"}}));
+        assert_eq!(a.receive(a.generation(), add, &mut s), Step::Confirm);
+        let asked = a.asking().unwrap_or_else(|| panic!("no approval waiting"));
+        assert!(matches!(a.decide(&asked, true, true, &mut s), Some(Step::Send(_))));
+        assert_eq!(a.always.len(), 1);
+
+        for i in 0..3 {
+            let del = call_msg(&format!("d{i}"), "delegate", json!({"task": "check map"}));
+            assert!(matches!(a.receive(a.generation(), del, &mut s), Step::Send(_)));
+            assert!(matches!(a.receive(a.generation(), say_msg("done"), &mut s), Step::Send(_)));
+            assert_eq!(a.always.len(), 1, "delegation {i} duplicated always approvals");
+        }
+        assert_eq!(a.receive(a.generation(), say_msg("all done"), &mut s), Step::Done);
+
+        // Filling all 64 slots and merging a child with an already-remembered key must not evict slot 0.
+        let mut parent = Agent::new(test_cfg(), &s);
+        for i in 0..64 {
+            assert!(matches!(parent.ask("run", &s), Step::Send(_)));
+            let c = call_msg(
+                &format!("k{i}"),
+                "run_command",
+                json!({"command": "layer.addData", "params": {"path": format!("nonexistent-{i}.geojson")}}),
+            );
+            assert_eq!(parent.receive(parent.generation(), c, &mut s), Step::Confirm);
+            let asked = parent.asking().unwrap_or_else(|| panic!("no approval waiting"));
+            assert!(matches!(parent.decide(&asked, true, true, &mut s), Some(Step::Send(_))));
+            assert_eq!(parent.receive(parent.generation(), say_msg("ok"), &mut s), Step::Done);
+        }
+        assert_eq!(parent.always.len(), 64);
+        assert!(matches!(parent.ask("delegate", &s), Step::Send(_)));
+        let del = call_msg("d-full", "delegate", json!({"task": "noop"}));
+        assert!(matches!(parent.receive(parent.generation(), del, &mut s), Step::Send(_)));
+        // Simulate a child that carries only the newest remembered key (already in parent.always).
+        if let Some(child) = parent.child.as_mut() {
+            child.always.drain(..63);
+        }
+        assert!(matches!(parent.receive(parent.generation(), say_msg("done"), &mut s), Step::Send(_)));
+        assert_eq!(parent.always.len(), 64);
+        // Re-running the oldest approved call must still be covered without prompting again.
+        let repeat_first =
+            call_msg("k0-again", "run_command", json!({"command": "layer.addData", "params": {"path": "nonexistent-0.geojson"}}));
+        assert!(
+            matches!(parent.receive(parent.generation(), repeat_first, &mut s), Step::Send(_)),
+            "duplicate key from child evicted oldest approval"
+        );
     }
 }

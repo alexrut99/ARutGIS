@@ -59,6 +59,7 @@ fn bare(layer: &Layer) -> Layer {
         graphics,
         blend,
         mask,
+        raster_mask,
         display_filters,
         aggregation,
         extrusion,
@@ -87,6 +88,7 @@ fn bare(layer: &Layer) -> Layer {
         replacement_rev,
         // Caches, emptied below.
         projected,
+        projected_own,
         display,
         display_rejected: _,
         display_levels,
@@ -100,6 +102,7 @@ fn bare(layer: &Layer) -> Layer {
         unplaced: _,
         flat_unplaced: _,
         extent_cache: _,
+        row_boxes: _,
         drawn: _,
         view_memory: _,
         geometry_kinds: _,
@@ -130,6 +133,7 @@ fn bare(layer: &Layer) -> Layer {
         graphics: *graphics,
         blend: *blend,
         mask: mask.clone(),
+        raster_mask: raster_mask.clone(),
         display_filters: display_filters.clone(),
         aggregation: *aggregation,
         extrusion: extrusion.clone(),
@@ -163,6 +167,7 @@ fn bare(layer: &Layer) -> Layer {
         instance_id: *instance_id,
         replacement_rev: *replacement_rev,
         projected: projected.clone(),
+        projected_own: *projected_own,
         display: display.clone(),
         display_rejected: Vec::new(),
         display_levels: display_levels.clone(),
@@ -176,6 +181,7 @@ fn bare(layer: &Layer) -> Layer {
         unplaced: Default::default(),
         flat_unplaced: Default::default(),
         extent_cache: Default::default(),
+        row_boxes: Default::default(),
         drawn: Default::default(),
         view_memory: Default::default(),
         geometry_kinds: Default::default(),
@@ -232,6 +238,7 @@ impl LayerLook {
             graphics,
             blend,
             mask,
+            raster_mask,
             display_filters,
             aggregation,
             extrusion,
@@ -260,6 +267,7 @@ impl LayerLook {
             replacement_rev,
             // Caches worked out from the rows, which are compared themselves.
             projected: _,
+            projected_own: _,
             display: _,
             display_rejected: _,
             display_levels: _,
@@ -274,6 +282,7 @@ impl LayerLook {
             unplaced: _,
             flat_unplaced: _,
             extent_cache: _,
+            row_boxes: _,
             drawn: _,
             view_memory: _,
             geometry_kinds: _,
@@ -294,6 +303,7 @@ impl LayerLook {
             && *graphics == layer.graphics
             && *blend == layer.blend
             && *mask == layer.mask
+            && *raster_mask == layer.raster_mask
             && *display_filters == layer.display_filters
             && *aggregation == layer.aggregation
             && *extrusion == layer.extrusion

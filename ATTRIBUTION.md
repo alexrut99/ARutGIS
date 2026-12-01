@@ -15,8 +15,8 @@ of use.
 
 | File | Author / source | Licence |
 |---|---|---|
-| Noto Sans Thai (`apps/rustgis-web/fonts/NotoSansThai-Regular.ttf`, `NotoSansThai-Bold.ttf`), served with the web app for Thai text | Google ([notofonts/thai](https://github.com/notofonts/thai)), version 2.000 | OFL-1.1 (`apps/rustgis-web/fonts/OFL.txt`) |
-| Sarabun (`crates/render/fonts/Sarabun-Regular.ttf`, `Sarabun-Bold.ttf`), built into the app for Thai map layouts | Cadson Demak, via [Google Fonts](https://github.com/google/fonts/tree/main/ofl/sarabun) | OFL-1.1 (`crates/render/fonts/OFL.txt`) |
+| Noto Sans Thai (`apps/rustgis-web/fonts/NotoSansThai-Regular.ttf`, `apps/rustgis-web/fonts/NotoSansThai-Bold.ttf`), served with the web app for Thai text | Google ([notofonts/thai](https://github.com/notofonts/thai)), version 2.000 | OFL-1.1 (`apps/rustgis-web/fonts/OFL.txt`) |
+| Sarabun (`crates/render/fonts/Sarabun-Regular.ttf`, `crates/render/fonts/Sarabun-Bold.ttf`), built into the app for Thai map layouts | Cadson Demak, via [Google Fonts](https://github.com/google/fonts/tree/main/ofl/sarabun) | OFL-1.1 (`crates/render/fonts/OFL.txt`) |
 | Web app icons (`apps/rustgis-web/icons/`) | The ARutGIS logo, drawn by `rustgis-cli logo` | Apache-2.0 |
 | ARutGIS logo (`docs/assets/arutgis-logo.svg`, and drawn in code in `crates/render/src/logo.rs`) | Made for ARutGIS | Apache-2.0 |
 | Historical release projects and preferences (`crates/engine/testdata/releases/v*.rgis`, `v*.prefs.json`) | The RustGIS project: unchanged output of the published v0.2.0–v0.6.0 binaries, with made-up layer data; writers and archive checksums in the [fixture README](crates/engine/testdata/releases/README.md) | Apache-2.0 |
@@ -32,12 +32,14 @@ of use.
 | Sample data (`countries`, `cities`, `rivers`, `lakes` GeoJSON), embedded at build time from [rustgis-assets](https://github.com/opengeos/rustgis-assets/tree/main/data) | Natural Earth 1:110m, attributes trimmed | Public domain |
 | Worldviews (`countries_<code>.geojson` and `original/countries_<code>.geojson.gz` on [source.coop](https://source.coop/opengeos/data/rustgis/worldviews)), downloaded by the app when one is chosen, not part of it | Natural Earth's Admin 0 Countries (1:10m) and its points of view, with the sample countries' attributes by `scripts/worldviews.py` in [rustgis-assets](https://github.com/opengeos/rustgis-assets): simplified to 1:110m density, or at their original detail | Public domain |
 | QGIS screenshot (`qgis-world-atlas.webp` in [rustgis-assets](https://github.com/opengeos/rustgis-assets/tree/main/images)), on the [RustGIS and QGIS](docs/comparison/qgis.md) page | Taken by the RustGIS project: [QGIS](https://qgis.org) 4.2 showing the Natural Earth sample data above | QGIS is GPL-2.0-or-later; the data is public domain |
-| QGIS test corpus (`crates/map/testdata/qgis/generated/`: styles, projects and their sample data) | Dominik Strebel ([@pick2510](https://github.com/pick2510)) for the RustGIS project: written by [QGIS](https://qgis.org) 4.2.3 through its API, from `generate.py` there; the raster image marker styles and their two images (`marker.png`, `marker.jpg`) added the same way by the RustGIS project; the data is made up | Apache-2.0 |
+| QGIS test corpus (`crates/map/testdata/qgis/generated/`: styles, projects and their sample data) | Dominik Strebel ([@pick2510](https://github.com/pick2510)) for the RustGIS project: written by [QGIS](https://qgis.org) 4.2.3 through its API, from `generate.py` there; the raster image marker styles and their two images (`marker.png`, `marker.jpg`) added the same way by the RustGIS project, as were the SVG marker styles and project (QGIS 4.4.0) and their two SVGs (`icon.svg`, `marker.svg`, written by `generate.py` itself); the data is made up | Apache-2.0 |
 | CFF test font (`crates/render/testdata/test-cff.otf`), read only by the PDF font tests | The RustGIS project: generated for this test with [fontTools](https://github.com/fonttools/fonttools) by the script in `crates/render/testdata/README.md`; its glyphs are made up | Apache-2.0 |
+| Script-only and fallback test fonts (`crates/render/testdata/test-script-only.otf`, `crates/render/testdata/test-fallback.otf`, `crates/render/testdata/test-latin-catalog.otf`) | The RustGIS project: original square outlines and script cmap variants ([generation](crates/render/testdata/README.md)) | Apache-2.0 |
 | JAXA Earth catalog test copy (`crates/tiles/tests/data/jaxa_catalog.v2.md`), read only by tests | JAXA: the [JAXA Earth API](https://data.earth.jaxa.jp/) dataset catalog ([catalog.v2.md](https://data.earth.jaxa.jp/app/mcp/catalog.v2.md)), copied on 2026-11-08 | JAXA's [terms of use](https://earth.jaxa.jp/en/data/policy/): free to use and redistribute, with credit to JAXA |
 | CityGML test mesh (`crates/data/tests/data/rocking-chair.gml`), read only by tests | 97 faces of the rocking chair in OGC's CityGML 3.0 sample `Building_LOD3-EPSG25832.gml` ([CityGML-3.0Encodings](https://github.com/opengeospatial/CityGML-3.0Encodings/blob/master/Moved_to_CITYGML-3.0Encoding_CityGML/Examples/Examples-from-CityGML-2.0/building/CityGMLv3/Building_LOD3-EPSG25832.gml)), copyright (c) 2013 3DXScape, copied on 2026-11-12 and rewritten as a CityGML 2.0 object, coordinates unchanged | MIT |
 | Datum grid test files (`crates/data/tests/data/grids/us_noaa_conus.tif`, `us_noaa_ethpgn.tif`), read only by the datum grid tests | NOAA's NADCON and HARN grids as converted by [PROJ-data](https://github.com/OSGeo/PROJ-data) (`us_noaa`), copied unchanged from [cdn.proj.org](https://cdn.proj.org) | Public domain |
 | LERC GeoTIFF test files (`crates/data/tests/data/lerc/*.tif`), read only by the LERC tests | Written for the RustGIS project by `make_lerc.py` there with [GDAL](https://gdal.org) 3.9.3 through [rasterio](https://rasterio.readthedocs.io) 1.4.3, run only to write them; the values are made up | Apache-2.0 |
+| Dissolve contour regression (`crates/analysis/testdata/dissolve-contours.json`), read only by tests | Three polygons reduced to ten vertices from the U.S. Census Bureau's [2024 TIGER/Line Census Blocks for Oregon](https://www2.census.gov/geo/tiger/TIGER2024/TABBLOCK20/tl_2024_41_tabblock20.zip) | Public domain |
 | Analysis reference corpus (`crates/analysis/tests/reference/`: layers and expected results) | Written for the RustGIS project from `generate.py` there: the layers are made up; the expected results were computed by [GEOS](https://libgeos.org) 3.13.1 through [Shapely](https://shapely.readthedocs.io) 2.1.2, and distances, buffers, areas and lengths by GeographicLib in [PROJ](https://proj.org) 9.5.1 through [pyproj](https://pyproj4.github.io/pyproj/) 3.7.2, run only to write them (GEOS is LGPL-2.1, Shapely BSD-3-Clause, PROJ and pyproj MIT; none is included in or linked into RustGIS) | Apache-2.0 |
 
 Coordinate systems are looked up by EPSG and ESRI code in the catalog of
@@ -102,10 +104,11 @@ Icons are original vector drawings in code (`crates/ui-egui/src/icons.rs`). Apar
 for map layouts (above), fonts are not bundled: the interface uses an installed system sans-serif
 when one is found, otherwise the
 Ubuntu Light face that ships inside `epaint_default_fonts` (Ubuntu Font Licence 1.0). For an
-interface language in a script those faces lack, the web app downloads one from
+interface language those faces cannot draw, the app downloads a fallback from
 [rustgis-assets](https://github.com/opengeos/rustgis-assets/tree/main/fonts), where each font's
 licence is kept beside it: Noto Sans SC, TC, JP or KR for Simplified Chinese, Traditional Chinese,
-Japanese or Korean, and Vazirmatn for Arabic script (both SIL Open Font License 1.1).
+Japanese or Korean; Noto Sans for extended Latin, Noto Sans Bengali, Noto Sans Lao; and
+Vazirmatn for Arabic script (all SIL Open Font License 1.1).
 
 ## Data ARutGIS reads from the web
 

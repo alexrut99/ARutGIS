@@ -61,7 +61,7 @@ const SPRITE_PIXELS: u64 = crate::MAX_SPRITES as u64 * (2 * crate::MAX_SPRITE_RE
 
 /// The most bytes of label candidates a view keeps for its layers together, by
 /// [`Candidate::bytes`], what they hold beside them included (text, glyphs curved along a line,
-/// places to try): about 20,000 point labels, each of 464 bytes and the places around it. A
+/// places to try): about 20,000 point labels, each taking its `Candidate` and the places around it. A
 /// layer whose candidates would go past it works them out in every frame. A frame copies no more
 /// than this either, its layers bottom first.
 pub(crate) const MAX_LABEL_BYTES: usize = 16 << 20;
@@ -71,8 +71,9 @@ const KEPT: usize = 2;
 
 /// The most bytes of meshes the kept GPU checkpoints hold together ([`GpuPart`]), as
 /// [`crate::layer_meshes`] counts them: they share them with the scenes on screen and the meshes
-/// that module keeps, so what they hold beside those is at most this, the same budget again.
-const MAX_MESH_BYTES: usize = crate::layer_meshes::MAX_BYTES;
+/// that module keeps, so what they hold beside those is at most this: that module's least budget
+/// ([`crate::layer_meshes::MIN_BYTES`]).
+const MAX_MESH_BYTES: usize = crate::layer_meshes::MIN_BYTES;
 
 /// What a frame is drawn from besides its layers.
 #[derive(Clone, Debug)]
@@ -162,13 +163,16 @@ pub(crate) struct GpuPart {
     pub alone: usize,
     /// The pictures flushed so far, as the CPU fallback counts them.
     pub runs: crate::Runs,
+    /// The vertices its layers' meshes took of the scene's budget (`mesh::layer_room`).
+    pub meshed: usize,
 }
 
 impl GpuPart {
-    /// `cmds` shared, with `alone` layers drawn as pictures of their own and `runs`; `None` when
-    /// one can't be shared (an extrusion, which only a tilted view's scenes have).
-    pub(crate) fn of(cmds: &[DrawCmd], alone: usize, runs: crate::Runs) -> Option<GpuPart> {
-        Some(GpuPart { cmds: cmds.iter().map(DrawCmd::share).collect::<Option<_>>()?, alone, runs })
+    /// `cmds` shared, with `alone` layers drawn as pictures of their own, `runs`, and `meshed`
+    /// vertices of the layers' meshes; `None` when one can't be shared (an extrusion, which only
+    /// a tilted view's scenes have).
+    pub(crate) fn of(cmds: &[DrawCmd], alone: usize, runs: crate::Runs, meshed: usize) -> Option<GpuPart> {
+        Some(GpuPart { cmds: cmds.iter().map(DrawCmd::share).collect::<Option<_>>()?, alone, runs, meshed })
     }
 
     /// Its commands, shared again for a scene starting from it.
@@ -222,6 +226,7 @@ impl Kept {
         let sprites = std::iter::once(&self.checkpoint.sprites)
             .chain(alone.map(|a| &a.sprites))
             .flat_map(|s| s.values().flatten())
+            .map(|sprite| &sprite.pixmap)
             .filter(|p| seen.insert(std::sync::Arc::as_ptr(p) as usize))
             .map(|p| size(p))
             .sum::<u64>();
@@ -286,10 +291,10 @@ fn with_pictures<R>(f: impl FnOnce(&mut Vec<Kept>) -> R) -> R {
     PICTURES.with_borrow_mut(f)
 }
 
-/// Forgets the pictures kept on this test thread, for a test of what else a frame keeps.
-#[cfg(test)]
-pub(crate) fn clear() {
-    PICTURES.take();
+/// Forgets the pictures kept between frames ([`crate::release_memory`]; in a test, those of its
+/// thread).
+pub(crate) fn release() {
+    with_pictures(|kept| *kept = Vec::new());
 }
 
 /// How a frame draws, from [`plan`].
@@ -909,6 +914,34 @@ mod tests {
         }
         let (_, scene) = draw_gpu(&mut map, &view);
         assert_eq!(opacities(&scene), vec![100], "the raster, the squares and the points in one picture");
+    }
+
+    /// Drawing again gives no more of a tile layer whose server has none of its tiles in view, so a
+    /// frame with one is kept: restyling a layer over it draws that layer, and the layer is still said.
+    #[test]
+    fn a_frame_with_a_tile_layer_without_a_tile_in_view_is_kept() {
+        let (mut map, view, _, above) = map();
+        crate::tiles::tests::serve();
+        map.tiles.push(rustgis_map::TileLayer::new("Gone", rustgis_map::TileKind::Raster, "https://tiles.test/gone/kept/{z}/{x}/{y}.png"));
+        crate::render_complete(&mut map, &view).expect("drawn");
+        // Another test's tiles landing meanwhile rightly draw the frame whole: a drag they fell
+        // in is done again.
+        let mut started = None;
+        for drag in 0..50u8 {
+            let before = rustgis_tiles::cache::generation();
+            for step in 0..4u8 {
+                if let Some(l) = map.layer_mut(above) {
+                    l.renderer = Renderer::Single(rustgis_map::Symbol { fill: Rgba::rgb(drag, 200, 30 + step), ..l.symbol(0) });
+                }
+                started = draw(&mut map, &view);
+            }
+            if rustgis_tiles::cache::generation() == before {
+                break;
+            }
+        }
+        assert_eq!(started, Some(1), "a drag draws from the picture under the layer");
+        let r = render(&mut map, &view).expect("drawn");
+        assert!(r.tile_errors.iter().any(|e| e.starts_with("Gone: none of the tiles in view")), "{:?}", r.tile_errors);
     }
 
     #[test]

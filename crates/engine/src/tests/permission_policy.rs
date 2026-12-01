@@ -1,4 +1,5 @@
 //! Public dispatch, frozen consent and owned late work share the engine's permission outcome.
+#![expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
 use super::*;
 use crate::policy::{Call, Effects, Outcome, Pending, Revocation, Scope};
 use std::sync::{
@@ -662,7 +663,7 @@ fn permission_policy_export_worker_keeps_its_initiating_owner() {
     let error = export_land(&mut s, started, wrote).unwrap_err();
     assert!(error.contains("Published ") && error.contains("record wasn't updated"), "{error}");
     for note in notes {
-        assert!(s.notices_since(mark).iter().any(|n| n.text.contains(&note)), "missing {note}: {error}");
+        assert!(s.notices_since(mark).iter().any(|n| n.text.contains(&note.text)), "missing {note:?}: {error}");
     }
     assert_eq!(s.map().layer(id).unwrap().synced, synced, "the revoked finalizer must not update the layer");
     let (disk, _) = rustgis_data::io::read_path(&shp).unwrap();
@@ -1389,6 +1390,30 @@ fn permission_policy_stored_cross_map_clipboard_and_managed_share_targets() {
     assert!(s.run_permitted(scope, p.allow(), &call).unwrap_err().contains("changed"));
     assert_eq!(std::fs::read(&second).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A planned paste binds a raster mask's range, not only its raster (#3147): the layer copied again
+/// with another range is a changed plan.
+#[test]
+fn permission_policy_paste_binds_a_raster_masks_range() {
+    let mut s = world();
+    s.leave_downloads = true;
+    s.run("layer.addDataBytes", &json!({"fileName": "dem.tif", "data": dem_b64()})).unwrap();
+    let dem = s.map().layers.iter().find(|l| l.is_raster()).unwrap().name.clone();
+    s.run("layer.mask", &json!({"layer": "Cities", "mask": {"raster": dem, "min": 250}})).unwrap();
+    s.run("layer.copy", &json!({"layer": "Cities"})).unwrap();
+    let steps = json!([
+        {"title": "Step", "command": "layer.paste", "params": {}},
+        {"title": "Step", "command": "layer.addUrl", "params": {"url": "https://example.invalid/no-send.csv"}}
+    ]);
+    s.run("task.new", &json!({"name": "Paste", "steps": steps})).unwrap();
+    let (scope, _) = assistant(3147);
+    let call = Call::command("task.run", json!({"task": "Paste"}));
+    let p = pending(&s, &scope, &call);
+    s.run("layer.mask", &json!({"layer": "Cities", "mask": {"raster": dem, "min": 290}})).unwrap();
+    s.run("layer.copy", &json!({"layer": "Cities"})).unwrap();
+    let e = s.run_permitted(scope, p.allow(), &call).unwrap_err();
+    assert!(e.contains("changed"), "{e}");
 }
 
 /// Plugin preparation reads a held streamed source before returning its pinned job.

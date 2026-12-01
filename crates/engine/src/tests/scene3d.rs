@@ -219,7 +219,7 @@ fn a_scene_over_a_streamed_layers_extent_takes_its_whole_source() {
         count: Some(1000),
         crs: "EPSG:4326".into(),
         indexed: true,
-        notes: Vec::new(),
+        notes: Default::default(),
         zm_dropped: false,
     };
     // Nothing read of it yet.

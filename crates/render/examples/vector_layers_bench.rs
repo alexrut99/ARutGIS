@@ -9,7 +9,7 @@
 //!   out (the way out finds the levels of detail built on the way in, those still kept);
 //! - **pan 10 m / pan 3 m:** west to east across it at 10 and 3 Web Mercator metres a point, a
 //!   quarter of the view a step, so every frame brings new features in;
-//! - **tilt 10 m:** the same pan at 10 m, tilted 60°;
+//! - **tilt 10 m:** the same pan at 10 m, tilted 60° (`BENCH_PITCH=80` another pitch);
 //! - **restyle:** the top layer's fill colour changed in each of 8 frames of one view, over the
 //!   whole map and at 10 m a point (#1057), then its transparency instead, then the fill with
 //!   every layer renamed in each frame too, so that none looks as it did: what each frame drew
@@ -128,10 +128,11 @@ fn main() {
     let mut m = Map::new("bench");
     m.basemap = Basemap::Blank;
     let mut layers = Vec::new();
-    // The data's extent, longitude/latitude: the sequences are fitted to it.
+    // The data's extent, longitude/latitude: the sequences are fitted to it. A layer is held in
+    // its file's own system (a sheet's LV95, say), so its box is converted.
     let mut extent = rustgis_geom::Extent::EMPTY;
     for d in datasets {
-        extent = extent.union(&d.extent());
+        extent = extent.union(&d.extent_to_lonlat(&d.extent()));
         let vertices: usize = d.features.iter().filter_map(|f| f.geometry.as_ref()).map(rustgis_map::lod::vertices).sum();
         let (name, rows) = (d.name.clone(), d.features.len());
         layers.push((m.add_dataset(d), name, rows, vertices));
@@ -181,7 +182,8 @@ fn main() {
     }
     let back: Vec<Camera> = zoom.iter().rev().skip(1).copied().collect();
     zoom.extend(back);
-    let tilt: Vec<Camera> = pan(10.0).into_iter().map(|c| Camera { pitch: 60.0, ..c }).collect();
+    let pitch: f64 = std::env::var("BENCH_PITCH").ok().and_then(|p| p.parse().ok()).filter(|p: &f64| p.is_finite()).unwrap_or(60.0);
+    let tilt: Vec<Camera> = pan(10.0).into_iter().map(|c| Camera { pitch, ..c }).collect();
     let sequences: [(&str, Vec<Camera>); 5] = [
         ("whole", (0..4).map(|_| camera(centre, whole)).collect()),
         ("zoom", zoom),

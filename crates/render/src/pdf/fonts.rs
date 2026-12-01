@@ -413,7 +413,8 @@ mod tests {
     #[test]
     fn glyphs_share_a_font_until_it_holds_256() {
         let font = crate::text::label_font().unwrap();
-        let mut doc = Doc::new();
+        let mut out = Vec::new();
+        let mut doc = Doc::new(&mut out);
         let mut fonts = Fonts::default();
         let a = fonts.place(&mut doc, font, font.glyph_id('A'), ('A', crate::text::NO_CHAR), 0.0, None, false).unwrap();
         let again = fonts.place(&mut doc, font, font.glyph_id('A'), ('A', crate::text::NO_CHAR), 0.0, None, false).unwrap();

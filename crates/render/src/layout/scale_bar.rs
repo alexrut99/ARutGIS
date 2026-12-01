@@ -1,0 +1,383 @@
+//! The scale bar: its plan, fit and drawing.
+
+use super::*;
+
+/// A scale bar label for `v`, a multiple of `step`: with the decimals the step needs (up to 6), so
+/// 0.0125 km stays 0.0125 rather than rounding to 0.01. A step with no exact decimal (a third)
+/// keeps two significant digits of it.
+pub(super) fn scale_number(v: f64, step: f64) -> String {
+    let places = (0..6usize)
+        .find(|&n| {
+            let k = step * 10f64.powi(n as i32);
+            (k - k.round()).abs() < 1e-9 * k.abs().max(1.0)
+        })
+        .unwrap_or_else(|| {
+            let mag = if step.is_finite() && step > 0.0 { step.log10().floor() } else { 0.0 };
+            (1.0 - mag).clamp(0.0, 6.0) as usize
+        });
+    let s = format!("{v:.prec$}", prec = places);
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+}
+
+/// The share of its element's width a scale bar's length may take.
+pub(super) const BAR_SHARE: f64 = 0.85;
+/// How far a scale bar starts in from the element's left edge, in pixels. [`scale_bar_width_pt`]
+/// counts that inset as as many points: when a point is a pixel or more, a pixel is no larger
+/// than a point, so the box is never too narrow.
+pub(super) const BAR_INSET: f32 = 2.0;
+
+/// What a scale bar counts: its whole length in its unit, that unit in metres and its abbreviation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BarPlan {
+    total: f64,
+    unit_m: f64,
+    abbr: &'static str,
+}
+
+/// The bar a scale bar draws in an element `width_pt` points wide at `ground_per_pt` ground metres
+/// a point: the roundest length within [`BAR_SHARE`] of the width. `None` when it draws none.
+pub(super) fn bar_plan(ground_per_pt: f64, width_pt: f64, units: ScaleUnits) -> Option<BarPlan> {
+    if !(ground_per_pt.is_finite() && ground_per_pt > 0.0 && width_pt.is_finite()) {
+        return None;
+    }
+    // (The bar keeps [`BAR_INSET`] clear of each end of its element, as [`scale_bar`] lays it out.)
+    let room_m = ground_per_pt * (width_pt - 2.0 * f64::from(BAR_INSET)).max(0.0) * BAR_SHARE;
+    let (unit_m, abbr) = units.resolve(rustgis_geom::nice_distance(room_m));
+    let total = rustgis_geom::nice_distance(room_m / unit_m);
+    (total > 0.0).then_some(BarPlan { total, unit_m, abbr })
+}
+
+/// A scale bar's label at division `i` of `divisions`, the last with the unit.
+pub(super) fn bar_label(total: f64, divisions: usize, i: usize, abbr: &str, comma: bool) -> String {
+    let v = decimal(scale_number(total * i as f64 / divisions as f64, total / divisions as f64), comma);
+    if i == divisions { format!("{v} {abbr}") } else { v }
+}
+
+/// The narrowest element, in points, in which a scale bar draws the same bar as in one `width_pt`
+/// wide (its length, unit and divisions), its last label at its `text_size` and `pad_pt` after it
+/// included, so a box can be the size of its bar (#1379). `width_pt` when no narrower one draws
+/// that bar; `None` when it draws none.
+pub fn scale_bar_width_pt(ground_per_pt: f64, width_pt: f64, bar: (ScaleUnits, usize, f64), comma: bool, pad_pt: f64) -> Option<f64> {
+    let (units, divisions, text_size) = bar;
+    let k = layout_text_scale(text_size, SCALE_BAR_TEXT_PT);
+    let plan = bar_plan(ground_per_pt, width_pt, units)?;
+    let divisions = divisions.clamp(1, rustgis_map::layout::MAX_SCALE_DIVISIONS);
+    let len = plan.total * plan.unit_m / ground_per_pt;
+    let last = bar_label(plan.total, divisions, divisions, plan.abbr, comma);
+    let half = f64::from(text::measure(&last, (SCALE_BAR_TEXT_PT * k) as f32, false)) / 2.0;
+    // A little over the share the bar takes, so the f32 rectangle an export rebuilds the width
+    // from (its error growing with the element's place on the page) doesn't pick the next shorter
+    // length: a ten-thousandth, 0.003 mm on a 30 mm box.
+    let w = (len / BAR_SHARE * (1.0 + 1e-4) + 2.0 * f64::from(BAR_INSET)).max(f64::from(BAR_INSET) + len + half + pad_pt);
+    Some(if w < width_pt && bar_plan(ground_per_pt, w, units) == Some(plan) { w } else { width_pt })
+}
+
+/// A scale bar's look, as its element has it.
+pub struct ScaleLook<'a> {
+    pub units: ScaleUnits,
+    pub divisions: usize,
+    pub style: ScaleBarStyle,
+    pub subdivisions: usize,
+    pub division: f64,
+    pub unit_label: UnitLabel,
+    pub unit_text: &'a str,
+    pub unit_place: UnitPlace,
+    pub numbers: NumberPlace,
+    pub color: Rgba,
+    /// The light parts.
+    pub fill: Rgba,
+    pub bar_height: f64,
+    pub text: &'a LabelText,
+    /// Its numbers' size when their type leaves it (0), in points (RustGIS's text size, #2581).
+    pub text_size: f64,
+}
+
+impl<'a> ScaleLook<'a> {
+    /// A scale bar element's look; `None` for other elements.
+    pub fn of(kind: &'a ElementKind) -> Option<ScaleLook<'a>> {
+        match kind {
+            ElementKind::ScaleBar {
+                units,
+                divisions,
+                style,
+                subdivisions,
+                division,
+                unit_label,
+                unit_text,
+                unit_place,
+                numbers,
+                color,
+                fill,
+                bar_height,
+                text,
+                text_size,
+                ..
+            } => Some(ScaleLook {
+                units: *units,
+                divisions: *divisions,
+                style: *style,
+                subdivisions: *subdivisions,
+                division: *division,
+                unit_label: *unit_label,
+                unit_text,
+                unit_place: *unit_place,
+                numbers: *numbers,
+                color: *color,
+                fill: *fill,
+                bar_height: *bar_height,
+                text,
+                text_size: *text_size,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The length a scale bar counts to, in its unit, with the unit's metres and abbreviation:
+/// `division` × `divisions` when the division is set (in the units, or in metres when they are
+/// automatic), else a round length that fits `room_m` ground metres.
+pub fn scale_length(units: ScaleUnits, divisions: usize, division: f64, room_m: f64) -> (f64, f64, &'static str) {
+    if division.is_finite() && division > 0.0 {
+        let fixed = units.resolve(1.0).0;
+        let total_m = division * divisions.max(1) as f64 * if units == ScaleUnits::Auto { 1.0 } else { fixed };
+        let (unit_m, abbr) = units.resolve(total_m);
+        return (total_m / unit_m, unit_m, abbr);
+    }
+    let (unit_m, abbr) = units.resolve(rustgis_geom::nice_distance(room_m));
+    (rustgis_geom::nice_distance(room_m / unit_m), unit_m, abbr)
+}
+
+/// A scale bar across most of the element's width, in its units, with its divisions labelled.
+/// `ground_per_pt` is ground metres per logical point of paper.
+pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook, ppp: f64, comma: bool) {
+    if !(ground_per_pt.is_finite() && ground_per_pt > 0.0) {
+        return;
+    }
+    let divisions = look.divisions.clamp(1, rustgis_map::layout::MAX_SCALE_DIVISIONS);
+    let pt = if look.text.size > 0.0 { look.text.size } else { layout_text_scale(look.text_size, SCALE_BAR_TEXT_PT) * SCALE_BAR_TEXT_PT };
+    let px = (pt * 1.33 * ppp) as f32;
+    let face = label_face(look.text);
+    let (dark, light) = (look.color, look.fill);
+    let ink = look.text.color.unwrap_or(dark);
+    let gap = 3.0 * ppp as f32;
+    let name_of = |abbr: &str| look.unit_label.name(abbr, look.unit_text.trim());
+    // Room along the element; a unit after the bar takes its share.
+    let mut room = r.width() - 4.0;
+    let (mut total, mut unit_m, mut abbr) = scale_length(look.units, divisions, look.division, ground_per_pt * room as f64 / ppp * 0.85);
+    if look.unit_place == UnitPlace::AfterBar && look.division <= 0.0 {
+        let w = label_width(&name_of(abbr), px, face);
+        if w > 0.0 {
+            room = (room - w - gap).max(room * 0.3);
+            (total, unit_m, abbr) = scale_length(look.units, divisions, 0.0, ground_per_pt * room as f64 / ppp * 0.95);
+        }
+    }
+    if !(total.is_finite() && total > 0.0) {
+        return;
+    }
+    let name = name_of(abbr);
+    let len = (total * unit_m / ground_per_pt * ppp) as f32;
+    if !(len.is_finite() && len > 0.5) || len > 1.0e6 {
+        return;
+    }
+    let bar_h = if look.bar_height > 0.0 { (look.bar_height * ppp) as f32 } else { (r.height() * 0.28).min(6.0 * ppp as f32) };
+    // Rows from the top: the unit above, the numbers above, the bar, the numbers below, the unit
+    // below; centred down the element.
+    let row = px * 1.3;
+    let unit_row = |p: UnitPlace| look.unit_place == p && !name.is_empty();
+    let above = matches!(look.numbers, NumberPlace::Above | NumberPlace::Ends);
+    let below = look.numbers == NumberPlace::Below;
+    let rows_h = [unit_row(UnitPlace::Above), above, below, unit_row(UnitPlace::Below)].iter().filter(|v| **v).count() as f32 * row;
+    let mut y = r.y() + ((r.height() - rows_h - bar_h) / 2.0).max(0.0);
+    let x0 = r.x() + 2.0;
+    let mut unit_above_y = None;
+    if unit_row(UnitPlace::Above) {
+        unit_above_y = Some(y + row / 2.0);
+        y += row;
+    }
+    let numbers_above_y = above.then_some(y + row * 0.45);
+    if above {
+        y += row;
+    }
+    let y0 = y;
+    let numbers_below_y = below.then_some(y0 + bar_h + row * 0.6);
+    let unit_below_y = unit_row(UnitPlace::Below).then(|| y0 + bar_h + if below { row } else { 0.0 } + row / 2.0);
+
+    // The parts the bar is drawn in: the first division split into its subdivisions.
+    let seg = len / divisions as f32;
+    let sub = if look.subdivisions >= 2 { look.subdivisions } else { 1 };
+    let mut cuts: Vec<(f32, u8)> = vec![(x0, 2)];
+    for k in 1..sub {
+        cuts.push((x0 + seg * k as f32 / sub as f32, 0));
+    }
+    for i in 1..=divisions {
+        cuts.push((x0 + seg * i as f32, if i == divisions { 2 } else { 1 }));
+    }
+    let parts: Vec<(f32, f32)> = cuts.windows(2).map(|w| (w[0].0, w[1].0)).collect();
+    let thin = Stroke { width: 0.6 * ppp as f32, ..Stroke::default() };
+    let line_w = 1.0 * ppp as f32;
+    let fill = |pm: &mut Canvas, x: f32, y: f32, w: f32, h: f32, c: Rgba| {
+        if let Some(b) = Rect::from_xywh(x, y, w, h) {
+            pm.fill_rect(b, &paint(c, 1.0), Transform::identity(), None);
+        }
+    };
+    let frame = |pm: &mut Canvas, x: f32, y: f32, w: f32, h: f32| {
+        if let Some(b) = Rect::from_xywh(x, y, w, h) {
+            pm.stroke_path(&PathBuilder::from_rect(b), &paint(dark, 1.0), &thin, Transform::identity(), None);
+        }
+    };
+    // A tick's length for a cut: the ends, the divisions, the subdivisions.
+    let tick = |rank: u8| match rank {
+        2 => bar_h,
+        1 => bar_h * 0.6,
+        _ => bar_h * 0.35,
+    };
+    match look.style {
+        ScaleBarStyle::Alternating => {
+            for (i, (a, b)) in parts.iter().enumerate() {
+                fill(pm, *a, y0, b - a, bar_h, if i % 2 == 0 { dark } else { light });
+            }
+            frame(pm, x0, y0, len, bar_h);
+        }
+        ScaleBarStyle::DoubleAlternating => {
+            let half = bar_h / 2.0;
+            for (i, (a, b)) in parts.iter().enumerate() {
+                fill(pm, *a, y0, b - a, half, if i % 2 == 0 { dark } else { light });
+                fill(pm, *a, y0 + half, b - a, half, if i % 2 == 0 { light } else { dark });
+            }
+            frame(pm, x0, y0, len, bar_h);
+            polyline(pm, &[(x0, y0 + half), (x0 + len, y0 + half)], dark, thin.width, false);
+        }
+        ScaleBarStyle::Hollow => {
+            fill(pm, x0, y0, len, bar_h, light);
+            for (a, b) in &parts {
+                frame(pm, *a, y0, b - a, bar_h);
+            }
+        }
+        ScaleBarStyle::Stepped => {
+            let mut pts = vec![(x0, y0 + bar_h)];
+            for (i, (a, b)) in parts.iter().enumerate() {
+                let y = if i % 2 == 0 { y0 } else { y0 + bar_h };
+                pts.extend([(*a, y), (*b, y)]);
+            }
+            pts.push((x0 + len, y0 + bar_h));
+            polyline(pm, &pts, dark, line_w, false);
+        }
+        ScaleBarStyle::Line | ScaleBarStyle::LineDown | ScaleBarStyle::LineCross => {
+            let base = match look.style {
+                ScaleBarStyle::Line => y0 + bar_h,
+                ScaleBarStyle::LineDown => y0,
+                _ => y0 + bar_h / 2.0,
+            };
+            polyline(pm, &[(x0, base), (x0 + len, base)], dark, line_w, false);
+            for (x, rank) in &cuts {
+                let t = tick(*rank);
+                let (a, b) = match look.style {
+                    ScaleBarStyle::Line => (base, base - t),
+                    ScaleBarStyle::LineDown => (base, base + t),
+                    _ => (base - t / 2.0, base + t / 2.0),
+                };
+                polyline(pm, &[(*x, a), (*x, b)], dark, thin.width, false);
+            }
+        }
+        ScaleBarStyle::Ruler => {
+            let strip = (bar_h * 0.3).max(1.0);
+            fill(pm, x0, y0 + bar_h - strip, len, strip, dark);
+            for (x, rank) in &cuts {
+                polyline(pm, &[(*x, y0 + bar_h), (*x, y0 + bar_h - tick(*rank))], dark, thin.width, false);
+            }
+        }
+    }
+    // The numbers at the divisions, the last with the unit when it goes there; one that would touch
+    // its neighbour is left out (never the ends).
+    if let Some(ty) = numbers_above_y.or(numbers_below_y) {
+        let ends = look.numbers == NumberPlace::Ends;
+        let with_unit = look.unit_place == UnitPlace::AfterLabel && !name.is_empty();
+        let labels: Vec<(f32, String)> = (0..=divisions)
+            .filter(|i| !ends || *i == 0 || *i == divisions)
+            .map(|i| {
+                let v = decimal(scale_number(total * i as f64 / divisions as f64, total / divisions as f64), comma);
+                (x0 + seg * i as f32, if i == divisions && with_unit { format!("{v} {name}") } else { v })
+            })
+            .collect();
+        let half = |s: &str| label_width(s, px, face) / 2.0;
+        let n = labels.len();
+        let last = labels.last().map(|(x, s)| x - half(s)).unwrap_or(f32::MAX);
+        let mut right = f32::MIN;
+        for (i, (x, s)) in labels.iter().enumerate() {
+            let end = i + 1 == n;
+            if !end && i != 0 && (x - half(s) < right + gap || x + half(s) + gap > last) {
+                continue;
+            }
+            // The last number with its unit is centred on its number, as a plain one is.
+            let shift = if end && with_unit { half(s) - half(s.rsplit_once(' ').map_or(s.as_str(), |(v, _)| v)) } else { 0.0 };
+            label_at(pm, s, x + shift, ty, px, ink, face, true);
+            right = x + shift + half(s);
+        }
+    }
+    if look.unit_place == UnitPlace::AfterBar && !name.is_empty() {
+        label_at(pm, &name, x0 + len + gap, y0 + bar_h / 2.0, px, ink, face, false);
+    }
+    for uy in [unit_above_y, unit_below_y].into_iter().flatten() {
+        label_at(pm, &name, x0 + len / 2.0, uy, px, ink, face, true);
+    }
+}
+
+/// A picture of a scale bar style for a gallery: `w` × `h` pixels, four divisions, no numbers.
+pub fn scale_bar_swatch(style: ScaleBarStyle, w: u32, h: u32) -> Option<Pixmap> {
+    let mut pm = Canvas::new(w, h)?;
+    let r = Rect::from_xywh(2.0, 0.0, w as f32 - 4.0, h as f32)?;
+    let text = LabelText::scale_bar();
+    let look = ScaleLook {
+        units: ScaleUnits::Meters,
+        divisions: 4,
+        style,
+        subdivisions: 0,
+        division: (w as f64 - 10.0) / 4.0,
+        unit_label: UnitLabel::None,
+        unit_text: "",
+        unit_place: UnitPlace::AfterLabel,
+        numbers: NumberPlace::None,
+        color: Rgba::rgb(0x22, 0x22, 0x22),
+        fill: Rgba::rgb(0xFF, 0xFF, 0xFF),
+        bar_height: h as f64 * 0.45,
+        text: &text,
+        text_size: SCALE_BAR_TEXT_PT,
+    };
+    scale_bar(&mut pm, r, 1.0, &look, 1.0, false);
+    Some(pm.into_pixmap())
+}
+
+/// `v` with `places` decimals and its thousands apart, with a decimal comma when `comma`: a scale
+/// bar's and a colorbar's labels with their decimals chosen. NaN and infinity print 0. It holds
+/// `v` to no limit: a colorbar prints it as it is.
+pub(super) fn fixed_number(v: f64, places: usize, comma: bool) -> String {
+    let v = if v.is_finite() { v } else { 0.0 };
+    let s = format!("{:.*}", places, v.abs());
+    let (whole, part) = s.split_once('.').unwrap_or((s.as_str(), ""));
+    let whole = rustgis_map::graphics::commas(whole);
+    let body = if part.is_empty() { whole } else { format!("{whole}.{part}") };
+    signed(v, decimal(body, comma))
+}
+
+/// `body`, the digits of `v`, with a minus only in front of a digit other than zero.
+fn signed(v: f64, body: String) -> String {
+    if v < 0.0 && body.chars().any(|c| matches!(c, '1'..='9')) { format!("-{body}") } else { body }
+}
+
+/// `t` as it fits `room` pixels measured by `measure`: whole, or cut a character at a time and
+/// ended with an ellipsis, keeping at least one character. `None` when not even that fits. A
+/// longer prefix measures no less, so the longest that fits is found by halving.
+pub(super) fn shortened(t: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
+    if measure(t) <= room {
+        return Some(t.to_string());
+    }
+    let chars: Vec<char> = t.chars().collect();
+    let cut = |n: usize| format!("{}…", chars.iter().take(n).collect::<String>().trim_end());
+    // The fewest characters, from 1, that don't fit: `chars.len()` when all shorter ones do.
+    let (mut lo, mut hi) = (1, chars.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if measure(&cut(mid)) <= room { lo = mid + 1 } else { hi = mid }
+    }
+    (lo > 1).then(|| cut(lo - 1))
+}

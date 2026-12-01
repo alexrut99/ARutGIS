@@ -93,14 +93,24 @@ impl<K, T: Send + 'static> Job<K, T> {
     fn spawn(what: K, ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Job<K, T> {
         let (slot, stop): (crate::Slot<T>, _) = (Default::default(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let (out, probe, repaint) = (slot.clone(), Stop(stop.clone()), ctx.clone());
-        std::thread::spawn(move || {
+        // Kept here too, so a thread the system refuses leaves the work to this one.
+        let work = Arc::new(std::sync::Mutex::new(Some(work)));
+        let taken = work.clone();
+        let spawned = std::thread::Builder::new().name("3D scene".into()).spawn(move || {
             let _probe = rustgis_engine::data::progress::install(Some(Arc::new(probe)));
+            let Some(work) = taken.lock().ok().and_then(|mut w| w.take()) else { return };
             let r = work();
             if let Ok(mut o) = out.lock() {
                 *o = Some(r);
             }
             repaint.request_repaint();
         });
+        if spawned.is_err()
+            && let Some(work) = work.lock().ok().and_then(|mut w| w.take())
+            && let Ok(mut o) = slot.lock()
+        {
+            *o = Some(work());
+        }
         Job { what, slot, stop }
     }
 
