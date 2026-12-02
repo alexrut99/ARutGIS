@@ -158,8 +158,19 @@ fn a_scale_box_measured_again_stays_off_either_locator() {
         // Beside the box on the side it grows to: the left one when it keeps its right edge.
         let x = if narrow.x + narrow.w / 2.0 > map.x + map.w / 2.0 { narrow.x - 5.5 } else { narrow.x + narrow.w + 0.5 };
         s.run("layout.update", &json!({"element": locator, "x": x, "y": narrow.y, "w": 5.0, "h": 5.0})).unwrap();
+        // A text that needs a box wider than the gap to the locator, but no wider than the widest a
+        // publication gives: measured in the font this machine draws it in, which is narrower on
+        // some systems (macOS) than others.
+        let ElementKind::Text { size, bold, .. } = find(&s, "Scale").kind else { panic!("the scale is a text") };
+        let widest = (map.w * 0.3).max(25.0);
+        let room = |t: &str| crate::render::report::width_mm(&t.replace("{scale}", "1:1,500,000"), size as f32, bold) + 2.0;
+        let mut written = "Escala aproximada da folha {scale}".to_string();
+        while room(&written) < narrow.w + 2.0 {
+            written.insert_str(0, "A ");
+        }
+        assert!(room(&written) < widest - 1.0, "{name}: {written} fits the widest box");
         let mark = s.notice_mark();
-        s.run("layout.update", &json!({"element": text, "text": "Escala aproximada da folha {scale}"})).unwrap();
+        s.run("layout.update", &json!({"element": text, "text": written})).unwrap();
         s.run("layout.update", &json!({"element": frame, "scale": 30_000_000.0})).unwrap();
         let after = find(&s, "Scale Box");
         assert_eq!((after.id, after.x, after.w), (boxed, narrow.x, narrow.w), "{name}: the box stays");
