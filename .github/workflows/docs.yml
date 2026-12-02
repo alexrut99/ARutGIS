@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   build:
+    # RustGIS's documentation site is published from opengeos/RustGIS. ARutGIS's GitHub Pages
+    # hold its web app (pages.yml): publishing the docs here would replace it.
+    if: github.repository == 'opengeos/RustGIS'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
