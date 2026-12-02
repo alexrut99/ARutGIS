@@ -2329,11 +2329,11 @@ impl RustGisApp {
     /// and say why once; a failed download or an absent native font must not activate boxes.
     fn can_draw(&mut self, ctx: &egui::Context, lang: i18n::Lang) -> bool {
         if self.fonts_pending && Self::script_region(lang.script()).is_some() {
-            return false;
+            why_not("R1"); return false;
         }
         if let Some(region) = Self::script_region(lang.script()) {
             if self.installed_region != Some(region) {
-                return false;
+                why_not("R2"); return false;
             }
             let name = format!("script-{region:?}");
             let have = self.extra_fonts.iter().any(|(_, _, r)| *r == Some(region));
@@ -2342,7 +2342,7 @@ impl RustGisApp {
                 && matches!(region, rustgis_engine::render::fonts::ScriptFont::Cjk(_))
                 && self.cjk_scan_in_flight()
             {
-                return false;
+                why_not("R3"); return false;
             }
             if !have
                 && self.fonts_requested.contains(&name)
@@ -2350,7 +2350,7 @@ impl RustGisApp {
                 && self.services.fetch_font.is_some()
                 && rustgis_engine::render::fonts::script_font_url(region).is_some()
             {
-                return false;
+                why_not("R4"); return false;
             }
         }
         let families = [egui::FontFamily::Proportional, egui::FontFamily::Name("semibold".into()), egui::FontFamily::Monospace];
@@ -2358,22 +2358,31 @@ impl RustGisApp {
         // family is pending, not proof that the catalog is unsupported.
         if ctx.fonts_mut(|fonts| families.iter().any(|family| !fonts.definitions().families.contains_key(family))) {
             ctx.request_repaint();
-            return false;
+            why_not("R5"); return false;
         }
         if let Some((_, covered)) = self.language_coverage.filter(|(checked, _)| *checked == lang) {
-            return covered;
+            why_not("R6"); return covered;
         }
         let covered = ctx.fonts_mut(|fonts| {
-            families.into_iter().all(|family| {
+            families.clone().into_iter().all(|family| {
                 let font = egui::FontId::new(14.0, family);
                 lang.letters().iter().all(|c| fonts.has_glyph(&font, *c))
             })
         });
+        if !covered {
+            let missing: Vec<String> = ctx.fonts_mut(|fonts| {
+                families.iter().flat_map(|family| {
+                    let font = egui::FontId::new(14.0, family.clone());
+                    lang.letters().iter().filter(|c| !fonts.has_glyph(&font, **c)).map(|c| format!("{family:?}:{c}:{:x}", *c as u32)).collect::<Vec<_>>()
+                }).collect()
+            });
+            log::warn!("CANDRAW missing {}", missing.join(" "));
+        }
         // The host may have defined these families before our deferred install. Their old
         // coverage is usable for this frame, but must not become a cached result or a warning.
         if self.fonts_pending {
             ctx.request_repaint();
-            return covered;
+            why_not("R7"); return covered;
         }
         if !covered
             && let Some(region) = Self::script_region(lang.script())
@@ -2387,9 +2396,10 @@ impl RustGisApp {
                     self.fonts_requested.push(downloading);
                     fetch(url);
                 }
-                return false;
+                why_not("R8"); return false;
             }
         }
+        why_not(if covered { "COVERED" } else { "NOTCOVERED" });
         self.language_coverage = Some((lang, covered));
         if !covered {
             self.session.notify(
@@ -12175,4 +12185,10 @@ mod datum_grid_setting_tests {
         }
         assert_eq!(saved.lock().unwrap().len(), 1);
     }
+}
+
+fn why_not(r: &'static str) {
+    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap();
+    if !seen.contains(&r) { seen.push(r); log::warn!("CANDRAW {r}"); }
 }
