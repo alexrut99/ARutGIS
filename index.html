@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>ARutGIS</title>
+  <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
+  <!-- Installable as an app (docs/installation.md › Install the web app). -->
+  
+  
+  
+  
+  <!-- The Thai faces the app downloads (no fonts are installed in the browser), and its icons. -->
+  
+  
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#e4e8ee">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ARutGIS">
+  
+<script type="module">
+import init, * as bindings from './rustgis-web-28da27cc780c9caa.js';
+const wasm = await init({ module_or_path: './rustgis-web-28da27cc780c9caa_bg.wasm' });
+
+
+window.wasmBindings = bindings;
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #e4e8ee; }
+    /* Clear of the notch, rounded corners and home indicator (viewport-fit=cover). */
+    #rustgis_canvas { position: absolute; top: env(safe-area-inset-top, 0px); left: env(safe-area-inset-left, 0px);
+      width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+      height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); display: block; }
+    #rustgis_loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; color: #4a5563; font: 14px system-ui, sans-serif; pointer-events: none; }
+    #rustgis_loading img { width: 96px; height: 96px; animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .55; transform: scale(.94); } }
+    #rustgis_local { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+      box-sizing: border-box; color: #2b313b; font: 14px/1.5 system-ui, sans-serif; }
+    #rustgis_local[hidden] { display: none; }
+    #rustgis_local div { max-width: 560px; }
+    #rustgis_local h1 { margin: 0 0 8px; font-size: 20px; }
+    #rustgis_local code { display: block; margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #2b313b; color: #f2f4f7; }
+    #rustgis_update { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+      display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 8px; z-index: 10;
+      background: #2b313b; color: #f2f4f7; font: 13px system-ui, sans-serif; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); white-space: nowrap; }
+    #rustgis_update[hidden] { display: none; }
+    #rustgis_update button { font: inherit; padding: 4px 12px; border: 0; border-radius: 6px; background: #e4783d; color: #fff; cursor: pointer; }
+    #rustgis_update button.dismiss { background: transparent; color: #aab2bf; padding: 4px 6px; }
+  </style>
+<link rel="modulepreload" href="./rustgis-web-28da27cc780c9caa.js" crossorigin="anonymous" integrity="sha384-4xwy0Os0xvJU8fYyoPEZIm+BSmt4IZjn04drD0OPLBTXDf0E/xHYVfhziOry+vWs"><link rel="modulepreload" href="./snippets/rustgis-web-1662ff6d574caf33/inline0.js" crossorigin="anonymous" integrity="sha384-GJiJF/FDC6n9JrvrQu/Yq8c9lEJzXm7YB0oYFkv7AfjcFhAaTRE7kK7Pgao+gYyl"><link rel="preload" href="./rustgis-web-28da27cc780c9caa_bg.wasm" crossorigin="anonymous" integrity="sha384-zj/OCvEBUpOFegr0u+pWMuKdtcELaGxtnVn8ojFgTxrBvb9g/M9zh365gxMhkuAN" as="fetch" type="application/wasm"></head>
+<body>
+  <canvas id="rustgis_canvas"></canvas>
+  <div id="rustgis_loading"><img src="icons/logo.svg" alt=""><div>Loading ARutGIS&hellip; · กำลังโหลด ARutGIS&hellip;</div></div>
+  <div id="rustgis_local" role="alert" hidden><div>
+    <h1>ARutGIS needs a web server · ARutGIS ต้องเปิดผ่านเว็บเซิร์ฟเวอร์</h1>
+    <p>Browsers do not let a page opened as a local file start the app. In this folder, run:<br>
+      เบราว์เซอร์ไม่ให้หน้าเว็บที่เปิดจากไฟล์ในเครื่องเริ่มแอป ให้รันคำสั่งนี้ในโฟลเดอร์นี้:</p>
+    <code>python3 -m http.server 8080</code>
+    <p>Then open <a href="http://localhost:8080/">http://localhost:8080/</a> · แล้วเปิด <a href="http://localhost:8080/">http://localhost:8080/</a><br>
+      Or use ARutGIS at <a href="https://alexrut99.github.io/ARutGIS/">alexrut99.github.io/ARutGIS</a> · หรือใช้ ARutGIS ที่ <a href="https://alexrut99.github.io/ARutGIS/">alexrut99.github.io/ARutGIS</a></p>
+  </div></div>
+  <div id="rustgis_update" role="status" hidden>
+    <span>A new version of ARutGIS is available.</span>
+    <button type="button" class="reload">Reload</button>
+    <button type="button" class="dismiss" aria-label="Dismiss">&times;</button>
+  </div>
+  <script>
+    // Browsers block the app's module and WebAssembly from file:// pages, which would leave the
+    // loading spinner turning forever, with the reason only in the developer console.
+    if (location.protocol === "file:") {
+      document.getElementById("rustgis_loading").remove();
+      document.getElementById("rustgis_local").hidden = false;
+    }
+    // The service worker (sw.js, written by `cargo xtask web-pwa` for deployed builds) lets the app
+    // start offline. A new deploy waits until the user reloads from the notice, so the page never
+    // changes under them. The notebook widget (?embed) runs without one.
+    //
+    // A pull request preview (marked by the workflow that publishes it) shares its origin with
+    // every other preview, whose pages are unreviewed code that can read and replace anything kept
+    // there. It installs no worker and removes, for the whole origin, the workers, caches and saved
+    // settings that earlier previews left (an AI provider key among them), so nothing kept there
+    // runs or is read; the app then keeps its settings in memory. A worker left from an earlier
+    // build still answers this page's requests after it is unregistered, so a page it serves is
+    // loaded again, once, without it.
+    (function () {
+      if (document.querySelector('meta[name="rustgis-preview"]')) {
+        try { localStorage.clear(); } catch (e) {}
+        // A browser with site storage blocked can throw here rather than reject: there is then
+        // nothing of the origin's to remove.
+        try { forget(); } catch (e) {}
+        return;
+      }
+      function forget() {
+        var sw = "serviceWorker" in navigator ? navigator.serviceWorker : null;
+        var removed = Promise.all([
+          sw ? sw.getRegistrations().then(function (all) {
+            return Promise.all(all.map(function (reg) { return reg.unregister(); }));
+          }) : null,
+          window.caches ? caches.keys().then(function (names) {
+            return Promise.all(names.map(function (name) { return caches.delete(name); }));
+          }) : null,
+        ]).catch(function () {});
+        // The flag stops a loop when the worker can't be removed; a page loaded without one clears it.
+        var again = "rustgis-preview-reloaded";
+        if (sw && sw.controller) {
+          var tried = false;
+          try { tried = sessionStorage.getItem(again) === "1"; sessionStorage.setItem(again, "1"); } catch (e) { tried = true; }
+          if (!tried) removed.then(function () { location.reload(); });
+        } else {
+          try { sessionStorage.removeItem(again); } catch (e) {}
+        }
+      }
+      if (!("serviceWorker" in navigator) || location.protocol === "file:" || new URLSearchParams(location.search).has("embed")) return;
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("sw.js").then(function (reg) {
+          var note = document.getElementById("rustgis_update");
+          var updating = false;
+          function offer(worker) {
+            // No controller means this is the first install, not an update.
+            if (!worker || !navigator.serviceWorker.controller) return;
+            note.querySelector(".reload").onclick = function () {
+              updating = true;
+              worker.postMessage({ type: "rustgis-update" });
+            };
+            note.querySelector(".dismiss").onclick = function () { note.hidden = true; };
+            note.hidden = false;
+          }
+          offer(reg.waiting);
+          reg.addEventListener("updatefound", function () {
+            var worker = reg.installing;
+            if (worker) worker.addEventListener("statechange", function () { if (worker.state === "installed") offer(worker); });
+          });
+          navigator.serviceWorker.addEventListener("controllerchange", function () {
+            if (updating) location.reload();
+          });
+          // An installed app can stay open for days: look for a new deploy when it comes back into view.
+          document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState === "visible") reg.update().catch(function () {});
+          });
+        }).catch(function () {});
+      });
+    })();
+  </script>
+</body>
+</html>
