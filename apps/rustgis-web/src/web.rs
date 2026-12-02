@@ -1381,6 +1381,22 @@ fn services(inbox: Inbox, font_inbox: Inbox, notes: Notes, ctx: egui::Context, e
         recovery: None,
         fetch_font: Some(Box::new(move |url: &str| {
             let (url, inbox, ctx) = (url.to_string(), font_sink.clone(), font_ctx.clone());
+            // ARutGIS's Thai faces are served beside the app and named relative to the page
+            // (`THAI_FONT_URL`): fetched as the app's own files are (#34). The internet-only
+            // transport below reads only absolute addresses, and refuses the loopback a copy of
+            // the app served on this computer comes from.
+            if web_sys::Url::new(&url).is_err() {
+                let capture = Capture::current();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let bytes = fetch_bytes(&url, capture, None, &[]).await.unwrap_or_else(|e| {
+                        log::warn!("couldn't load font {url}: {e}");
+                        Vec::new()
+                    });
+                    inbox.lock().unwrap_or_else(|e| e.into_inner()).push((url, bytes));
+                    ctx.request_repaint();
+                });
+                return;
+            }
             let request = url.clone();
             // Use the bounded internet-only transport, as native fallback fonts do.
             rustgis_ui_egui::rustgis_engine::render::rustgis_tiles::cache::download_public_limited(
