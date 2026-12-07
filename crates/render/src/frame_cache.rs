@@ -44,7 +44,7 @@ use tiny_skia::Pixmap;
 
 use crate::gpu_scene::DrawCmd;
 use crate::tiles::TileOutput;
-use crate::{Backend, Candidate, PlacedLabel, Sprites, View};
+use crate::{Backend, Candidate, Gathered, Obstacle, PlacedLabel, Sprites, View};
 
 /// The most pixels the kept pictures hold together, checkpoints and layers alone, about 66 MB:
 /// two views of 3840 × 2160, or one with its layer alone; two views with their layers alone at
@@ -86,6 +86,10 @@ pub(crate) struct Frame {
     pub alone: bool,
     pub map: MapLook,
     pub view: View,
+    /// Source tile detail can differ at the same preview resolution.
+    pub tile_detail: f32,
+    /// A scope fixes source detail even when a reprojection mosaic reduces its pixel density.
+    pub scoped_tile_detail: bool,
     pub style_env: Env,
     pub label_env: Env,
     /// [`rustgis_tiles::cache::generation`]: a tile arrived, on a map with tile layers or terrain
@@ -119,6 +123,8 @@ impl Frame {
             && a.width.to_bits() == b.width.to_bits()
             && a.height.to_bits() == b.height.to_bits()
             && a.pixels_per_point.to_bits() == b.pixels_per_point.to_bits()
+            && self.tile_detail.to_bits() == other.tile_detail.to_bits()
+            && self.scoped_tile_detail == other.scoped_tile_detail
             && a.camera == b.camera
             && a.sky == b.sky
             && self.style_env == other.style_env
@@ -151,6 +157,7 @@ pub(crate) struct Checkpoint {
     /// asked for again ([`rustgis_tiles::cache::RETRY`]), as the next frame drawn whole would.
     pub taken: web_time::Instant,
     pub candidates: Vec<Candidate>,
+    pub obstacles: Vec<Obstacle>,
     pub fixed: Vec<PlacedLabel>,
     pub tiles: TileOutput,
 }
@@ -190,6 +197,7 @@ pub(crate) struct Alone {
     pub sprites: Sprites,
     pub bursts: f32,
     pub candidates: Vec<Candidate>,
+    pub obstacles: Vec<Obstacle>,
     pub fixed: Vec<PlacedLabel>,
     pub tiles: TileOutput,
 }
@@ -200,7 +208,7 @@ pub(crate) type Looks = Vec<((u32, usize), Option<LayerLook>)>;
 
 /// The label candidates each layer gave a frame, by the layer's id and place in the map's list,
 /// before any were placed.
-pub(crate) type LayerLabels = Vec<((u32, usize), Vec<Candidate>)>;
+pub(crate) type LayerLabels = Vec<((u32, usize), Gathered)>;
 
 /// A kept picture and what it was drawn from.
 struct Kept {
@@ -324,7 +332,7 @@ pub(crate) struct Plan {
 impl Plan {
     /// The label candidates the layer at place `place` in the map's list gave the frame kept, when
     /// they still stand. [`keep`] keeps them again for the frames after this one.
-    pub(crate) fn take_labels(&mut self, id: u32, place: usize) -> Option<Vec<Candidate>> {
+    pub(crate) fn take_labels(&mut self, id: u32, place: usize) -> Option<Gathered> {
         let i = self.labels.iter().position(|(k, _)| *k == (id, place))?;
         #[cfg(test)]
         REUSED.with_borrow_mut(|r| r.push(id));
@@ -464,7 +472,8 @@ pub(crate) fn keep(plan: Plan, captured: Option<(usize, Checkpoint)>, alone: Opt
     let mut bytes = 0;
     for (key, _) in &looks {
         if let Some((i, b)) = given.iter().position(|(k, _)| k == key).and_then(|i| {
-            let b = Candidate::bytes(&given.get(i)?.1);
+            let g = &given.get(i)?.1;
+            let b = Gathered::bytes(&g.candidates, &g.obstacles);
             (bytes + b <= MAX_LABEL_BYTES).then_some((i, b))
         }) {
             bytes += b;
@@ -564,6 +573,51 @@ mod tests {
     }
 
     #[test]
+    fn scoped_tile_detail_does_not_reuse_an_unscoped_mosaic() {
+        let (mut map, mut view, _, above) = map();
+        map.set_projection(rustgis_map::Projection::Custom("EPSG:32638".into()));
+        view.camera.center = map.to_map(Coord::new(45.0, 0.0)).unwrap();
+        view.camera.res = 0.75;
+        // Wider than the 2048-pixel mosaic cap, while keeping the regression small.
+        view.width = 1100.0;
+        view.height = 20.0;
+        view.pixels_per_point = 2.0;
+        crate::tiles::tests::serve();
+        let mut tiles = rustgis_map::TileLayer::new("Detail", rustgis_map::TileKind::Raster, "https://mosaic-detail.test/{z}/{x}/{y}.png");
+        tiles.max_zoom = 19;
+        map.tiles.push(tiles);
+        // Complete draws bypass frame checkpoints and load both source levels first.
+        for display in [1.0, 2.0] {
+            rustgis_tiles::template::with_display_scale(display, || {
+                crate::render_complete(&mut map, &view).unwrap();
+            });
+        }
+        let mut started = None;
+        for drag in 0..50u8 {
+            let before = rustgis_tiles::cache::generation();
+            for step in 0..4u8 {
+                let layer = map.layer_mut(above).unwrap();
+                layer.renderer = Renderer::Single(rustgis_map::Symbol { fill: Rgba::rgb(drag, 40, 100 + step), ..layer.symbol(0) });
+                started = draw(&mut map, &view);
+            }
+            if rustgis_tiles::cache::generation() == before {
+                break;
+            }
+        }
+        assert_eq!(started, Some(1), "could not establish an unscoped checkpoint while the tile cache was changing");
+        let center = |map: &mut Map| {
+            let output = render(map, &view).unwrap();
+            let p = output.pixmap.pixel(1100, 20).unwrap();
+            [p.red(), p.green(), p.blue()]
+        };
+        assert_eq!(center(&mut map), [220, 20, 20], "the capped local mosaic uses zoom 18");
+        rustgis_tiles::template::with_display_scale(2.0, || {
+            draw(&mut map, &view);
+            assert_eq!(center(&mut map), [20, 20, 220], "the scoped draw must use zoom 19");
+        });
+    }
+
+    #[test]
     fn a_frame_draws_from_its_first_changed_layer() {
         let (mut map, view, below, above) = map();
         assert_eq!(draw(&mut map, &view), Some(0), "the first frame draws everything");
@@ -587,7 +641,7 @@ mod tests {
         restyle(&mut map, below, (10, 10, 120));
         assert_eq!(draw(&mut map, &view), Some(0));
         if let Some(l) = map.layer_mut(below) {
-            l.dataset.features.truncate(20);
+            l.dataset.features.truncate_rows(20);
         }
         assert_eq!(draw(&mut map, &view), Some(0), "an edit to the rows draws the layer again");
         // Moving the view draws everything.

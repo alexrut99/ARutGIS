@@ -53,6 +53,10 @@ pub const MAX_LEGEND_LABEL_CHARS: usize = 200;
 /// The longest subtitle a legend keeps, in characters (#3324).
 pub const MAX_LEGEND_SUBTITLE_CHARS: usize = 200;
 
+/// The sizes a legend's line and polygon patches may be read at from a QGIS layout, in points.
+pub const LEGEND_PATCH_WIDTH_RANGE: std::ops::RangeInclusive<f64> = 4.0..=100.0;
+pub const LEGEND_PATCH_HEIGHT_RANGE: std::ops::RangeInclusive<f64> = 3.0..=100.0;
+
 /// A legend's own labels for its layers' classes (#3187): by the layer's name (any case), the
 /// label the layer gives a class, and the text this legend shows instead.
 ///

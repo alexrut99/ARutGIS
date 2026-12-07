@@ -31,6 +31,7 @@ pub mod pam;
 pub mod pdf;
 pub mod planetary;
 pub mod reproject;
+pub mod texture;
 pub mod wkt;
 pub mod world;
 pub mod zarr;
@@ -185,6 +186,61 @@ pub fn is_pdf_name(name: &str) -> bool {
 /// Whether this build reads PDF pages (the `pdf` feature, #2336).
 pub const PDF_PAGES: bool = cfg!(feature = "pdf");
 
+/// What a PDF layer's subdataset puts between its page and its PDF layer's name ("1#Mapa / Rios");
+/// nothing follows it for the content in no layer (#3442).
+pub const PDF_LAYER_MARK: char = '#';
+/// The name of the layer holding what a PDF page draws whatever its PDF layers.
+pub const PDF_OUTSIDE: &str = "Not in a PDF layer";
+
+/// One of a PDF page's layers (optional content groups, #3442), drawn alone.
+pub struct PdfLayer {
+    /// Its group's name, after the names of those it is nested in ("Mapa / Rios").
+    pub name: String,
+    /// Whether the PDF shows it when opened.
+    pub visible: bool,
+    /// The page and layer that read it again, as a PDF's subdataset ("1#Mapa / Rios").
+    pub subdataset: String,
+    /// Its drawing: red, green, blue and alpha, transparent where it has nothing.
+    pub raster: Raster,
+}
+
+/// A PDF page's layers, the top first, and what is said of them all.
+#[derive(Default)]
+pub struct PdfLayers {
+    pub layers: Vec<PdfLayer>,
+    pub lost: crate::loss::Notes,
+    /// The page as one picture, drawn from the same read of the file, when it has no layers or
+    /// none could be drawn.
+    pub picture: Option<Raster>,
+}
+
+/// Page `page` of the PDF at `path` as its PDF layers, placed by its coordinates: none when it
+/// has none, and in a build without the `pdf` feature, where it isn't read as a picture either.
+pub fn read_pdf_layers(path: &Path, page: Option<&str>) -> Result<PdfLayers> {
+    #[cfg(feature = "pdf")]
+    return pdf::read_layers_file(path, page);
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (path, page);
+        Ok(PdfLayers::default())
+    }
+}
+
+/// [`read_pdf_layers`] for a PDF's contents (an upload, a download) named `file_name`, shared
+/// with the layers read from them.
+pub fn read_shared_pdf_layers(file_name: &str, bytes: std::sync::Arc<Vec<u8>>, page: Option<&str>) -> Result<PdfLayers> {
+    #[cfg(feature = "pdf")]
+    {
+        let name = Path::new(file_name).file_stem().and_then(|s| s.to_str()).unwrap_or("raster");
+        pdf::read_layers(name, bytes, page, true)
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (file_name, bytes, page);
+        Ok(PdfLayers::default())
+    }
+}
+
 /// Why a PDF isn't read in a build without the `pdf` feature (the browser, phones).
 pub const PDF_ELSEWHERE: &str = "PDFs are read in the desktop app, the command line and Python, not here: open it there";
 
@@ -262,12 +318,16 @@ pub struct BandStats {
     pub histogram: Vec<u64>,
     /// The distinct values, when the band holds whole numbers and has at most 256 of them.
     pub categories: Option<Vec<f64>>,
+    /// The cells that hold no value (no data, or not a finite number), see-through or not: what an
+    /// elevation model's holes are to its texture (#3146), which takes no notice of an alpha band.
+    /// A see-through cell that holds a value isn't one. Worked out with the rest, not saved.
+    pub no_value: usize,
 }
 
 impl BandStats {
     /// Statistics of the finite values in `data`.
     pub fn from_values(data: &[f32]) -> BandStats {
-        BandStats::compute_with(data, |_, v| v.is_finite(), None)
+        BandStats::compute_with(data, |_, v| v.is_finite(), |_| false, None)
     }
 
     /// Statistics of a raster's band `data`: the values `valid` takes, less, for a colour band of
@@ -284,17 +344,25 @@ impl BandStats {
     ) -> BandStats {
         match alpha {
             Some(alpha) => {
-                BandStats::compute_with(data, |i, v| valid(v) && alpha.get(i).is_some_and(|&a| !see_through(a, valid(a), opaque)), None)
+                let see = |i: usize| alpha.get(i).is_none_or(|&a| see_through(a, valid(a), opaque));
+                // A see-through cell is left out of the rest; it is a hole only when it holds no value.
+                let hidden = |i: usize| see(i) && data.get(i).is_some_and(|v| valid(*v));
+                BandStats::compute_with(data, |i, v| valid(v) && !see(i), hidden, None)
             }
-            None => BandStats::compute_with(data, |_, v| valid(v), stored),
+            None => BandStats::compute_with(data, |_, v| valid(v), |_| false, stored),
         }
     }
 
     /// Statistics of the values of `data` that `valid` takes (given each one's place in `data` and
     /// its value), taking the range, mean and spread from `stored` (statistics of the whole band,
     /// when `data` is a reduced overview of it).
-    fn compute_with(data: &[f32], valid: impl Fn(usize, f32) -> bool + Sync, stored: Option<pam::Stats>) -> BandStats {
-        BandStats::compute_on(data, valid, stored, threads_for(data.len()))
+    fn compute_with(
+        data: &[f32],
+        valid: impl Fn(usize, f32) -> bool + Sync,
+        hidden: impl Fn(usize) -> bool + Sync,
+        stored: Option<pam::Stats>,
+    ) -> BandStats {
+        BandStats::compute_on(data, valid, hidden, stored, threads_for(data.len()))
     }
 
     /// [`BandStats::compute_with`] on `threads` threads. On one, one pass makes the count, range,
@@ -303,12 +371,20 @@ impl BandStats {
     /// the same to the bit; what doesn't depend on the order is counted on the others
     /// ([`on_runs`]), the range while this thread sums. The range keeps the first of equal values
     /// (−0 or 0) in the band's order either way.
-    fn compute_on(data: &[f32], valid: impl Fn(usize, f32) -> bool + Sync, stored: Option<pam::Stats>, threads: usize) -> BandStats {
-        // A run of `data` from `start`.
+    fn compute_on(
+        data: &[f32],
+        valid: impl Fn(usize, f32) -> bool + Sync,
+        hidden: impl Fn(usize) -> bool + Sync,
+        stored: Option<pam::Stats>,
+        threads: usize,
+    ) -> BandStats {
+        // A run of `data` from `start`, and its cells with no value that `hidden` doesn't hide.
         let ranged = |start: usize, run: &[f32], sum: bool| {
             let (mut n, mut min, mut max, mut whole, mut sums) = (0usize, f64::INFINITY, f64::NEG_INFINITY, true, (0.0f64, 0.0f64));
+            let mut holes = 0usize;
             for (j, &v) in run.iter().enumerate() {
                 if !valid(start + j, v) {
+                    holes += usize::from(!hidden(start + j));
                     continue;
                 }
                 let x = v as f64;
@@ -319,22 +395,34 @@ impl BandStats {
                     sums = (sums.0 + x, sums.1 + x * x);
                 }
             }
-            (n, min, max, whole, sums)
+            ((n, min, max, whole, sums), holes)
         };
-        let (n, mut min, mut max, whole, (sum, sum2)) = if threads <= 1 {
+        let ((n, mut min, mut max, whole, (sum, sum2)), no_value) = if threads <= 1 {
             ranged(0, data, true)
         } else {
-            let sums = || ranged(0, data, true).4;
+            let sums = || {
+                let (mut s, mut s2) = (0.0f64, 0.0f64);
+                for (j, &v) in data.iter().enumerate() {
+                    if valid(j, v) {
+                        let x = v as f64;
+                        s += x;
+                        s2 += x * x;
+                    }
+                }
+                (s, s2)
+            };
             let (runs, sums) = on_runs_beside(data, threads, sums, |start, run| ranged(start, run, false));
-            let mut all = (0usize, f64::INFINITY, f64::NEG_INFINITY, true, sums);
-            for (rn, rmin, rmax, rwhole, _) in runs {
+            let (mut all, mut holes) = ((0usize, f64::INFINITY, f64::NEG_INFINITY, true, sums), 0usize);
+            for ((rn, rmin, rmax, rwhole, _), rholes) in runs {
                 all = (all.0 + rn, lower(all.1, rmin), higher(all.2, rmax), all.3 && rwhole, all.4);
+                holes += rholes;
             }
-            all
+            (all, holes)
         };
         if n == 0 {
-            return BandStats::default();
+            return BandStats { no_value, ..BandStats::default() };
         }
+        let (own_min, own_max) = (min, max);
         let mut mean = sum / n as f64;
         let mut std_dev = (sum2 / n as f64 - mean * mean).max(0.0).sqrt();
         if let Some(s) = stored {
@@ -347,6 +435,15 @@ impl BandStats {
         // a small set that gives up past 256 values.
         let small_ints = whole && min >= 0.0 && max <= 65_535.0;
         let k = (HISTOGRAM_BINS as f64 - 1.0) / if span > 0.0 { span } else { 1.0 };
+        if own_min == own_max && (sum / n as f64).is_finite() {
+            let mut histogram = vec![0u64; HISTOGRAM_BINS];
+            let bin = round_positive((own_min - min) * k) as usize;
+            if let Some(h) = histogram.get_mut(bin.min(HISTOGRAM_BINS - 1)) {
+                *h = n as u64;
+            }
+            let categories = whole.then(|| vec![(own_min as i64) as f64]);
+            return BandStats { count: n, min, max, mean, std_dev, histogram, categories, no_value };
+        }
         let b = Binning { min, k, small_ints, whole };
         let mut runs = on_runs(data, threads, |start, run| Tally::run(start, run, &valid, b)).into_iter();
         let mut tally = runs.next().unwrap_or_else(|| Tally::run(0, &[], &valid, b));
@@ -371,7 +468,7 @@ impl BandStats {
         } else {
             track.then(|| distinct.into_iter().map(|v| v as f64).collect())
         };
-        BandStats { count: n, min, max, mean, std_dev, histogram, categories }
+        BandStats { count: n, min, max, mean, std_dev, histogram, categories, no_value }
     }
 
     /// Statistics of a band of whole numbers from 0 to 255, from how many of its cells hold each
@@ -383,8 +480,9 @@ impl BandStats {
     pub fn of_byte_counts(counts: &[u64; 256], nodata: Option<u8>) -> Option<BandStats> {
         let kept = || counts.iter().enumerate().filter(|&(v, &c)| c > 0 && nodata != Some(v as u8)).map(|(v, &c)| (v as u64, c));
         let n: u64 = kept().map(|(_, c)| c).sum();
+        let no_value = usize::try_from(nodata.and_then(|d| counts.get(usize::from(d))).copied().unwrap_or(0)).ok()?;
         if n == 0 {
-            return Some(BandStats::default());
+            return Some(BandStats { no_value, ..BandStats::default() });
         }
         if n > (1u64 << 53) / (255 * 255) {
             return None;
@@ -405,7 +503,7 @@ impl BandStats {
             }
         }
         let categories = Some(kept().map(|(v, _)| v as f64).collect());
-        Some(BandStats { count, min, max, mean, std_dev, histogram, categories })
+        Some(BandStats { count, min, max, mean, std_dev, histogram, categories, no_value })
     }
 
     /// The value below which `p` (0–100) percent of pixels fall, from the histogram.
@@ -477,20 +575,45 @@ fn higher(max: f64, x: f64) -> f64 {
 }
 
 /// The threads to count a band of `len` values on: at most [`crate::threads::max`], one per
-/// 256 Ki values, and one below [`PARALLEL_VALUES`] or in the browser.
+/// 256 Ki values, and one below [`PARALLEL_VALUES`], in the browser, or in a fuzzing build (whose
+/// coverage counters are shared across threads).
 fn threads_for(len: usize) -> usize {
-    if cfg!(target_arch = "wasm32") || len < PARALLEL_VALUES { 1 } else { crate::threads::max().min(len / (PARALLEL_VALUES / 4)) }
+    if cfg!(any(target_arch = "wasm32", fuzzing)) || len < PARALLEL_VALUES {
+        1
+    } else {
+        crate::threads::max().min(len / (PARALLEL_VALUES / 4))
+    }
 }
 
 /// `f` over `threads` runs of `data` that cover it in order, each given with where it starts in
 /// `data`, its results in that order, the calling thread taking the first. A worker's panic is
 /// raised again here; a run whose thread can't start is made on this one.
 fn on_runs<T: Send>(data: &[f32], threads: usize, f: impl Fn(usize, &[f32]) -> T + Sync) -> Vec<T> {
-    on_runs_beside(data, threads, || (), f).0
+    if threads <= 1 || data.is_empty() {
+        return vec![f(0, data)];
+    }
+    let size = data.len().div_ceil(threads);
+    let mut runs = data.chunks(size).enumerate().map(|(k, run)| (k * size, run));
+    let (start, first) = runs.next().unwrap_or_default();
+    let f = &f;
+    std::thread::scope(|scope| {
+        let started: Vec<_> = runs
+            .map(|(start, run)| std::thread::Builder::new().spawn_scoped(scope, move || f(start, run)).map_err(|_| (start, run)))
+            .collect();
+        let mut out = vec![f(start, first)];
+        for run in started {
+            out.push(match run {
+                Ok(h) => h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
+                // The OS refused a thread: made here.
+                Err((start, run)) => f(start, run),
+            });
+        }
+        out
+    })
 }
 
-/// [`on_runs`], the calling thread running `beside` first, while the other threads start on
-/// their runs.
+/// `f` over `threads - 1` worker runs of `data` in order while the calling thread runs `beside`,
+/// keeping the total thread count within `threads`.
 fn on_runs_beside<T: Send, U>(
     data: &[f32],
     threads: usize,
@@ -501,23 +624,26 @@ fn on_runs_beside<T: Send, U>(
         let beside = beside();
         return (vec![f(0, data)], beside);
     }
-    let size = data.len().div_ceil(threads);
-    let mut runs = data.chunks(size).enumerate().map(|(k, run)| (k * size, run));
-    let (start, first) = runs.next().unwrap_or_default();
+    let size = data.len().div_ceil(threads - 1);
     let f = &f;
     std::thread::scope(|scope| {
-        let started: Vec<_> = runs
-            .map(|(start, run)| std::thread::Builder::new().spawn_scoped(scope, move || f(start, run)).map_err(|_| (start, run)))
+        let started: Vec<_> = data
+            .chunks(size)
+            .enumerate()
+            .map(|(k, run)| {
+                let start = k * size;
+                std::thread::Builder::new().spawn_scoped(scope, move || f(start, run)).map_err(|_| (start, run))
+            })
             .collect();
         let beside = beside();
-        let mut out = vec![f(start, first)];
-        for run in started {
-            out.push(match run {
+        let out = started
+            .into_iter()
+            .map(|run| match run {
                 Ok(h) => h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
                 // The OS refused a thread: made here.
                 Err((start, run)) => f(start, run),
-            });
-        }
+            })
+            .collect();
         (out, beside)
     })
 }
@@ -809,6 +935,14 @@ pub struct Raster {
     /// when this raster is exported; a raster made from it (clipped, reprojected) starts
     /// without.
     pub copyright: Option<String>,
+    /// The file says 0 is white (a TIFF's MinIsWhite): the values are as stored, and a stretch of
+    /// them is drawn the other way round. A raster with other values made from it starts without.
+    pub white_is_zero: bool,
+    /// The bits a sample holds in the file, when fewer than 8 (a TIFF's 1, 2 or 4). One-bit grey
+    /// defaults to black and white; 2- and 4-bit grey can still default to classes. Reprojecting,
+    /// clipping and imagery commands that keep its grey keep this too. Exporting to GeoTIFF
+    /// writes byte or float samples, not sub-byte samples, so that copy reopens without this mark.
+    pub sample_bits: Option<u8>,
     transformer: Transformer,
     extent: Extent,
 }
@@ -885,6 +1019,14 @@ pub fn tag_text_note(s: &str) -> Option<String> {
     .map(|(_, part)| part)
     .collect();
     (!parts.is_empty()).then(|| format!("the Copyright tag holds ASCII only, so it is written with {}", parts.join(", ")))
+}
+
+/// The export's copyright notice with its loss code: an omitted tag differs from text
+/// represented with substitutions in ASCII. The text-only API remains [`tag_text_note`].
+pub fn tag_text_loss(s: &str) -> Option<crate::loss::Note> {
+    let text = tag_text_note(s)?;
+    let code = if tag_text(s).is_empty() { crate::loss::LossCode::DroppedCopyright } else { crate::loss::LossCode::ChangedEncoding };
+    Some(crate::loss::Note::loss(code, text))
 }
 
 /// How many of the names [`gdal_metadata_of`] writes for `bands` hold a character XML can't (a
@@ -990,6 +1132,8 @@ impl Raster {
             rounded: Vec::new(),
             rounded_some: Vec::new(),
             copyright: None,
+            white_is_zero: false,
+            sample_bits: None,
             transformer,
             extent: Extent::EMPTY,
         };
@@ -1210,7 +1354,18 @@ impl Raster {
     /// larger. A rotated, skewed or mirrored one is resampled north up, as a rotated GeoTIFF is,
     /// keeping its bands' names, classes and wavelengths. When it can't be placed (it would lie
     /// nowhere it can be drawn, or be too large turned), the scan comes back unchanged with why.
-    pub fn placed_by_world_file(mut self, wf: &world::WorldFile, crs: Crs) -> std::result::Result<Raster, (Box<Raster>, String)> {
+    pub fn placed_by_world_file(self, wf: &world::WorldFile, crs: Crs) -> std::result::Result<Raster, (Box<Raster>, String)> {
+        self.placed_by_world_file_within(wf, crs, max_samples())
+    }
+
+    /// [`Raster::placed_by_world_file`], turned within `max` samples: a share of them, for one of
+    /// several rasters read together (a PDF's layers).
+    pub fn placed_by_world_file_within(
+        mut self,
+        wf: &world::WorldFile,
+        crs: Crs,
+        max: usize,
+    ) -> std::result::Result<Raster, (Box<Raster>, String)> {
         if self.georeferenced {
             return Err((Box::new(self), "only a raster with no coordinates can be placed".into()));
         }
@@ -1228,7 +1383,7 @@ impl Raster {
         } else {
             // The bands are only read, so a picture that can't be turned comes back as it was.
             let data: Vec<&[f32]> = self.bands.iter().map(|b| b.data.as_slice()).collect();
-            let (data, ow, oh, t) = match north_up(&data, self.width, self.height, affine, max_samples()) {
+            let (data, ow, oh, t) = match north_up(&data, self.width, self.height, affine, max) {
                 Ok(turned) => turned,
                 Err(e) => return Err((Box::new(self), e.to_string())),
             };
@@ -1254,6 +1409,8 @@ impl Raster {
             let exact = (r.transform.pixel_width.abs() / (f64::from(self.step) * file_cell) - 1.0).abs() < 1e-9;
             r.step = if exact { self.step } else { 1 };
             (r.source, r.lost, r.copyright) = (self.source, self.lost, self.copyright);
+            r.white_is_zero = self.white_is_zero;
+            r.sample_bits = self.sample_bits;
             (r.rounded, r.rounded_some) = (self.rounded, self.rounded_some);
             r
         };
@@ -1502,15 +1659,13 @@ fn read_path_placing(path: &Path, world: bool) -> Result<Raster> {
     // left out of the rounded count: it left out the sidecar's no-data for all bands. When the two
     // differ (a record for a band the raster lacks, or one only some bands give), the file is read
     // again with the one applied (none, when the bands it has give none), so the rounded count
-    // leaves out just its pixels. Only an ASCII grid, a GRIB file, or a GeoTIFF of a type `f32` can
-    // round, is read again.
+    // leaves out just its pixels, and a sparse GeoTIFF's missing chunks hold it (#2761). Only an
+    // ASCII grid, a GRIB file or a GeoTIFF is read again.
     let applied = pam.as_ref().map(|p| p.nodata_within(r.bands.len()));
     if let Some(nd) = applied
         && nd != sidecar_nodata
         && r.nodata.is_none()
-        && (matches!(ext.as_str(), "asc" | "grb" | "grib" | "grb2" | "grib2")
-            || (matches!(ext.as_str(), "tif" | "tiff")
-                && matches!(r.data_type.as_str(), "UInt32" | "Int32" | "UInt64" | "Int64" | "Float64")))
+        && matches!(ext.as_str(), "asc" | "grb" | "grib" | "grb2" | "grib2" | "tif" | "tiff")
     {
         // The second read gives all the first did: the first goes before it, so two aren't held.
         drop(r);
@@ -1531,6 +1686,10 @@ fn read_path_placing(path: &Path, world: bool) -> Result<Raster> {
     }
     if world && matches!(ext.as_str(), "tif" | "tiff" | "png" | "jpg" | "jpeg") {
         r = apply_world_file(path, r);
+    }
+    // A picture its world file placed lost nothing by leaving its GPS position unused.
+    if r.georeferenced {
+        r.lost.retain(|n| n.loss != Some(crate::loss::LossCode::DroppedPhotoPosition));
     }
     r.source = Some(path.display().to_string());
     Ok(r)
@@ -1649,12 +1808,11 @@ pub fn read_path_part(path: &Path, part: Part, max: usize, same_as: Option<&Rast
     let Some(mut read) = geotiff::read_file_part(path, &name, sidecar_nodata, part, max, same_as)? else { return Ok(None) };
     let r = &mut read.raster;
     // As [`read_path_placing`]: read again with the no-data the bands it has give, so the
-    // rounded count leaves out just its pixels.
+    // rounded count leaves out just its pixels and missing chunks hold it.
     let applied = pam.as_ref().map(|p| p.nodata_within(r.bands.len()));
     if let Some(nd) = applied
         && nd != sidecar_nodata
         && r.nodata.is_none()
-        && matches!(r.data_type.as_str(), "UInt32" | "Int32" | "UInt64" | "Int64" | "Float64")
     {
         drop(read);
         let Some(again) = geotiff::read_file_part(path, &name, nd, part, max, same_as)? else { return Ok(None) };
@@ -1763,6 +1921,18 @@ fn read_path_with_placing(path: &Path, subdataset: Option<&str>, crs: Option<&st
     Ok(r)
 }
 
+/// What a picture read without coordinates says of the GPS position its EXIF block holds: it is
+/// placed over the view or by hand, not there.
+fn unused_gps(exif: &[u8]) -> Option<crate::loss::Note> {
+    let (lon, lat) = crate::photo::read_exif_block(exif)?.position?;
+    Some(crate::loss::Note::loss(
+        crate::loss::LossCode::DroppedPhotoPosition,
+        format!(
+            "its GPS position ({lon:.6}, {lat:.6}) wasn't used to place it: a picture read without coordinates takes none from its EXIF"
+        ),
+    ))
+}
+
 /// What reading an SRTM tile or DTED file (`name`) with a subdataset (`"layer"`) or a coordinate
 /// system (`"crs"`) says: they hold one band and give their own coordinates, so neither applies,
 /// and the file is read without them. A command may give them, and so may a project saved when
@@ -1853,13 +2023,14 @@ fn deinterleave<T: Copy + Into<f32>>(raw: &[T], w: u32, h: u32, ch: usize, k: u3
 /// they are (grey, grey and alpha, RGB, RGBA; 8 or 16 bits). A picture is decoded whole, so one
 /// whose decoded size passes four times [`max_samples`] bytes is refused (save it as a TIFF); one
 /// with more than [`max_samples`] samples is read at every second pixel, with its `overview` set.
+/// A JPEG whose EXIF holds a GPS position says that it wasn't used (`DroppedPhotoPosition`).
 pub fn read_scan<R: std::io::BufRead + std::io::Seek>(name: &str, source: R) -> Result<Raster> {
     read_scan_limited(name, source, max_samples())
 }
 
 /// [`read_scan`], holding at most `max` samples (the tests' small limit exercises the reduction).
 fn read_scan_limited<R: std::io::BufRead + std::io::Seek>(name: &str, mut source: R, max: usize) -> Result<Raster> {
-    use image::DynamicImage as D;
+    use image::{DynamicImage as D, ImageDecoder as _};
     use std::io::SeekFrom;
     let fail = |e: &dyn std::fmt::Display| DataError::Format(format!("{name}: {e}"));
     let too_large = || fail(&"the picture is too large to open: save it as a TIFF, which is read at a reduced size");
@@ -1876,11 +2047,20 @@ fn read_scan_limited<R: std::io::BufRead + std::io::Seek>(name: &str, mut source
     let mut reader = image::ImageReader::new(source).with_guessed_format().map_err(|e| fail(&e))?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(allowance);
-    reader.limits(limits);
-    let img = reader.decode().map_err(|e| match e {
+    reader.limits(limits.clone());
+    let refused = |e: image::ImageError| match e {
         image::ImageError::Limits(_) => too_large(),
         e => fail(&e),
-    })?;
+    };
+    let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
+    let mut decoder = reader.into_decoder().map_err(refused)?;
+    // The picture's own buffer is charged to the allowance, as `ImageReader::decode` does.
+    limits.reserve(decoder.total_bytes()).map_err(refused)?;
+    decoder.set_limits(limits).map_err(refused)?;
+    // The EXIF a JPEG's headers hold, whatever its name says. This parses again the headers that
+    // building the decoder accepted, with the same options, so it refuses no picture of its own.
+    let exif = if jpeg { decoder.exif_metadata().map_err(refused)? } else { None };
+    let img = D::from_decoder(decoder).map_err(refused)?;
     let img = if matches!(
         img,
         D::ImageLuma8(_)
@@ -1918,6 +2098,7 @@ fn read_scan_limited<R: std::io::BufRead + std::io::Seek>(name: &str, mut source
     r.georeferenced = false;
     r.overview = (k > 1).then_some((w, h));
     r.step = k;
+    r.lost.extend(exif.as_deref().and_then(unused_gps));
     Ok(r)
 }
 
@@ -2154,10 +2335,10 @@ fn read_ascii(path: &Path, text: &str, name: &str, nodata: Option<f64>) -> Resul
 /// doesn't understand is an error instead, because the grid would land in the wrong place as
 /// longitude/latitude.
 fn sidecar_crs(path: &Path) -> Result<(Option<Crs>, Option<String>)> {
-    let Some(prj) = read_prj(path) else {
+    let found = prj_path(path);
+    let Some(prj) = found.as_deref().and_then(read_prj_file) else {
         // One that is there but can't be read as text (not UTF-8, too large to be one) is said too.
-        let there = prj_path(path).is_some();
-        return Ok((None, there.then(|| "it can't be read as text".to_string())));
+        return Ok((None, found.is_some().then(|| "it can't be read as text".to_string())));
     };
     match wkt::read_wkt(&prj) {
         Ok((crs, note)) => {
@@ -2216,16 +2397,20 @@ fn world_placement(
     Ok((affine, transformer))
 }
 
-/// The `.prj` next to a file, in lower or upper case (`.PRJ`, beside an `IMAGE.TFW`), for file
-/// systems that tell them apart.
+/// The `.prj` next to a file, in whichever case it is spelled (`.PRJ`, beside an `IMAGE.TFW`),
+/// for file systems that tell them apart.
 fn prj_path(path: &Path) -> Option<std::path::PathBuf> {
-    ["prj", "PRJ"].into_iter().map(|e| path.with_extension(e)).find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file()))
+    crate::sidecar::find_one(path, "prj")
 }
 
 /// The text of the `.prj` next to a file (`None` when there's none, or it's too large to be one).
 pub fn read_prj(path: &Path) -> Option<String> {
-    let prj = prj_path(path)?;
-    let meta = std::fs::metadata(&prj).ok()?;
+    read_prj_file(&prj_path(path)?)
+}
+
+/// The text of the `.prj` at `prj` (`None` when it isn't a file, or it's too large to be one).
+pub(crate) fn read_prj_file(prj: &Path) -> Option<String> {
+    let meta = std::fs::metadata(prj).ok()?;
     if !meta.is_file() || meta.len() > 1 << 20 {
         return None;
     }
@@ -2362,8 +2547,9 @@ pub(crate) mod tests {
                 sum2 += x * x;
                 whole &= x.fract() == 0.0;
             }
+            let no_value = data.len() - n;
             if n == 0 {
-                return BandStats::default();
+                return BandStats { no_value, ..BandStats::default() };
             }
             let mean = sum / n as f64;
             let std_dev = (sum2 / n as f64 - mean * mean).max(0.0).sqrt();
@@ -2379,7 +2565,7 @@ pub(crate) mod tests {
                 }
             }
             let categories = (whole && distinct.len() <= 256).then(|| distinct.into_iter().map(|v| v as f64).collect());
-            BandStats { count: n, min, max, mean, std_dev, histogram, categories }
+            BandStats { count: n, min, max, mean, std_dev, histogram, categories, no_value }
         }
         let n = 2_000_003usize;
         let at = |i: usize| ((i as u64 * 7919 + i as u64 / 1013 * 31) % 100_003) as usize;
@@ -2399,8 +2585,9 @@ pub(crate) mod tests {
         for (name, data) in &bands {
             let want = one_pass(data, value);
             for threads in [1, 2, 7, 16] {
-                let got = BandStats::compute_on(data, valid, None, threads);
+                let got = BandStats::compute_on(data, valid, |_| false, None, threads);
                 assert_eq!(bits(&got), bits(&want), "{name} on {threads}");
+                assert_eq!(got.no_value, want.no_value, "{name} on {threads}");
                 assert_eq!(got.histogram, want.histogram, "{name} on {threads}");
                 assert_eq!(got.categories, want.categories, "{name} on {threads}");
             }
@@ -2414,18 +2601,55 @@ pub(crate) mod tests {
             let kept: Vec<f32> = data.iter().enumerate().map(|(i, &v)| if by_place(i, v) { v } else { f32::NAN }).collect();
             let want = one_pass(&kept, value);
             for threads in [1, 2, 7, 16] {
-                let got = BandStats::compute_on(data, by_place, None, threads);
+                let got = BandStats::compute_on(data, by_place, |_| false, None, threads);
                 assert_eq!(bits(&got), bits(&want), "{name} by place on {threads}");
                 assert_eq!(got.histogram, want.histogram, "{name} by place on {threads}");
                 assert_eq!(got.categories, want.categories, "{name} by place on {threads}");
             }
         }
-        assert!(BandStats::compute_on(&bands[1].1, valid, None, 2).categories.is_none(), "257 small whole values");
-        assert!(BandStats::compute_on(&bands[3].1, valid, None, 2).categories.is_none(), "400 in two runs of 200");
+        assert!(BandStats::compute_on(&bands[1].1, valid, |_| false, None, 2).categories.is_none(), "257 small whole values");
+        assert!(BandStats::compute_on(&bands[3].1, valid, |_| false, None, 2).categories.is_none(), "400 in two runs of 200");
+        // Uniform bands (such as a sparse file's zero fill) skip the second pass and keep the
+        // exact range, histogram bin and category, with or without stored whole-band statistics.
+        let stored = Some(pam::Stats { min: -10.0, max: 30.0, mean: Some(5.0), std_dev: Some(2.0) });
+        for uniform in [vec![0.0; 1024], vec![-0.0; 1024], vec![-42.0; 1024], vec![3.25; 1024], vec![-0.0, 0.0, f32::NAN, 0.0]] {
+            let want = one_pass(&uniform, value);
+            for threads in [1, 2, 7] {
+                let got = BandStats::compute_on(&uniform, valid, |_| false, None, threads);
+                assert_eq!((bits(&got), &got.histogram, &got.categories), (bits(&want), &want.histogram, &want.categories));
+            }
+            let with_stored = BandStats::compute_on(&uniform, valid, |_| false, stored, 2);
+            let (smin, smax) = (want.min.min(-10.0), want.max.max(30.0));
+            let mut ref_hist = vec![0u64; HISTOGRAM_BINS];
+            for &v in uniform.iter().filter(|&&v| value(v)) {
+                let bin = round_positive((v as f64 - smin) * (HISTOGRAM_BINS as f64 - 1.0) / (smax - smin)) as usize;
+                ref_hist[bin.min(HISTOGRAM_BINS - 1)] += 1;
+            }
+            assert_eq!((with_stored.min, with_stored.max, with_stored.mean, with_stored.std_dev), (smin, smax, 5.0, 2.0));
+            assert_eq!((with_stored.histogram, with_stored.categories), (ref_hist, want.categories));
+        }
         // A band too small for threads, and one with no valid value.
         let small: Vec<f32> = (0..1000).map(|i| (i % 37) as f32).collect();
         assert_eq!(BandStats::from_values(&small), one_pass(&small, f32::is_finite));
-        assert_eq!(BandStats::compute_on(&vec![f32::NAN; n], valid, None, 4), BandStats::default());
+        assert_eq!(BandStats::compute_on(&vec![f32::NAN; n], valid, |_| false, None, 4), BandStats { no_value: n, ..BandStats::default() });
+    }
+
+    /// A band's cells with no value (no data, or not finite) are counted with its statistics, on
+    /// any number of threads; a cell its alpha band makes see-through isn't one, whatever it holds.
+    #[test]
+    fn band_stats_count_the_cells_with_no_value() {
+        let valid = |v: f32| v.is_finite() && v != -9999.0;
+        let data: Vec<f32> = (0..300_000).map(|i| [f32::NAN, -9999.0, 3.0, 4.0, 5.0][i % 5]).collect();
+        for threads in [1, 3] {
+            let got = BandStats::compute_on(&data, |_, v| valid(v), |_| false, None, threads);
+            assert_eq!((got.count, got.no_value), (180_000, 120_000), "{threads}");
+        }
+        // A NaN and a 3 of every five cells see-through: the 3 is left out of the rest and isn't a
+        // hole; the NaN is a hole all the same, as the texture takes it at the mean.
+        let alpha: Vec<f32> = (0..data.len()).map(|i| if i % 5 == 0 || i % 5 == 2 { 0.0 } else { 255.0 }).collect();
+        let got = BandStats::of_band(&data, valid, Some(&alpha), 255.0, None);
+        assert_eq!((got.count, got.no_value), (120_000, 120_000));
+        assert_eq!(BandStats::of_band(&data, valid, None, 255.0, None).no_value, 120_000);
     }
 
     /// A band of whole numbers to 255 has the same statistics, to the bit, from how many cells
@@ -2618,6 +2842,31 @@ pub(crate) mod tests {
         std::fs::write(dir.join("grid.aux.xml"), xml).unwrap();
         let g = read_path(&asc).unwrap();
         assert_eq!((g.bands[0].name.as_str(), g.nodata, g.value(0, 1, 0)), ("Elevation", Some(-1.0), Some(0.0)));
+        // A sparse file's missing strip holds the no-data value of the bands it has, though the
+        // sidecar gives another for a band it lacks (#2761).
+        let mut sparse = std::io::Cursor::new(Vec::new());
+        {
+            use tiff::encoder::{TiffEncoder, colortype};
+            let mut enc = TiffEncoder::new(&mut sparse).unwrap();
+            let mut img = enc.new_image::<colortype::Gray8>(4, 4).unwrap();
+            img.rows_per_strip(2).unwrap();
+            img.write_data(&[1u8; 16]).unwrap();
+        }
+        let mut b = sparse.into_inner();
+        let at32 = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize;
+        let ifd = at32(&b, 4);
+        for e in (0..u16::from_le_bytes([b[ifd], b[ifd + 1]]) as usize).map(|i| ifd + 2 + 12 * i) {
+            if [273u16, 279].contains(&u16::from_le_bytes([b[e], b[e + 1]])) {
+                let table = at32(&b, e + 8);
+                b[table + 4..table + 8].fill(0);
+            }
+        }
+        let holes = dir.join("holes.tif");
+        std::fs::write(&holes, b).unwrap();
+        let two = r#"<PAMDataset><PAMRasterBand band="1"><NoDataValue>7</NoDataValue></PAMRasterBand><PAMRasterBand band="2"><NoDataValue>9</NoDataValue></PAMRasterBand></PAMDataset>"#;
+        std::fs::write(dir.join("holes.tif.aux.xml"), two).unwrap();
+        let back = read_path(&holes).unwrap();
+        assert_eq!((back.nodata, back.value(0, 0, 0), back.value(0, 0, 3)), (Some(7.0), Some(1.0), None));
         // A broken sidecar is ignored.
         std::fs::write(dir.join("dem.tif.aux.xml"), "<PAMDataset><PAMRasterBand").unwrap();
         assert_eq!(read_path(&tif).unwrap().bands[0].name, "Band 1");
@@ -3068,6 +3317,14 @@ mod scan_tests {
     use super::*;
     use std::io::Cursor;
 
+    /// A test's temporary folder, removed when it ends.
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
     #[test]
     fn a_turned_size_is_the_grid_north_up_makes() {
         let (w, h) = (40u32, 17u32);
@@ -3138,6 +3395,99 @@ mod scan_tests {
         let grey = read_bytes("c.png", &grey).unwrap();
         assert_scan(&grey, (3, 2), 1, ColorHint::Gray);
         assert_eq!((grey.data_type.as_str(), grey.bands[0].data.first().copied()), ("UInt16", Some(40_000.0)));
+    }
+
+    /// What `r` says of a GPS position it didn't use.
+    fn gps_notes(r: &Raster) -> Vec<String> {
+        r.lost.iter().filter(|n| n.loss.is_some_and(|l| l.spec().id == "dropped.photo-position")).map(|n| n.text.clone()).collect()
+    }
+
+    /// #3689: a geotagged JPEG read without coordinates says its GPS position wasn't used, from
+    /// a path or from bytes; one a world file places, or with no position, says nothing.
+    #[test]
+    fn a_geotagged_jpeg_read_without_coordinates_says_its_gps_position_was_not_used() {
+        let tagged = crate::photo::example(true, (43.467_157, "N"), (11.885_126, "E"));
+        let said = gps_notes(&read_bytes("g.jpg", &tagged).unwrap());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("(11.885126, 43.467157)"), "{said:?}");
+        assert_eq!(gps_notes(&read_bytes_page("G.JPEG", &tagged, None, false).unwrap()).len(), 1);
+        for (name, clean) in [
+            ("none.jpg", encode(picture(16, 9, false), image::ImageFormat::Jpeg)),
+            ("nofix.jpg", crate::photo::example(true, (0.0, "N"), (0.0, "E"))),
+            ("none.png", encode(picture(7, 4, false), image::ImageFormat::Png)),
+        ] {
+            assert_eq!(gps_notes(&read_bytes(name, &clean).unwrap()), Vec::<String>::new(), "{name}");
+        }
+
+        let gone = Gone(std::env::temp_dir().join(format!("rustgis-3689-{}", std::process::id())));
+        let dir = &gone.0;
+        std::fs::create_dir_all(dir).unwrap();
+        // The same photo with 192 KiB of other segments before its EXIF, read both ways.
+        let mut late = tagged[..2].to_vec();
+        for _ in 0..3 {
+            late.extend([0xFF, 0xE2, 0xFF, 0xFF]);
+            late.resize(late.len() + 0xFFFF - 2, 0);
+        }
+        late.extend(&tagged[2..]);
+        std::fs::write(dir.join("late.jpg"), &late).unwrap();
+        assert_eq!(gps_notes(&read_bytes("late.jpg", &late).unwrap()).len(), 1);
+        assert_eq!(gps_notes(&read_path(&dir.join("late.jpg")).unwrap()).len(), 1);
+        let path = dir.join("g.jpg");
+        std::fs::write(&path, &tagged).unwrap();
+        let alone = gps_notes(&read_path(&path).unwrap());
+        std::fs::write(dir.join("g.jgw"), "0.001\n0\n0\n-0.001\n11.8\n43.5\n").unwrap();
+        std::fs::write(dir.join("g.prj"), wkt::to_wkt(Crs::LonLat).unwrap()).unwrap();
+        let placed = read_path(&path).unwrap();
+        let scan = read_path_unplaced(&path, None, None).unwrap();
+        assert_eq!(alone.len(), 1, "{alone:?}");
+        assert!(placed.georeferenced);
+        assert_eq!(gps_notes(&placed), Vec::<String>::new());
+        assert_eq!(gps_notes(&scan).len(), 1);
+    }
+
+    /// A JPEG's GPS notice comes from the EXIF its decoder found, however far into the headers it
+    /// is, from a path or from bytes.
+    #[test]
+    fn a_jpeg_with_a_far_exif_still_says_its_gps_position_was_not_used() {
+        let gone = Gone(std::env::temp_dir().join(format!("rustgis-far-exif-{}", std::process::id())));
+        std::fs::create_dir_all(&gone.0).unwrap();
+        let tagged = crate::photo::example(true, (43.467_157, "N"), (11.885_126, "E"));
+        let after = |lead: Vec<u8>| [&tagged[..2], &lead, &tagged[2..]].concat();
+        let said: Vec<_> = [
+            // Fill bytes before the EXIF marker, past 16 MiB.
+            ("fill.jpg", after(vec![0xFF; 17 << 20])),
+            // More small segments before the EXIF than a header walk looks at.
+            ("segments.jpg", after([0xFF, 0xE2, 0x00, 0x04, 0, 0].repeat(300))),
+            // A JPEG whatever its name says.
+            ("named.png", tagged.clone()),
+        ]
+        .into_iter()
+        .map(|(name, bytes)| {
+            let path = gone.0.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            let from_bytes = gps_notes(&read_bytes(name, &bytes).unwrap()).len();
+            (name, from_bytes, gps_notes(&read_path(&path).unwrap()).len())
+        })
+        .collect();
+        assert_eq!(said, [("fill.jpg", 1, 1), ("segments.jpg", 1, 1), ("named.png", 1, 1)]);
+    }
+
+    /// A JPEG whose EXIF block is damaged still opens, with no GPS notice: the decoder hands the
+    /// block over unread.
+    #[test]
+    fn a_jpeg_with_a_damaged_exif_still_opens() {
+        let clean = encode(picture(16, 9, false), image::ImageFormat::Jpeg);
+        let tagged = crate::photo::example(true, (43.467_157, "N"), (11.885_126, "E"));
+        let at = tagged.windows(6).position(|w| w == b"Exif\0\0").unwrap() + 6;
+        for (name, block) in
+            [("junk", &b"not a TIFF at all"[..]), ("far-directory", &b"II*\0\xFF\xFF\xFF\x7F"[..]), ("cut", &tagged[at..at + 12])]
+        {
+            let len = u16::try_from(block.len() + 8).unwrap().to_be_bytes();
+            let jpeg = [&clean[..2], &[0xFF, 0xE1], &len, b"Exif\0\0", block, &clean[2..]].concat();
+            let r = read_bytes("d.jpg", &jpeg).unwrap();
+            assert_eq!((r.width, r.height), (16, 9), "{name}");
+            assert_eq!(gps_notes(&r), Vec::<String>::new(), "{name}");
+        }
     }
 
     #[test]

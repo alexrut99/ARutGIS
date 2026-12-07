@@ -357,9 +357,9 @@ fn for_download<'a>(command: &str, p: &'a Value) -> Result<(Cow<'a, Value>, Vec<
     if matches!(command, "share.exportLayer" | "share.exportTable") {
         let named = std::path::Path::new(&name);
         match named.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-            "gpkg" | "fgb" => {
+            "gpkg" => {
                 return Err(format!(
-                    "{path}: the web app can't write GeoPackage or FlatGeobuf files; export to .geojson, .csv, .parquet, .zip (a Shapefile), .kml, .kmz or .gpx, which it downloads, or use the desktop app"
+                    "{path}: the web app can't write GeoPackage files; export to .geojson, .csv, .fgb, .parquet, .zip (a Shapefile), .kml, .kmz or .gpx, which it downloads, or use the desktop app"
                 ));
             }
             "shp" => {
@@ -792,6 +792,29 @@ pub(crate) fn drawn(
         #[cfg(not(target_arch = "wasm32"))]
         crs_used: Vec::new(),
     })
+}
+
+/// [`drawn`] with the renderer's warnings and coded losses, reported only for a completed output.
+pub(crate) fn drawn_with_notes(
+    maps: &[rustgis_map::Map],
+    mut diagnostics: Vec<(rustgis_data::diagnostics::Severity, String)>,
+    notes: Vec<rustgis_data::loss::Note>,
+    written: Result<Value, String>,
+    path: String,
+) -> Result<Wrote, String> {
+    let mut coded = rustgis_data::loss::Notes::new();
+    if written.is_ok() {
+        for note in notes {
+            if note.loss.is_some() {
+                coded.push(note);
+            } else {
+                diagnostics.push((rustgis_data::diagnostics::Severity::Warning, note.text));
+            }
+        }
+    }
+    let mut wrote = drawn(maps, diagnostics, written, path)?;
+    wrote.notes = coded;
+    Ok(wrote)
 }
 
 /// [`drawn`] for an export drawn on `copy`, a copy of the session: what drawing it said, a loss

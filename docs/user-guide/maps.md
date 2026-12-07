@@ -641,11 +641,16 @@ place names there. On the desktop, its optional `url` selects another Valhalla s
 </figure>
 
 **Home › Add › Basemap** offers five built-in basemaps drawn from a world outline (Paper, Midnight,
-Ocean, Atlas, Blank), which need no network, and web tile layers over them. On Blank, **Paper
-color** under the basemaps sets the colour the map draws where it would draw white, a tilted view's
-sky included, so a map frame sits on a coloured layout page without a white box around it
-(`map.basemap {"name": "blank", "color": "#F1EADF"}`). Choosing another basemap takes the paper
-colour off, as that basemap draws its own colours:
+Ocean, Atlas, Blank), which need no network. In the app, new maps start with Midnight in Dark mode
+and Paper in Light mode. In the CLI and Python, an additional map inherits the active map’s basemap. Opening a saved map restores its basemap.
+
+Blank uses the interface canvas colour around layers. To give a Blank map a fixed paper colour,
+including white, use **Paper color** in the basemap gallery
+(`map.basemap {"name": "blank", "color": "#F1EADF"}`). Choose **Use theme color** to reset it.
+Layouts and exports use the saved paper colour, or white when the map has no fixed colour.
+Choosing another built-in basemap clears the fixed paper colour.
+
+The gallery also offers these tile layers.
 
 - **Raster tiles** from an XYZ or TMS template (`https://…/{z}/{x}/{y}.png`; `{-y}` for rows
   from the south, `{s}` for subdomains, `{q}` for Bing-style quadkeys) or a WMS through
@@ -664,7 +669,13 @@ colour off, as that basemap draws its own colours:
   the desktop read in place a tile at a time (**Tile Archive File…**, Add Data, or drop it on the
   window); in the web app added with Add Data and held in memory for the session (a project keeps
   the layer, and asks for the file again).
-- **Map styles**: a MapLibre style document (`style.json`), with its vector, raster and
+- **Map styles**: a MapLibre style document (`style.json`) by its web address or, on the desktop,
+  a `.json` file on this computer (**Style File…**, for one exported from a style editor such as
+  Maputnik; the project keeps its path, and a file that can no longer be read says why when the map
+  draws it). Local styles are read and parsed off the drawing thread, kept while sources load,
+  and read again after a cache refresh or at most once a minute. Their referenced addresses
+  must be on the public internet; relative paths and local-network services are refused.
+  Styles can contain vector, raster and
   elevation (`raster-dem`: Terrarium, Mapbox or custom encoding) sources.
   RustGIS draws background, fill, line, circle and raster layers, labels with their icons from
   the style's sprites (SDF icons in their `icon-color`; the icons of a sprite in the style's

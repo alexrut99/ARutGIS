@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use web_time::Instant;
 
 use crate::color::{Ramp, Rgba};
+use crate::curve::ToneCurve;
 use crate::symbology::{ClassMethod, class_breaks, fmt_num};
 
 /// A raster layer's data source and style.
@@ -37,6 +38,10 @@ pub struct RasterLayer {
     /// The original file, kept in the project when there is no path (a browser upload).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "b64")]
     pub embedded: Option<Arc<Vec<u8>>>,
+    /// Only in a saved map: the id of an earlier layer whose embedded file this one shares, written
+    /// instead of the file again (see [`shared_files`]). Reading gives it that file and clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedded_same: Option<u32>,
     /// For a raster GDAL reads: the subdataset added (a NetCDF variable), so it is read again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdataset: Option<String>,
@@ -53,6 +58,10 @@ pub struct RasterLayer {
     /// was laid over when added, so it is laid there again when the project opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<[f64; 4]>,
+    /// For the rows of a box read from a GRIB record (#3055): the record's address, range and box,
+    /// saved with the box's cells the layer holds, so a project reopened says which window it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<RowsOf>,
     pub style: RasterStyle,
     /// The pixels; `None` when the source couldn't be read.
     #[serde(skip)]
@@ -106,6 +115,10 @@ pub struct RasterLayer {
     /// what the pixels lost.
     #[serde(skip)]
     look_lost: Option<String>,
+    /// Whether its style has been checked by [`RasterLayer::say_stored_values`] since the layer was
+    /// opened with a project (one made this session has nothing to check).
+    #[serde(skip)]
+    values_checked: bool,
     /// Settings of the tile layer this one was opened from that a raster layer hasn't (see
     /// [`RasterLayer::dropped_unsaid`]).
     #[serde(skip)]
@@ -119,6 +132,16 @@ pub struct RasterLayer {
     /// suppress implicit S3 and web-service credentials when true.
     #[serde(skip)]
     pub anonymous: bool,
+}
+
+/// Where the cells of a raster read by rows came from (#3055): a GRIB record's `url`, the
+/// octets of its range (`bytes`, first and last, as `layer.addUrl` takes them) and the box read
+/// (`bbox`, west, south, east, north in degrees; west greater than east across the antimeridian).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RowsOf {
+    pub url: String,
+    pub bytes: [u64; 2],
+    pub bbox: [f64; 4],
 }
 
 /// Called once with a cloud-optimised GeoTIFF's overview, or why it couldn't be read.
@@ -326,16 +349,18 @@ impl RasterLayer {
         // An SRTM tile or DTED file takes no subdataset or coordinate system: the ones the layer
         // had were said to be ignored as it was read, and aren't kept.
         let elevation = rustgis_data::raster::is_elevation_name(path);
-        Ok(RasterLayer {
+        let mut layer = RasterLayer {
             path: Some(path.into()),
             in_place: false,
             tiled,
             file_name: None,
             embedded: None,
+            embedded_same: None,
             subdataset: sub.filter(|_| !elevation).map(String::from),
             crs: self.crs.clone().filter(|_| !elevation),
             time_zarr: None,
             placement: self.placement,
+            rows: None,
             style,
             data: Some(Arc::new(r)),
             error: None,
@@ -352,10 +377,16 @@ impl RasterLayer {
             failures: 0,
             lost_said: false,
             look_lost: None,
+            // One opened with its file missing is checked now, with the file found.
+            values_checked: self.values_checked,
             dropped: Vec::new(),
             written: None,
             anonymous: false,
-        })
+        };
+        if let Some(data) = layer.data.clone() {
+            layer.say_stored_values(&data);
+        }
+        Ok(layer)
     }
 
     /// Checks a fresh candidate without changing the configured renderer or its palette.
@@ -384,10 +415,12 @@ impl RasterLayer {
             tiled: false,
             file_name: None,
             embedded: None,
+            embedded_same: None,
             subdataset: None,
             crs: None,
             time_zarr: None,
             placement: None,
+            rows: None,
             style,
             data: Some(Arc::new(raster)),
             error: None,
@@ -404,6 +437,7 @@ impl RasterLayer {
             failures: 0,
             lost_said: false,
             look_lost: None,
+            values_checked: true,
             dropped: Vec::new(),
             written: None,
             anonymous: false,
@@ -442,10 +476,12 @@ impl RasterLayer {
             tiled: false,
             file_name: Some(file_name.into()),
             embedded: Some(bytes),
+            embedded_same: None,
             subdataset: None,
             crs: None,
             time_zarr: None,
             placement: None,
+            rows: None,
             style,
             data: Some(Arc::new(raster)),
             error: None,
@@ -462,6 +498,7 @@ impl RasterLayer {
             failures: 0,
             lost_said: false,
             look_lost: None,
+            values_checked: true,
             dropped: Vec::new(),
             written: None,
             anonymous: false,
@@ -488,10 +525,12 @@ impl RasterLayer {
             tiled: false,
             file_name: None,
             embedded: None,
+            embedded_same: None,
             subdataset: None,
             crs: None,
             time_zarr: None,
             placement: None,
+            rows: None,
             style: RasterStyle::placeholder(),
             data: None,
             error: None,
@@ -508,6 +547,7 @@ impl RasterLayer {
             failures: 0,
             lost_said: false,
             look_lost: None,
+            values_checked: true,
             dropped: Vec::new(),
             written: None,
             anonymous: false,
@@ -764,6 +804,7 @@ impl RasterLayer {
             Ok(r) => {
                 self.forget_ignored_options();
                 self.style.repair(&r);
+                self.say_stored_values(&r);
                 self.data = Some(Arc::new(r));
                 self.pixels_said = false;
                 self.lost_said = false;
@@ -845,6 +886,17 @@ impl RasterLayer {
         lost
     }
 
+    /// Leaves a notice, as a saved layer's pixels are read, when its style names values of a file
+    /// whose 0 is white: RustGIS read such values inverted before 0.10, and a project doesn't say
+    /// which its style's are. A stretch worked out from the pixels draws as it did.
+    fn say_stored_values(&mut self, r: &Raster) {
+        if !std::mem::replace(&mut self.values_checked, true) && r.white_is_zero && self.style.names_values() {
+            let said = "its file says 0 is white: RustGIS before 0.10 inverted its values, and they are now read as stored. If its ranges, \
+                        classes or mask were set before 0.10, set them again";
+            self.look_lost = Some(self.look_lost.take().map_or_else(|| said.to_string(), |l| format!("{l}; {said}")));
+        }
+    }
+
     /// Why a layer read in place couldn't be read, the first time it is asked for after the read
     /// failed, so it is said once (a project, an import or the browser read it after adding it).
     pub fn error_unsaid(&mut self) -> Option<String> {
@@ -888,6 +940,7 @@ impl RasterLayer {
                 } else {
                     self.style.repair(&raster);
                 }
+                self.say_stored_values(&raster);
                 self.data = Some(raster);
                 self.error = None;
                 self.failed_at = None;
@@ -930,8 +983,8 @@ impl RasterLayer {
 
     /// What a frame draws it from ([`crate::look`]): its settings and its pixels' allocation, which
     /// doesn't keep them. `None` when drawing reads more than it holds: read in place (the part in
-    /// view is read as the map draws), still being read, or lit by cast shadows or sky worked out
-    /// in the background.
+    /// view is read as the map draws), still being read, or lit by cast shadows, sky or texture
+    /// worked out in the background.
     pub fn look(&self) -> Option<RasterLook> {
         let RasterLayer {
             path,
@@ -941,10 +994,13 @@ impl RasterLayer {
             // Read into `data`, compared itself.
             file_name: _,
             embedded: _,
+            embedded_same: _,
             subdataset,
             crs,
             time_zarr,
             placement,
+            // Where its cells came from, not how they draw.
+            rows: _,
             style,
             data,
             // What it says, not what it draws.
@@ -963,6 +1019,7 @@ impl RasterLayer {
             failures: _,
             lost_said: _,
             look_lost: _,
+            values_checked: _,
             dropped: _,
             written: _,
             anonymous: _,
@@ -983,13 +1040,14 @@ impl RasterLayer {
         })
     }
 
-    /// Whether it is drawn with cast shadows or sky visibility (Shaded Relief with a shadow or a
-    /// sky above 0): its frames are drawn again as they land (see [`RasterLayer::cast_shadows`]).
+    /// Whether it is drawn with cast shadows, sky visibility or texture (Shaded Relief with a
+    /// shadow, a sky or a texture above 0): its frames are drawn again as they land (see
+    /// [`RasterLayer::cast_shadows`]).
     pub fn casts_shadows(&self) -> bool {
-        matches!(self.style.renderer, RasterRenderer::ShadedRelief { shadow, sky, .. } if shadow > 0.0 || sky > 0.0)
+        matches!(self.style.renderer, RasterRenderer::ShadedRelief { shadow, sky, texture, adapt, .. } if shadow > 0.0 || sky > 0.0 || texture > 0.0 || adapt > 0.0)
     }
 
-    /// How many wait for its cast shadows or sky now (exports), its copies' too: for tests of what
+    /// How many wait for its cast shadows, sky or texture now (exports), its copies' too: for tests of what
     /// an export waits for.
     #[doc(hidden)]
     pub fn cast_shadow_waiters(&self) -> usize {
@@ -1035,7 +1093,34 @@ impl RasterLayer {
         self.light_grid(Grid::Sky, sky > 0.0, wait, owner, landed)
     }
 
-    /// The `grid` of [`RasterLayer::cast_shadows`] or [`RasterLayer::sky_view`], when `on`.
+    /// Its texture as a light grid (see [`crate::texture_light::grid`]), when it is drawn as Shaded
+    /// Relief with a texture above 0 (#3146): worked out once per pixels and band, then kept,
+    /// waited for and said as [`RasterLayer::cast_shadows`] has its light (each owner's latest is
+    /// kept). Its alpha and percentiles are the tool's defaults, [`crate::texture_light::ALPHA`],
+    /// [`crate::texture_light::LOW_PERCENT`] and [`crate::texture_light::HIGH_PERCENT`].
+    pub fn texture_light(&self, wait: bool, owner: (u64, u64), landed: impl FnOnce() + Send + 'static) -> CastShadows {
+        let RasterRenderer::ShadedRelief { texture, .. } = self.style.renderer else {
+            return CastShadows::None;
+        };
+        use crate::texture_light::{ALPHA, HIGH_PERCENT, LOW_PERCENT};
+        self.light_grid(Grid::Texture { alpha: ALPHA, low: LOW_PERCENT, high: HIGH_PERCENT }, texture > 0.0, wait, owner, landed)
+    }
+
+    /// How the light turns on each cell toward the major landforms (see [`crate::adapt::turns`] and
+    /// [`crate::adapt::byte_turn`]), when it is drawn as Shaded Relief adapting its light (#3149):
+    /// worked out once per pixels, band, mask, sun azimuth and `adapt`, then kept, waited for and
+    /// said as [`RasterLayer::cast_shadows`] has its light.
+    pub fn light_turns(&self, wait: bool, owner: (u64, u64), landed: impl FnOnce() + Send + 'static) -> CastShadows {
+        let RasterRenderer::ShadedRelief { azimuth, adapt, .. } = self.style.renderer else {
+            return CastShadows::None;
+        };
+        // Not a number is none, as everywhere else.
+        let adapt = if adapt.is_finite() { adapt.clamp(0.0, crate::adapt::ADAPT_MAX) } else { 0.0 };
+        self.light_grid(Grid::Turns { azimuth, adapt }, adapt > 0.0 && azimuth.is_finite(), wait, owner, landed)
+    }
+
+    /// The `grid` of [`RasterLayer::cast_shadows`], [`RasterLayer::sky_view`],
+    /// [`RasterLayer::texture_light`] or [`RasterLayer::light_turns`], when `on`.
     fn light_grid(&self, grid: Grid, on: bool, wait: bool, owner: (u64, u64), landed: impl FnOnce() + Send + 'static) -> CastShadows {
         let RasterRenderer::ShadedRelief { band, z_factor, .. } = self.style.renderer else {
             return CastShadows::None;
@@ -1053,12 +1138,31 @@ impl RasterLayer {
                 crate::shadow::MAX_BROWSER_CELLS
             ));
         }
-        // Traced over the heights smoothed as the relief's light is (#3145), at the size drawn.
+        // Traced over the heights smoothed as the relief's light is (#3145), at the size drawn. The
+        // texture is of the cells' own heights, whatever the mask and Z factor: its grid is shared.
+        let texture = matches!(grid, Grid::Texture { .. });
         let generalize = match self.style.renderer {
-            RasterRenderer::ShadedRelief { generalize, .. } if generalize > 0.0 => generalize.min(GENERALIZE_MAX),
+            RasterRenderer::ShadedRelief { generalize, .. } if generalize > 0.0 && !texture => generalize.min(GENERALIZE_MAX),
             _ => 0.0,
         };
-        let key = LightKey { band, grid, z_factor, mask: self.style.mask.clone(), generalize };
+        // The light's turns read the landforms from heights generalised their own way, without the
+        // Z factor: grids of other settings share them (the mask still counts).
+        let turns = matches!(grid, Grid::Turns { .. });
+        let generalize = if turns { 0.0 } else { generalize };
+        let (mask, z_factor) = if texture {
+            (RasterMask::default(), 1.0)
+        } else if turns {
+            (self.style.mask.clone(), 1.0)
+        } else {
+            (self.style.mask.clone(), z_factor)
+        };
+        let key = LightKey { band, grid, z_factor, mask, generalize };
+        // A generalised relief's shadows and sky, both asked for, each trace its smoothed heights,
+        // at once: their memory is planned for both.
+        let together = match self.style.renderer {
+            RasterRenderer::ShadedRelief { shadow, sky, .. } if shadow > 0.0 && sky > 0.0 => 2,
+            _ => 1,
+        };
         let mut start = None;
         let work = {
             let Ok(mut jobs) = self.cast.0.lock() else { return CastShadows::None };
@@ -1067,6 +1171,12 @@ impl RasterLayer {
             jobs.retain(|j| j.pixels.strong_count() > 0 && !j.work.was_stopped(j.key.grid.stopped()));
             let pixels = Arc::downgrade(r);
             let same = |j: &LightJob| j.key == key && Weak::ptr_eq(&j.pixels, &pixels);
+            // A grid that failed for a plan of other traces (the sky turned on or off since) is
+            // tried again; one that landed is kept.
+            jobs.retain(|j| !(same(j) && j.planned_for != together && j.work.failed(j.key.grid.stopped())));
+            // One refused for the traces beside it is tried again once they have ended (no work
+            // reads its smoothed heights): sooner, it would only be refused again.
+            jobs.retain(|j| !(same(j) && j.work.crowded.load(std::sync::atomic::Ordering::Relaxed) && j.smoothing.strong_count() == 0));
             // The same owner's work for another sun, not done and not waited for, is superseded
             // (going back to a sun kept too): it stops, as it is dropped. Grids done are kept, for
             // going back. Its other kind of grid (its sky, or its shadows) is left alone.
@@ -1103,21 +1213,34 @@ impl RasterLayer {
                     }
                     let work = Arc::new(LightWork::default());
                     work.on_landing(landed);
-                    jobs.push(LightJob { key: key.clone(), pixels: Arc::downgrade(r), owner, work: work.clone() });
-                    start = Some((r.clone(), key));
+                    // The smoothed heights of a grid of the same pixels, band, mask and size worked
+                    // out or read now, planned for as many traces or more, or new ones.
+                    let shares = |j: &LightJob| {
+                        Weak::ptr_eq(&j.pixels, &pixels)
+                            && j.key.band == key.band
+                            && j.key.mask == key.mask
+                            && j.key.generalize == key.generalize
+                            && j.planned_for >= together
+                    };
+                    let smoothing = (key.generalize > 0.0)
+                        .then(|| jobs.iter().filter(|j| shares(j)).find_map(|j| j.smoothing.upgrade()).unwrap_or_default());
+                    let job = LightJob {
+                        key: key.clone(),
+                        pixels: Arc::downgrade(r),
+                        smoothing: smoothing.as_ref().map_or_else(Weak::new, Arc::downgrade),
+                        planned_for: together,
+                        owner,
+                        work: work.clone(),
+                    };
+                    jobs.push(job);
+                    start = Some((r.clone(), key, smoothing));
                     work
                 }
             }
         };
         // Started without holding the lock: a thread the system refuses runs it here.
-        if let Some((r, key)) = start {
-            // A generalised relief's shadows and sky each smooth its grid, at once when both are
-            // asked for: each plans for both.
-            let together = match self.style.renderer {
-                RasterRenderer::ShadedRelief { shadow, sky, .. } if shadow > 0.0 && sky > 0.0 => 2,
-                _ => 1,
-            };
-            start_light(r, key, work.clone(), together);
+        if let Some((r, key, smoothing)) = start {
+            start_light(r, key, work.clone(), together, smoothing);
         }
         work.result(wait)
     }
@@ -1148,11 +1271,26 @@ struct LightKey {
     generalize: f64,
 }
 
-/// Which grid: the light cast shadows leave for a sun, or the sky seen.
+/// Which grid: the light cast shadows leave for a sun, the sky seen, the texture, or the light's
+/// turns toward the landforms (#3149).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grid {
-    Shadows { azimuth: f64, altitude: f64, soft_edge: f64 },
+    Shadows {
+        azimuth: f64,
+        altitude: f64,
+        soft_edge: f64,
+    },
     Sky,
+    /// Its texture shading (#3146), its alpha and the percentiles stretched to 0 and 255.
+    Texture {
+        alpha: f64,
+        low: f64,
+        high: f64,
+    },
+    Turns {
+        azimuth: f64,
+        adapt: f64,
+    },
 }
 
 impl Grid {
@@ -1161,6 +1299,8 @@ impl Grid {
         match self {
             Grid::Shadows { .. } => "its cast shadows aren't drawn",
             Grid::Sky => "its sky visibility isn't drawn",
+            Grid::Texture { .. } => "its texture isn't drawn",
+            Grid::Turns { .. } => "its light isn't adapted to the landforms",
         }
     }
 
@@ -1169,6 +1309,8 @@ impl Grid {
         match self {
             Grid::Shadows { .. } => "its cast shadows were stopped",
             Grid::Sky => "its sky visibility was stopped",
+            Grid::Texture { .. } => "its texture was stopped",
+            Grid::Turns { .. } => "its light's adapting to the landforms was stopped",
         }
     }
 }
@@ -1185,10 +1327,161 @@ struct LightWork {
     /// Called once it is done: each frame or page drawn while it was to come asks to be drawn
     /// again (at most [`MAX_LANDINGS`] are kept; the first already redraws them all).
     landings: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    /// Refused for the traces running beside it on shared smoothed heights: tried again once
+    /// they have ended.
+    crowded: std::sync::atomic::AtomicBool,
+}
+
+/// A generalised relief's smoothed heights, worked out once for the light grids that read them:
+/// held while they are worked out, so a grid that reads them meanwhile waits for them.
+type SharedSmoothing = Mutex<Option<Shared>>;
+
+/// A generalised relief's smoothed heights, how many traces read them, and how many the memory was
+/// planned for together.
+struct Shared {
+    heights: Arc<Raster>,
+    /// The traces reading them now: each counted while it runs (see [`Tracing`]).
+    traces: usize,
+    planned: usize,
+}
+
+/// One trace counted on shared smoothed heights while it runs: it is let go when the trace ends.
+struct Tracing<'a>(&'a SharedSmoothing);
+
+impl Drop for Tracing<'_> {
+    fn drop(&mut self) {
+        if let Some(shared) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            shared.traces = shared.traces.saturating_sub(1);
+        }
+    }
+}
+
+/// Why a light grid isn't drawn, after `not_drawn` (see [`Grid::not_drawn`]), for the map and exports.
+fn unlit_said(not_drawn: &str, e: crate::shadow::Unlit) -> String {
+    use crate::shadow::Unlit;
+    let clip = "clip the raster to the area drawn first";
+    match e {
+        Unlit::Failed => format!("{not_drawn}: working it out failed"),
+        Unlit::TooLarge { bytes, limit } => format!(
+            "{not_drawn}: smoothing its heights for its generalisation needs {} MiB, more than the {} MiB planned for it: {clip}",
+            bytes >> 20,
+            limit >> 20
+        ),
+        Unlit::TurnsTooLarge { bytes, limit } => format!(
+            "{not_drawn}: reading its landforms needs {} MiB, more than the {} MiB planned for it: {clip}",
+            bytes >> 20,
+            limit >> 20
+        ),
+        Unlit::TraceTooLarge { traces, bytes, limit } => format!(
+            "{not_drawn}: its smoothed heights and the {traces} traces reading them need {} MiB, more than the {} MiB planned for them: {clip}",
+            bytes >> 20,
+            limit >> 20
+        ),
+        Unlit::Refused(why) => format!("{not_drawn}: {why}"),
+        Unlit::Stopped | Unlit::NoMemory => format!("{not_drawn}: there isn't the memory for it"),
+    }
+}
+
+/// The smoothed heights `cell` holds, or those `smooth` works out, then kept there, its memory
+/// planned for `traces` traces (one is this grid's), and this grid's trace counted on them while
+/// the [`Tracing`] lives. Only heights are kept: a smoothing stopped with the grid that started it,
+/// or refused for that grid's plan, is worked out again by the next grid that reads `cell`, under
+/// its own stop and plan. A grid that reads another's heights adds its trace, and past what was
+/// planned asks `fit` whether all the traces reading them then fit together, its own and those
+/// still running. A grid waiting for another's smoothing looks at its own
+/// `stop` meanwhile (a cancelled export that waited for it alone sets it).
+fn shared_smoothed<'c>(
+    cell: &'c SharedSmoothing,
+    stop: &std::sync::atomic::AtomicBool,
+    traces: usize,
+    smooth: impl FnOnce() -> Result<Raster, crate::shadow::Unlit>,
+    fit: impl FnOnce(usize) -> Result<(), crate::shadow::Unlit>,
+) -> Result<(Arc<Raster>, Tracing<'c>), crate::shadow::Unlit> {
+    // Waited for without blocking: a grid stopped meanwhile (superseded, its export cancelled)
+    // stops waiting rather than block until the other's smoothing is done.
+    let mut kept = loop {
+        match cell.try_lock() {
+            Ok(kept) => break kept,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                light_hooks::saw(&format!("waits {cell:p}"));
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(crate::shadow::Unlit::Stopped);
+                }
+                // Not in the browser: its one thread holds a cell only inside its own smoothing,
+                // so it never finds one held.
+                #[cfg(not(target_arch = "wasm32"))]
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    };
+    if let Some(shared) = kept.as_mut() {
+        let together = shared.traces.saturating_add(1);
+        if together > shared.planned {
+            fit(together)?;
+            shared.planned = together;
+        }
+        shared.traces = together;
+        return Ok((shared.heights.clone(), Tracing(cell)));
+    }
+    let heights = Arc::new(smooth()?);
+    *kept = Some(Shared { heights: heights.clone(), traces: 1, planned: traces });
+    Ok((heights, Tracing(cell)))
 }
 
 /// The most landing calls a light grid's work keeps.
 const MAX_LANDINGS: usize = 32;
+
+/// Test hooks for light work, by key so tests running at once don't meet: what was seen (a grid
+/// waiting on a shared smoothing, a trace held, a grid done), and traces held after their
+/// smoothing until released.
+#[cfg(test)]
+mod light_hooks {
+    use std::sync::{Condvar, Mutex};
+
+    /// How many times each key was seen, and the rasters whose traces are held.
+    static SEEN: Mutex<(Vec<(String, usize)>, Vec<String>)> = Mutex::new((Vec::new(), Vec::new()));
+    static CHANGED: Condvar = Condvar::new();
+
+    pub(super) fn saw(key: &str) {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        match seen.0.iter_mut().find(|(k, _)| k == key) {
+            Some((_, n)) => *n += 1,
+            None => seen.0.push((key.into(), 1)),
+        }
+        CHANGED.notify_all();
+    }
+
+    /// Whether `key` was seen `times` within 5 s.
+    pub(super) fn seen(key: &str, times: usize) -> bool {
+        let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let count = |s: &(Vec<(String, usize)>, Vec<String>)| s.0.iter().find(|(k, _)| k == key).map_or(0, |(_, n)| *n);
+        let (seen, _) =
+            CHANGED.wait_timeout_while(seen, std::time::Duration::from_secs(5), |s| count(s) < times).unwrap_or_else(|e| e.into_inner());
+        count(&seen) >= times
+    }
+
+    pub(super) fn hold(name: &str) {
+        SEEN.lock().unwrap_or_else(|e| e.into_inner()).1.push(name.into());
+    }
+
+    pub(super) fn release(name: &str) {
+        SEEN.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|n| n != name);
+        CHANGED.notify_all();
+    }
+
+    /// Waits while `name`'s traces are held, seen as "held {name}".
+    pub(super) fn trace(name: &str) {
+        let held = |s: &(Vec<(String, usize)>, Vec<String>)| s.1.iter().any(|n| n == name);
+        if !held(&SEEN.lock().unwrap_or_else(|e| e.into_inner())) {
+            return;
+        }
+        saw(&format!("held {name}"));
+        let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        drop(CHANGED.wait_while(seen, |s| held(s)).unwrap_or_else(|e| e.into_inner()));
+    }
+}
 
 impl LightWork {
     /// Calls `landed` once the work is done; nothing when it is already (the caller has it).
@@ -1220,6 +1513,11 @@ impl LightWork {
 
     fn waited(&self) -> bool {
         self.waiting.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// Whether it is done with no grid, other than stopped (`stopped`, see [`Grid::stopped`]).
+    fn failed(&self, stopped: &str) -> bool {
+        self.done.lock().is_ok_and(|d| matches!(d.as_ref(), Some(Err(e)) if e != stopped))
     }
 
     fn finish(&self, out: Result<Arc<Vec<u8>>, String>) {
@@ -1273,6 +1571,11 @@ struct LightJob {
     key: LightKey,
     /// Held weakly, so their address isn't reused.
     pixels: Weak<Raster>,
+    /// A generalised relief's smoothed heights its trace reads, while it is worked out or read: a
+    /// grid of the same pixels, band, mask and size started meanwhile reads them too (#3145).
+    smoothing: Weak<SharedSmoothing>,
+    /// How many traces its memory was planned for (see [`crate::generalize::traced_bytes`]).
+    planned_for: usize,
     /// Who drew it last (see [`RasterLayer::cast_shadows`]).
     owner: (u64, u64),
     work: Arc<LightWork>,
@@ -1312,20 +1615,29 @@ pub fn hold_cast_shadows() -> std::sync::RwLockWriteGuard<'static, ()> {
 
 /// Works out a light grid: natively on a thread of its own (here if the system refuses one),
 /// in the browser here.
-fn start_light(r: Arc<Raster>, key: LightKey, work: Arc<LightWork>, together: usize) {
+fn start_light(r: Arc<Raster>, key: LightKey, work: Arc<LightWork>, together: usize, smoothing: Option<Arc<SharedSmoothing>>) {
     let run = move || {
         drop(LIGHT_HOLD.read().unwrap_or_else(|e| e.into_inner()));
         let threads = rustgis_data::threads::max();
         let traced = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // A generalised relief's are traced over its smoothed heights, one band with no mask.
-            let smoothed = if key.generalize > 0.0 {
-                Some(crate::generalize::smoothed(&r, key.band, &key.mask, key.generalize, &work.stop, together)?)
-            } else {
-                None
+            // A generalised relief's are traced over its smoothed heights, one band with no mask,
+            // worked out by the first of its grids to ask, or by the next if that one is stopped or
+            // refused for its plan.
+            let smoothed = match &smoothing {
+                Some(cell) => {
+                    let smooth = || crate::generalize::smoothed(&r, key.band, &key.mask, key.generalize, &work.stop, together);
+                    // Another grid's heights: all the traces reading them, this one's too.
+                    let fit = |traces| crate::generalize::traces_fit(&r, key.generalize, traces);
+                    let (heights, tracing) = shared_smoothed(cell, &work.stop, together, smooth, fit)?;
+                    #[cfg(test)]
+                    light_hooks::trace(&r.name);
+                    Some((heights, tracing))
+                }
+                None => None,
             };
             let unmasked = RasterMask::default();
             let (heights, band, mask) = match &smoothed {
-                Some(smoothed) => (smoothed, 0, &unmasked),
+                Some((smoothed, _)) => (smoothed.as_ref(), 0, &unmasked),
                 None => (r.as_ref(), key.band, &key.mask),
             };
             match key.grid {
@@ -1333,8 +1645,12 @@ fn start_light(r: Arc<Raster>, key: LightKey, work: Arc<LightWork>, together: us
                     crate::shadow::light(heights, band, mask, azimuth, altitude, soft_edge, key.z_factor, threads, &work.stop)
                 }
                 Grid::Sky => crate::shadow::sky(heights, band, mask, key.z_factor, threads, &work.stop),
+                Grid::Texture { alpha, low, high } => crate::texture_light::grid(heights, band, (alpha, low, high), threads, &work.stop),
+                Grid::Turns { azimuth, adapt } => crate::adapt::turns(heights, band, mask, azimuth, adapt, threads, &work.stop),
             }
         }));
+        // Let go before it is done: a grid refused beside it is tried again once nothing reads them.
+        drop(smoothing);
         let not_drawn = key.grid.not_drawn();
         match traced {
             // Stopped (superseded, or its export cancelled): a frame or page drawn while it was
@@ -1344,16 +1660,10 @@ fn start_light(r: Arc<Raster>, key: LightKey, work: Arc<LightWork>, together: us
                 work.land();
             }
             Ok(out) => {
-                work.finish(out.map(Arc::new).map_err(|e| match e {
-                    crate::shadow::Unlit::Failed => format!("{not_drawn}: working it out failed"),
-                    crate::shadow::Unlit::TooLarge { bytes, limit } => format!(
-                        "{not_drawn}: smoothing its heights for its generalisation needs {} MiB, more than the {} MiB planned \
-                         for it: clip the raster to the area drawn first",
-                        bytes >> 20,
-                        limit >> 20
-                    ),
-                    _ => format!("{not_drawn}: there isn't the memory for it"),
-                }));
+                if matches!(out, Err(crate::shadow::Unlit::TraceTooLarge { .. })) {
+                    work.crowded.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                work.finish(out.map(Arc::new).map_err(|e| unlit_said(not_drawn, e)));
                 work.land();
             }
             // Said, rather than leaving an export waiting.
@@ -1362,6 +1672,8 @@ fn start_light(r: Arc<Raster>, key: LightKey, work: Arc<LightWork>, together: us
                 work.land();
             }
         }
+        #[cfg(test)]
+        light_hooks::saw(&format!("done {}", r.name));
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -1688,6 +2000,65 @@ pub(crate) mod b64 {
     }
 }
 
+/// A map's layers with each embedded file written once (#3442): a raster sharing an earlier
+/// layer's (the layers of one uploaded PDF) names that layer in `embedded_same` instead, and
+/// reading shares the file again. Projects that use it require `raster-shared-files`.
+pub(crate) mod shared_files {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use serde::ser::SerializeSeq;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::Layer;
+
+    pub fn serialize<S: Serializer>(layers: &[Layer], s: S) -> Result<S::Ok, S::Error> {
+        // A file is shared only through a layer whose id no other layer has: an id two layers have
+        // (a project edited by hand or corrupted) can't tell them apart when read, so a file of
+        // theirs is written whole.
+        let mut ids: HashMap<u32, usize> = HashMap::new();
+        for l in layers {
+            *ids.entry(l.id).or_default() += 1;
+        }
+        let mut first = HashMap::new();
+        let mut seq = s.serialize_seq(Some(layers.len()))?;
+        for layer in layers {
+            let file = layer.raster.as_ref().and_then(|r| r.embedded.as_ref());
+            match file.and_then(|f| first.get(&Arc::as_ptr(f))) {
+                Some(&id) => {
+                    let mut same = layer.clone();
+                    if let Some(r) = &mut same.raster {
+                        (r.embedded, r.embedded_same) = (None, Some(id));
+                    }
+                    seq.serialize_element(&same)?;
+                }
+                None => {
+                    if let Some(f) = file.filter(|_| ids.get(&layer.id) == Some(&1)) {
+                        first.insert(Arc::as_ptr(f), layer.id);
+                    }
+                    seq.serialize_element(layer)?;
+                }
+            }
+        }
+        seq.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Layer>, D::Error> {
+        let mut layers = Vec::<Layer>::deserialize(d)?;
+        let files: HashMap<u32, Arc<Vec<u8>>> = layers.iter().filter_map(|l| Some((l.id, l.raster.as_ref()?.embedded.clone()?))).collect();
+        for r in layers.iter_mut().filter_map(|l| l.raster.as_mut()) {
+            // One naming a layer without a file (a hand edit) is left without data, as a corrupt
+            // embedded file is.
+            if let Some(id) = r.embedded_same.take()
+                && r.embedded.is_none()
+            {
+                r.embedded = files.get(&id).cloned();
+            }
+        }
+        Ok(layers)
+    }
+}
+
 /// How pixel values map onto the colour range.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Stretch {
@@ -1855,7 +2226,10 @@ pub enum RasterRenderer {
     /// with a Gaussian of that size, so small landforms fade and large ones stay. The colour ramp
     /// keeps each cell's own height, and so does flat ground's detail (on the smoothed slope); cast
     /// shadows and the sky are traced over the whole grid smoothed alike (see
-    /// [`crate::generalize::smoothed`]). 0, the default, lights as before.
+    /// [`crate::generalize::smoothed`]). 0, the default, lights as before. `texture` (0 to 1) is how
+    /// much its texture shading (#3146, see [`crate::texture_light`]) darkens the sun's light, as
+    /// the cast shadows do: valleys dark and ridges light at every scale, from the cells' own
+    /// heights (not smoothed, and with no mask); 0, the default, has none.
     ShadedRelief {
         band: usize,
         ramp: Option<Ramp>,
@@ -1866,6 +2240,8 @@ pub enum RasterRenderer {
         shadow: f64,
         #[serde(default, skip_serializing_if = "is_no_light")]
         sky: f64,
+        #[serde(default, skip_serializing_if = "is_no_light")]
+        texture: f64,
         #[serde(default, skip_serializing_if = "is_no_light")]
         fill: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1884,7 +2260,34 @@ pub enum RasterRenderer {
         flats: Option<Flats>,
         #[serde(default, skip_serializing_if = "is_no_light")]
         generalize: f64,
+        /// The sun's colour (#3772): the direct light's hue, scaled to unit luminance so it changes
+        /// the hue, not the brightness, of a grey relief (see [`light_tint`] and `within_white`); none,
+        /// white.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sun_color: Option<Rgba>,
+        /// The shadow's colour (#3772): the hue of the light from the sky, the ambient light and the
+        /// fill light, scaled likewise; none, white.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow_color: Option<Rgba>,
+        /// How far, at most, the light turns toward the major landforms' faces, in degrees (#3149,
+        /// see [`crate::adapt`]); 0, the default, lights everything from `azimuth`.
+        #[serde(default, skip_serializing_if = "is_no_light")]
+        adapt: f64,
     },
+}
+
+/// A light's colour as the factor of each channel (red, green, blue), scaled to unit luminance
+/// with Rec. 709's weights, so it tints a light without changing its brightness (#3772): white,
+/// none or a colour without luminance (black) gives 1 for each.
+pub fn light_tint(color: Option<Rgba>) -> [f64; 3] {
+    let Some(c) = color else { return [1.0; 3] };
+    // A grey has no hue: exactly white light, not 1 plus a rounding error, so it draws as none.
+    if c.r() == c.g() && c.g() == c.b() {
+        return [1.0; 3];
+    }
+    let k = [c.r(), c.g(), c.b()].map(|v| f64::from(v) / 255.0);
+    let luminance = 0.2126 * k[0] + 0.7152 * k[1] + 0.0722 * k[2];
+    if luminance > 0.0 { k.map(|v| v / luminance) } else { [1.0; 3] }
 }
 
 impl RasterRenderer {
@@ -2006,6 +2409,10 @@ pub struct RasterStyle {
     /// Pixel values drawn as no data, on top of the file's own.
     #[serde(default, skip_serializing_if = "RasterMask::is_empty")]
     pub mask: RasterMask,
+    /// A tone curve over the drawn colours (#3148), after the symbology and brightness, contrast
+    /// and gamma. Stored only when it changes a tone.
+    #[serde(default, skip_serializing_if = "ToneCurve::is_identity")]
+    pub curve: ToneCurve,
 }
 
 /// Pixel values hidden from view without changing the data: values to treat as no data (a
@@ -2213,14 +2620,25 @@ impl RasterStyle {
             gamma: 1.0,
             rotation: 0.0,
             mask: RasterMask::default(),
+            curve: ToneCurve::default(),
         }
+    }
+
+    /// Whether the style holds values of the raster's own (fixed bounds, classes, a mask), or
+    /// lights them as heights: what draws otherwise when the values are the other way round. A
+    /// stretch worked out from the pixels draws the same ([`Normalizer::drawn`]).
+    fn names_values(&self) -> bool {
+        !matches!(self.renderer, RasterRenderer::Stretch { .. } | RasterRenderer::Rgb { .. })
+            || matches!(self.stretch, Stretch::Custom { .. })
+            || self.mask != RasterMask::default()
     }
 
     /// The default look, as the file's PhotometricInterpretation says: the file's colours, RGB for
     /// colour images and for grey ones of exactly three bands (most remote sensing images are
-    /// grey, whatever their bands: three are taken as red, green and blue), unique values for a
-    /// few categories, otherwise a grey stretch of the first band (an image of more bands is
-    /// combined as the user picks).
+    /// grey, whatever their bands: three are taken as red, green and blue), black and white for
+    /// one-bit grey (with or without alpha),
+    /// unique values for a few categories, otherwise a grey stretch of the first band (an image of
+    /// more bands is combined as the user picks).
     pub fn default_for(r: &Raster) -> RasterStyle {
         RasterStyle::default_with(r, &RasterDefaults::default())
     }
@@ -2229,12 +2647,20 @@ impl RasterStyle {
     /// stretch.
     pub fn default_with(r: &Raster, d: &RasterDefaults) -> RasterStyle {
         let byte_rgb = r.data_type == "UInt8";
-        let (renderer, stretch) = match &r.color {
-            ColorHint::Palette(_) => (RasterRenderer::Colormap, Stretch::None),
-            ColorHint::Rgb { .. } if r.band_count() >= 3 => {
+        let (renderer, stretch) = match (&r.color, r.sample_bits) {
+            (ColorHint::Palette(_), _) => (RasterRenderer::Colormap, Stretch::None),
+            (ColorHint::Rgb { .. }, _) if r.band_count() >= 3 => {
                 (RasterRenderer::Rgb { red: 0, green: 1, blue: 2 }, if byte_rgb { Stretch::None } else { Stretch::default() })
             }
-            ColorHint::Gray if r.band_count() == 3 => (RasterRenderer::Rgb { red: 0, green: 1, blue: 2 }, Stretch::default()),
+            (ColorHint::Gray, _) if r.band_count() == 3 => (RasterRenderer::Rgb { red: 0, green: 1, blue: 2 }, Stretch::default()),
+            // One-bit grey is black and white, including a scan warped with alpha. Two- and
+            // four-bit grey can be classifications, so they keep the usual default below.
+            (ColorHint::Gray, Some(1)) if r.band_count() == 1 => {
+                (RasterRenderer::Stretch { band: 0, ramp: Ramp::gray(), invert: false }, Stretch::MinMax)
+            }
+            (ColorHint::GrayAlpha, Some(1)) if r.band_count() == 2 => {
+                (RasterRenderer::Stretch { band: 0, ramp: Ramp::gray(), invert: false }, Stretch::MinMax)
+            }
             _ => match r.bands.first().and_then(|b| b.stats.categories.as_ref()).filter(|c| c.len() <= 16 && r.data_type.contains("Int")) {
                 Some(_) => (unique_values(r, 0, Ramp::Harbour), Stretch::None),
                 None => (RasterRenderer::Stretch { band: 0, ramp: d.ramp.clone(), invert: d.invert }, d.stretch),
@@ -2251,6 +2677,7 @@ impl RasterStyle {
             gamma: 1.0,
             rotation: 0.0,
             mask: RasterMask::default(),
+            curve: ToneCurve::default(),
         }
     }
 
@@ -2374,6 +2801,47 @@ impl Normalizer {
         Normalizer { lo, hi, cdf }
     }
 
+    /// The normaliser `style` draws `r`'s channel `channel` with, from its band's statistics `s`.
+    /// Where 0 is white ([`Raster::white_is_zero`]) a stretch's ramp is turned round, and so is
+    /// what isn't alike at both ends, so it draws as it would the values mirrored: a percent clip's
+    /// low end is the dark one, and equalization counts from the top.
+    pub fn drawn(style: &RasterStyle, r: &Raster, channel: usize, s: &BandStats) -> Normalizer {
+        let mut n = Normalizer::for_channel(style.stretch, channel, s, &r.data_type);
+        // A blank low-bit picture still reaches black or white. Keep MinMax in its saved style
+        // so reopening a MinIsWhite file doesn't mistake the default for pre-0.10 custom bounds.
+        if style.stretch == Stretch::MinMax
+            && (s.min == s.max || !s.min.is_finite() || !s.max.is_finite())
+            && let Some(bits @ (1 | 2 | 4)) = r.sample_bits
+        {
+            (n.lo, n.hi) = (0.0, f64::from((1u32 << bits) - 1));
+        }
+        if !r.white_is_zero || !matches!(style.renderer, RasterRenderer::Stretch { .. }) {
+            return n;
+        }
+        if matches!(style.stretch, Stretch::PercentClip { .. }) {
+            // From the statistics of the values mirrored about 0: a percentile counts up from the
+            // low end, so one counted down isn't another percentage counted up where values tie.
+            let mirrored = BandStats {
+                min: -s.max,
+                max: -s.min,
+                mean: -s.mean,
+                histogram: s.histogram.iter().rev().copied().collect(),
+                categories: None,
+                ..*s
+            };
+            let m = Normalizer::for_channel(style.stretch, channel, &mirrored, &r.data_type);
+            (n.lo, n.hi) = (-m.hi, -m.lo);
+        }
+        if let Some(cdf) = &mut n.cdf {
+            // The share of the cells below each bin, not up to it.
+            cdf.rotate_right(1);
+            if let Some(first) = cdf.first_mut() {
+                *first = 0.0;
+            }
+        }
+        n
+    }
+
     /// `v` scaled to 0–1 (clamped).
     pub fn t(&self, v: f64) -> f64 {
         let span = self.hi - self.lo;
@@ -2409,10 +2877,15 @@ pub struct Colorizer<'a> {
     norms: Vec<Normalizer>,
     /// Each band's byte for the whole values 0–255 (8-bit images), looked up instead of computed.
     bytes: Vec<[u8; 256]>,
-    lut: [u8; 256],
+    /// Each output channel's (red, green, blue) brightness, contrast and gamma, then its tone
+    /// curve (#3148).
+    lut: [[u8; 256]; 3],
     plain: bool,
     ramp_lut: Vec<[u8; 4]>,
     palette: &'a [[u8; 4]],
+    /// A Shaded Relief's coloured light (#3772): the sun's tint and the sky's ([`light_tint`]), when
+    /// either is set. None draws as white light, today's pixels.
+    tint: Option<([f64; 3], [f64; 3])>,
 }
 
 impl<'a> Colorizer<'a> {
@@ -2424,23 +2897,36 @@ impl<'a> Colorizer<'a> {
             .enumerate()
             .map(|(i, b)| {
                 let s = view_stats.and_then(|v| v.get(i)).or_else(|| r.bands.get(*b).map(|b| &b.stats));
-                s.map(|s| Normalizer::for_channel(style.stretch, i, s, &r.data_type)).unwrap_or(Normalizer { lo: 0.0, hi: 1.0, cdf: None })
+                s.map(|s| Normalizer::drawn(style, r, i, s)).unwrap_or(Normalizer { lo: 0.0, hi: 1.0, cdf: None })
             })
             .collect();
         let ramp_lut = match &style.renderer {
             RasterRenderer::Stretch { ramp, invert, .. } => {
-                (0..256).map(|i| ramp.at(if *invert { 1.0 - i as f64 / 255.0 } else { i as f64 / 255.0 }).0).collect()
+                let invert = *invert != r.white_is_zero;
+                (0..256).map(|i| ramp.at(if invert { 1.0 - i as f64 / 255.0 } else { i as f64 / 255.0 }).0).collect()
             }
             RasterRenderer::ShadedRelief { ramp: Some(ramp), .. } => (0..256).map(|i| ramp.at(i as f64 / 255.0).0).collect(),
+            // Each class's colour once, not once a cell: past a qualitative ramp's stops a colour
+            // is worked out in OKLab (`Ramp::pick`).
+            // (No breaks draw every cell in the first colour, as before.)
+            RasterRenderer::Classify { ramp, breaks, .. } => (0..breaks.len().max(1)).map(|k| ramp.pick(k, breaks.len()).0).collect(),
             _ => Vec::new(),
         };
         let palette: &[[u8; 4]] = match &r.color {
             ColorHint::Palette(p) => p,
             _ => &[],
         };
-        let plain = style.brightness == 0.0 && style.contrast == 0.0 && (style.gamma - 1.0).abs() < 1e-9;
+        let plain = style.brightness == 0.0 && style.contrast == 0.0 && (style.gamma - 1.0).abs() < 1e-9 && style.curve.is_identity();
         let bytes = norms.iter().map(|n| std::array::from_fn(|i| Self::normalize(n, i as f32))).collect();
-        Colorizer { style, norms, bytes, lut: enhancement_lut(style.brightness, style.contrast, style.gamma), plain, ramp_lut, palette }
+        let tint = match &style.renderer {
+            // White light, set or not, takes the plain arithmetic: `#FFFFFF` draws as `null` does.
+            RasterRenderer::ShadedRelief { sun_color, shadow_color, .. } => {
+                Some((light_tint(*sun_color), light_tint(*shadow_color))).filter(|(sun, sky)| *sun != [1.0; 3] || *sky != [1.0; 3])
+            }
+            _ => None,
+        };
+        let lut = style.drawn_luts();
+        Colorizer { style, norms, bytes, lut, plain, ramp_lut, palette, tint }
     }
 
     fn normalize(n: &Normalizer, v: f32) -> u8 {
@@ -2461,8 +2947,8 @@ impl<'a> Colorizer<'a> {
         if self.plain {
             return c;
         }
-        let l = |x: u8| self.lut[x as usize];
-        [l(c[0]), l(c[1]), l(c[2]), c[3]]
+        let l = |k: usize, x: u8| self.lut.get(k).and_then(|t| t.get(x as usize)).copied().unwrap_or(x);
+        [l(0, c[0]), l(1, c[1]), l(2, c[2]), c[3]]
     }
 
     /// The colour of a pixel from its renderer band values (`NaN` = no data), or `None` for
@@ -2525,9 +3011,9 @@ impl<'a> Colorizer<'a> {
             }
             _ if v0.is_nan() => return None,
             RasterRenderer::Stretch { .. } => *self.ramp_lut.get(self.byte(0, v0) as usize)?,
-            RasterRenderer::Classify { ramp, breaks, .. } => {
+            RasterRenderer::Classify { breaks, .. } => {
                 let k = breaks.iter().position(|b| v0 as f64 <= *b).unwrap_or(breaks.len().saturating_sub(1));
-                ramp.pick(k, breaks.len()).0
+                *self.ramp_lut.get(k)?
             }
             RasterRenderer::UniqueValues { values, .. } => {
                 let i = values.binary_search_by(|(v, _)| v.total_cmp(&(v0 as f64))).ok()?;
@@ -2569,6 +3055,22 @@ impl<'a> Colorizer<'a> {
                 // Aerial perspective (#3141): low ground's light is pulled toward flat ground's,
                 // which lowers its contrast, and its colour mixed toward a light haze.
                 let k = aerial_share(*aerial, f64::from(self.byte(0, v0)) / 255.0);
+                // Coloured light (#3772): the direct light (all of the light above the ambient,
+                // after the balanced light's cap and the aerial pull) tinted by the sun, the ambient
+                // and fill light by the sky. White light takes the plain arithmetic below.
+                if let Some((sun_tint, sky_tint)) = self.tint {
+                    let lit = if k > 0.0 && pull { lit + (light(flat / 255.0) - lit) * AERIAL_LIGHT * k } else { lit };
+                    let (ambient, direct) = (a, lit - a);
+                    let haze = if k > 0.0 { AERIAL_MIX * k } else { 0.0 };
+                    let lit = |i: usize| {
+                        let (to_sun, to_sky) = (sun_tint.get(i).copied().unwrap_or(1.0), sky_tint.get(i).copied().unwrap_or(1.0));
+                        let c = f64::from(base.get(i).copied().unwrap_or(255));
+                        (c * (ambient * to_sky + direct * to_sun + f * to_sky)).max(0.0)
+                    };
+                    let v = within_white([lit(0), lit(1), lit(2)]);
+                    let m = |v: f64| (v + (AERIAL_HAZE - v) * haze).round().clamp(0.0, 255.0) as u8;
+                    return Some(self.enhance([m(v[0]), m(v[1]), m(v[2]), 255]));
+                }
                 if k > 0.0 {
                     let lit = if pull { lit + (light(flat / 255.0) - lit) * AERIAL_LIGHT * k } else { lit };
                     let haze = AERIAL_MIX * k;
@@ -2584,6 +3086,119 @@ impl<'a> Colorizer<'a> {
             }
         };
         (c[3] > 0).then(|| self.enhance(c))
+    }
+}
+
+/// A colour lit past white on some channel (a saturated light's factor is well above 1: blue's for
+/// `#0000FF` is about 14) brought within 0 to 255 by pulling it toward the grey of its own Rec. 709
+/// luminance, as far as needed and no further, so it keeps its brightness where clipping each
+/// channel would lose it (#3772). A colour brighter than white is white, as white light clips it:
+/// where the light is brightest, a strongly coloured sun washes out to white, since brightness is
+/// kept before hue (`#0000FF` in full sun on a white relief is white, at hillshade 200 a pale blue).
+fn within_white(v: [f64; 3]) -> [f64; 3] {
+    let most = v[0].max(v[1]).max(v[2]);
+    if most <= 255.0 {
+        return v;
+    }
+    let y = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    if y >= 255.0 {
+        return [255.0; 3];
+    }
+    let t = (255.0 - y) / (most - y);
+    v.map(|c| (y + (c - y) * t).clamp(0.0, 255.0))
+}
+
+/// Most cells [`RasterStyle::tone_histogram`] reads (128 × 128).
+const TONE_HISTOGRAM_CELLS: u64 = 1 << 14;
+
+impl RasterStyle {
+    /// What brightness, contrast, gamma and then the tone curve make of each red, green and blue
+    /// value, as the map draws it.
+    pub fn drawn_luts(&self) -> [[u8; 256]; 3] {
+        let enhanced = enhancement_lut(self.brightness, self.contrast, self.gamma);
+        self.curve.luts().map(|curve| enhanced.map(|x| curve.get(x as usize).copied().unwrap_or(x)))
+    }
+
+    /// A colour as the map draws it after [`RasterStyle::drawn_luts`]: a legend's class swatch.
+    pub fn drawn_color(luts: &[[u8; 256]; 3], c: Rgba) -> Rgba {
+        let l = |k: usize, x: u8| luts.get(k).and_then(|t| t.get(x as usize)).copied().unwrap_or(x);
+        Rgba([l(0, c.0[0]), l(1, c.0[1]), l(2, c.0[2]), c.0[3]])
+    }
+
+    /// The tones the layer draws before its tone curve (#3148), counted over at most about 16,000
+    /// cells spread evenly over `r`: for [`Channel::All`] each colour's luma (Rec. 601), otherwise
+    /// the channel's own value. A Shaded Relief is lit here by its sun alone, without cast shadows,
+    /// sky, fill light or its other effects, so its histogram is close to the drawn one, not equal.
+    /// Cells drawn see-through are left out. The composite's tones are those after the red, green
+    /// and blue curves, which it is applied after.
+    ///
+    /// `stats` are the renderer bands' statistics without the masked pixels, as the map is drawn
+    /// with ([`RasterLayer::masked_stats`]). With dynamic range adjustment the map stretches the
+    /// pixels in view, which this, reading the whole raster, doesn't.
+    pub fn tone_histogram(&self, r: &Raster, stats: Option<&[BandStats]>, channel: crate::curve::Channel) -> [u32; 256] {
+        let mut counts = [0u32; 256];
+        // The input to the curve shown: the composite gets each colour after the channels' own
+        // curves, which stay; a channel's curve gets the colour before any.
+        let curve = match channel {
+            crate::curve::Channel::All => ToneCurve { all: Vec::new(), ..self.curve.clone() },
+            _ => ToneCurve::default(),
+        };
+        let style = RasterStyle { curve, ..self.clone() };
+        let colorizer = Colorizer::new(&style, r, stats);
+        let (w, h) = (u64::from(r.width), u64::from(r.height));
+        if w == 0 || h == 0 {
+            return counts;
+        }
+        // A step each way, so at most 128 × 128 cells are read whatever the raster's shape.
+        let side = (TONE_HISTOGRAM_CELLS as f64).sqrt();
+        let (step_x, step_y) = ((w as f64 / side).ceil().max(1.0) as i64, (h as f64 / side).ceil().max(1.0) as i64);
+        let bands = style.renderer.bands();
+        // Cells the map draws see-through (an alpha band's), left out as its statistics leave them.
+        let hidden = bands.first().and_then(|&b| r.see_through_cells(b));
+        let mut vals = vec![f32::NAN; bands.len()];
+        let (cx, cy) = r.cell_size_m();
+        let relief = match &style.renderer {
+            RasterRenderer::ShadedRelief { band, azimuth, altitude, z_factor, .. } => Some((*band, *azimuth, *altitude, *z_factor)),
+            _ => None,
+        };
+        let mut row = 0i64;
+        while row < h as i64 {
+            let mut col = 0i64;
+            while col < w as i64 {
+                if hidden.as_ref().is_some_and(|see_through| see_through(row as usize * w as usize + col as usize)) {
+                    col += step_x;
+                    continue;
+                }
+                for (v, &b) in vals.iter_mut().zip(&bands) {
+                    *v = r.value(b, col, row).unwrap_or(f32::NAN);
+                }
+                let shade = relief.and_then(|(b, az, alt, zf)| {
+                    let mut z = [0.0f64; 9];
+                    let centre = r.value(b, col, row)?;
+                    for (k, v) in z.iter_mut().enumerate() {
+                        let (dc, dr) = (k as i64 % 3 - 1, k as i64 / 3 - 1);
+                        *v = f64::from(r.value(b, col + dc, row + dr).unwrap_or(centre));
+                    }
+                    Some(hillshade(&z, cx, cy, az, alt, zf))
+                });
+                if let Some(c) = colorizer.color(&vals, shade).filter(|c| c[3] > 0) {
+                    let tone = match channel {
+                        crate::curve::Channel::All => {
+                            ((u32::from(c[0]) * 299 + u32::from(c[1]) * 587 + u32::from(c[2]) * 114 + 500) / 1000).min(255) as usize
+                        }
+                        crate::curve::Channel::Red => usize::from(c[0]),
+                        crate::curve::Channel::Green => usize::from(c[1]),
+                        crate::curve::Channel::Blue => usize::from(c[2]),
+                    };
+                    if let Some(n) = counts.get_mut(tone) {
+                        *n = n.saturating_add(1);
+                    }
+                }
+                col += step_x;
+            }
+            row += step_y;
+        }
+        counts
     }
 }
 
@@ -2635,11 +3250,14 @@ impl RasterLayer {
         let masked = self.masked_stats();
         let stats = |band: usize| masked.as_ref().and_then(|m| m.first()).or_else(|| r.bands.get(band).map(|b| &b.stats));
         let mask = &self.style.mask;
+        // A class's swatch as the map draws it: through brightness, contrast, gamma and the curve.
+        let luts = self.style.drawn_luts();
+        let drawn = |c: Rgba| RasterStyle::drawn_color(&luts, c);
         match &self.style.renderer {
             RasterRenderer::Stretch { band, ramp, invert } => {
-                let n = stats(*band).map(|s| Normalizer::new(self.style.stretch, s, &r.data_type));
+                let n = stats(*band).map(|s| Normalizer::drawn(&self.style, r, 0, s));
                 let (lo, hi) = n.map(|n| (n.lo, n.hi)).unwrap_or((0.0, 1.0));
-                vec![RasterLegend::Ramp { ramp: ramp.clone(), invert: *invert, high: fmt_num(hi), low: fmt_num(lo) }]
+                vec![RasterLegend::Ramp { ramp: ramp.clone(), invert: *invert != r.white_is_zero, high: fmt_num(hi), low: fmt_num(lo) }]
             }
             RasterRenderer::ShadedRelief { ramp: Some(ramp), band, .. } => {
                 let s = stats(*band).map(|s| (s.min, s.max)).unwrap_or((0.0, 1.0));
@@ -2661,14 +3279,14 @@ impl RasterLayer {
                     .map(|(i, b)| {
                         let label = format!("{} – {}", fmt_num(lo), fmt_num(*b));
                         lo = *b;
-                        RasterLegend::Class { color: ramp.pick(i, breaks.len()), label }
+                        RasterLegend::Class { color: drawn(ramp.pick(i, breaks.len())), label }
                     })
                     .collect()
             }
             RasterRenderer::UniqueValues { band, values, .. } => values
                 .iter()
                 .filter(|(v, _)| !mask.hides(*v as f32))
-                .map(|(v, c)| RasterLegend::Class { color: *c, label: class_label(*band, *v) })
+                .map(|(v, c)| RasterLegend::Class { color: drawn(*c), label: class_label(*band, *v) })
                 .collect(),
             RasterRenderer::Colormap => {
                 let ColorHint::Palette(p) = &r.color else { return Vec::new() };
@@ -2678,7 +3296,9 @@ impl RasterLayer {
                 cats.iter()
                     .filter(|v| **v >= 0.0 && !mask.hides(**v as f32))
                     .filter_map(|v| {
-                        p.get(*v as usize).filter(|c| c[3] > 0).map(|c| RasterLegend::Class { color: Rgba(*c), label: class_label(0, *v) })
+                        p.get(*v as usize)
+                            .filter(|c| c[3] > 0)
+                            .map(|c| RasterLegend::Class { color: drawn(Rgba(*c)), label: class_label(0, *v) })
                     })
                     .collect()
             }
@@ -2790,7 +3410,9 @@ impl RasterLayer {
                     (ColorHint::Palette(p), Some(left)) if !own => {
                         let label = |v: f64| r.bands.first().and_then(|b| b.class_name(v)).map_or_else(|| fmt_num(v), str::to_owned);
                         let shown = left.iter().filter(|v| **v >= 0.0 && !self.style.mask.hides(**v as f32));
-                        Some(shown.filter_map(|v| p.get(*v as usize).filter(|c| c[3] > 0).map(|c| (Rgba(*c), label(*v)))).collect())
+                        let luts = self.style.drawn_luts();
+                        let colour = |c: &[u8; 4]| RasterStyle::drawn_color(&luts, Rgba(*c));
+                        Some(shown.filter_map(|v| p.get(*v as usize).filter(|c| c[3] > 0).map(|c| (colour(c), label(*v)))).collect())
                     }
                     _ => Some(classes().collect()),
                 }
@@ -2843,10 +3465,12 @@ impl RasterLayer {
             path,
             file_name: _,
             embedded,
+            embedded_same: _,
             subdataset: _,
             crs: _,
             time_zarr,
             placement: _,
+            rows,
             style: _,
             data: _,
             error: _,
@@ -2865,6 +3489,7 @@ impl RasterLayer {
             failures: _,
             lost_said: _,
             look_lost: _,
+            values_checked: _,
             dropped: _,
             written: _,
             anonymous: _,
@@ -2888,6 +3513,10 @@ impl RasterLayer {
         {
             out.push((crate::LayerRole::ZarrStore, store.as_str(), true, crate::paths::is_local(store)));
         }
+        // An address the layer was read from, kept as the project keeps any other.
+        if let Some(RowsOf { url, bytes: _, bbox: _ }) = rows {
+            out.push((crate::LayerRole::RowsAddress, url.as_str(), true, false));
+        }
         out
     }
 
@@ -2896,6 +3525,7 @@ impl RasterLayer {
         match role {
             crate::LayerRole::Raster => self.path.as_mut(),
             crate::LayerRole::ZarrStore => Some(&mut self.time_zarr.as_mut()?.store),
+            crate::LayerRole::RowsAddress => Some(&mut self.rows.as_mut()?.url),
             _ => None,
         }
     }
@@ -2950,6 +3580,7 @@ mod tests {
             z_factor,
             shadow,
             sky,
+            texture: 0.0,
             fill: 0.0,
             rock: None,
             ambient: None,
@@ -2959,6 +3590,9 @@ mod tests {
             terrain_type: 0.0,
             flats: None,
             generalize: 0.0,
+            sun_color: None,
+            shadow_color: None,
+            adapt: 0.0,
         }
     }
 
@@ -3119,6 +3753,47 @@ mod tests {
         assert_eq!(rl.legend().len(), 2, "the Layers pane alike");
     }
 
+    /// The composite's histogram shows the colours after the red, green and blue curves, which
+    /// it is applied after; a channel's shows the colours before any curve (#3148).
+    #[test]
+    fn the_composite_histogram_follows_the_channel_curves() {
+        use crate::curve::Channel;
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 1.0, pixel_width: 0.01, pixel_height: -0.01 };
+        let r = Raster::new("grey", 2, 1, vec![vec![0.0, 255.0]], gt, Crs::LonLat, None, ColorHint::Gray, "UInt8").unwrap();
+        let mut style = RasterStyle::default_for(&r);
+        let top = |h: [u32; 256]| h.iter().rposition(|n| *n > 0);
+        let luma = |c: [u8; 4]| ((u32::from(c[0]) * 299 + u32::from(c[1]) * 587 + u32::from(c[2]) * 114 + 500) / 1000) as usize;
+        let drawn = |style: &RasterStyle| Colorizer::new(style, &r, None).color(&[255.0], None).unwrap_or_default();
+        let plain = drawn(&style);
+        assert_eq!(top(style.tone_histogram(&r, None, Channel::All)), Some(luma(plain)));
+        style.curve.set(Channel::Red, vec![[0, 0], [255, 128]]);
+        let after_red = drawn(&style);
+        assert_ne!(after_red, plain, "the red curve changes the colour");
+        style.curve.set(Channel::All, vec![[0, 40], [255, 200]]);
+        // The brightest colour after the red curve, its luma, the composite left out.
+        assert_eq!(top(style.tone_histogram(&r, None, Channel::All)), Some(luma(after_red)));
+        assert_eq!(top(style.tone_histogram(&r, None, Channel::Red)), Some(usize::from(plain[0])), "before the red curve");
+        assert_eq!(style.tone_histogram(&r, None, Channel::All).iter().sum::<u32>(), 2);
+    }
+
+    /// A legend's class swatches are the colours the map draws: through the tone curve (#3148).
+    #[test]
+    fn legend_swatches_go_through_the_curve() {
+        use crate::curve::Channel;
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 1.0, pixel_width: 0.01, pixel_height: -0.01 };
+        let r = Raster::new("lc", 2, 1, vec![vec![1.0, 2.0]], gt, Crs::LonLat, None, ColorHint::Gray, "UInt8").unwrap();
+        let mut rl = RasterLayer::from_path(r, "lc.tif");
+        let values = vec![(1.0, Rgba::rgb(255, 255, 255)), (2.0, Rgba::rgb(0, 100, 200))];
+        rl.style.renderer = RasterRenderer::UniqueValues { band: 0, ramp: Ramp::Harbour, values };
+        let swatches = |rl: &RasterLayer| rl.legend_classes(true).unwrap_or_default().into_iter().map(|(c, _)| c).collect::<Vec<_>>();
+        assert_eq!(swatches(&rl), [Rgba::rgb(255, 255, 255), Rgba::rgb(0, 100, 200)]);
+        rl.style.curve.set(Channel::Red, vec![[0, 0], [255, 128]]);
+        let drawn = swatches(&rl);
+        assert_eq!(drawn.first(), Some(&Rgba::rgb(128, 255, 255)), "white, its red halved as the map draws it");
+        let c = Colorizer::new(&rl.style, rl.data.as_deref().unwrap(), None);
+        assert_eq!(drawn.get(1).map(|c| c.0), c.color(&[2.0], None), "the swatch is the pixel's colour");
+    }
+
     /// A mask decides what a legend lists (#1679): one hiding every pixel leaves no Unique Values
     /// class, unless every class is asked for; a colour table over 300 values that a mask brings
     /// down to five lists those five; a mask over more cells than its statistics read is a sample.
@@ -3243,6 +3918,29 @@ mod tests {
         Raster::new("dem", 4, 4, vec![data], gt, Crs::LonLat, None, ColorHint::Gray, "Float32").unwrap()
     }
 
+    /// A layer sharing another's file gets that file back when read, though two layers have one id
+    /// (a project edited by hand or corrupted), whichever of theirs it shares.
+    #[test]
+    fn a_shared_file_is_read_back_though_two_layers_have_one_id() {
+        #[derive(Serialize, Deserialize)]
+        struct Saved {
+            #[serde(with = "shared_files")]
+            layers: Vec<crate::Layer>,
+        }
+        let (a, b) = (Arc::new(b"first".to_vec()), Arc::new(b"second".to_vec()));
+        let layer = |id, file: &Arc<Vec<u8>>| crate::Layer::new_raster(id, "pdf", RasterLayer::from_shared(dem(), "a.pdf", file.clone()));
+        // Either order: an id two layers have can't tell them apart.
+        for (layers, want) in [
+            (vec![layer(1, &a), layer(1, &b), layer(2, &a)], [b"first".as_slice(), b"second", b"first"]),
+            (vec![layer(1, &b), layer(1, &a), layer(2, &a)], [b"second".as_slice(), b"first", b"first"]),
+        ] {
+            let text = serde_json::to_string(&Saved { layers }).unwrap();
+            let read: Saved = serde_json::from_str(&text).unwrap();
+            let files: Vec<&[u8]> = read.layers.iter().map(|l| l.raster.as_ref().unwrap().embedded.as_ref().unwrap().as_slice()).collect();
+            assert_eq!(files, want);
+        }
+    }
+
     /// What reading the pixels lost is said once; a look applied after that (bands the file
     /// hasn't) says what it lost on its own, not the pixels' losses again.
     #[test]
@@ -3263,6 +3961,204 @@ mod tests {
         let mut rl = RasterLayer::in_place(r, "test://look-first.tif").with_look(AddressLook { bands: vec![9], range: None });
         assert_eq!(rl.lost_unsaid().len(), 2);
         assert!(rl.lost_unsaid().is_empty());
+    }
+
+    /// A layer saved before its pixels arrived takes its address's range when they do, which may
+    /// be of the inverted values: said (#2761).
+    #[test]
+    fn an_address_range_saved_before_its_pixels_is_said() {
+        let mut r = dem();
+        r.white_is_zero = true;
+        let mut rl = RasterLayer::from_path(dem(), "scene.tif");
+        (rl.restyle, rl.look) = (true, Some(AddressLook { bands: Vec::new(), range: Some((1.0, 2.0)) }));
+        (rl.values_checked, rl.data) = (false, None);
+        rl.land(Ok(Arc::new(r)));
+        assert!(matches!(rl.style.stretch, Stretch::Custom { .. }));
+        assert!(rl.lost_unsaid().iter().any(|n| format!("{n:?}").contains("0 is white")));
+    }
+
+    /// However it is stretched, a raster whose 0 is white draws each value as one whose 0 is black
+    /// draws it mirrored, as it was drawn when its values were inverted as they were read (#2761).
+    #[test]
+    fn white_is_zero_draws_as_the_mirrored_values() {
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 0.0, pixel_width: 1.0, pixel_height: -1.0 };
+        let of = |v: Vec<f32>| Raster::new("g", v.len() as u32, 1, vec![v], gt, Crs::LonLat, None, ColorHint::Gray, "UInt8").unwrap();
+        let spread: Vec<f32> = (0..2000).map(|i| ((i * i) % 211 + 20) as f32).collect();
+        // Nine cells in ten one value, and two values alone.
+        let skewed: Vec<f32> = (0..2000).map(|i| if i % 10 > 0 { 5.0 } else { (i % 250) as f32 }).collect();
+        let two: Vec<f32> = (0..2000).map(|i| if i % 10 > 0 { 0.0 } else { 255.0 }).collect();
+        for values in [spread, skewed, two] {
+            let mirrored = of(values.iter().map(|v| 255.0 - v).collect());
+            let mut white = of(values.clone());
+            white.white_is_zero = true;
+            for stretch in [
+                Stretch::None,
+                Stretch::MinMax,
+                Stretch::PercentClip { low: 0.5, high: 0.5 },
+                Stretch::PercentClip { low: 0.0, high: 25.0 },
+                Stretch::PercentClip { low: 10.0, high: 0.0 },
+                Stretch::StandardDeviation { n: 1.0 },
+                Stretch::HistogramEqualize,
+            ] {
+                for invert in [false, true] {
+                    let mut style = RasterStyle::default_for(&white);
+                    style.renderer = RasterRenderer::Stretch { band: 0, ramp: Ramp::gray(), invert };
+                    style.stretch = stretch;
+                    let (a, b) = (Colorizer::new(&style, &white, None), Colorizer::new(&style, &mirrored, None));
+                    for v in &values {
+                        let (a, b) = (a.color(&[*v], None).unwrap()[0], b.color(&[255.0 - v], None).unwrap()[0]);
+                        assert!(a.abs_diff(b) <= 1, "{stretch:?}, inverted {invert}, value {v}: {a}, not {b}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A layer opened with its file missing is checked when the file is found: its style's values are
+    /// said once, and not again by another repair (#2761).
+    #[test]
+    fn a_repaired_layer_says_its_values_are_stored() {
+        let mut r = dem();
+        r.white_is_zero = true;
+        let path = std::env::temp_dir().join(format!("rustgis-repaired-white-{}.tif", std::process::id()));
+        std::fs::write(&path, rustgis_data::raster::geotiff::write(&r, 0).unwrap()).unwrap();
+        let mut rl = RasterLayer::from_path(r, "gone.tif");
+        rl.style.stretch = Stretch::custom(1.0, 2.0);
+        // As a project opens it, its file missing.
+        (rl.values_checked, rl.data) = (false, None);
+        let said = |rl: &mut RasterLayer| rl.lost_unsaid().iter().any(|n| format!("{n:?}").contains("0 is white"));
+        let mut found = rl.relinked(path.to_str().unwrap(), None).unwrap();
+        assert!(said(&mut found));
+        assert!(!said(&mut found.relinked(path.to_str().unwrap(), None).unwrap()));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// A 1-bit grey picture opens black and white, including a warped scan with alpha;
+    /// grey files of 2 or 4 bits with few values still open as classes.
+    #[test]
+    fn a_one_bit_scan_is_black_and_white() {
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 2.0, pixel_width: 1.0, pixel_height: -1.0 };
+        let mut r = Raster::new("scan", 2, 2, vec![vec![0.0, 1.0, 1.0, 0.0]], gt, Crs::LonLat, None, ColorHint::Gray, "UInt8").unwrap();
+        assert!(matches!(RasterStyle::default_for(&r).renderer, RasterRenderer::UniqueValues { .. }), "classes, from no file");
+        for bits in [2, 4] {
+            r.sample_bits = Some(bits);
+            assert!(matches!(RasterStyle::default_for(&r).renderer, RasterRenderer::UniqueValues { .. }), "{bits}-bit classes");
+        }
+        r.sample_bits = Some(1);
+        let style = RasterStyle::default_for(&r);
+        assert!(matches!(style.renderer, RasterRenderer::Stretch { .. }) && style.stretch == Stretch::MinMax, "{style:?}");
+        let drawn = |r: &Raster| {
+            let c = Colorizer::new(&style, r, None);
+            [0.0, 1.0].map(|v| c.color(&[v], None).unwrap())
+        };
+        assert_eq!(drawn(&r), [[0, 0, 0, 255], [255, 255, 255, 255]]);
+        r.white_is_zero = true;
+        assert_eq!(drawn(&r), [[255, 255, 255, 255], [0, 0, 0, 255]]);
+        for value in [0.0, 1.0] {
+            let mut constant =
+                Raster::new("blank scan", 2, 2, vec![vec![value; 4]], gt, Crs::LonLat, None, ColorHint::Gray, "UInt8").unwrap();
+            constant.sample_bits = Some(1);
+            for white_is_zero in [false, true] {
+                constant.white_is_zero = white_is_zero;
+                let style = RasterStyle::default_for(&constant);
+                assert_eq!(style.stretch, Stretch::MinMax);
+                let c = Colorizer::new(&style, &constant, None);
+                let expected = if (value == 1.0) != white_is_zero { 255 } else { 0 };
+                assert_eq!(c.color(&[value], None), Some([expected, expected, expected, 255]));
+            }
+        }
+        // A palette file keeps its colours.
+        r.color = ColorHint::Palette(vec![[200, 0, 0, 255], [0, 0, 200, 255]]);
+        assert_eq!(RasterStyle::default_for(&r).renderer, RasterRenderer::Colormap);
+    }
+
+    #[test]
+    fn a_one_bit_scan_with_alpha_is_black_and_white() {
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 2.0, pixel_width: 1.0, pixel_height: -1.0 };
+        let mut with_alpha = Raster::new(
+            "warped scan",
+            2,
+            2,
+            vec![vec![0.0, 1.0, 1.0, 0.0], vec![255.0, 255.0, 0.0, 0.0]],
+            gt,
+            Crs::LonLat,
+            None,
+            ColorHint::GrayAlpha,
+            "UInt8",
+        )
+        .unwrap();
+        with_alpha.sample_bits = Some(1);
+        let style = RasterStyle::default_for(&with_alpha);
+        assert!(matches!(style.renderer, RasterRenderer::Stretch { band: 0, .. }) && style.stretch == Stretch::MinMax, "{style:?}");
+        let c = Colorizer::new(&style, &with_alpha, None);
+        assert_eq!([0.0, 1.0].map(|v| c.color(&[v], None).unwrap()), [[0, 0, 0, 255], [255, 255, 255, 255]]);
+    }
+
+    #[test]
+    fn a_constant_one_bit_white_is_zero_scan_needs_no_range_warning() {
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 2.0, pixel_width: 1.0, pixel_height: -1.0 };
+        let mut r = Raster::new("blank", 2, 2, vec![vec![1.0; 4]], gt, Crs::LonLat, None, ColorHint::Gray, "UInt8").unwrap();
+        r.sample_bits = Some(1);
+        r.white_is_zero = true;
+        let mut layer = RasterLayer::from_path(r.clone(), "blank.tif");
+        assert_eq!(layer.style.stretch, Stretch::MinMax);
+        assert!(layer.lost_unsaid().is_empty());
+        // As a saved layer's pixels land: computed bounds are safe, custom bounds still need a look.
+        for (stretch, said) in [(Stretch::MinMax, false), (Stretch::custom(0.0, 1.0), true), (Stretch::custom(0.0, 2.0), true)] {
+            layer.style.stretch = stretch;
+            layer.data = None;
+            layer.values_checked = false;
+            layer.land(Ok(Arc::new(r.clone())));
+            assert_eq!(layer.lost_unsaid().iter().any(|n| format!("{n:?}").contains("0 is white")), said);
+        }
+    }
+
+    /// A file whose 0 is white draws its lowest value white, its legend the same way round, and an
+    /// inverted ramp the other way; a saved style that names values is said to need a look, one
+    /// worked out from the pixels isn't (#2761).
+    #[test]
+    fn white_is_zero_is_drawn_the_other_way_round() {
+        let mut r = dem();
+        r.white_is_zero = true;
+        let (lo, hi) = (r.bands[0].stats.min as f32, r.bands[0].stats.max as f32);
+        let mut style = RasterStyle::default_for(&r);
+        style.renderer = RasterRenderer::Stretch { band: 0, ramp: Ramp::gray(), invert: false };
+        style.stretch = Stretch::MinMax;
+        let drawn = |style: &RasterStyle, r: &Raster| {
+            let c = Colorizer::new(style, r, None);
+            [lo, hi].map(|v| c.color(&[v], None).unwrap()[0])
+        };
+        let mut plain = r.clone();
+        plain.white_is_zero = false;
+        let [dark, light] = drawn(&style, &plain);
+        assert!(dark < light);
+        assert_eq!(drawn(&style, &r), [light, dark]);
+        let mut rl = RasterLayer::from_path(r.clone(), "w.tif");
+        rl.style = style.clone();
+        assert!(matches!(rl.legend()[0], RasterLegend::Ramp { invert: true, .. }));
+        style.invert_ramp();
+        assert_eq!(drawn(&style, &r), [dark, light]);
+        // Read again for a saved project: said for fixed bounds alone.
+        for (stretch, said) in [
+            (Stretch::MinMax, false),
+            (Stretch::PercentClip { low: 2.0, high: 2.0 }, false),
+            (Stretch::PercentClip { low: 0.0, high: 25.0 }, false),
+            (Stretch::HistogramEqualize, false),
+            (Stretch::custom(1.0, 2.0), true),
+        ] {
+            for (raster, white) in [(&r, true), (&plain, false)] {
+                rl.style.stretch = stretch;
+                rl.data = None;
+                rl.look_lost = None;
+                // As a project opens it.
+                rl.values_checked = false;
+                rl.land(Ok(Arc::new(raster.clone())));
+                assert_eq!(rl.lost_unsaid().iter().any(|n| format!("{n:?}").contains("0 is white")), said && white);
+                // Read again this session: not said again.
+                rl.land(Ok(Arc::new(raster.clone())));
+                assert_eq!(rl.look_lost, None);
+            }
+        }
     }
 
     /// A project file may ask for any band number: the one past the last `usize` is said by
@@ -3289,8 +4185,24 @@ mod tests {
         let c = Colorizer::new(&u, &r, None);
         assert!(c.color(&[3.0], None).is_some());
         assert_eq!(c.color(&[3.5], None), None);
-        let k = RasterStyle { renderer: classify(&r, 0, 3, ClassMethod::EqualInterval, Ramp::Ember), ..s };
+        let k = RasterStyle { renderer: classify(&r, 0, 3, ClassMethod::EqualInterval, Ramp::Ember), ..s.clone() };
         assert!(Colorizer::new(&k, &r, None).color(&[5.0], None).is_some());
+        // Classes past a qualitative ramp's stops take its own colours for them (#3586), worked
+        // out once for the drawing; no breaks draw in the first colour.
+        let breaks: Vec<f64> = (1..=12).map(f64::from).collect();
+        let ramp = Ramp::from_name("Accent").unwrap();
+        assert!(ramp.is_qualitative());
+        let renderer = RasterRenderer::Classify { band: 0, method: ClassMethod::Manual, ramp: ramp.clone(), breaks, classes: 12 };
+        let k = RasterStyle { renderer, ..s.clone() };
+        let c = Colorizer::new(&k, &r, None);
+        for class in 0..12 {
+            assert_eq!(c.color(&[class as f32 + 0.5], None), Some(ramp.pick(class, 12).0), "class {class}");
+        }
+        assert_ne!(c.color(&[8.5], None), c.color(&[0.5], None));
+        let renderer =
+            RasterRenderer::Classify { band: 0, method: ClassMethod::Manual, ramp: ramp.clone(), breaks: Vec::new(), classes: 0 };
+        let k = RasterStyle { renderer, ..s };
+        assert_eq!(Colorizer::new(&k, &r, None).color(&[3.0], None), Some(ramp.pick(0, 0).0));
     }
 
     /// A style mask's statistics leave out the cells a colour band's alpha draws see-through, as
@@ -3545,6 +4457,7 @@ mod tests {
             z_factor: 1.0,
             shadow: 0.0,
             sky: 0.0,
+            texture: 0.0,
             fill: 0.0,
             rock,
             ambient: None,
@@ -3554,6 +4467,9 @@ mod tests {
             terrain_type: 0.0,
             flats: None,
             generalize: 0.0,
+            sun_color: None,
+            shadow_color: None,
+            adapt: 0.0,
         };
         let (mut rocky, mut plain) = (RasterStyle::default_for(&r), RasterStyle::default_for(&r));
         (rocky.renderer, plain.renderer) = (relief(Some(rock)), relief(None));
@@ -3605,6 +4521,7 @@ mod tests {
             z_factor: 1.0,
             shadow: 0.0,
             sky: 0.0,
+            texture: 0.0,
             fill: 0.0,
             rock: None,
             ambient,
@@ -3614,6 +4531,9 @@ mod tests {
             terrain_type: 0.0,
             flats: None,
             generalize: 0.0,
+            sun_color: None,
+            shadow_color: None,
+            adapt: 0.0,
         };
         let relief = |altitude, ambient, balanced| tinted_relief(None, altitude, ambient, balanced);
         // Grey relief: white shaded, so a channel is 255 times the light.
@@ -3696,6 +4616,7 @@ mod tests {
             z_factor: 1.0,
             shadow: 0.0,
             sky: 0.0,
+            texture: 0.0,
             fill: 0.0,
             rock,
             ambient,
@@ -3705,7 +4626,81 @@ mod tests {
             terrain_type: 0.0,
             flats: None,
             generalize: 0.0,
+            sun_color: None,
+            shadow_color: None,
+            adapt: 0.0,
         }
+    }
+
+    /// Coloured light (#3772): each colour is scaled to unit luminance; with none (or both null)
+    /// the relief is painted exactly as before; with a warm sun and a cool shadow, a grey relief's
+    /// light keeps about its brightness, its shaded slopes turn bluer and its lit slopes warmer.
+    #[test]
+    fn coloured_light_tints_without_changing_brightness() {
+        let luma = |t: [f64; 3]| 0.2126 * t[0] + 0.7152 * t[1] + 0.0722 * t[2];
+        for c in [Rgba::rgb(0xFF, 0xFB, 0xF3), Rgba::rgb(0x95, 0xA7, 0xBB), Rgba::rgb(10, 200, 30)] {
+            assert!((luma(light_tint(Some(c))) - 1.0).abs() < 1e-12, "{c:?}");
+        }
+        assert_eq!(light_tint(None), [1.0; 3]);
+        assert_eq!(light_tint(Some(Rgba::rgb(0, 0, 0))), [1.0; 3], "no hue to scale: white");
+        let (r, mut style) = heights_relief(lit_relief(None, 40.0, Some(0.45), true, None, 0.0));
+        let plain = Colorizer::new(&style, &r, None);
+        let paint = |c: &Colorizer, h: u8| c.color_lit(&[50.0], Some(h), Some(200), Some(30), None).unwrap();
+        let white: Vec<_> = (0..=255).map(|h| paint(&plain, h)).collect();
+        if let RasterRenderer::ShadedRelief { sun_color, shadow_color, .. } = &mut style.renderer {
+            (*sun_color, *shadow_color) = (Some(Rgba::rgb(0xFF, 0xFB, 0xF3)), Some(Rgba::rgb(0x95, 0xA7, 0xBB)));
+        }
+        let tinted = Colorizer::new(&style, &r, None);
+        let grey = |c: [u8; 4]| 0.2126 * f64::from(c[0]) + 0.7152 * f64::from(c[1]) + 0.0722 * f64::from(c[2]);
+        for h in [0u8, 40, 120, 200, 255] {
+            let (w, t) = (white[h as usize], paint(&tinted, h));
+            assert!((grey(w) - grey(t)).abs() <= 2.0, "{h}: {w:?} {t:?}: the brightness kept");
+        }
+        // Saturated colours keep the brightness too: a channel past white is brought back toward
+        // the colour's grey, not clipped alone (#0000FF's blue factor is about 14).
+        for (sun_c, sky_c) in [(Rgba::rgb(0, 0, 255), None), (Rgba::rgb(255, 0, 0), Some(Rgba::rgb(0, 0, 255)))] {
+            let mut strong = style.clone();
+            if let RasterRenderer::ShadedRelief { sun_color, shadow_color, .. } = &mut strong.renderer {
+                (*sun_color, *shadow_color) = (Some(sun_c), sky_c);
+            }
+            let strong = Colorizer::new(&strong, &r, None);
+            for h in [0u8, 40, 120, 200, 255] {
+                let (w, t) = (white[h as usize], paint(&strong, h));
+                assert!((grey(w) - grey(t)).abs() <= 2.0, "{sun_c:?} {h}: {w:?} {t:?}: the brightness kept");
+            }
+        }
+        let pulled = within_white([0.0, 0.0, 3000.0]);
+        assert!((luma(pulled) - 0.0722 * 3000.0).abs() < 1e-9 && (pulled[2] - 255.0).abs() < 1e-9, "{pulled:?}");
+        assert!(pulled[0] > 200.0 && pulled[0] == pulled[1], "toward its grey: {pulled:?}");
+        assert_eq!(within_white([10.0, 20.0, 255.0]), [10.0, 20.0, 255.0], "within white, as it is");
+        assert_eq!(within_white([400.0, 400.0, 400.0]), [255.0; 3], "brighter than white: white");
+        // In shadow (only the sky's light), blue over red; in the sun, less so.
+        let shade = paint(&tinted, 0);
+        let sun = paint(&tinted, 255);
+        assert!(i32::from(shade[2]) - i32::from(shade[0]) > 20, "{shade:?}");
+        assert!(i32::from(sun[2]) - i32::from(sun[0]) < i32::from(shade[2]) - i32::from(shade[0]), "{sun:?} {shade:?}");
+        // Null colours draw today's pixels.
+        if let RasterRenderer::ShadedRelief { sun_color, shadow_color, .. } = &mut style.renderer {
+            (*sun_color, *shadow_color) = (None, None);
+        }
+        let again = Colorizer::new(&style, &r, None);
+        assert!((0..=255).all(|h| paint(&again, h) == white[h as usize]));
+        // Explicit white draws exactly as none does, on a coloured ramp too.
+        let (ramped, mut set) = heights_relief(lit_relief(Some(Ramp::Terrain), 40.0, Some(0.45), true, None, 0.0));
+        let none = Colorizer::new(&set, &ramped, None);
+        let before: Vec<_> = (0..=255).map(|h| paint(&none, h)).collect();
+        if let RasterRenderer::ShadedRelief { sun_color, shadow_color, .. } = &mut set.renderer {
+            (*sun_color, *shadow_color) = (Some(Rgba::rgb(255, 255, 255)), Some(Rgba::rgb(255, 255, 255)));
+        }
+        let explicit = Colorizer::new(&set, &ramped, None);
+        assert!((0..=255).all(|h| paint(&explicit, h) == before[h as usize]));
+        // Any grey too: #050505 is no hue, exactly white light, not 1 plus a rounding error.
+        assert_eq!(light_tint(Some(Rgba::rgb(5, 5, 5))), [1.0; 3]);
+        if let RasterRenderer::ShadedRelief { sun_color, shadow_color, .. } = &mut set.renderer {
+            (*sun_color, *shadow_color) = (Some(Rgba::rgb(5, 5, 5)), Some(Rgba::rgb(128, 128, 128)));
+        }
+        let greys = Colorizer::new(&set, &ramped, None);
+        assert!((0..=255).all(|h| paint(&greys, h) == before[h as usize]));
     }
 
     /// Without aerial perspective (#3141), its default, a Shaded Relief is painted exactly as before
@@ -4011,6 +5006,217 @@ mod tests {
         assert_ne!(*shadow, traced(&raw).0, "the tower's shadow is softened");
     }
 
+    /// A generalised relief (#3145) with both cast shadows and sky asked for at once smooths its
+    /// grid once, for both traces, and both grids land.
+    #[test]
+    fn a_reliefs_shadows_and_sky_share_one_smoothed_grid() {
+        let mut rl = tower(1.0);
+        let name = "shares its smoothing";
+        rl.data = rl.data.as_deref().cloned().map(|mut r| {
+            r.name = name.into();
+            Arc::new(r)
+        });
+        if let RasterRenderer::ShadedRelief { generalize, sky, .. } = &mut rl.style.renderer {
+            (*generalize, *sky) = (90.0, 1.0);
+        }
+        {
+            // Both asked while neither has started tracing.
+            let _hold = hold_cast_shadows();
+            assert_eq!(rl.cast_shadows(false, (0, 1), || {}), CastShadows::Pending);
+            assert_eq!(rl.sky_view(false, (0, 1), || {}), CastShadows::Pending);
+        }
+        assert!(matches!(rl.cast_shadows(true, (0, 1), || {}), CastShadows::Ready(_)));
+        assert!(matches!(rl.sky_view(true, (0, 1), || {}), CastShadows::Ready(_)));
+        assert_eq!(crate::generalize::smoothings_of(name), 1);
+    }
+
+    /// A shared smoothing keeps only heights: one stopped with the grid that started it, or refused
+    /// for that grid's plan, is worked out again by the next grid that reads it, under its own stop
+    /// and plan; heights worked out are read by the next with no smoothing (#3466 review).
+    #[test]
+    fn a_shared_smoothing_keeps_only_heights() {
+        use crate::shadow::Unlit;
+        let heights = tower(0.0).data.as_deref().cloned().unwrap();
+        for failed in [Unlit::Stopped, Unlit::TooLarge { bytes: 2, limit: 1 }] {
+            let cell = SharedSmoothing::default();
+            let go = std::sync::atomic::AtomicBool::new(false);
+            let fits = |_| Ok(());
+            assert_eq!(shared_smoothed(&cell, &go, 1, || Err(failed.clone()), fits).err(), Some(failed.clone()));
+            let worked = shared_smoothed(&cell, &go, 1, || Ok(heights.clone()), fits).map(|(h, _)| h);
+            assert!(worked.is_ok(), "{failed:?}: smoothed again, under the next grid's stop and plan");
+            let kept =
+                shared_smoothed(&cell, &go, 1, || panic!("{failed:?}: kept heights are read, not smoothed again"), fits).map(|(h, _)| h);
+            assert!(kept.is_ok_and(|k| worked.is_ok_and(|w| Arc::ptr_eq(&k, &w))));
+        }
+    }
+
+    /// A grid that waits for another's smoothing stops waiting when it is stopped itself, rather
+    /// than block until that one is done (#3466 review).
+    #[test]
+    fn a_grid_waiting_for_a_shared_smoothing_stops_with_its_own_stop() {
+        use std::sync::atomic::AtomicBool;
+        let cell = Arc::new(SharedSmoothing::default());
+        let smoothing = cell.lock().unwrap_or_else(|e| e.into_inner());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (sent, got) = std::sync::mpsc::channel();
+        {
+            let (cell, stop) = (cell.clone(), stop.clone());
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _ = sent.send(shared_smoothed(&cell, &stop, 1, || Err(crate::shadow::Unlit::Failed), |_| Ok(())).map(|_| ()).err());
+                })
+                .expect("a thread for the waiting grid");
+        }
+        // Waiting for the smoothing held here, then stopped.
+        assert!(light_hooks::seen(&format!("waits {:p}", &*cell), 1), "the grid waits for the held smoothing");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let waited = got.recv_timeout(std::time::Duration::from_secs(5));
+        drop(smoothing);
+        assert_eq!(waited, Ok(Some(crate::shadow::Unlit::Stopped)));
+    }
+
+    /// A grid refused for its smoothing's memory and one refused for its own trace's are said by the
+    /// phase that doesn't fit (#3466 review).
+    #[test]
+    fn a_grid_refused_for_memory_says_which_phase() {
+        use crate::shadow::Unlit;
+        let smoothing = unlit_said("Cast shadows aren't drawn", Unlit::TooLarge { bytes: 3 << 20, limit: 2 << 20 });
+        assert!(smoothing.contains("smoothing its heights") && smoothing.contains("3 MiB"), "{smoothing}");
+        let trace = unlit_said("Cast shadows aren't drawn", Unlit::TraceTooLarge { traces: 3, bytes: 3 << 20, limit: 2 << 20 });
+        assert!(
+            trace.contains("its smoothed heights and the 3 traces reading them need 3 MiB") && !trace.contains("smoothing its"),
+            "{trace}"
+        );
+    }
+
+    /// A grid that reads another's smoothed heights plans all the traces reading them together, its
+    /// own and the others', beside the smoothing: with room for the smoothing and one trace, a copy
+    /// lit by another sun that shares the smoothing is refused for its trace (#3466 review).
+    #[test]
+    fn a_grid_reading_shared_heights_plans_every_trace_on_them() {
+        let mut rl = tower(1.0);
+        let name = "two suns on one smoothing";
+        rl.data = rl.data.as_deref().cloned().map(|mut r| {
+            r.name = name.into();
+            Arc::new(r)
+        });
+        if let RasterRenderer::ShadedRelief { generalize, .. } = &mut rl.style.renderer {
+            *generalize = 90.0;
+        }
+        let mut copy = rl.clone();
+        if let RasterRenderer::ShadedRelief { azimuth, .. } = &mut copy.style.renderer {
+            *azimuth = 0.0;
+        }
+        let r = rl.data.clone().unwrap();
+        crate::generalize::limit_for(name, crate::generalize::traced_bytes(&r, 90.0, 1));
+        // One trace held while the other grid reads the same heights.
+        light_hooks::hold(name);
+        assert_eq!(rl.cast_shadows(false, (0, 1), || {}), CastShadows::Pending);
+        assert_eq!(copy.cast_shadows(false, (9, 1), || {}), CastShadows::Pending);
+        let one_held = light_hooks::seen(&format!("held {name}"), 1) && light_hooks::seen(&format!("done {name}"), 1);
+        let grids = [rl.cast_shadows(false, (0, 1), || {}), copy.cast_shadows(false, (9, 1), || {})];
+        light_hooks::release(name);
+        assert!(one_held, "one trace runs, the other is refused");
+        let running = grids.iter().filter(|g| **g == CastShadows::Pending).count();
+        let refused = grids.iter().filter(|g| matches!(g, CastShadows::Unavailable(e) if e.contains("traces reading them"))).count();
+        assert_eq!((running, refused), (1, 1), "one grid smooths and traces, the other's trace doesn't fit beside it");
+        assert_eq!(crate::generalize::smoothings_of(name), 1);
+    }
+
+    /// Traces on shared smoothed heights are counted while they run: with room for two, a third
+    /// sun's is refused while two run, and drawn when asked again once they have ended (#3466
+    /// review).
+    #[test]
+    fn a_trace_refused_beside_others_is_drawn_once_they_end() {
+        let mut rl = tower(1.0);
+        let name = "three suns on one smoothing";
+        rl.data = rl.data.as_deref().cloned().map(|mut r| {
+            r.name = name.into();
+            Arc::new(r)
+        });
+        if let RasterRenderer::ShadedRelief { generalize, .. } = &mut rl.style.renderer {
+            *generalize = 90.0;
+        }
+        let lit = |azimuth: f64| {
+            let mut copy = rl.clone();
+            if let RasterRenderer::ShadedRelief { azimuth: a, .. } = &mut copy.style.renderer {
+                *a = azimuth;
+            }
+            copy
+        };
+        let suns = [(lit(0.0), (0, 1)), (lit(120.0), (5, 1)), (lit(240.0), (9, 1))];
+        let r = rl.data.clone().unwrap();
+        crate::generalize::limit_for(name, crate::generalize::traced_bytes(&r, 90.0, 2));
+        light_hooks::hold(name);
+        for (sun, owner) in &suns {
+            assert_eq!(sun.cast_shadows(false, *owner, || {}), CastShadows::Pending);
+        }
+        // Two traces held, the third refused.
+        let two_held = light_hooks::seen(&format!("held {name}"), 2) && light_hooks::seen(&format!("done {name}"), 1);
+        let grids: Vec<_> = suns.iter().map(|(sun, owner)| sun.cast_shadows(false, *owner, || {})).collect();
+        light_hooks::release(name);
+        assert!(two_held, "two traces run, the third is refused: {grids:?}");
+        let refused = grids.iter().position(|g| matches!(g, CastShadows::Unavailable(e) if e.contains("traces reading them")));
+        assert_eq!(grids.iter().filter(|g| **g == CastShadows::Pending).count(), 2, "{grids:?}");
+        let refused = refused.expect("the third sun's trace is refused");
+        for (sun, owner) in &suns {
+            sun.cast_shadows(true, *owner, || {});
+        }
+        let (sun, owner) = &suns[refused];
+        assert!(matches!(sun.cast_shadows(true, *owner, || {}), CastShadows::Ready(_)), "asked again once the others ended");
+    }
+
+    /// A grid planned for more traces than another's smoothing was (the sky turned on while the
+    /// shadows' smoothing runs) smooths under its own plan rather than read it (#3466 review).
+    #[test]
+    fn a_grid_planned_for_more_traces_smooths_on_its_own() {
+        let mut rl = tower(1.0);
+        let name = "planned for more";
+        rl.data = rl.data.as_deref().cloned().map(|mut r| {
+            r.name = name.into();
+            Arc::new(r)
+        });
+        let set = |rl: &mut RasterLayer, sky_on: f64| {
+            if let RasterRenderer::ShadedRelief { generalize, sky, .. } = &mut rl.style.renderer {
+                (*generalize, *sky) = (90.0, sky_on);
+            }
+        };
+        {
+            let _hold = hold_cast_shadows();
+            set(&mut rl, 0.0);
+            assert_eq!(rl.cast_shadows(false, (0, 1), || {}), CastShadows::Pending);
+            set(&mut rl, 1.0);
+            assert_eq!(rl.sky_view(false, (0, 1), || {}), CastShadows::Pending);
+        }
+        assert!(matches!(rl.sky_view(true, (0, 1), || {}), CastShadows::Ready(_)));
+        assert!(matches!(rl.cast_shadows(true, (0, 1), || {}), CastShadows::Ready(_)));
+        assert_eq!(crate::generalize::smoothings_of(name), 2);
+    }
+
+    /// A relief's grid refused for the memory its shadows and sky would hold together is worked out
+    /// again once the sky is off and the shadows alone fit (#3448 review).
+    #[test]
+    fn a_grid_refused_for_two_traces_is_tried_again_for_one() {
+        let mut rl = tower(1.0);
+        let name = "refused for two";
+        rl.data = rl.data.as_deref().cloned().map(|mut r| {
+            r.name = name.into();
+            Arc::new(r)
+        });
+        let set = |rl: &mut RasterLayer, sky_on: f64| {
+            if let RasterRenderer::ShadedRelief { generalize, sky, .. } = &mut rl.style.renderer {
+                (*generalize, *sky) = (90.0, sky_on);
+            }
+        };
+        set(&mut rl, 1.0);
+        let r = rl.data.clone().unwrap();
+        // Room for the smoothing and one trace, not two.
+        crate::generalize::limit_for(name, crate::generalize::traced_bytes(&r, 90.0, 1));
+        assert!(matches!(rl.cast_shadows(true, (0, 1), || {}), CastShadows::Unavailable(e) if e.contains("clip")));
+        set(&mut rl, 0.0);
+        assert!(matches!(rl.cast_shadows(true, (0, 1), || {}), CastShadows::Ready(_)), "the sky off, the shadows fit");
+    }
+
     /// A tower lit from the east, drawn as Shaded Relief with `shadow`.
     fn tower(shadow: f64) -> RasterLayer {
         let gt = GeoTransform { origin_x: 0.0, origin_y: 0.0, pixel_width: 30.0, pixel_height: -30.0 };
@@ -4246,6 +5452,49 @@ mod tests {
         rl.data = Some(Arc::new(r));
         let CastShadows::Unavailable(why) = rl.sky_view(true, (0, 1), || {}) else { panic!("said") };
         assert!(why.contains("sky visibility") && why.contains("read in place"), "{why}");
+    }
+
+    /// The texture (#3146): a texture of 0 has none and starts no work; one above it is worked out
+    /// once, kept whatever the sun, Z factor, mask or strength (its peak light, the ground at its
+    /// foot dark), worked out again for other pixels, and said when it isn't drawn:
+    /// read in place with only its overview, or with no values to shade.
+    #[test]
+    fn the_texture_is_kept_whatever_the_sun_and_said_when_not_drawn() {
+        let mut rl = tower(1.0);
+        assert!(rl.casts_shadows(), "shadows");
+        assert_eq!(rl.texture_light(true, (0, 1), || {}), CastShadows::None, "a texture of 0 has none");
+        assert_eq!(rl.cast_shadow_jobs(), 0, "and starts no work");
+        if let RasterRenderer::ShadedRelief { shadow, texture, .. } = &mut rl.style.renderer {
+            (*shadow, *texture) = (0.0, 0.7);
+        }
+        assert!(rl.casts_shadows(), "a texture alone is drawn again as it lands");
+        let CastShadows::Ready(grid) = rl.texture_light(true, (0, 1), || {}) else { panic!("waited for") };
+        let (peak, beside, far) = (grid[10 * 20 + 10], grid[10 * 20 + 9], grid[2 * 20 + 2]);
+        assert!(peak == 255 && beside < 64 && far > beside, "the peak light, the ground at its foot dark: {peak}, {beside}, {far}");
+        if let RasterRenderer::ShadedRelief { azimuth, z_factor, texture, .. } = &mut rl.style.renderer {
+            (*azimuth, *z_factor, *texture) = (200.0, 3.0, 0.2);
+        }
+        rl.style.mask.values = vec![900.0];
+        assert!(matches!(rl.texture_light(false, (0, 1), || {}), CastShadows::Ready(g) if Arc::ptr_eq(&g, &grid)), "the same grid");
+        // Other pixels (the raster edited), another grid.
+        let mut r = (**rl.data.as_ref().unwrap()).clone();
+        rl.data = Some(Arc::new(r.clone()));
+        assert!(matches!(rl.texture_light(true, (0, 1), || {}), CastShadows::Ready(g) if !Arc::ptr_eq(&g, &grid)));
+        let mut empty = r.clone();
+        empty.nodata = Some(0.0);
+        if let Some(b) = empty.bands.first_mut() {
+            b.data.iter_mut().for_each(|v| *v = 0.0);
+        }
+        rl.data = Some(Arc::new(empty));
+        assert_eq!(
+            rl.texture_light(true, (0, 1), || {}),
+            CastShadows::Unavailable("its texture isn't drawn: band 1 of tower has no values".into())
+        );
+        r.overview = Some((80, 80));
+        rl.in_place = true;
+        rl.data = Some(Arc::new(r));
+        let CastShadows::Unavailable(why) = rl.texture_light(true, (0, 1), || {}) else { panic!("said") };
+        assert!(why.starts_with("its texture isn't drawn: it is read in place"), "{why}");
     }
 
     #[test]

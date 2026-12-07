@@ -2,6 +2,83 @@
 
 use super::*;
 
+/// How far a layout element's halo reaches beyond its letters unless set, in points.
+pub const TEXT_HALO_PT: f64 = 1.0;
+
+/// The halo behind a layout element's text (#3633), as a map label's. Off, it keeps its colour
+/// and width.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct TextHalo {
+    pub on: bool,
+    /// None picks one that stands out from the text ([`crate::symbology::auto_halo`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgba>,
+    /// Points beyond the letters, within [`crate::symbology::HALO_WIDTH`].
+    pub width: f64,
+    /// A value read from a file could not be read and was left at its default, or was a width
+    /// brought into range: [`Layout::clamp`] clears this and counts the element in
+    /// [`LayoutRepairs::halos_unread`].
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub damaged: bool,
+}
+
+impl Default for TextHalo {
+    fn default() -> Self {
+        TextHalo { on: false, color: None, width: TEXT_HALO_PT, damaged: false }
+    }
+}
+
+impl TextHalo {
+    /// The colour and width drawn behind text of colour `text`; `None` when nothing shows. Clear
+    /// text takes none, rather than showing as a halo alone.
+    pub fn drawn(&self, text: Rgba) -> Option<(Rgba, f64)> {
+        let color = self.color.unwrap_or_else(|| crate::symbology::auto_halo(text));
+        (self.on && self.width > 0.0 && color.a() > 0 && text.a() > 0).then_some((color, self.width))
+    }
+}
+
+/// An element's halo as a file holds it. What can't be read (a damaged file's) is left at its
+/// default and a width past its range brought into it, so the project opens, and marks it
+/// [`TextHalo::damaged`].
+pub(super) fn de_text_halo<'de, D: serde::Deserializer<'de>>(d: D) -> Result<TextHalo, D::Error> {
+    de_halo_over(d, TextHalo::default())
+}
+
+/// [`de_text_halo`] for an element whose halo is `base` unless the file says otherwise.
+pub(super) fn de_halo_over<'de, D: serde::Deserializer<'de>>(d: D, base: TextHalo) -> Result<TextHalo, D::Error> {
+    use serde_json::Value;
+    let mut halo = base;
+    let mut values = match Value::deserialize(d)? {
+        Value::Null => return Ok(halo),
+        Value::Object(values) => values,
+        _ => return Ok(TextHalo { damaged: true, ..halo }),
+    };
+    match values.remove("on") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(on)) => halo.on = on,
+        Some(_) => halo.damaged = true,
+    }
+    // "" is the automatic colour, as the commands take it.
+    if let Some(color) = values.remove("color").filter(|c| !c.is_null() && c.as_str().is_none_or(|c| !c.trim().is_empty())) {
+        halo.color = serde_json::from_value(color).ok();
+        halo.damaged |= halo.color.is_none();
+    }
+    if let Some(width) = values.remove("width").filter(|w| !w.is_null()) {
+        let range = crate::symbology::HALO_WIDTH;
+        match width.as_f64() {
+            Some(width) => {
+                halo.width = width.clamp(*range.start(), *range.end());
+                halo.damaged |= halo.width != width;
+            }
+            None => halo.damaged = true,
+        }
+    }
+    // An unknown key is left out of what is saved again, so it counts as damage too.
+    halo.damaged |= !values.is_empty();
+    Ok(halo)
+}
+
 /// Where a text element's lines sit across it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextAlign {
@@ -326,6 +403,14 @@ pub(super) fn is_legend_text_pt(size: &f64) -> bool {
 
 /// A table's text, in points, unless set.
 pub const TABLE_TEXT_PT: f64 = 8.0;
+
+/// A table's columns' width, in layout points, at [`TABLE_TEXT_PT`]; in proportion at another size.
+pub const TABLE_COLUMN_PT: f64 = 90.0;
+
+/// A table column's width in millimetres at text size `pt`, held within a layout's text sizes.
+pub fn table_column_mm(pt: f64) -> f64 {
+    TABLE_COLUMN_PT * layout_text_in_range(pt, TABLE_TEXT_PT) / TABLE_TEXT_PT / super::PT_PER_MM
+}
 
 pub(super) fn table_text_pt() -> f64 {
     TABLE_TEXT_PT

@@ -298,7 +298,7 @@ pub fn build_on(map: &mut Map, scene: &Scene, detail: Detail) -> Result<Built, S
     // The map draped over the ground.
     match crate::render_placed(map, &view) {
         Ok(p) => {
-            notes.extend(p.gaps);
+            notes.extend(p.gaps.into_iter().map(|n| n.text));
             built.credits = p.credits;
             built.drape = Some(box_of(p.pixmap, bw, bh));
         }
@@ -700,7 +700,6 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
 /// and height, about the middle): the pieces of it inside the box, each its outer ring and holes,
 /// open. A hole the box's edge cuts becomes part of a piece's outline.
 fn cut_to_box(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>], half: (f64, f64)) -> Vec<(Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>)> {
-    use geo::BooleanOps;
     let line = |r: &[(f64, f64)]| geo::LineString::from(r.to_vec());
     if outer.len() < 3 || !outer.iter().chain(holes.iter().flatten()).all(|p| p.0.is_finite() && p.1.is_finite()) {
         return Vec::new();
@@ -714,7 +713,7 @@ fn cut_to_box(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>], half: (f64, f64))
         }
         v
     };
-    poly.intersection(&bx)
+    rustgis_data::overlay::Overlay::intersection(&poly, &bx)
         .0
         .iter()
         .map(|p| (open(p.exterior()), p.interiors().iter().map(open).filter(|h| h.len() >= 3).collect()))

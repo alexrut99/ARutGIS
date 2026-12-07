@@ -381,3 +381,10 @@ pub(super) fn shortened(t: &str, room: f32, measure: impl Fn(&str) -> f32) -> Op
     }
     (lo > 1).then(|| cut(lo - 1))
 }
+
+/// How wide the box of the scale bar `e` must be for divisions of a length asked for (#3741), in
+/// millimetres, when they reach past the one it has. ARutGIS doesn't measure it: its bar is laid
+/// out within its box, so this says none.
+pub fn scale_bar_needed_width_mm(_layout: &Layout, _maps: &[Map], _e: &rustgis_map::layout::Element) -> Option<f64> {
+    None
+}

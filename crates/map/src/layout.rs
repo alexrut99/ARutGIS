@@ -145,6 +145,9 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 
 /// An element on the page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// The derive writes inherent functions, which the impls below wrap to mark what a read leaves out.
+// Read an element through the trait: a call by name (`Element::deserialize`) would skip them.
+#[serde(remote = "Self")]
 pub struct Element {
     pub id: u32,
     pub name: String,
@@ -170,6 +173,67 @@ pub struct Element {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
     pub kind: ElementKind,
+    /// What the read of this element left out.
+    #[serde(skip)]
+    font_unread: FontUnread,
+}
+
+impl Serialize for Element {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Element::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Element {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Cleared first: a read that failed may have left it set.
+        FONT_UNREAD.set(false);
+        let mut element = Element::deserialize(deserializer)?;
+        element.font_unread = FontUnread(FONT_UNREAD.take());
+        Ok(element)
+    }
+}
+
+thread_local! {
+    /// Whether the element being read had its font name left unset ([`de_element_font`]). A field's
+    /// reader can't mark the element it belongs to, and `font_name` stays a plain name.
+    static FONT_UNREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// An element's `font_name` as a file has it: none when missing or blank, the trimmed name when
+/// [`font_name`](crate::symbology::font_name) keeps it whole, and otherwise (not text, too long,
+/// control characters) none, marked for [`LayoutRepairs::fonts_unread`].
+fn de_element_font<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Font {
+        Name(String),
+        Other(serde::de::IgnoredAny),
+    }
+    match Option::<Font>::deserialize(d)? {
+        None => return Ok(None),
+        Some(Font::Name(name)) => {
+            let given = name.trim();
+            let kept = crate::symbology::font_name(given);
+            if given.is_empty() || kept.as_deref() == Some(given) {
+                return Ok(kept);
+            }
+        }
+        Some(Font::Other(_)) => {}
+    }
+    FONT_UNREAD.set(true);
+    Ok(None)
+}
+
+/// Whether a read left the element's font name unset, until [`Layout::clamp`] takes it. Not part
+/// of the element's value: the element read is the one without it.
+#[derive(Clone, Copy, Debug, Default)]
+struct FontUnread(bool);
+
+impl PartialEq for FontUnread {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// The box drawn behind an element's content (#2257): its fill, an outline when it has a width,
@@ -234,21 +298,71 @@ impl Element {
         (self.x - pad, self.y - pad, self.w + 2.0 * pad, self.h + 2.0 * pad)
     }
 
-    /// A text's own `rotation`, in degrees clockwise (RustGIS turns a text this way, #1763); 0
-    /// for any other element. It adds to the element's [`rotation`](Element::rotation), which
-    /// turns every kind of element: [`turned`](Element::turned) is the two together.
+    /// How far it is turned about its centre in all, in degrees clockwise (as RustGIS counts a
+    /// turn): a text's own `rotation` with the element's [`rotation`](Element::rotation), which
+    /// ARutGIS keeps anticlockwise and which turns every kind of element but a line; 0 for a line.
+    /// [`turned`](Element::turned) is the same turn anticlockwise.
     pub fn rotation(&self) -> f64 {
+        if self.kind.turns() { normalize_rotation(-self.turned()) + 0.0 } else { 0.0 }
+    }
+
+    /// A text's own `rotation`, in degrees clockwise (#1763); 0 for any other element.
+    fn text_rotation(&self) -> f64 {
         match self.kind {
             ElementKind::Text { rotation, .. } => rotation,
             _ => 0.0,
         }
     }
 
+    /// Turns it to `degrees` clockwise in all ([`Element::rotation`]): a text keeps the turn on
+    /// itself, any other element but a line in its own (anticlockwise) `rotation`; a line doesn't
+    /// turn.
+    pub fn set_rotation(&mut self, degrees: f64) {
+        let turns = self.kind.turns();
+        match &mut self.kind {
+            ElementKind::Text { rotation: own, .. } => {
+                *own = rotation(degrees);
+                self.rotation = 0.0;
+            }
+            _ if turns => self.rotation = rotation(-degrees) + 0.0,
+            _ => {}
+        }
+    }
+
     /// How far the element is turned in all, in degrees anticlockwise: by its own `rotation`
     /// and, a text, by the turn kept on the text (clockwise).
     pub fn turned(&self) -> f64 {
-        let text = self.rotation();
+        let text = self.text_rotation();
         if text == 0.0 { self.rotation } else { normalize_rotation(self.rotation - text) }
+    }
+
+    /// Gives its box a new size (mm), its top left corner staying where it is drawn, turned or not.
+    pub fn resize_from_corner(&mut self, w: f64, h: f64) {
+        let (sin, cos) = self.rotation().to_radians().sin_cos();
+        let (dw, dh) = ((w - self.w) / 2.0, (h - self.h) / 2.0);
+        self.x += dw * cos - dh * sin - dw;
+        self.y += dw * sin + dh * cos - dh;
+        (self.w, self.h) = (w, h);
+    }
+
+    /// How wide its box can be (mm) on a page of `page` (width, height), its top left corner kept
+    /// where it is drawn and both its top and bottom edges ending on the page.
+    pub fn width_within(&self, page: (f64, f64)) -> f64 {
+        let (sin, cos) = self.rotation().to_radians().sin_cos();
+        let (cx, cy) = (self.x + self.w / 2.0, self.y + self.h / 2.0);
+        // Where its left corners are drawn, and how far each runs along its top edge to the page's.
+        let to_edge = |at: f64, along: f64, side: f64| match along {
+            a if a > 1e-9 => (side - at) / a,
+            a if a < -1e-9 => -at / a,
+            _ => f64::INFINITY,
+        };
+        [-self.h / 2.0, self.h / 2.0]
+            .into_iter()
+            .map(|v| {
+                let (px, py) = (cx - self.w / 2.0 * cos - v * sin, cy - self.w / 2.0 * sin + v * cos);
+                to_edge(px, cos, page.0).min(to_edge(py, sin, page.1))
+            })
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// [`unturn`](Element::unturn), by the name RustGIS's own code calls it.
@@ -416,6 +530,15 @@ pub struct MapSeries {
     pub page: usize,
 }
 
+/// What a map series' frame shows of a page's feature extent `e` (longitude/latitude): it with
+/// `margin` of its width and height on each side. A lone point, which has no size to take a
+/// margin of, gets 0.01° around it; a feature of any size gets its margin alone, however small it
+/// is.
+pub fn series_extent(e: &rustgis_geom::Extent, margin: f64) -> rustgis_geom::Extent {
+    let point = e.width() <= 0.0 && e.height() <= 0.0;
+    e.padded(margin, if point { 0.01 } else { 0.0 })
+}
+
 /// The index layer currently cannot resolve map series rows.
 #[derive(Clone, Debug)]
 pub struct IncompleteSeriesIndex<'a> {
@@ -495,6 +618,10 @@ pub struct Layout {
     /// Spanish, French or German do; off, the other way round.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decimal_comma: bool,
+    /// Its texts' `{date}` reads day first, `04/12/2026`, as Portuguese and Spanish sheets write it
+    /// (#3740); off, `2026-12-04`. Left out when off, so layouts saved before keep their bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub day_first_date: bool,
     /// The page's colour, painted under every element (#2855); none, white. Always opaque: a
     /// page has nothing under it to show through, so a translucent one in a hand-edited file is
     /// read as it looks on white paper.
@@ -557,6 +684,7 @@ impl Layout {
             series: None,
             guides: Guides::default(),
             decimal_comma: false,
+            day_first_date: false,
             paper: None,
             next_id: 1,
             instance: Instance::default(),
@@ -582,6 +710,7 @@ impl Layout {
             group: None,
             background: None,
             kind,
+            font_unread: FontUnread::default(),
         });
         id
     }
@@ -980,11 +1109,18 @@ impl Layout {
             list.retain(|v| v.is_finite() && v.abs() <= 5000.0);
             list.truncate(MAX_GUIDES);
         }
+        let elements_over_limit = count.saturating_sub(500);
         self.elements.truncate(500);
         let mut seen = std::collections::HashSet::new();
         let mut next = self.elements.iter().map(|e| e.id).filter(|id| *id <= MAX_ID).max().unwrap_or(0).saturating_add(1);
         let mut changed = Vec::with_capacity(self.elements.len());
         let mut mgrs_off = 0usize;
+        // (Upstream's grid label positions and legend levels: ARutGIS's grids and legend look
+        // don't take them, so none is ever unread.)
+        let label_positions_unread = 0usize;
+        let styles_unread = 0usize;
+        let mut halos_unread = 0usize;
+        let mut turns_dropped = 0usize;
         for e in &mut self.elements {
             // A picture's image (often large) is never changed here, so it isn't copied.
             let mut before = Element {
@@ -994,6 +1130,14 @@ impl Layout {
                     kind => kind.clone(),
                 },
                 ..*e
+            };
+            // A text keeps its turn in its kind, and a map frame and a line don't turn.
+            e.rotation = if matches!(e.kind, ElementKind::Text { .. }) || !e.kind.takes_rotation() {
+                // Counted by `turns_dropped` and said as a loss: not an adjusted element too.
+                turns_dropped += usize::from(std::mem::take(&mut before.rotation) != 0.0);
+                0.0
+            } else {
+                rotation(e.rotation)
             };
             // A bearing past half a turn names the same direction once normalized, and a pitch
             // too small to tilt is drawn flat: neither is a change.
@@ -1237,6 +1381,7 @@ impl Layout {
             changed.push((
                 kind_changed
                     || e.background != before.background
+                    || e.rotation != before.rotation
                     || (e.id, &e.name, e.x, e.y, e.w, e.h, e.visible, e.locked)
                         != (before.id, &before.name, before.x, before.y, before.w, before.h, before.visible, before.locked),
                 cut,
@@ -1250,10 +1395,16 @@ impl Layout {
         // put back beside it.
         let boxes = self.frame_boxes();
         let (mut adjusted, mut cut_count) = (0usize, 0usize);
+        let mut fonts_unread = 0usize;
         let elements = std::mem::take(&mut self.elements);
         for (mut e, (mut changed, mut cut)) in elements.into_iter().zip(changed) {
             if e.kind.frame().is_some_and(|f| !frames.contains(&f)) {
                 continue;
+            }
+            // Counted of the elements kept, and said as a loss: not an adjusted element too.
+            fonts_unread = fonts_unread.saturating_add(usize::from(std::mem::take(&mut e.font_unread.0)));
+            if let Some(halo) = e.kind.halo_mut() {
+                halos_unread = halos_unread.saturating_add(usize::from(std::mem::take(&mut halo.damaged)));
             }
             // An indicator outlines another map frame, once; a file's further ones past the limit
             // are cut.
@@ -1307,9 +1458,15 @@ impl Layout {
             elements_adjusted: adjusted,
             elements_cut: cut_count,
             elements_removed: count.saturating_sub(self.elements.len()),
+            elements_over_limit,
             page_adjusted: usize::from(page_adjusted),
             series_removed: usize::from(series_removed),
             mgrs_off,
+            label_positions_unread,
+            styles_unread,
+            halos_unread,
+            turns_dropped,
+            fonts_unread,
         }
     }
 }
@@ -1326,13 +1483,26 @@ pub struct LayoutRepairs {
     pub elements_cut: usize,
     /// Elements removed: beyond the 500 a layout holds, or tied to a map frame it doesn't have.
     pub elements_removed: usize,
+    /// Of those removed, the elements beyond the 500.
+    pub elements_over_limit: usize,
     /// Whether the page size, guides, page colour or map series margin changed (0 or 1).
     pub page_adjusted: usize,
     /// Whether the map series was removed, its map frame missing (0 or 1).
     pub series_removed: usize,
+    /// Legends whose title, layer-name or label weight or colour couldn't be read, left unset.
+    pub styles_unread: usize,
+    /// Elements whose halo couldn't be read in full: what couldn't be read was left at its default,
+    /// and a width past its range brought into it.
+    pub halos_unread: usize,
+    /// Texts, lines and map frames that gave the element a turn their kind doesn't keep, dropped.
+    pub turns_dropped: usize,
     /// Map frames whose grid had MGRS labels on a graticule or over a system other than a WGS 84
     /// UTM zone, turned off.
     pub mgrs_off: usize,
+    /// Map frames whose grid's label position couldn't be read, left inside.
+    pub label_positions_unread: usize,
+    /// Elements whose font name couldn't be kept as the file had it, left without one.
+    pub fonts_unread: usize,
 }
 
 impl LayoutRepairs {

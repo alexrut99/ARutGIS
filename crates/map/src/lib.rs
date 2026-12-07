@@ -1,11 +1,13 @@
 //! L2: the map model — layers with symbology and labels, the camera, colour ramps and basemaps.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod adapt;
 pub mod antimeridian;
 pub mod arcgis_style;
 pub mod camera;
 pub mod color;
 pub mod content;
+pub mod curve;
 pub mod design;
 pub mod diagram;
 pub mod effects;
@@ -35,6 +37,7 @@ pub mod shadow;
 pub mod shapes;
 pub mod slots;
 pub mod source;
+pub mod texture_light;
 pub use slots::{LayerRole, Slot, SlotPos, TileRole};
 pub mod symbol_by;
 pub mod symbology;
@@ -48,7 +51,7 @@ pub use camera::Camera;
 pub use color::{Ramp, RampGroup, Rgba};
 pub use diagram::{DiagramCategory, DiagramKind, DiagramLabel, DiagramSettings, DiagramSize};
 pub use globe::{Globe, Projection};
-pub use raster::{RasterDefaults, RasterLayer, RasterRenderer, RasterStyle, Resampling, Stretch};
+pub use raster::{RasterDefaults, RasterLayer, RasterRenderer, RasterStyle, Resampling, RowsOf, Stretch};
 pub use shapes::Shapes;
 pub use symbology::{
     ClassMethod, Classer, FontName, Glyph, LabelBackground, LabelClass, LabelGuide, LabelKey, LabelMatcher, LabelPlacement, Labeling,
@@ -326,6 +329,11 @@ pub struct Layer {
     /// after saving and reopening the project.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub anonymous: bool,
+    /// Who the data is from, for the map's credit line and a publication's sources: `None` takes
+    /// what the file says (a GeoTIFF's Copyright tag), `Some("")` shows none, and other text
+    /// replaces it. At most [`MAX_CREDIT`] characters (`layer.credit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
     /// Process-local identity, preserved by snapshots but never stored in a project.
     #[serde(skip, default = "next_layer_instance")]
     instance_id: u64,
@@ -462,6 +470,7 @@ impl Layer {
             synced: _,
             connection: _,
             anonymous: _,
+            credit: _,
             instance_id: _,
             replacement_rev: _,
             projected: _,
@@ -605,7 +614,7 @@ impl Layer {
                 self.renderer = Renderer::Single(Symbol::default_for(info.geometry_type, seed));
             }
             self.dataset.geometry_type = info.geometry_type;
-            self.dataset.fields = info.fields.clone();
+            self.dataset.fields = Self::replacement_fields(&self.dataset.fields, &info.fields);
             self.dataset.crs = info.coordinate_system();
             // The new source's Z and M, which reading it drops (see `Dataset::zm_dropped`).
             self.dataset.zm_dropped = info.zm_dropped;
@@ -617,6 +626,44 @@ impl Layer {
         moved
     }
 
+    /// Names the first few saved fields a replaced source's `fresh` ones don't have, which go, with the
+    /// names a person gave them.
+    pub fn removed_source_fields_note(&self, fresh: &[rustgis_data::Field]) -> Option<String> {
+        Self::removed_fields_note(&self.dataset.fields, fresh)
+    }
+
+    /// Gives `fresh` fields, read anew, the aliases the layer's own fields of those names have.
+    pub fn keep_aliases(&self, fresh: &mut [rustgis_data::Field]) {
+        for field in fresh {
+            if let Some(alias) = self.dataset.fields.iter().find(|saved| saved.name == field.name).and_then(|saved| saved.alias.clone()) {
+                field.alias = Some(alias);
+            }
+        }
+    }
+
+    fn removed_fields_note(saved: &[rustgis_data::Field], fresh: &[rustgis_data::Field]) -> Option<String> {
+        let removed: Vec<_> = saved.iter().filter(|saved| !fresh.iter().any(|field| field.name == saved.name)).collect();
+        if removed.is_empty() {
+            return None;
+        }
+        let count = removed.len();
+        let columns = if count == 1 { "column" } else { "columns" };
+        let names = removed.iter().take(5).map(|field| format!("'{}'", field.name.escape_debug())).collect::<Vec<_>>().join(", ");
+        let more = if count > 5 { format!(" and {} more", count - 5) } else { String::new() };
+        Some(format!("the replaced source no longer has {count} saved {columns}: {names}{more}"))
+    }
+
+    /// The replacement reader's fields, in the order it decodes them: the saved one where the name and
+    /// type are the same, and the saved alias, the name a person gave it, where only the type changed.
+    fn replacement_fields(saved: &[rustgis_data::Field], fresh: &[rustgis_data::Field]) -> Vec<rustgis_data::Field> {
+        let kept = |field: &rustgis_data::Field| match saved.iter().find(|old| old.name == field.name) {
+            Some(old) if old.ty == field.ty => old.clone(),
+            Some(old) => rustgis_data::Field { alias: old.alias.clone().or_else(|| field.alias.clone()), ..field.clone() },
+            None => field.clone(),
+        };
+        fresh.iter().map(kept).collect()
+    }
+
     /// Reopens a source whose contents a command deliberately replaced. Its new header is
     /// authoritative; retain aliases for unchanged columns, but discard the old window before
     /// any new rows can be paired with it. Obsolete label moves are reset with a counted note,
@@ -626,7 +673,7 @@ impl Layer {
         let moved: usize = std::iter::once(&self.labels.default).chain(&self.labels.classes).map(|class| class.moved.len()).sum();
         self.labels.default.moved.clear();
         self.labels.classes.iter_mut().for_each(|class| class.moved.clear());
-        let reopened = source.reopen();
+        let reopened = source.reopen(&self.dataset.fields);
         if moved > 0 {
             source.saw_read_notes(&[format!("{moved} saved label move(s) reset: replacement data may reuse feature ids").into()]);
         }
@@ -636,34 +683,13 @@ impl Layer {
             return Err(error);
         }
         if let Some(info) = source.info() {
-            let removed: Vec<_> = self
-                .dataset
-                .fields
-                .iter()
-                .filter(|saved| !info.fields.iter().any(|fresh| fresh.name == saved.name))
-                .map(|field| field.name.clone())
-                .collect();
-            self.dataset.fields = info
-                .fields
-                .iter()
-                .map(|fresh| {
-                    self.dataset
-                        .fields
-                        .iter()
-                        .find(|saved| saved.name == fresh.name && saved.ty == fresh.ty)
-                        .cloned()
-                        .unwrap_or_else(|| fresh.clone())
-                })
-                .collect();
+            let removed = Self::removed_fields_note(&self.dataset.fields, &info.fields);
+            self.dataset.fields = Self::replacement_fields(&self.dataset.fields, &info.fields);
             self.dataset.geometry_type = info.geometry_type;
             self.dataset.crs = info.coordinate_system();
             self.dataset.zm_dropped = info.zm_dropped;
-            if !removed.is_empty() {
-                let count = removed.len();
-                let columns = if count == 1 { "column" } else { "columns" };
-                let names = removed.iter().take(5).map(|name| format!("'{}'", name.escape_debug())).collect::<Vec<_>>().join(", ");
-                let more = if count > 5 { format!(" and {} more", count - 5) } else { String::new() };
-                source.saw_read_notes(&[format!("the replaced source no longer has {count} saved {columns}: {names}{more}").into()]);
+            if let Some(removed) = removed {
+                source.saw_read_notes(&[removed.into()]);
             }
         }
         self.touch_replacement();
@@ -671,11 +697,18 @@ impl Layer {
         Ok(())
     }
 
-    /// The dataset, streamed, raster and time-following Zarr addresses used to read this layer
-    /// again, in that order. Local paths are included; database origins stay password-free.
+    /// The dataset, streamed, raster, time-following Zarr and GRIB rows addresses used to read
+    /// this layer again, in that order. Local paths are included; database origins stay
+    /// password-free.
     pub fn addresses_mut(&mut self) -> impl Iterator<Item = &mut String> {
         self.dataset.source.iter_mut().chain(self.source.iter_mut().filter_map(|source| source.path.as_mut())).chain(
-            self.raster.iter_mut().flat_map(|raster| raster.path.iter_mut().chain(raster.time_zarr.iter_mut().map(|zarr| &mut zarr.store))),
+            self.raster.iter_mut().flat_map(|raster| {
+                raster
+                    .path
+                    .iter_mut()
+                    .chain(raster.time_zarr.iter_mut().map(|zarr| &mut zarr.store))
+                    .chain(raster.rows.iter_mut().map(|rows| &mut rows.url))
+            }),
         )
     }
 
@@ -724,6 +757,7 @@ impl Layer {
             synced: None,
             connection: String::new(),
             anonymous: false,
+            credit: None,
             projected: Default::default(),
             projected_own: false,
             display: None,
@@ -755,6 +789,21 @@ impl Layer {
         l.labels.enabled = false;
         l.raster = Some(raster);
         l
+    }
+
+    /// The credit the map shows for this layer: its own (`credit`), or else [`Self::file_credit`];
+    /// `None` when there is none or it is set to show none.
+    pub fn credit_shown(&self) -> Option<&str> {
+        match &self.credit {
+            Some(c) => Some(c.trim()).filter(|c| !c.is_empty()),
+            None => self.file_credit(),
+        }
+    }
+
+    /// The credit the layer's file gives: a raster's Copyright tag.
+    pub fn file_credit(&self) -> Option<&str> {
+        let data = self.raster.as_ref().and_then(|r| r.data.as_ref())?;
+        data.copyright.as_deref().map(str::trim).filter(|c| !c.is_empty())
     }
 
     /// A graphics layer.
@@ -800,6 +849,36 @@ impl Layer {
         }
     }
 
+    /// Opens a saved project's source. A linked GeoJSON has already scanned its properties
+    /// by the time it opens, so adopt compatible additions before any window or export reads.
+    /// A refusal also closes the direct chunk paths until the schema is reconciled.
+    pub fn open_saved_source(&mut self) -> Result<Option<rustgis_data::loss::Note>, String> {
+        let Some(source) = &mut self.source else { return Ok(None) };
+        source.open_for_fields(&self.dataset.fields)?;
+        let Some(info) = self.source.as_ref().and_then(source::SourceLayer::info).filter(|info| info.format == "GeoJSON") else {
+            return Ok(None);
+        };
+        match self.fields_from_source(&info.fields, info.format) {
+            Ok(fields) => {
+                // Project repair checks any saved rows against the schema they were saved with.
+                // A normal linked project has no rows to check and can adopt the fields now.
+                if !self.dataset.features.is_empty() {
+                    return Ok(None);
+                }
+                let note = self.added_source_fields_note(&fields);
+                self.dataset.fields = fields;
+                Ok(note)
+            }
+            Err(error) => {
+                if let Some(source) = &mut self.source {
+                    source.schema_refused = true;
+                    source.error = Some(error.clone());
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Keeps a streamed layer's features up with the view (longitude/latitude): takes a finished
     /// read, and starts one when the view has moved beyond what was read. With `block`, reads in
     /// place and waits (for exports). Returns whether a read is still running.
@@ -815,7 +894,7 @@ impl Layer {
         let Some(src) = &mut self.source else { return false };
         if !src.is_open() {
             // Opened once after a project loads; a failure is kept, not retried every frame.
-            if src.error.is_some() || src.open().is_err() {
+            if src.error.is_some() || src.open_for_fields(&self.dataset.fields).is_err() {
                 return false;
             }
             // A source by its web address opens off the frame: an export waits for it.
@@ -910,7 +989,7 @@ impl Layer {
     /// those parked for its next read (a project just opened, its view not yet read).
     pub fn selected_ids(&self) -> std::collections::HashSet<u64> {
         let mut ids: std::collections::HashSet<u64> =
-            self.selection.iter().filter_map(|r| self.dataset.features.get(*r)).map(|f| f.id).collect();
+            self.selection.iter().filter_map(|r| self.dataset.features.row(*r)).map(|f| f.id()).collect();
         ids.extend(self.source.iter().flat_map(|src| src.saved_selection.iter().copied()));
         ids
     }
@@ -919,20 +998,14 @@ impl Layer {
     fn install(&mut self, features: Vec<rustgis_data::Feature>) {
         let areas = self.source.as_ref().and_then(|source| source.ready_cache.as_ref()).map(|cache| cache.areas).unwrap_or_default();
         let mut ids: std::collections::HashSet<u64> =
-            self.selection.iter().filter_map(|r| self.dataset.features.get(*r)).map(|f| f.id).collect();
+            self.selection.iter().filter_map(|r| self.dataset.features.row(*r)).map(|f| f.id()).collect();
         if let Some(src) = &mut self.source {
             ids.extend(std::mem::take(&mut src.saved_selection));
         }
         let fields = self.dataset.fields.len();
         self.clear_cache();
         self.dataset.features = features.into();
-        let mut padded = false;
-        for f in &mut self.dataset.features {
-            if f.attrs.len() != fields {
-                f.attrs.resize(fields, rustgis_data::Value::Null);
-                padded = true;
-            }
-        }
+        self.dataset.features.fit_values(fields);
         self.dataset.windowed = true;
         // Held as the source gives them, in its own system.
         if let Some(src) = &self.source {
@@ -944,7 +1017,7 @@ impl Layer {
         self.selection = if ids.is_empty() {
             Vec::new()
         } else {
-            self.dataset.features.iter().enumerate().filter(|(_, f)| ids.contains(&f.id)).map(|(i, _)| i).collect()
+            self.dataset.features.rows().enumerate().filter(|(_, f)| ids.contains(&f.id())).map(|(i, _)| i).collect()
         };
         self.touch_geometry();
         if let Some(cache) = self.source.as_mut().and_then(|s| s.ready_cache.take()) {
@@ -956,8 +1029,8 @@ impl Layer {
             // Projected from the system the source gives its window in.
             self.projected_crs = Some(cache.crs);
             self.projected_rev = self.geometry_rev;
-            let feature_bytes =
-                if padded { rustgis_data::source::memory::features_bytes(&self.dataset.features) } else { cache.feature_bytes };
+            // Measured as held: the columns the rows became, not the rows the source gave.
+            let feature_bytes = self.dataset.features.held_bytes();
             self.view_memory.seed(&self.dataset.features, &self.projected, feature_bytes, cache.projected_bytes);
         }
         if let Some(source) = &mut self.source {
@@ -1021,7 +1094,7 @@ impl Layer {
             return None;
         }
         let count = fields.len() - saved;
-        let names = fields.iter().skip(saved).take(5).map(|f| format!("'{}'", f.name)).collect::<Vec<_>>().join(", ");
+        let names = fields.iter().skip(saved).take(5).map(|f| format!("'{}'", f.name.escape_debug())).collect::<Vec<_>>().join(", ");
         let more = if count > 5 { format!(" and {} more", count - 5) } else { String::new() };
         Some(format!("the source has {count} field(s) not listed in the saved layer, read with: {names}{more}").into())
     }
@@ -1219,7 +1292,7 @@ impl Layer {
         let Some(src) = &self.source else { return Ok(None) };
         let mut copy = src.clone();
         if !copy.is_open() {
-            copy.open()?;
+            copy.open_for_fields(&self.dataset.fields)?;
             // A source by its web address may still be opening in the background (the view or the
             // project started it): wait for it, as an export does, rather than read nothing.
             copy.wait_open(std::time::Duration::from_secs(30));
@@ -1367,6 +1440,22 @@ impl Layer {
     /// Derived from row allocation identity, so repeated UI checks do not rescan the layer.
     pub fn has_geometry(&self, kind: GeometryType) -> bool {
         kind != GeometryType::None && (self.geometry_type() == kind || self.geometry_kinds.contains(&self.dataset.features, kind))
+    }
+
+    /// Whether the layer is drawn as clusters or a heat map in place of its points: only a point
+    /// layer is, whatever else carries the setting.
+    pub fn bins_points(&self) -> bool {
+        self.aggregation.is_some() && self.geometry_type() == GeometryType::Point
+    }
+
+    /// Whether the layer's points, lines or polygons can be obstacles for labels (#3526, #3613,
+    /// #3675): it has some and draws them (not a graphics layer, nor a point layer drawn as
+    /// clusters or a heat map, [`Self::bins_points`]), so an obstacle weight above 0 means something.
+    /// The one rule for `labels.placement`'s `obstacleWeight` and the Labeling pane's row.
+    pub fn takes_obstacle_weight(&self) -> bool {
+        !self.graphics
+            && !self.bins_points()
+            && [GeometryType::Point, GeometryType::Polyline, GeometryType::Polygon].into_iter().any(|k| self.has_geometry(k))
     }
 
     /// Copies of every geometry in a map projection's coordinates (`key` names the projection),
@@ -1979,20 +2068,46 @@ impl Layer {
     /// A legend's colour classes with the sizes of [`Layer::size_by`] after them, where it applies:
     /// the smallest, middle and largest value, drawn as the first class is. No size rows for a field
     /// the layer doesn't have, which the map can't size by either, under a Size expression, or while
-    /// its points are aggregated into bins, which are drawn instead of them.
+    /// its points are aggregated (bins or a heat map), drawn instead of them. Proportional Symbols'
+    /// own rows carry the layer's marks at each size. A line layer's rows show its widths (none
+    /// under a Width expression): after its classes, or in place of its single symbol's row.
     pub fn with_size_legend(&self, mut entries: Vec<symbology::LegendEntry>) -> Vec<symbology::LegendEntry> {
+        let widths = symbol_by::SizeBy::sets_widths(self);
         // Not under a Size expression either: where it gives a value it wins, so the rows would
         // show sizes the map doesn't draw.
         let sized = self.size_by.as_ref().filter(|s| {
             symbol_by::SizeBy::applies_to(self)
-                && self.aggregation.is_none()
+                // Only points are binned: lines keep their widths under an aggregation setting.
+                && !(self.aggregation.is_some() && self.geometry_type() == GeometryType::Point)
                 && self.dataset.field_index(&s.field).is_some()
-                && self.symbol_by.size.is_none()
+                // Only one that draws: an expression that doesn't parse is ignored on the map.
+                && if widths { !self.symbol_by.draws_stroke_width(&self.dataset) } else { !self.symbol_by.draws_size(&self.dataset) }
         });
-        if let Some(s) = sized {
+        if let Some(s) = sized
+            && widths
+        {
+            let like = entries.first().map_or_else(|| self.renderer.base_symbol(), |e| e.symbol);
+            let strokes = entries.first().map(|e| e.strokes.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| self.line_strokes.clone());
+            let single = matches!(self.renderer, Renderer::Single(_));
+            if single {
+                entries.clear();
+            }
+            entries.extend(s.width_legend(like, &strokes, !single));
+        } else if let Some(s) = sized {
             let like = entries.first().map_or_else(|| self.renderer.base_symbol(), |e| e.symbol);
             let strokes = entries.first().map(|e| e.strokes.as_slice()).filter(|s| !s.is_empty()).unwrap_or(&self.line_strokes);
             entries.extend(s.legend(like, strokes));
+        }
+        // Proportional Symbols' rows draw the layer's marks at each size, as the map does.
+        if let Renderer::Proportional { base, .. } = &self.renderer
+            && !self.graphics
+            && !self.line_strokes.is_empty()
+            && base.size.is_finite()
+            && base.size > 0.0
+        {
+            for en in entries.iter_mut().filter(|e| e.sized && e.strokes.is_empty()) {
+                en.strokes = symbol_by::scaled_marks(&self.line_strokes, en.symbol.size / base.size);
+            }
         }
         entries
     }
@@ -2012,7 +2127,27 @@ impl Layer {
     /// Applies the definition query in the supplied drawing context.
     pub fn query_rows_with(&self, dataset: &Dataset, env: &rustgis_data::query::Env) -> Option<Vec<bool>> {
         let query = rustgis_data::rows::Query::compile(self.definition_query.as_deref(), dataset).ok()?;
-        query.is_filtered().then(|| (0..dataset.features.len()).map(|row| query.matches(dataset, row, env)).collect())
+        if !query.is_filtered() {
+            return None;
+        }
+        // A different dataset passed in by a whole-layer consumer has its own dense order.
+        if dataset.windowed
+            && let Some(source) = self.source.as_ref().filter(|_| std::ptr::eq(dataset, &self.dataset))
+            && self.definition_query.as_deref().is_some_and(rustgis_data::query::reads_row_number)
+        {
+            // Hide unnumbered rows while the new query is pending or refused.
+            let Some(order) = source.window().and(source.row_order) else {
+                return Some(vec![false; dataset.features.len()]);
+            };
+            if let rustgis_data::source::WindowRowOrder::IdsStartingAt(origin) = order {
+                let matches = dataset.features.rows().enumerate().map(|(row, feature)| {
+                    let index = feature.id().checked_sub(origin).and_then(|id| usize::try_from(id).ok());
+                    index.and_then(|index| index.checked_sub(row)).is_some_and(|offset| query.matches_at(dataset, row, env, offset))
+                });
+                return Some(matches.collect());
+            }
+        }
+        Some((0..dataset.features.len()).map(|row| query.matches(dataset, row, env)).collect())
     }
 
     /// The rows whose shape's box, in the layer's own coordinates ([`Dataset::coord_crs`]), may
@@ -2054,7 +2189,7 @@ impl Layer {
     /// without geometry left out): the box around them in the dataset's own coordinates, converted
     /// ([`Dataset::extent_to_lonlat`]).
     pub fn rows_extent(&self, rows: impl IntoIterator<Item = usize>) -> Extent {
-        self.dataset.lonlat_extent_of(rows.into_iter().filter_map(|r| self.dataset.features.get(r)).filter_map(|f| f.geometry.as_ref()))
+        self.dataset.lonlat_extent_of(rows.into_iter().filter_map(|r| self.dataset.features.geometry(r)))
     }
 
     /// Whether a map in `flat` holds its features' coordinates as its own map coordinates: a
@@ -2157,6 +2292,9 @@ pub struct ServiceChild {
     pub source_url: String,
 }
 
+/// The most characters a layer's credit holds, as a tile layer's (`TileLayer::repair`).
+pub const MAX_CREDIT: usize = 500;
+
 /// Most layer groups a map keeps (files are hostile).
 pub const MAX_GROUPS: usize = 2000;
 
@@ -2243,6 +2381,7 @@ pub struct Map {
     /// The home project's offline area this map edits, independent of the tab title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline_area_id: Option<String>,
+    #[serde(with = "raster::shared_files")]
     pub layers: Vec<Layer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_groups: Vec<ServiceGroup>,
@@ -2291,8 +2430,8 @@ pub struct Map {
     /// drawn while the lock holds, there, wherever the map moves. Filled by the renderer.
     #[serde(skip)]
     pub label_lock: Option<Vec<(LabelKey, LockedPlace)>>,
-    /// Geographic anchors of locked non-repeated line labels, and of polygon labels trying places
-    /// inside. Render cache only, never saved.
+    /// Geographic anchors of locked non-repeated line labels, and of polygon labels trying other
+    /// places, inside or round their polygon. Render cache only, never saved.
     #[serde(skip)]
     pub label_lock_line_anchors: std::collections::HashMap<LabelKey, Coord>,
     /// Relationships, snapping, topology rules and edit settings.
@@ -2436,7 +2575,7 @@ impl Map {
     pub fn file_paths_mut(&mut self) -> Vec<(&mut String, bool)> {
         let mut paths = Vec::new();
         for tile in &mut self.tiles {
-            if tile.archive_file().is_some() {
+            if tile.local_file().is_some() {
                 paths.push((&mut tile.url, false));
             }
         }
@@ -3138,6 +3277,34 @@ impl Map {
         self.settle_tiles();
     }
 
+    /// Puts the layers `ids` back in this order, in the places they now take in the drawing
+    /// order, the other layers staying where they are (#3353). An id this map lacks is ignored, a
+    /// repeated one counts at its first place, and a layer not in `ids` is never moved.
+    pub fn restore_order(&mut self, ids: &[u32]) {
+        let mut rank: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        for (i, id) in ids.iter().enumerate() {
+            rank.entry(*id).or_insert(i);
+        }
+        let slots: Vec<usize> = self.layers.iter().enumerate().filter(|(_, l)| rank.contains_key(&l.id)).map(|(i, _)| i).collect();
+        let rank_at = |layers: &[Layer], i: usize| layers.get(i).and_then(|l| rank.get(&l.id)).copied().unwrap_or(usize::MAX);
+        if slots.windows(2).all(|w| match w {
+            [a, b] => rank_at(&self.layers, *a) <= rank_at(&self.layers, *b),
+            _ => true,
+        }) {
+            return;
+        }
+        // Moving: the tile layers drawn over them keep their place.
+        self.release_tiles(ids);
+        // `slots` are ascending indices of layers that exist: taken out from the highest down they
+        // are all in range, and put back from the lowest up each is at most the length so far.
+        let mut run: Vec<Layer> = slots.iter().rev().map(|i| self.layers.remove(*i)).collect();
+        run.sort_by_key(|l| rank.get(&l.id).copied().unwrap_or(usize::MAX));
+        for (slot, layer) in slots.into_iter().zip(run) {
+            self.layers.insert(slot, layer);
+        }
+        self.settle_tiles();
+    }
+
     /// Makes a project file's groups whole (#836): a parent that is the group itself, missing,
     /// in a loop or past [`MAX_GROUP_DEPTH`] levels is dropped (the group goes to the top
     /// level), and each group's layers are gathered together, the outermost groups first.
@@ -3557,7 +3724,7 @@ impl Map {
                     // Preserve ids while discarding a window that no longer fits. The next
                     // installed window resolves the selection against its authoritative ids.
                     let mut selected: Vec<_> =
-                        layer.selection.iter().filter_map(|r| layer.dataset.features.get(*r)).map(|f| f.id).collect();
+                        layer.selection.iter().filter_map(|r| layer.dataset.features.row(*r)).map(|f| f.id()).collect();
                     if let Some(src) = &mut layer.source {
                         selected.append(&mut src.saved_selection);
                         src.reset_window();
@@ -4130,6 +4297,7 @@ impl Layer {
             synced: _,
             connection: _,
             anonymous: _,
+            credit: _,
             instance_id: _,
             projected: _,
             projected_own: _,
@@ -4161,6 +4329,7 @@ impl Layer {
             fields: _,
             features: _,
             source: provenance,
+            dbf_encoding: _,
             crs: _,
             crs_incomplete: _,
             zm_dropped: _,
@@ -4197,7 +4366,7 @@ impl Layer {
             | LayerRole::PostgisDatabase
             | LayerRole::MysqlDatabase
             | LayerRole::SqlServerDatabase => self.source.as_mut()?.output_slot_mut(role),
-            LayerRole::Raster | LayerRole::ZarrStore => self.raster.as_mut()?.output_slot_mut(role),
+            LayerRole::Raster | LayerRole::ZarrStore | LayerRole::RowsAddress => self.raster.as_mut()?.output_slot_mut(role),
             LayerRole::GpkgPath => Some(&mut self.gpkg.as_mut()?.path),
             LayerRole::PostgisEditDatabase => Some(&mut self.postgis.as_mut()?.origin.database),
         }
@@ -4215,7 +4384,7 @@ struct ExtentKept {
     /// The rows it was worked out from, without keeping them: a change through a copy, or in
     /// place (which moves the rows out from under a weak reference), makes them other rows, and
     /// an allocation freed and reused is never taken for them.
-    rows: std::sync::Weak<Vec<rustgis_data::Feature>>,
+    rows: std::sync::Weak<rustgis_data::Table>,
     len: usize,
     crs: Crs,
     extent: Extent,
@@ -4326,6 +4495,44 @@ mod tests {
         let mut layer = Layer::new_streamed(1, source::SourceLayer::from_path("sites.fgb", None, handle));
         layer.dataset.fields = saved.iter().map(|name| Field::new(*name, FieldType::Integer)).collect();
         layer
+    }
+
+    #[test]
+    fn restore_order_reorders_only_the_listed_layers_in_their_places() {
+        let mut m = Map::new("m");
+        let ids: Vec<u32> =
+            ["a", "b", "c", "d", "e"].iter().map(|n| m.add_layer(Layer::new(0, Dataset::new(*n, GeometryType::Point, vec![])))).collect();
+        let names = |m: &Map| m.layers.iter().map(|l| l.name.as_str()).collect::<String>();
+        let at = |n: &str| m.layers.iter().find(|l| l.name == n).map(|l| l.id).unwrap_or(0);
+        assert_eq!(names(&m), "edcba", "added on top");
+        let (a, b, c, d, e) = (at("a"), at("b"), at("c"), at("d"), at("e"));
+        // The layers listed, in the places they take now (the first, third and last); d and b stay.
+        m.restore_order(&[a, c, e]);
+        assert_eq!(names(&m), "adcbe");
+        // Already in order, nothing listed, ids the map lacks, a repeated id: nothing breaks.
+        for list in [vec![a, c, e], vec![], vec![999, 1000], vec![c, c, 999]] {
+            m.restore_order(&list);
+            assert_eq!(names(&m), "adcbe", "{list:?}");
+        }
+        assert_eq!(m.layers.len(), ids.len());
+        // A tile layer drawn over a layer that stays keeps it; one over a layer that moves is
+        // handed to the next one down that stays (as `release_tiles` does), so none is lost.
+        let url = "https://a.tile.example.com/{z}/{x}/{y}.png";
+        let mut over_b = tiles::TileLayer::new("OverB", tiles::TileKind::Raster, url);
+        over_b.over = Some(b);
+        let mut over_a = tiles::TileLayer::new("OverA", tiles::TileKind::Raster, url);
+        over_a.over = Some(a);
+        m.tiles.extend([over_b, over_a]);
+        m.restore_order(&[e, c, a]);
+        assert_eq!(names(&m), "edcba");
+        let over = |m: &Map, n: &str| m.tiles.iter().find(|t| t.name == n).map(|t| t.over);
+        assert_eq!(
+            (over(&m, "OverB"), over(&m, "OverA")),
+            (Some(Some(b)), Some(Some(d))),
+            "{:?}",
+            m.tiles.iter().map(|t| (&t.name, t.over)).collect::<Vec<_>>()
+        );
+        assert_eq!(m.tiles.len(), 2);
     }
 
     #[test]
@@ -5046,7 +5253,7 @@ mod tests {
         let Geometry::Line(parts) = &thinned else { panic!("a line") };
         assert_eq!((parts[0][0], *parts[0].last().unwrap()), (run[0], *run.last().unwrap()));
         // An edit: the cache is made again, still its rows.
-        l.dataset.features[0].geometry = Some(Geometry::Line(vec![run[..2].to_vec()]));
+        l.dataset.features.set_geometry(0, Some(Geometry::Line(vec![run[..2].to_vec()])));
         l.touch_geometry();
         assert!(!l.is_cached("utm"));
         assert!(l.projected_cache().is_empty(), "the rows aren't paired with extents made before the edit");
@@ -5109,7 +5316,7 @@ mod tests {
         let expected_extent = flat.project(original[0].geometry.as_ref().unwrap()).extent();
         assert_eq!(extents, &[expected_extent]);
         let before = l.view_cache_bytes();
-        assert!(before > rustgis_data::source::memory::features_bytes(&original));
+        assert!(before > original.held_bytes());
         let mut copy = l.clone();
         assert!(copy.prepare_display(&flat, 12_000.0, false));
         assert_eq!(copy.display_cache().unwrap().0.as_ptr(), l.display_cache().unwrap().0.as_ptr());
@@ -5127,7 +5334,7 @@ mod tests {
         assert!(l.prepare_display(&flat, 24_000.0, false));
         l.clear_cache();
         assert!(l.display_cache().is_none());
-        assert_eq!(l.view_cache_bytes(), rustgis_data::source::memory::features_bytes(&original));
+        assert_eq!(l.view_cache_bytes(), original.held_bytes());
         assert!(lod::display(&original, lod::Rows::LonLat, 0, 12, 1, false).is_err());
         assert!(!long_line(100).prepare_display(&flat, 12_000.0, false));
         assert_eq!(l.dataset.features, original);
@@ -5265,19 +5472,18 @@ mod tests {
         assert_eq!((shown(&l).len(), l.dataset.features.len()), (2, 2));
         let src = l.source.as_ref().unwrap();
         assert_eq!((src.sampled(), src.sampled_matches()), (Some((2, 4)), true));
-        // A row number is a row's place in the view: the view is read as without a query. The
-        // words in a text are only text.
+        // The sample cannot prove the position of rows whose predecessors it omitted.
         l.definition_query = Some("@row_number = 1".into());
         l.sync_source(&view, true);
-        let src = l.source.as_ref().unwrap();
-        assert_eq!((src.sampled(), src.sampled_matches()), (Some((2, 5)), false));
+        assert!(l.source.as_ref().unwrap().read_error().unwrap().contains("Use Load All Features"));
+        // The words in a string literal are only text.
         l.definition_query = Some(format!("n = {left_out} or 'x' = '@row_number'"));
         l.sync_source(&view, true);
         assert_eq!(shown(&l), [Value::Int(left_out)]);
         // However it's quoted or nested, a row number is found in the parsed query.
         l.definition_query = Some(format!("!n! = {left_out} and (@row_number >= 1 or 'it''s' = '')"));
         l.sync_source(&view, true);
-        assert!(!l.source.as_ref().unwrap().sampled_matches());
+        assert!(l.source.as_ref().unwrap().read_error().unwrap().contains("Use Load All Features"));
         // One view on two series pages: a sampled-out match must arrive on each page,
         // and the map view afterwards must evaluate the same query with null page variables.
         l.definition_query = Some("n = @page_number - 1".into());
@@ -5297,6 +5503,96 @@ mod tests {
         l.definition_query = Some("n = = 1".into());
         l.sync_source(&view, true);
         assert_eq!(shown(&l), sampled);
+    }
+
+    /// A spatial window must not call its first row the first row of the whole layer.
+    #[test]
+    fn a_spatial_window_does_not_renumber_a_definition_query() {
+        let mut ds = Dataset::new("sites", GeometryType::Point, vec![]);
+        for x in [-20.0, 20.0] {
+            ds.push(Some(Geometry::Point(Coord::new(x, 0.0))), vec![]);
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let source = rustgis_data::source::open_shared("sites.fgb", bytes.clone(), None).unwrap();
+        let reader = source::SourceLayer::from_bytes("sites.fgb", bytes, None, source);
+        let mut layer = Layer::new_streamed(1, reader);
+        let whole = layer.load_all().unwrap();
+        let first = whole.features.first().unwrap();
+        let other = whole.features.last().unwrap();
+        let view = other.geometry.as_ref().unwrap().extent().padded(0.0, 0.1);
+        layer.sync_source(&view, true);
+        assert_eq!(layer.dataset.features.len(), 1);
+        assert_eq!(layer.dataset.features[0].id, other.id);
+        layer.selection.push(0);
+        layer.definition_query = Some("@row_number = 1".into());
+        assert_eq!(layer.visible_rows(), [false], "old window rows must not be renumbered before the read");
+        let table = |layer: &Layer| layout::table_listing(layer, Default::default(), &Default::default()).first(5);
+        assert!(table(&layer).is_empty(), "a layout table lists what the map draws (#3478)");
+        layer.sync_source(&view, true);
+        assert_eq!(layer.query_rows(&whole).unwrap(), [true, false]);
+        assert_eq!(layer.dataset.features[0].id, other.id);
+        assert_eq!(layer.selection, [0]);
+        assert!(layer.visible_rows().iter().all(|visible| !visible));
+        let why = layer.source.as_ref().unwrap().read_error().unwrap();
+        assert!(why.contains("@row_number") && why.contains("Use Load All Features"), "{why}");
+
+        let prefix = first.geometry.as_ref().unwrap().extent().padded(0.0, 0.1);
+        layer.sync_source(&prefix, true);
+        assert_eq!(layer.visible_rows(), [true]);
+        assert_eq!(layer.dataset.features[0].id, first.id);
+        assert!(layer.source.as_ref().unwrap().read_error().is_none());
+
+        // Even a correctly numbered prefix can omit the feature the query asks for.
+        layer.definition_query = Some("@row_number = 2".into());
+        let source = layer.source.as_mut().unwrap();
+        source.limit = 1;
+        source.reset();
+        layer.sync_source(&Extent::WORLD_LONLAT, true);
+        let source = layer.source.as_ref().unwrap();
+        assert_eq!(source.sampled(), Some((1, 2)));
+        assert_eq!(layer.dataset.features[0].id, first.id);
+        assert_eq!(layer.query_rows(&whole).unwrap(), [false, true]);
+        assert_eq!(layer.visible_rows(), [false]);
+        assert!(source.read_error().is_some_and(|why| why.contains("@row_number") && why.contains("Use Load All Features")));
+
+        let source = layer.source.as_mut().unwrap();
+        source.limit = 2;
+        source.reset();
+        layer.sync_source(&Extent::WORLD_LONLAT, true);
+        assert_eq!(layer.visible_rows(), [false, true]);
+        assert!(layer.source.as_ref().unwrap().read_error().is_none());
+    }
+
+    /// The GeoJSON index knows that the geometry-less row belongs before a spatial match.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_geojson_window_uses_the_whole_layer_position() {
+        // Remove the fixture on a failing assertion too, without adding a test dependency.
+        struct Remove(std::path::PathBuf);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let mut ds = Dataset::new("sites", GeometryType::Point, vec![]);
+        ds.push(None, vec![]);
+        ds.push(Some(Geometry::Point(Coord::new(20.0, 0.0))), vec![]);
+        let path = std::env::temp_dir().join(format!("rustgis-map-row-number-{}.geojson", std::process::id()));
+        let _remove = Remove(path.clone());
+        std::fs::write(&path, rustgis_data::io::to_geojson(&ds).to_string()).unwrap();
+        let source = rustgis_data::source::geojson::GeoJsonSource::open_path(&path, "sites").unwrap();
+        let reader = source::SourceLayer::from_path(path.to_string_lossy(), None, Box::new(source));
+        let mut layer = Layer::new_streamed(1, reader);
+        let view = Extent::new(19.0, -1.0, 21.0, 1.0);
+        layer.sync_source(&view, true);
+        assert_eq!(layer.dataset.features.len(), 1);
+
+        layer.definition_query = Some("@ROW_NUMBER = 2".into());
+        layer.sync_source(&view, true);
+        assert_eq!(layer.visible_rows(), [true]);
+        assert_eq!(layer.query_rows(&layer.load_all().unwrap()).unwrap(), [false, true]);
+        assert!(layer.source.as_ref().unwrap().read_error().is_none());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -5998,7 +6294,7 @@ mod tests {
         assert_eq!(l.renderer.legend().len(), 4);
         // An empty layer, with no query or filter to evaluate, draws nothing either.
         l.min_scale = None;
-        l.dataset.features.clear();
+        l.dataset.features.truncate_rows(0);
         assert_eq!(labels(l, 1e6), None);
     }
 

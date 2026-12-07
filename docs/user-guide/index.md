@@ -90,7 +90,7 @@ This guide walks through RustGIS by task. Each page covers one part of the app:
   The planet button above the list switches the map between the Earth and other celestial bodies.
 - **Map view**: one tab per map and layout. The buttons at the top right zoom in, zoom out and go
   to the full extent; the north arrow and scale bar sit in the corners (on a rotated or tilted
-  map, click the north arrow to face north and look straight down); tile credits at the bottom right.
+  map, click the north arrow to face north and look straight down); the credits of its tile layers and other layers at the bottom right.
 - **Panes** (right): Tools (geoprocessing), Symbology, Labeling, Layer Properties, History,
   Bookmarks, Editing, Workflows, Script, SQL, the AI Assistant and more. Open them from **View › Windows** or the commands that use
   them. Each pane opened gets a tab at the top, in the order opened: click a tab to show its pane,
@@ -186,7 +186,7 @@ version and system; the diagnostics go when you paste them and submit.
 | **Style** | For the layer selected in Layers. A feature layer: Visibility Range, Effects, Drawing, Drawing Effects, Extrusion for polygons (with Faces and Light and Shadow once on) and Layer. A raster layer: Visibility Range, Effects, Compare, Raster Effects, Rendering, Enhancement and Layer. Both: Styles |
 | **Labeling** | For the feature layer selected in Layers: Labels (Label, Properties), Label Class (Class, Field), Text Symbol (Size, Color, Bold, Halo), Label Placement and Label Range. Whatever is selected: Map Labeling (Lock, Pause, View Unplaced, Convert) |
 | **Edit** | Manage Edits (Edit, Save, Undo, Redo, Status, Save to PostGIS and Discard PostGIS Edits on the desktop while a [PostGIS layer is loaded for editing](data.md#editing-postgis-tables), Settings, Templates, Topology), Snapping, Features (Create, Delete, Edit Vertices, Modify), Tools, Elevation, Corrections, Graphics, Graphics and Text, Clipboard |
-| **Analyze** | Geoprocessing (History, Tools, Model Builder, Script, SQL, Environments), Tasks (the Tasks pane; Task: Record Task, New Task From History, Import Task, run a task), AI (AI Assistant), Portal (Feature Analysis, Raster Analysis), Workflows, Raster (Raster Functions, Function Editor, Process), Tools (the tool gallery), Selection, Notebook |
+| **Analyze** | Geoprocessing (History, Tools, Model Designer, Script, SQL, Environments), Tasks (the Tasks pane; Task: Record Task, New Task From History, Import Task, run a task), AI (AI Assistant), Portal (Feature Analysis, Raster Analysis), Workflows, Raster (Raster Functions, Function Editor, Process), Tools (the tool gallery), Selection, Notebook |
 | **View** | Display (Graticule, GPU Rendering), View (Globe, Projection, Global; Local on the desktop), Effects, Scene, Windows, Navigation, Link, Workspace, Animation, Time (Time Slider), Profile (Profile; Time Series on the desktop) |
 | **Publish** | While a layout is open, its groups first (Page, Map Frames, Map Surrounds, Shapes, Text, Export); then Report, Presentation, Output (Export Map, Export Features, Print Map, Capture To Clipboard, Report, Presentation, Export To 3D), Package, Share As, Layout, Save As, Thumbnail |
 | **Plugins** | Plugins (Plugin Manager, Install From File, Browse Plugins), Extensions (the [Extensions](#extensions) window), plus a group for each enabled [plugin](../plugins.md) with commands or tools; a plugin with its own tab adds that tab instead |
@@ -257,12 +257,16 @@ it does not follow symbolic links. Avoid `..` after a symlinked directory; choos
 data location instead.
 
 On the backstage's **Start** or **New** page, choose a blank **Map**, the **World Atlas** sample or
-**Open…**. **Save** and **Save As** write the project, named after its file; a project opened
+**Open…**. In the desktop app, **Recent Projects** below them lists the last 10 projects opened or
+saved, newest first, with each one's name and folder: click one to open it (RustGIS asks first
+about unsaved changes), or **Remove** to take it off the list. A project that has gone says so and
+leaves the list. **Save** and **Save As** write the project, named after its file; a project opened
 from a file is named after that file too. See [Project items](data.md#project-items) for the
 other files RustGIS reads and writes.
 
 Changes to the project are commands, and each can be undone (++ctrl+z++) and redone
-(++ctrl+y++). Undo keeps the last 40 changes; starting or opening another project clears it.
+(++ctrl+y++). Undo and Redo keep up to 200 changes combined, within the [memory budget](analysis.md#analysis-workflows).
+Starting or opening another project clears the history.
 A number dragged or a colour picked in a picker is one change, however far it moves. A number
 typed into a control that changes the map or a layout right away is one change too: it is set
 when you press ++enter++ or click elsewhere, and ++esc++ brings back the value from before. A value
@@ -563,13 +567,15 @@ with `{"layer":"parcels"}`.
 | ++ctrl+k++ | Command search |
 | ++ctrl+n++ / ++ctrl+o++ / ++ctrl+s++ | New / Open / Save project |
 | ++ctrl+shift+s++ | Save project as |
-| ++ctrl+z++ | Undo |
+| ++ctrl+z++ | Undo; while drawing a line, polygon or measurement, remove its last vertex |
 | ++ctrl+y++ / ++ctrl+shift+z++ | Redo |
 | ++ctrl+t++ | Attribute table |
+| ++ctrl+e++ | Export Features (the active layer) |
 | ++ctrl+f1++ | Collapse or expand the ribbon |
 | ++ctrl+equal++ / ++ctrl+minus++ | Zoom in / out |
 | ++home++ | Full extent |
 | ++esc++ | Back to Explore; cancel a sketch |
+| ++backspace++ | While drawing a line, polygon or measurement on the map, remove its last vertex (in the layer list it still removes the selected layers) |
 | ++delete++ | Delete selected features; with Edit Vertices, the chosen vertex; in a layout, the selected element; in the layer list, remove the selected layers (++backspace++ too) |
 | ++ctrl+d++ | Duplicate the selected layout element |
 | Arrow keys / ++shift++ + arrow keys | Nudge the selected layout element / nudge it further |
@@ -596,5 +602,5 @@ Layer** and **Paste Layer** in a layer's menu do: the copies go above the active
 top of its group. Copying layers puts their names on the clipboard as text, and Paste adds the
 layers while the clipboard still holds those names; features or text copied after that are what
 Paste takes next, in the Layers pane as on the map. Cut does nothing in the Layers pane: copy a
-layer, then remove it with ++delete++. ++ctrl+a++ is left alone in a layout and in ModelBuilder,
+layer, then remove it with ++delete++. ++ctrl+a++ is left alone in a layout and in Model Designer,
 where there are no features to select.

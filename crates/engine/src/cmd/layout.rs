@@ -7,15 +7,15 @@ use std::sync::LazyLock;
 
 use rustgis_geom::{Coord, Extent};
 use rustgis_map::layout::{
-    Align, AreaPatch, Arrange, ArrowStyle, Background, CHART_BAR, CHART_BARS, CHART_OUTLINE, COLORBAR_TEXT_PT, ChartOrder, ChartOutline,
-    ClassLabels, CoordFormat, DmsParts, ElementKind, ExtentIndicator, FeatureCounts, FontFamily, FrameShape, GRID_LABEL_PT, Grid, GridDash,
-    GridEdges, GridKind, GridStyle, GridSuffix, Guides, LAYOUT_TEXT_SIZE, LINE_SPACING, LabelText, LayerNames, Layout, LegendFit,
-    LegendLook, LegendSizes, LineDir, LineHead, LinePatch, MAX_BAR_HEIGHT, MAX_CHART_BARS, MAX_CHART_DECIMALS, MAX_CHART_OUTLINE_WIDTH,
-    MAX_COLORBAR_DECIMALS, MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LABEL_SIZE, MAX_LEGEND_COLUMNS, MAX_LEGEND_LABEL_CHARS,
-    MAX_LEGEND_LABELS, MAX_LINE_SPACING, MAX_SCALE_DIVISIONS, MAX_SECTIONS, MAX_SURROUND_TEXT, MAX_TICK_MM, MIN_ELEMENT_MM,
-    MIN_LINE_SPACING, MapSeries, NumberPlace, Orientation, PAGES, SCALE_BAR_TEXT_PT, ScaleBarStyle, ScaleUnits, Section, SectionLine,
-    TABLE_TEXT_PT, TextAlign, TextCase, TextVAlign, TickSide, UnitLabel, UnitPlace, fit_scale, line_angle, line_at_angle, line_length,
-    normalize_rotation,
+    Align, AreaPatch, Arrange, ArrowStyle, Background, CHART_BAR, CHART_BARS, CHART_OUTLINE, COLORBAR_TEXT_PT, ChartForm, ChartOrder,
+    ChartOutline, ClassLabels, CoordFormat, DmsParts, ElementKind, ExtentIndicator, FeatureCounts, FontFamily, FrameShape, GRID_LABEL_PT,
+    Grid, GridDash, GridEdges, GridKind, GridStyle, GridSuffix, Guides, LAYOUT_TEXT_SIZE, LINE_SPACING, LabelText, LayerNames, Layout,
+    LegendFit, LegendLook, LegendSizes, LineDir, LineHead, LinePatch, MAX_BAR_HEIGHT, MAX_CHART_BARS, MAX_CHART_DECIMALS,
+    MAX_CHART_OUTLINE_WIDTH, MAX_COLORBAR_DECIMALS, MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LABEL_SIZE, MAX_LEGEND_COLUMNS,
+    MAX_LEGEND_LABEL_CHARS, MAX_LEGEND_LABELS, MAX_LINE_SPACING, MAX_SCALE_DIVISIONS, MAX_SECTIONS, MAX_SURROUND_TEXT, MAX_TICK_MM,
+    MIN_ELEMENT_MM, MIN_LINE_SPACING, MapSeries, NumberPlace, Orientation, PAGES, SCALE_BAR_TEXT_PT, ScaleBarStyle, ScaleUnits, Section,
+    SectionLine, TABLE_TEXT_PT, TEXT_HALO_PT, TextAlign, TextCase, TextHalo, TextVAlign, TickSide, UnitLabel, UnitPlace, fit_scale,
+    line_angle, line_at_angle, line_length, normalize_rotation,
 };
 use rustgis_map::report::StatKind;
 use rustgis_map::symbology::{Dash, MAX_DASH_STEP, MAX_DASH_STEPS};
@@ -33,6 +33,7 @@ mod elements;
 pub use elements::add_element_reads_frame;
 pub(crate) use elements::*;
 mod export;
+pub(in crate::cmd) use chart::say_chart_note;
 pub(in crate::cmd) use export::chart_notice_lines_in;
 pub use export::*;
 mod files;
@@ -56,6 +57,8 @@ use picture::*;
 pub(in crate::cmd) use picture::{PICTURE_ADDRESS, picture_named};
 mod page;
 use page::*;
+mod preview;
+pub use preview::*;
 mod profile;
 use profile::*;
 mod publication;
@@ -66,6 +69,8 @@ mod text;
 pub(crate) use text::*;
 mod update;
 use update::*;
+mod view;
+pub use view::*;
 
 /// Most compressed page data a PDF export holds (less in the browser).
 const PDF_BUDGET: usize = if cfg!(target_arch = "wasm32") { 256 << 20 } else { 1 << 30 };
@@ -73,7 +78,7 @@ const PDF_BUDGET: usize = if cfg!(target_arch = "wasm32") { 256 << 20 } else { 1
 /// Layout files: JSON with this extension.
 pub const LAYOUT_EXTENSION: &str = "rgislayout";
 /// Largest layout file read (64 MiB, pictures included).
-const MAX_LAYOUT: u64 = 64 << 20;
+pub(crate) const MAX_LAYOUT: u64 = 64 << 20;
 
 pub fn commands() -> Vec<C> {
     vec![
@@ -93,8 +98,11 @@ pub fn commands() -> Vec<C> {
                 r#""note"?: text, "#,
                 r#""author"?: text (default: "Made with ARutGIS · {date}"; "" or [] for none), "#,
                 r#""headings"?: [the sources' heading, the reference's heading, an editorial column's heading], "#,
+                r#""language"?: "en" (the default)|"pt"|"es" (the language of the words the sheet writes by itself: the headings, the reference's lines, a UTM projection's name ("UTM fuso 24S"), the default credit, and {date} day first (04/12/2026) for pt and es, as layout.page's "date"; with pt and es the decimal mark is a comma unless "decimal" says otherwise; "headings", "reference", "author" and "decimal" given are kept as given; another language is refused with the list), "#,
+                r#""scale"?: N (1:N, the main frame drawn at it, not rounded, centred on the extent's centre (the view's without an extent); an extent that doesn't fit at it is drawn cut, with a warning giving the scale it needs, and the map is never drawn smaller for the legend's room: a warning says when the legend has none; the answer's "scale" is N; default: the extent fitted at a round scale), "#,
+                r#""locatorMap"?: a map's name in the project (the inset locator, with "locator": "inset", draws that map, its own layers and basemap, its shown layers whole, the main frame's area outlined on it; an unknown map is refused with the project's maps; default: the active map at a smaller scale around the area), "#,
                 r#""locator"?: "globe" (a globe with the area outlined; the default on sheets, but for a map on the globe with no extent, the globe seen whole, which by default has no locator (one asked for by name is drawn) and no scale bar, the globe filling its frame) | "inset" (the surrounding region, the area outlined) | ["inset", "globe"] (both side by side, the globe outlining the inset) | "none" (the default on figures), "#,
-                r#""decimal"?: "." (the default) | "," (graticule, scale bar and colorbar numbers and {scale} with a decimal comma: 0,05 and 1:6.300.000), "#,
+                r#""decimal"?: "." (the default; "," with "language": "pt" or "es") | "," (graticule, scale bar and colorbar numbers and {scale} with a decimal comma: 0,05 and 1:6.300.000), "#,
                 r#""colorbar"?: "auto" (the default: the top visible raster with a colour scale, not drawn by classes, gets one, under the legend in its box; a raster drawn by classes has them in the legend's rows instead) | "none" (no colorbar, and the legend's box has no room for one), "#,
                 r#""veil"?: true (the default: when no shape of the legend fits, a map that runs on past the extent, with a long legend, has what is outside the extent veiled and its surrounds grouped there, at up to half the scale on a sheet) | false (never veiled, and drawn at its scale; the map may still move aside), "#,
                 r#""contextInLegend"?: false (the default: layers the placement takes as context around the data, polygons only outlined or, beside a layer drawn by classes or a raster, in one colour and running on past the frame, are left out of the legend, which a warning names) | true (the legend lists them), "#,
@@ -103,13 +111,14 @@ pub fn commands() -> Vec<C> {
                 r#""scaleBar"?: "none" | {a scale bar's options as layout.update takes them: style, units, divisions, subdivisions, division, unitLabel, unitText, unitPlace, numbers, barHeight, color, fill, textSize, textColor; textSize in points as given, not scaled with the sheet} (none on a globe shown whole, whatever is asked), "#,
                 r#""legend"?: "none" (no legend; a colorbar keeps its box, and the answer's "legendColumns" is null) | {"title"?: text, "columns"?: 1 to 6 (that many; the placement picks 1 to 3 otherwise), "exclude"?: [layer names] (left out besides the context ones)}, "#,
                 r#""legendBox"?: "auto" (the default: over the map, the legend has no box where the map shows nothing under it but its light plain paper or water, with no layer, context, basemap shape or graticule line there and no veil; the answer's "legendBox" says whether it has one) | "always", "#,
-                r#""style"?: "classic" (the default: the title over the map, the footer under it) | "banner" (the title and subtitle in a band of the accent colour across the top) | "panel" (the map at the left, a panel at the right with the title, locator, legend, sources and reference) | "editorial" (the title large in serif, a column at the right with the note, the locator and the legend) | "modular" (cards on a light page: the map, the locator and the legend each in one, the sources and reference in tinted ones) | "poster" (the page in the accent colour, the title in light text, the map in a light card, the footer in darker blocks) | "edge" (the map from one side of the page to the other with no border, a kicker and the title over it, the footer with no boxes under a thin rule) (a sheet's arrangement; figures leave it to the caption), "#,
+                r#""style"?: "classic" (the default: the title over the map, the footer under it) | "banner" (the title and subtitle in a band of the accent colour across the top) | "panel" (the map at the left, a panel at the right with the title, locator, legend, sources and reference) | "editorial" (the title large in serif, a column at the right with the note, the locator and the legend) | "modular" (cards on a light page: the map, the locator and the legend each in one, the sources and reference in tinted ones) | "poster" (the page in the accent colour, the title in light text, the map in a light card, the footer in darker blocks) | "edge" (the map from one side of the page to the other with no border, a kicker and the title over it, the footer with no boxes under a thin rule) | "mosaic" (the classic sheet with its map area split into a key map, which takes the legend, scale bar, north arrow and locator, and a grid of detail maps that "panels" lists, each numbered as the key map numbers its outline) (a sheet's arrangement; figures leave it to the caption), "#,
+                r#""panels"?: 1 to 6 [west, south, east, north] in degrees, or {"extent": [w, s, e, n] | "bookmark": a bookmark's name, "label"?: text (on the number's plate), "scale"?: N (1:N, centred on the extent)} (a mosaic sheet's detail maps, each fitted at a round scale unless given one; without "extent" the key map holds them all; "crs" doesn't apply to them), "#,
                 r##""paper"?: "#RRGGBB" (an edge sheet's page colour, as layout.page's "color"; white by default; on a dark one its texts are light), "##,
                 r#""kicker"?: text (an edge sheet's short line in spaced capitals over the title, in the accent colour), "#,
                 r#""figures"?: up to three {"value": text, "label"?: text} (a sheet's headline figures: an edge sheet's in columns under the map, a panel sheet's stacked in its panel; a value may hold layer statistics such as {count:Layer}), "#,
                 r#""accent"?: a colour as #RRGGBB (the style's colour: its band, panel tint, headings and rules, a poster's page), "#,
                 r#""arrangement"?: "best" (the default: the favourite, each arrangement by name and each saved with layout.arrangement laid out, the one moving the least area off its corners kept, then the one leaving the least over the data, the favourite on a tie) | "favourite" (layout.arrangement's) | an arrangement by name (built in or saved) or corner by corner, as layout.arrangement takes (the corners the locator, north arrow, legend and scale bar are at home in; one covering what the map draws there still moves), "#,
-                r#""coverage"?: "*.png" (writes the coverage grid the placement searched, as it settled on it, three pixels a cell: what the map draws dark, the free cells white, both tinted blue in the strips the graticule's labels keep, the surrounds placed over the map outlined in red; the answer gives its path)} → a new layout of the active map at a round scale, its texts wrapped to their boxes; {projection}, {datum} and {grid} in the texts are filled from the map"#,
+                r#""coverage"?: "*.png" (writes the coverage grid the placement searched, as it settled on it, three pixels a cell: what the map draws dark, the free cells white, both tinted blue in the strips the graticule's labels keep, the surrounds placed over the map outlined in red; the answer gives its path)} → a new layout of the active map at a round scale (or "scale"), its texts wrapped to their boxes; {projection}, {datum} and {grid} in the texts are filled from the map"#,
             ),
         ),
         C::new("layout.arrangement", "Favourite Arrangement", "Publish › Layout", arrangement).roles(&[]).effects(crate::policy::Effects::NONE).view().params(
@@ -190,7 +199,7 @@ pub fn commands() -> Vec<C> {
         }).inputs(named_object_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
         .params(r#"{"name"?: string, "layout"?: name|index (instead of name; default: the open layout), "newName"?: string (default: "<layout> copy")}"#),
         C::new("layout.page", "Page Size", "Publish › Page Setup", page).inputs(object_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
-            r##"{"layout"?, "page"?: page id, "orientation"?: "landscape"|"portrait", "width"?: mm, "height"?: mm, "decimal"?: "."|"," (the decimal mark of the numbers its surrounds print), "color"?: "#RRGGBB" (the page's colour, painted under every element in the view and every export; opaque only; null or #FFFFFF: white, the default; left out: as it was)}"##,
+            r##"{"layout"?, "page"?: page id, "orientation"?: "landscape"|"portrait", "width"?: mm, "height"?: mm, "decimal"?: "."|"," (the decimal mark of the numbers its surrounds print), "date"?: "yyyy-mm-dd"|"dd/mm/yyyy" (how its texts' {date} reads; left out: as it was), "color"?: "#RRGGBB" (the page's colour, painted under every element in the view and every export; opaque only; null or #FFFFFF: white, the default; left out: as it was)}"##,
         ),
         C::new("layout.addFrame", "Map Frame", "Publish › Map Frames", add_frame).inputs(add_frame_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
             r#"{"layout"?, "shape"?: "rectangle"|"circle"|"ellipse"|"polygon"|"lasso", "points"?: [[u, v], …] (polygon/lasso, 0..1 across the frame), "map"?: name, "x"?, "y"?, "w"?, "h"?: mm}"#,
@@ -210,12 +219,13 @@ pub fn commands() -> Vec<C> {
                 r##""letterSpacing"?: points, -5 to 50 (text, dynamicText), "##,
                 r##""rotation"?: degrees anticlockwise about its centre, kept within -180 to 180 (every element but a line, which takes an angle), "##,
                 r##""wrap"?: bool (text, dynamicText: broken into lines at spaces to fit the box's width when drawn, after its dynamic text is filled in, a word wider than the box broken across lines; default false, lines breaking only at the text's own line breaks; refused for other kinds), "##,
+                r##""halo"?: bool (text, dynamicText: a halo behind its letters, kept as text in PDF and SVG; default false) | true|false|"auto"|"#RRGGBBAA" (grid labels; auto: white inside the frame, none outside), "haloColor"?: "#RRGGBB"|"#RRGGBBAA"|""|null (text, dynamicText; ""/null: white or dark, whichever stands out from its "color"), "haloWidth"?: points 0-10|null (text, dynamicText: how far it reaches beyond the letters; default and null 1; held to its range; refused for other kinds; a grid's halo is its own, below), "##,
                 r##""valign"?: "top"|"middle"|"bottom" (text, dynamicText: where its block of lines sits down its box; default top; a block taller than its box is drawn from the top, its last lines left out, which a warning says; refused for other kinds), "##,
                 r##""lineSpacing"?: 0.5 to 3 (text, dynamicText: the distance between its lines, a multiple of the usual; default 1; refused outside that range, and for other kinds), "##,
                 r##""case"?: "none"|"upper"|"lower" (text, dynamicText: drawn in upper or lower case once its dynamic text is filled in, its text kept as typed; default none; refused for other kinds), "##,
                 r##""font"?: "sans"|"serif"|an installed font family's name, as labels.fonts lists them (text, dynamicText, northArrow, scaleBar; a family not installed here is drawn in its fallback, and a serif where none is installed in the sans, with a warning; refused for other kinds), "##,
                 r##""fallback"?: "sans"|"serif" (a named font's, where it isn't installed; default its own class, else sans), "##,
-                r##""title"?: legend title (default "Legend"); chart: its own title ("" for none; default: its field, or the statistic of its field by the group); profile: written over its curve ("" for none; default its layer's name), "##,
+                r##""title"?: legend title (default "Legend"; wrapped within the legend's box); chart: its own title ("" for none; default: its field, or the statistic of its field by the group); profile: written over its curve ("" for none; default its layer's name), "##,
                 r##""subtitle"?: text (legend: one line under its title, at the rows' text size, up to 200 characters; "" for none, the default; refused for other kinds), "##,
                 r##""allClasses"?: bool (legend: every class, not only those the frame draws), "##,
                 r##""hideOther"?: bool (legend: leave out <all other values>), "##,
@@ -243,7 +253,7 @@ pub fn commands() -> Vec<C> {
                 r##""length"?: mm (line, arrow), "##,
                 r##""image"?: base64, "##,
                 r##""path"?: picture file (picture: read, and remembered as its file, so a picture whose image goes missing names it and layout.update can read it again; an address is refused, and image and path together; refused in the browser, which has no file paths: give its image; refused for other kinds), "##,
-                r##""layer"?: (table, chart; colorbar: a raster layer, default the top visible raster with a colour scale, not drawn by classes, which a legend lists; profile: a raster layer held whole, not read in place, default the top one shown), "##,
+                r##""layer"?: name|id (table, chart; colorbar: a raster layer, default the top visible raster with a colour scale, not drawn by classes, which a legend lists; profile: a raster layer held whole, not read in place, default the top one shown), "##,
                 r##""field"?: (chart: a numeric field, default the layer's first; any field when it groups and counts, default then the field it groups by), "##,
                 r##""label"?: a field (chart: each bar's label when not grouped), or a north arrow's letter (default N, "" for none), "##,
                 r##""group"?: a field (chart: a bar per value of this field, its statistic of field over that value's features; blank values make one "(blank)" bar; default none, a bar per feature), "##,
@@ -260,10 +270,15 @@ pub fn commands() -> Vec<C> {
                 r##""mirror"?: bool (chart: drawn as its mirror image, its text reading as ever: bars running across from the right, their labels at the right, or columns hanging from the top, their labels over them; beside a chart drawn the usual way the two face each other; default false), "##,
                 r##""max"?: a number above 0|"auto" (chart: the value at the far end of its bars' room, so charts given the same one share a scale; a bar past it runs to that end, which a warning counts; default "auto", its bars' own; profile: any number, the value at its top, above "min"; default the samples' most, rounded up), "##,
                 r##""hideLabels"?: bool (chart: its labels left out, their room given to the bars; default false), "##,
-                r##""barOutline"?: {"color"?: "#RRGGBB"|"#RRGGBBAA" (default #222222), "width"?: points, 0 to 5 (default 0.5; 0 for none)} (chart: a line round each bar, or each stretch of a stacked one; default none) (label, group, statistic, order, bars, other, stack, values, decimals, barColor, classes, labelAlign, mirror, max, hideLabels and barOutline refused for other kinds unless null, as showNoData is, a grid's decimals aside), "##,
+                r##""barOutline"?: {"color"?: "#RRGGBB"|"#RRGGBBAA" (default #222222), "width"?: points, 0 to 5 (default 0.5; 0 for none)} (chart: a line round each bar, or each stretch of a stacked one; default none), "##,
+                r##""form"?: "bars" (the default)|"treemap" (chart: the shape its bars' values are drawn as, from the same data; "treemap" draws a box per bar, its area in proportion to its value, laid out squarified, the largest first from the top left and an Other box last whatever its size, in the bar's colour (barColor, or with classes its features' colour), with its name wrapped at spaces and, with values, its value (or with percent its share) inside in black or white, whichever contrasts more; a box too small for its text keeps its colour and a key under the boxes gives its swatch, name and value, in columns, a line wider than the chart cut with "…"; a bar of zero or below gets no box, a box under a point across is drawn wider than its share, a key line cut short, and a key or title leaving the boxes no room (a placeholder), which warnings count as losses with the code dropped.chart-shape; it takes a bar per feature, or grouped bars only summing or counting, refused with a mean, min or max; it doesn't read order (always largest first), orientation, labelAlign, mirror, max, hideLabels or stack, which are kept for bars and a notice names) (label, group, statistic, order, bars, other, stack, values, decimals, barColor, classes, labelAlign, mirror, max, hideLabels, barOutline, form and percent refused for other kinds unless null, as showNoData is, a scaleBar's decimals aside), "##,
+                r##""percent"?: bool (chart drawn as a treemap, with values: each value written as its share of the whole, a percentage with the chart's decimals and the layout's decimal mark, of every value above zero, those past "bars" included, so leaving bars out doesn't make the others' shares larger; a share above zero written as 0 is written as less than the least one shown, "< 0.1%" with one decimal; bars, and a chart with values off, keep it unread, which a notice says; default false), "##,
                 r##""rows"?, "##,
                 r##""fields"?: [field names] (table: its columns, in this order; default [], every field in the layer's order), "##,
                 r##""header"?: bool (table: the row of field names; default true), "##,
+                r##""sort"?: field (table: its rows ordered by this field, empty values first, numbers by value, dates by instant, text ignoring case; default none, the layer's order), "##,
+                r##""descending"?: bool (table: the largest value of "sort" first; default false), "##,
+                r##""selectedOnly"?: bool (table: only the layer's selected features, none selected leaving it without rows; default false), "##,
                 r##""step"?: degrees, or a measured grid's units (metres) (0 picks one), "##,
                 r##""type"?: "graticule" (latitudes and longitudes, default) | "measured" (eastings and northings in a projected system), "##,
                 r##""crs"?: a measured grid's coordinate system: EPSG:25832, WKT or a PROJ string ("" or none: the map's when projected, else the UTM zone at the frame's centre), "##,
@@ -311,7 +326,6 @@ pub fn commands() -> Vec<C> {
                 r##""layerNames"?: {layer name: the name the legend shows ("" its own)}, "layerTypes"?: {layer name: {size, color, bold, italic, font, fallback} (null: the legend's)}, "classTypes"?: {layer name: {class label: {size, color, …} (null: the legend's)}} (legend: one layer's name or one class's label in a type of its own; the layer and its symbology are left as they are), "##,
                 r##""outside"?: bool (grid: the labels outside the frame, as ArcGIS prints them; default inside it), "##,
                 r##""labelFont"?: {size: points (0 for 8), color ("" dark grey), bold, italic, font, fallback} (grid labels' type), "##,
-                r##""halo"?: true|false|"auto"|"#RRGGBBAA" (grid labels; auto: white inside the frame, none outside), "##,
                 r##""labelOffset"?: mm (grid labels moved off the frame's edge), "##,
                 r##""edgeOrientations"?: {top, bottom, left, right: "horizontal"|"vertical"} (grid labels by edge; null: the sides as labelOrientation), "##,
                 r##""emphasis"?: bool (measured grid: the kilometres' figures large, the rest small, as topographic maps print them), "##,
@@ -350,6 +364,7 @@ pub fn commands() -> Vec<C> {
                 r##""rotation"?: degrees anticlockwise about its centre (every element but a line, which takes an angle), "##,
                 r##""wrapText"?: true (text: breaks each line wider than the element between its words, Thai ones too, as the element is after this call's other changes; the line breaks are kept in the text), "##,
                 r##""wrap"?: bool (text, as in layout.addElement; refused for other elements), "##,
+                r##""halo"?: bool, "haloColor"?, "haloWidth"? (text, dynamicText, as in layout.addElement; turned off, its colour and width are kept; refused for other elements), "##,
                 r##""valign"?, "##,
                 r##""lineSpacing"?, "##,
                 r##""case"? (text, as in layout.addElement; null leaves each as it is; refused for other elements), "##,
@@ -402,13 +417,13 @@ pub fn commands() -> Vec<C> {
                 r##""center"?: [lon, lat], "##,
                 r##""bearing"?: degrees clockwise from north, "##,
                 r##""pitch"?: degrees of tilt (0 to 85), "##,
-                r##""grid"?: {grid options as in layout.addElement} | false (map frame; a grid's "labelSize" goes in it, and is refused outside it unless null), "##,
+                r##""grid"?: {grid options as in layout.addElement} | false (map frame; a grid's "labelSize" and "halo" keys go in it, and is refused outside it unless null), "##,
                 r##""extentIndicator"?: {"of"?: frame id, "color"?, "width"?: points, "remove"?: bool} | false (map frame: restyles one of its extent indicators, or removes it with "remove": true; "of" is the id of the frame that indicator outlines and may be omitted when there is only one; false removes them all), "##,
                 r##""extentNumbers"?: bool (map frame: numbers its extent indicators 1, 2, 3… in their order, each in its outline's colour at the outline's centre; none where that centre is off the frame or behind a globe's horizon, for an outline in a clear colour, or for a frame with no outline, one showing the whole globe; refused for other elements), "##,
                 r##""frameLabels"?: {"<layer>": true|false|null} (map frame: that layer's labels drawn in this frame, left out of it, or as its map draws them (null), whatever the map does, as a locator leaves the place names out or puts the provinces' in; merged with those it has, {} every layer's as the map's; the map and other frames showing it are left as they are; a project whose map frame chooses labels requires frame-labels), "##,
                 r##""border"?: {"color"?: "#RRGGBB"|"#RRGGBBAA", "width"?: points, 0 to 20, 0 for none} | null (map frame: the outline along its shape, default #303030 and 0.8, the keys not given keeping theirs; null gives the default back; refused for other elements), "##,
                 r##""section"?: {"name": the section line it changes, "newName"?, "direction"?, "at"?, "color"?, "width"?, "dash"? ([] or null for solid), as in layout.addElement, the keys not given keeping theirs, "remove"?: true to remove it} (map frame; refused for other elements), "##,
-                r##""layer"?: (colorbar: "" for the top visible raster with a colour scale, not drawn by classes), "##,
+                r##""layer"?: name|id (colorbar: "" for the top visible raster with a colour scale, not drawn by classes), "##,
                 r##""field"?, "##,
                 r##""label"?: a north arrow's letter ("" for none), or a chart's label field, "##,
                 r##""group"?, "##,
@@ -435,9 +450,13 @@ pub fn commands() -> Vec<C> {
                 r##""guides"? (profile, as in layout.addElement: "section" its line's name, "layer" its raster, "fill", "min" and "max" null for none or its samples' own, "color" its ink; its x, y, w and h set its gap and thickness, along its frame it keeping the frame's), "##,
                 r##""barOutline"?: {"color"?, "width"?: points, 0 to 5, a wider one held to 5, the keys not given keeping the outline's}|null (null or a width of 0 for none), "##,
                 r##""hideLabels"?: bool (chart, as in layout.addElement: null leaves each other one as it is; refused for other elements unless null), "##,
+                r##""form"?: "bars"|"treemap" (chart, as in layout.addElement; a treemap whose statistic becomes a mean, min or max is drawn as bars again, which a warning says; null leaves it as it is), "##,
+                r##""percent"?: bool (chart, as in layout.addElement; null leaves it as it is), "##,
                 r##""rows"?, "##,
                 r##""fields"?: [field names] (table, as in layout.addElement, of the layer it will show, plus any the table already shows of that layer and it has lost, spelled the same; [] returns to every field, null leaves them; another "layer" without them drops them), "##,
                 r##""header"?: bool (table, as in layout.addElement; null leaves it as it is), "##,
+                r##""sort"?: field|null (table, as in layout.addElement, of the layer it will show; null returns to the layer's order; another "layer" without it drops it), "##,
+                r##""descending"?: bool, "selectedOnly"?: bool (table, as in layout.addElement; null leaves each as it is), "##,
                 r##""image"?: base64 (picture: its new image, its file no longer remembered, which is said when it had one), "##,
                 r##""path"?: a PNG or JPEG file (picture: read again, its image replacing the one it has, and remembered as its file; a file missing, over 16 MB, not a PNG or JPEG, or one that can't be drawn is refused and the picture left as it was; image and path together are refused; refused in the browser, which has no file paths: give its image; null leaves each as it is; refused for other elements), "##,
                 r##""background"?: {"fill"?, "outline"?, "width"?, "radius"?, "padding"?, as in layout.addElement, the keys not given keeping theirs} | null (removes it); a map frame takes none}"##,
@@ -511,10 +530,10 @@ pub fn commands() -> Vec<C> {
         }).inputs(object_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
         .params(r#"{"layout"?, "element": id}"#),
         C::new("layout.frameZoom", "Zoom Frame", "Publish › Map Frame", frame_zoom).inputs(frame_zoom_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
-            r#"{"layout"?, "element"?: frame id, "frame"?: (as element), "to"?: "view" (the map view's extent, bearing and pitch; the default)|"full"|"selection"|"layer", "layer"?}"#,
+            r#"{"layout"?, "element"?: frame id, "frame"?: (as element), "to"?: "view" (the map view's extent, bearing and pitch; the default)|"full"|"selection"|"layer", "layer"?: name|id}"#,
         ),
         C::new("layout.series", "Map Series", "Publish › Map Frames", series).inputs(series_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
-            r#"{"layout"?, "layer": index layer, "nameField"?: string, "frame"?: id, "margin"?: 0..1, "off"?: bool}"#,
+            r#"{"layout"?, "layer": index layer name|id, "nameField"?: string, "frame"?: id, "margin"?: 0..1, "off"?: bool}"#,
         ),
         C::new("layout.seriesPage", "Map Series Page", "Publish › Map Frames", series_page).inputs(series_page_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(r#"{"layout"?, "page": number|"next"|"previous"}"#),
         C::new("layout.seriesRefresh", "Refresh Map Series", "Publish › Map Frames", |s, p| series_page(s, &json!({"layout": p.get("layout"), "page": "current"}))).inputs(series_page_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
@@ -735,6 +754,7 @@ fn convert_legend(s: &mut Session, p: &Value) -> CmdResult {
                     valign: TextVAlign::Top,
                     line_spacing: LINE_SPACING,
                     case: TextCase::None,
+                    halo: TextHalo::default(),
                 };
                 (text, (x, y - px * 0.6, w + 1.0, px * 1.25), kind)
             }

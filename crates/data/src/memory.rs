@@ -11,7 +11,7 @@
 //! A phone ([`set_phone`]) plans the same way from what its system allows, which its app says in
 //! place of the memory read here, and takes the browser's floors where those are lower.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 /// A limit plans for a quarter of the physical memory: room for the layers already held, the
 /// drawing, and a second job running at the same time.
@@ -153,7 +153,13 @@ pub fn thread_scratch() -> usize {
     scaled(physical().map(|m| m / 4), SCRATCH_FLOOR, SCRATCH_CEILING, 1)
 }
 
-/// Feature storage kept only by undo and redo snapshots. On the desktop the history can use
+/// Estimates the system allocator's header and alignment cost for a heap allocation.
+/// Shared row copy accounting and the Undo budget use the same estimate.
+pub fn allocation_block(bytes: usize) -> usize {
+    if bytes == 0 { 0 } else { bytes.saturating_add(8 + 15).max(32) & !15 }
+}
+
+/// Estimated memory of Undo and Redo snapshots and data they alone retain. On desktop this is
 /// a quarter of physical memory, from 256 MiB up to 4 GiB. The browser and unknown hosts use
 /// the floor. A phone ([`on_phone`]) plans it from what is free too ([`planned`]), when a
 /// session starts.
@@ -246,11 +252,20 @@ fn within(share: Option<u64>, floor: usize, ceiling: usize, bytes: u64) -> usize
 
 /// What the process holds (#2431 fix 3): the sum of every [`Holding`]'s bytes, set by each
 /// session for its layers, tables, rasters and Undo history, and for copies still being made.
-static HELD: AtomicU64 = AtomicU64::new(0);
+// Keep the sum wider than any one contribution, so clamping what readers see still
+// lets a holder take back its full contribution without losing anyone else's.
+static HELD: Mutex<Accounting> = Mutex::new(Accounting { held: 0, reserved: 0 });
+
+struct Accounting {
+    held: u128,
+    /// Output reserved by active jobs, which may not yet appear in the system's free-memory reading.
+    reserved: u128,
+}
 
 /// The memory the process holds now: what every live [`Holding`] says.
 pub fn held() -> u64 {
-    HELD.load(Ordering::Relaxed)
+    let total = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    u64::try_from(total.held).unwrap_or(u64::MAX)
 }
 
 /// One holder's part of [`held`]: what it sets is counted until it sets another amount or is
@@ -258,6 +273,7 @@ pub fn held() -> u64 {
 #[derive(Debug, Default)]
 pub struct Holding {
     bytes: u64,
+    reserved: bool,
 }
 
 impl Holding {
@@ -268,13 +284,44 @@ impl Holding {
         holding
     }
 
+    /// Use the same share calculation as [`planned`], with the output size and its reservation
+    /// decided under one lock so concurrent reads share that headroom. Pending reservations also
+    /// reduce the free-memory estimate because their allocations may not yet be visible to the OS.
+    /// With known memory there is no minimum allocation. Use `fallback` only if memory is unknown.
+    /// The selector returns the units actually used and does only bounded arithmetic under the lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn plan<T>(
+        fallback: usize,
+        ceiling: usize,
+        bytes_per_unit: u64,
+        choose: impl FnOnce(usize) -> Option<(usize, T)>,
+    ) -> Option<(Self, T)> {
+        let memory = physical();
+        let free = available();
+        let mut total = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = u64::try_from(total.held).unwrap_or(u64::MAX);
+        let reserved = u64::try_from(total.reserved).unwrap_or(u64::MAX);
+        let free = free.map(|free| free.saturating_sub(reserved));
+        let limit = share(memory, held, free).map_or(fallback.min(ceiling), |share| within(Some(share), 0, ceiling, bytes_per_unit));
+        let (units, value) = choose(limit)?;
+        if units > limit {
+            return None;
+        }
+        let bytes = (units as u64).checked_mul(bytes_per_unit)?;
+        replace_held(&mut total.held, 0, bytes);
+        replace_held(&mut total.reserved, 0, bytes);
+        Some((Self { bytes, reserved: true }, value))
+    }
+
     /// Counts `bytes` in place of what this holding counted before.
     pub fn set(&mut self, bytes: u64) {
-        let was = std::mem::replace(&mut self.bytes, bytes);
-        if bytes >= was {
-            HELD.fetch_add(bytes - was, Ordering::Relaxed);
-        } else {
-            HELD.fetch_sub(was - bytes, Ordering::Relaxed);
+        if bytes != self.bytes {
+            let mut total = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let was = std::mem::replace(&mut self.bytes, bytes);
+            replace_held(&mut total.held, was, bytes);
+            if self.reserved {
+                replace_held(&mut total.reserved, was, bytes);
+            }
         }
     }
 
@@ -284,10 +331,13 @@ impl Holding {
     }
 }
 
+fn replace_held(total: &mut u128, was: u64, bytes: u64) {
+    *total = total.saturating_sub(u128::from(was)).saturating_add(u128::from(bytes));
+}
+
 impl Drop for Holding {
     fn drop(&mut self) {
-        // Only what `set` added is taken away, so the sum never goes below zero.
-        HELD.fetch_sub(self.bytes, Ordering::Relaxed);
+        self.set(0);
     }
 }
 
@@ -336,9 +386,28 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_holding_can_be_removed_without_losing_the_rest() {
+        let mut total = 32;
+        replace_held(&mut total, 0, u64::MAX);
+        assert!(total > u128::from(u64::MAX));
+        replace_held(&mut total, u64::MAX, 0);
+        assert_eq!(total, 32);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn holdings_add_up_and_take_their_part_back() {
-        // Only sessions (in the engine) hold, so nothing else here changes the sum; small amounts,
-        // so the limits other tests read at the same time don't move.
+        // Other tests can hold memory while decoding rasters. Read exact totals in their own process.
+        const CHILD: &str = "RUSTGIS_TEST_MEMORY_HOLDINGS";
+        if std::env::var_os(CHILD).is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "memory::tests::holdings_add_up_and_take_their_part_back"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+            return;
+        }
         let base = held();
         let first = Holding::of(3);
         let mut second = Holding::of(5);

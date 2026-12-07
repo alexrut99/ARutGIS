@@ -19,6 +19,11 @@ use tiff::tags::Tag;
 use super::{ColorHint, Crs, GeoTransform};
 use crate::{DataError, Result};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod hold;
+#[cfg(not(target_arch = "wasm32"))]
+pub use hold::{HeldLevel, hold_local_level};
+
 /// The most images (the full one and its overviews) looked at.
 const MAX_LEVELS: usize = 32;
 /// Most images passed over while looking for overviews.
@@ -225,6 +230,12 @@ impl Level {
 pub struct Layout {
     /// The full image first, then its overviews from finest to coarsest.
     pub levels: Vec<Level>,
+    /// The scan reached the end of the IFD chain. The retained levels alone cannot show this:
+    /// a scan cut short can leave later images or transparency masks unseen.
+    pub scan_complete: bool,
+    /// The scan saw overview candidates it could not keep, with incompatible samples or a
+    /// duplicate size. Unrelated metadata notices do not say whether any overviews exist.
+    pub discarded_overviews: bool,
     pub crs: Crs,
     /// The full image's georeferencing.
     pub transform: GeoTransform,
@@ -247,6 +258,10 @@ pub struct Layout {
     /// a colour table too short for its pixels. One line each, for a window to say (AGENTS.md,
     /// Never silent); drawing in place shows the file grey without them, as before.
     pub lost: crate::loss::Notes,
+    /// The file says 0 is white, as [`super::Raster::white_is_zero`].
+    pub white_is_zero: bool,
+    /// The bits a sample holds, when fewer than 8, as [`super::Raster::sample_bits`].
+    pub sample_bits: Option<u8>,
     /// Who holds the rights to the picture (its Copyright tag), as [`super::Raster::copyright`].
     pub copyright: Option<String>,
     /// The file is in strips, not tiles (#2592): each level's tiles are its strips, as wide as the
@@ -256,6 +271,11 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The header notice explaining an incomplete directory scan.
+    pub fn scan_stop_reason(&self) -> Option<&str> {
+        self.lost.texts().find(|text| text.starts_with("the scan for overviews stopped"))
+    }
+
     /// A level's georeferencing: the full image's, with pixels as much larger as the level is
     /// smaller.
     pub fn transform_of(&self, level: &Level) -> GeoTransform {
@@ -266,6 +286,13 @@ impl Layout {
             pixel_height: self.transform.pixel_height * f64::from(fh) / f64::from(level.height.max(1)),
             ..self.transform
         }
+    }
+
+    /// What a tile or strip the file leaves out holds (a sparse file's: no offset, no bytes): its
+    /// no-data value, as decoded (NaN), or 0 where it gives none. GDAL writes a sparse file without
+    /// the blocks whose cells are all that value, and reads them back as it.
+    pub fn absent_value(&self) -> f32 {
+        if self.nodata.is_some() { f32::NAN } else { 0.0 }
     }
 
     /// How many bands one chunk (a tile's bytes) holds: one when they are stored apart.
@@ -286,6 +313,27 @@ impl Layout {
             Some((tile, band))
         }
     }
+}
+
+/// Applies the layout's overview metadata without changing the held pixels or their statistics.
+pub fn describe_overview(raster: &mut super::Raster, source: &str, layout: &Layout, level: usize, rounded: Vec<u64>) {
+    if rounded.iter().any(|n| *n > 0) {
+        raster.rounded = rounded;
+    }
+    if let Some(full) = layout.levels.first().filter(|_| level > 0) {
+        raster.overview = Some((full.width, full.height));
+    }
+    if let Some(table) = &layout.palette {
+        raster.color = ColorHint::Palette(table.clone());
+    }
+    raster.lost = layout.lost.clone();
+    raster.white_is_zero = layout.white_is_zero;
+    raster.sample_bits = layout.sample_bits;
+    raster.copyright.clone_from(&layout.copyright);
+    if let Some(described) = &layout.described {
+        raster.apply_pam(described, super::pam::GDAL_METADATA);
+    }
+    raster.source = Some(source.to_string());
 }
 
 /// What reading the layout came to.
@@ -345,6 +393,8 @@ pub fn layout(bytes: &Sparse) -> Result<Parse> {
     }
 }
 
+/// Read the full image header without fetching its pixels, retaining the file metadata that
+/// whole-file and windowed reads need to choose the same default appearance.
 fn read_layout(r: Sparse) -> Result<Parse> {
     // The same bytes, to tell a tag not read yet from one that is broken.
     let seen = r.clone();
@@ -356,6 +406,7 @@ fn read_layout(r: Sparse) -> Result<Parse> {
     // An RGB image with more bands (shown to the decoder as grey, see `Unpaletted`): every band,
     // the first three red, green and blue.
     let wide_rgb = rd.first_is_wide_rgb();
+    let white_is_zero = rd.first_white_is_zero();
     let mut dec = Decoder::new(rd).map_err(err)?.with_limits(limits());
     let Some(geo) = super::geotiff::cog_geo(&mut dec)? else {
         return Ok(Parse::NotTiled("a rotated image, or one without coordinates, is read whole".into()));
@@ -365,7 +416,11 @@ fn read_layout(r: Sparse) -> Result<Parse> {
         ColorType::Gray(_) => (1, ColorHint::Gray),
         ColorType::GrayA(_) => (2, ColorHint::GrayAlpha),
         ColorType::RGB(_) => (3, ColorHint::Rgb { alpha: false }),
-        ColorType::YCbCr(_) if dec.find_tag_unsigned::<u16>(Tag::Compression).ok().flatten() == Some(7) => {
+        // A chunk's three bands are turned into colours together, so they are read together.
+        ColorType::YCbCr(_)
+            if super::geotiff::is_ycbcr_jpeg(&mut dec)
+                && dec.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).ok().flatten() != Some(2) =>
+        {
             (3, ColorHint::Rgb { alpha: false })
         }
         ColorType::RGBA(_) => (4, ColorHint::Rgb { alpha: true }),
@@ -381,7 +436,8 @@ fn read_layout(r: Sparse) -> Result<Parse> {
     // Bands stored apart: each band of a tile is a chunk of its own.
     let planar = dec.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).ok().flatten() == Some(2) && bands > 1;
     let (planes, per_chunk) = if planar { (bands, 1) } else { (1, bands) };
-    let bits = dec.find_tag_unsigned_vec::<u16>(Tag::BitsPerSample).ok().flatten().and_then(|v| v.first().copied()).unwrap_or(8);
+    // A missing BitsPerSample is 1, the TIFF default, as the decoder reads it.
+    let bits = dec.find_tag_unsigned_vec::<u16>(Tag::BitsPerSample).ok().flatten().and_then(|v| v.first().copied()).unwrap_or(1);
     // One value a band (the first stands for all).
     let format = dec.find_tag_unsigned_vec::<u16>(Tag::SampleFormat).ok().flatten().and_then(|v| v.first().copied()).unwrap_or(1);
     let data_type = match (format, bits) {
@@ -411,7 +467,7 @@ fn read_layout(r: Sparse) -> Result<Parse> {
     let copyright = match super::geotiff::copyright_of(tag(&mut dec, Tag::Copyright)?) {
         Ok(c) => c,
         Err(said) => {
-            lost.push(said);
+            lost.push(crate::loss::Note::loss(crate::loss::LossCode::DroppedCopyright, said));
             None
         }
     };
@@ -481,30 +537,53 @@ fn read_layout(r: Sparse) -> Result<Parse> {
     let mut masks = 0usize;
     // The full image is in strips: so are the levels read after it.
     let mut strips = false;
-    loop {
-        let subfile = dec.find_tag_unsigned::<u32>(Tag::NewSubfileType).ok().flatten().unwrap_or(0);
+    // A malformed optional tag can still leave a usable grid. Ask for missing
+    // bytes before treating an unreadable tag as absent.
+    let scan_tag = |read: tiff::TiffResult<Option<u32>>, unread: &mut usize| match read {
+        Ok(value) => Ok(value),
+        Err(e) if seen.missing().is_some() => Err(err(e)),
+        Err(_) => {
+            *unread += 1;
+            Ok(None)
+        }
+    };
+    let mut unread_subfile = 0;
+    let mut unread_width = 0;
+    let scan_complete = loop {
+        let subfile = scan_tag(dec.find_tag_unsigned(Tag::NewSubfileType), &mut unread_subfile)?.unwrap_or(0);
         // Transparency masks are skipped (a tile is read without its mask's), said, and count
         // toward the scan's bound.
         if subfile & 4 != 0 {
             masks += 1;
             skipped += 1;
             if skipped >= MAX_SKIPPED && dec.more_images() {
-                lost.push(format!("the scan for overviews stopped after {skipped} skipped images: later images aren't read"));
-                break;
+                lost.push(crate::loss::Note::loss(
+                    crate::loss::LossCode::DroppedOverLimit,
+                    format!("the scan for overviews stopped after {skipped} skipped images: later images aren't read"),
+                ));
+                break false;
             }
         } else {
             let (w, h) = dec.dimensions().map_err(err)?;
-            let tiled = dec.find_tag_unsigned::<u32>(Tag::TileWidth).ok().flatten();
+            let tiled = scan_tag(dec.find_tag_unsigned(Tag::TileWidth), &mut unread_width)?;
             // A strip is a tile as wide as the image and `RowsPerStrip` rows tall (the whole image
             // without the tag). A file in strips has its overviews in strips; a tiled file's image in
             // strips ends the scan, as before.
             if levels.is_empty() {
                 strips = tiled.is_none();
             }
+            // Heights define the decoder's grid. Use the whole-image default for an absent
+            // RowsPerStrip, and propagate a malformed height rather than guessing a grid.
             let (tw, th) = match tiled {
-                Some(tw) if !strips => (tw, dec.find_tag_unsigned::<u32>(Tag::TileLength).ok().flatten().unwrap_or(tw)),
-                None if strips => (w, dec.find_tag_unsigned::<u32>(Tag::RowsPerStrip).ok().flatten().unwrap_or(h).min(h)),
-                _ => break,
+                Some(tw) if !strips => (tw, dec.get_tag_unsigned::<u32>(Tag::TileLength).map_err(err)?),
+                None if strips => (w, dec.find_tag_unsigned::<u32>(Tag::RowsPerStrip).map_err(err)?.unwrap_or(h).min(h)),
+                _ => {
+                    lost.push(crate::loss::Note::loss(
+                        crate::loss::LossCode::DroppedValue,
+                        format!("the scan for overviews stopped at image {index}, which changes between tiles and strips: later images aren't read"),
+                    ));
+                    break false;
+                }
             };
             // An overview is smaller than the full image in both width and height, whatever the file's
             // order: TIFF doesn't require the cloud-optimised largest-first order, and some
@@ -551,12 +630,15 @@ fn read_layout(r: Sparse) -> Result<Parse> {
             if passed {
                 skipped += 1;
                 if !dec.more_images() {
-                    break;
+                    break true;
                 }
                 // The scan is bounded: past so many skipped images, the rest aren't read, and said.
                 if skipped >= MAX_SKIPPED {
-                    lost.push(format!("the scan for overviews stopped after {skipped} skipped images: later images aren't read"));
-                    break;
+                    lost.push(crate::loss::Note::loss(
+                        crate::loss::LossCode::DroppedOverLimit,
+                        format!("the scan for overviews stopped after {skipped} skipped images: later images aren't read"),
+                    ));
+                    break false;
                 }
                 dec.next_image().map_err(err)?;
                 index += 1;
@@ -602,16 +684,19 @@ fn read_layout(r: Sparse) -> Result<Parse> {
             levels.push(Level { ifd: index, width: w, height: h, tile_width: tw, tile_height: th, offsets, counts });
         }
         if !dec.more_images() {
-            break;
+            break true;
         }
         // Sorted below, so a file storing its overviews smallest first loses its finest: said.
         if levels.len() >= MAX_LEVELS {
-            lost.push(format!("the scan for overviews stopped at {MAX_LEVELS} levels: later images aren't read"));
-            break;
+            lost.push(crate::loss::Note::loss(
+                crate::loss::LossCode::DroppedOverLimit,
+                format!("the scan for overviews stopped at {MAX_LEVELS} levels: later images aren't read"),
+            ));
+            break false;
         }
         dec.next_image().map_err(err)?;
         index += 1;
-    }
+    };
     // The full image first, then the overviews finest to coarsest, whatever order the file stores
     // them in: the window and the tile layer read them so.
     if levels.len() > 1 {
@@ -619,34 +704,56 @@ fn read_layout(r: Sparse) -> Result<Parse> {
     }
     if other_count > 0 {
         let more = if other_count > other.len() { ", …" } else { "" };
-        lost.push(format!(
-            "{other_count} image(s) not smaller than the full image in both width and height are left out: {}{more}",
-            other.join(", ")
+        lost.push(crate::loss::Note::loss(
+            crate::loss::LossCode::DroppedFeature,
+            format!(
+                "{other_count} image(s) not smaller than the full image in both width and height are left out: {}{more}",
+                other.join(", ")
+            ),
         ));
     }
     if mismatched_count > 0 {
         let more = if mismatched_count > mismatched.len() { ", …" } else { "" };
-        lost.push(format!(
-            "{mismatched_count} overview(s) with samples per pixel or an alpha sample other than the full image's ({full_samples}{}) are left out: {}{more}",
-            if full_alpha { ", with alpha" } else { "" },
-            mismatched.join(", ")
+        lost.push(crate::loss::Note::loss(
+            crate::loss::LossCode::DroppedFeature,
+            format!(
+                "{mismatched_count} overview(s) with samples per pixel or an alpha sample other than the full image's ({full_samples}{}) are left out: {}{more}",
+                if full_alpha { ", with alpha" } else { "" },
+                mismatched.join(", ")
+            ),
         ));
     }
     if same_count > 0 {
         let more = if same_count > same.len() { ", …" } else { "" };
-        lost.push(format!(
-            "{same_count} overview(s) as wide as one already kept are left out, so each size is one level: {}{more}",
-            same.join(", ")
+        lost.push(crate::loss::Note::loss(
+            crate::loss::LossCode::DroppedFeature,
+            format!(
+                "{same_count} overview(s) as wide as one already kept are left out, so each size is one level: {}{more}",
+                same.join(", ")
+            ),
         ));
     }
     if masks > 0 {
-        lost.push(format!("{masks} transparency mask(s) aren't applied when tiles are read in place: masked pixels draw as stored"));
+        lost.push(crate::loss::Note::loss(
+            crate::loss::LossCode::DroppedTransparencyMask,
+            format!("{masks} transparency mask(s) aren't applied when tiles are read in place: masked pixels draw as stored"),
+        ));
+    }
+    for (tag, count) in [("NewSubfileType", unread_subfile), ("TileWidth", unread_width)] {
+        if count != 0 {
+            lost.push(crate::loss::Note::loss(
+                crate::loss::LossCode::DroppedValue,
+                format!("the {tag} tag is unreadable in {count} of the TIFF image directories. Those values are treated as absent"),
+            ));
+        }
     }
     if levels.is_empty() {
         return Ok(Parse::NotTiled("no image".into()));
     }
     Ok(Parse::Done(Box::new(Layout {
         levels,
+        scan_complete,
+        discarded_overviews: mismatched_count != 0 || same_count != 0,
         crs: geo.0,
         transform: geo.1,
         nodata: geo.2.map(super::Exact::wide),
@@ -658,6 +765,8 @@ fn read_layout(r: Sparse) -> Result<Parse> {
         palette,
         described,
         lost,
+        white_is_zero,
+        sample_bits: u8::try_from(bits).ok().filter(|b| matches!(b, 1 | 2 | 4)),
         copyright,
         strips,
     })))
@@ -717,7 +826,17 @@ pub fn decode_tile_counted(header: &Sparse, layout: &Layout, level: usize, index
     let r = header.clone().with(at, bytes).reader();
     let mut dec = Decoder::new(super::geotiff::reader(r).map_err(err)?).map_err(err)?.with_limits(limits());
     dec.seek_to_image(l.ifd).map_err(err)?;
-    let (buf, gaps) = super::geotiff::read_chunk(&mut dec, index, &mut super::lerc::Table::default())?;
+    decode_chunk(&mut dec, layout, l, index, &mut super::lerc::Table::default())
+}
+
+fn decode_chunk<R: Read + Seek>(
+    dec: &mut Decoder<R>,
+    layout: &Layout,
+    l: &Level,
+    index: u32,
+    table: &mut super::lerc::Table,
+) -> Result<Tile> {
+    let (buf, gaps) = super::geotiff::read_chunk(dec, index, table)?;
     let changed = super::geotiff::rounded_bits(&buf, super::Uncounted::new(layout.nodata_exact, None));
     let mut values = match buf {
         DecodingResult::U8(v) => v.into_iter().map(f32::from).collect::<Vec<f32>>(),
@@ -760,6 +879,10 @@ pub fn decode_tile_counted(header: &Sparse, layout: &Layout, level: usize, index
                 }
             }
         }
+    }
+    // Each level by its own header, as the whole-file reader reads the level it picks (#2761).
+    if super::geotiff::is_ycbcr_jpeg(dec) {
+        super::geotiff::ycbcr_to_rgb(&mut out);
     }
     if let Some(nd) = layout.nodata {
         let nd = nd as f32;
@@ -872,6 +995,12 @@ pub struct Example {
     pub no_epsg: bool,
     /// In strips of `tile` rows as wide as the image (#2592), no overviews.
     pub strips: bool,
+    /// A whole turn (#3345): from this longitude (0 for a grid stored 0–360°, −180 for one stored
+    /// −180–180°) at 90° N, over 360° × 180°. Each pixel holds the value of the column the same
+    /// place has in a grid stored from 0°, so grids stored from either longitude show the same
+    /// places alike. Byte values repeat every 256 columns, so a `size` that is a multiple of 256
+    /// adds no step of its own at the seam (signed bytes repeat every 100 instead).
+    pub global: Option<f64>,
 }
 
 impl Default for Example {
@@ -898,6 +1027,7 @@ impl Default for Example {
             rounded_down: false,
             no_epsg: false,
             strips: false,
+            global: None,
         }
     }
 }
@@ -914,7 +1044,12 @@ pub fn example_with(e: &Example) -> Vec<u8> {
         let last = *sizes.last().unwrap_or(&tile);
         sizes.push(if e.rounded_down { last / 2 } else { last.div_ceil(2) });
     }
+    // A whole turn stored from another longitude than 0°: its column `x` is the one from 0° `shift`
+    // columns on.
+    let shift =
+        e.global.filter(|w| w.is_finite()).map_or(0, |w| ((w / 360.0 * f64::from(size)).round() as i64).rem_euclid(i64::from(size)) as u32);
     let value = |x: u32, y: u32, b: u32| -> u8 {
+        let x = (x + shift) % size;
         if e.int8 {
             if x == 0 && y == 0 { 0x80 } else { (((x + y + 10 * b) % 100) as i32 - 50) as i8 as u8 }
         } else {
@@ -1029,7 +1164,10 @@ pub fn example_with(e: &Example) -> Vec<u8> {
         }
         if i == 0 {
             let px = 1.0 / f64::from(size);
-            if e.bottom_up {
+            if let Some(west) = e.global.filter(|w| w.is_finite()) {
+                t.push((33550, V::D(vec![360.0 / f64::from(size), 180.0 / f64::from(size), 0.0])));
+                t.push((33922, V::D(vec![0.0, 0.0, 0.0, west, 90.0, 0.0])));
+            } else if e.bottom_up {
                 t.push((34264, V::D(vec![px, 0.0, 0.0, 10.0, 0.0, px, 0.0, 45.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])));
             } else {
                 t.push((33550, V::D(vec![px, px, 0.0])));
@@ -1142,6 +1280,62 @@ pub fn example_with(e: &Example) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn cog_scan_retains_a_usable_layout_when_an_optional_tag_is_malformed() {
+        use crate::loss::LossCode;
+
+        for (strips, tag, name) in [(false, 254u16, "NewSubfileType"), (true, 284, "TileWidth")] {
+            let mut bytes = example_with(&Example { size: 16, tile: 16, no_overviews: true, strips, ..Example::default() });
+            let entry = first_classic_ifd_entry(&mut bytes, tag);
+            if strips {
+                // Replace PlanarConfiguration with a stray TileWidth on the stripped image.
+                entry[..2].copy_from_slice(&322u16.to_le_bytes());
+            }
+            // An IFD can carry a signed value, which these unsigned tags cannot use.
+            entry[2..4].copy_from_slice(&9u16.to_le_bytes());
+            let whole = Sparse::default().with_len(bytes.len() as u64).with(0, bytes);
+            let Parse::Done(layout) = layout(&whole).unwrap() else { panic!("the grid was refused") };
+            assert_eq!(layout.strips, strips);
+            assert!(layout.scan_complete);
+            assert_eq!(layout.levels.len(), 1);
+            assert!(layout.lost.iter().any(|n| n.loss == Some(LossCode::DroppedValue) && n.contains(name)), "{:?}", layout.lost);
+        }
+    }
+
+    fn first_classic_ifd_entry(bytes: &mut [u8], tag: u16) -> &mut [u8; 12] {
+        let ifd = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let count = usize::from(u16::from_le_bytes(bytes[ifd..ifd + 2].try_into().unwrap()));
+        let (entries, _) = bytes[ifd + 2..ifd + 2 + 12 * count].as_chunks_mut::<12>();
+        entries.iter_mut().find(|e| e[..2] == tag.to_le_bytes()).unwrap()
+    }
+
+    #[test]
+    fn cog_scan_refuses_malformed_chunk_heights_before_using_the_index() {
+        for (strips, tag, chunks) in [(false, 323, 4), (true, 278, 2)] {
+            let mut bytes = example_with(&Example { size: 32, tile: 16, no_overviews: true, strips, ..Example::default() });
+            let Parse::Done(good) = layout(&Sparse::default().with(0, bytes.clone())).unwrap() else { panic!("valid grid refused") };
+            assert_eq!(good.levels[0].tile_height, 16);
+            assert_eq!(good.levels[0].offsets.len(), chunks);
+            assert!(good.lost.is_empty(), "{:?}", good.lost);
+
+            // Leave the chunk index intact. A signed height is invalid even if guessing
+            // a different height would give an index with enough offsets.
+            first_classic_ifd_entry(&mut bytes, tag)[2..4].copy_from_slice(&9u16.to_le_bytes());
+            let Err(error) = layout(&Sparse::default().with(0, bytes)) else { panic!("malformed chunk height used") };
+            assert!(error.to_string().contains("invalid type"), "{error}");
+        }
+    }
+
+    /// What a sparse file leaves out is 0, or no data where the file has a no-data value.
+    #[test]
+    fn a_left_out_tile_is_0_or_no_data() {
+        let file = example_with(&Example { size: 256, tile: 64, sparse: true, ..Example::default() });
+        let Ok(Parse::Done(mut l)) = layout(&Sparse::default().with(0, file)) else { panic!("not a COG") };
+        assert_eq!(l.absent_value(), 0.0);
+        l.nodata = Some(7.0);
+        assert!(l.absent_value().is_nan());
+    }
     /// ESA CCI Biomass's 1 km map (#2496): 18 bands interleaved in 512-pixel tiles, 4.7 million values
     /// a tile, open; a tile past the limit says what it takes, the limit and what to do.
     #[test]
@@ -1231,6 +1425,19 @@ pub(crate) mod tests {
         let file = super::super::cogwrite::write(&r, 0).unwrap();
         let credited = layout_of(file.clone());
         assert_eq!(credited.copyright.as_deref(), Some("Example Survey"));
+        // A supplied tag of the wrong TIFF type is omitted and classified on both read routes.
+        let mut bad = file.clone();
+        let ifd = u32::from_le_bytes(bad[4..8].try_into().unwrap()) as usize;
+        let n = u16::from_le_bytes(bad[ifd..ifd + 2].try_into().unwrap()) as usize;
+        let entry = (0..n).map(|i| ifd + 2 + i * 12).find(|&e| bad[e..e + 2] == 33432u16.to_le_bytes()).unwrap();
+        bad[entry + 2..entry + 4].copy_from_slice(&1u16.to_le_bytes());
+        let omitted = layout_of(bad.clone());
+        assert!(omitted.copyright.is_none());
+        let full = super::super::geotiff::read(std::io::Cursor::new(bad), "bad").unwrap();
+        for notes in [&omitted.lost, &full.lost] {
+            let note = notes.iter().find(|n| n.text.starts_with("its Copyright tag:")).unwrap();
+            assert_eq!(note.loss, Some(crate::loss::LossCode::DroppedCopyright));
+        }
         // Everything but the tag's own bytes held: the layout asks for them rather than say the
         // copyright is lost, and reads it once they are in.
         let at = file.windows(14).position(|w| w == b"Example Survey").unwrap();

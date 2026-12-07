@@ -1,7 +1,7 @@
 //! macOS: the native menu bar (#1077), beside the ribbon rather than a copy of it. Each item runs
 //! a command the app already has, so the menus add no behaviour of their own: File, View and Help
 //! items run their commands as the ribbon does (asking to save first when one would replace the
-//! project), the Edit items work as their keys do (on a focused text field, ModelBuilder's canvas,
+//! project), the Edit items work as their keys do (on a focused text field, Model Designer's canvas,
 //! or the project), and Quit RustGIS asks to save unsaved changes. The shortcuts shown are the
 //! keymap's, and items grey out as their commands do; Undo and Redo don't, since a text field
 //! undoes its own text when the project has nothing to undo.
@@ -28,7 +28,7 @@ use serde_json::Value;
 pub enum Action {
     /// Runs a command with these parameters (JSON, or empty for none), as the ribbon does.
     Command(&'static str, &'static str),
-    /// Undo or Redo: as its key would when typed (a focused text field or ModelBuilder's canvas
+    /// Undo or Redo: as its key would when typed (a focused text field or Model Designer's canvas
     /// takes the Mac's, `fallback`; the keymap the one it gives the command), else runs the
     /// command. Shows the keymap's key, else `fallback` when no other command has it.
     Keys {
@@ -476,13 +476,13 @@ fn panel_has_keys() -> bool {
 /// Sends each item chosen to `chosen` and wakes the app (egui draws only on events). muda calls
 /// back on the main thread while AppKit handles the choice.
 pub fn listen(chosen: Arc<Mutex<Vec<String>>>, ctx: egui::Context) {
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         if panel_has_keys() {
             return;
         }
         chosen.lock().unwrap_or_else(|e| e.into_inner()).push(e.id.0);
         ctx.request_repaint();
-    }));
+    })));
 }
 
 /// The command and parameters an item runs (Undo and Redo outside a text field).

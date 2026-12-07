@@ -4,7 +4,7 @@
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 
-use rustgis_data::{Dataset, Feature, Geometry};
+use rustgis_data::{Dataset, Geometry};
 use rustgis_geom::{Coord, EARTH_RADIUS_M, WGS84_MIN_RADIUS_M, haversine_m, wgs84_distance_m};
 
 /// A shortest route: its path, length in metres, cost, and the line rows it uses.
@@ -105,7 +105,7 @@ impl Network {
         for (i, r) in rows.iter().enumerate() {
             crate::control::check()?;
             crate::control::reached(i);
-            let Some(line @ Geometry::Line(held)) = ds.features.get(*r).and_then(|f| f.geometry.as_ref()) else { continue };
+            let Some(line @ Geometry::Line(held)) = ds.features.geometry(*r) else { continue };
             // A cost multiplies each edge's length; no value means 1, and zero or less closes the
             // line (impassable).
             let weight = match cost_field.map(|fi| ds.value(*r, fi).as_f64()) {
@@ -171,7 +171,7 @@ impl Network {
 const GRAPH_CACHE_BYTES: usize = 256 << 20;
 
 struct CachedNetwork {
-    features: Weak<Vec<Feature>>,
+    features: Weak<rustgis_data::Table>,
     /// The system the rows held their coordinates in, and the datum grids there were, when the
     /// graph was built: a relabel (Define Projection keeps the rows) or a grid downloaded since
     /// gives another graph from the same rows.
@@ -876,8 +876,8 @@ pub fn random_points(ds: &Dataset, rows: &[usize], per: usize, seed: u64) -> Vec
             break;
         }
         crate::control::reached(i);
-        let Some(Geometry::Polygon(polys)) = ds.features.get(*r).and_then(|f| f.geometry.as_ref()) else { continue };
-        let e = ds.features.get(*r).and_then(|f| f.geometry.as_ref()).map(|g| g.extent()).unwrap_or_default();
+        let Some(Geometry::Polygon(polys)) = ds.features.geometry(*r) else { continue };
+        let e = ds.features.geometry(*r).map(|g| g.extent()).unwrap_or_default();
         if !usable_polygon_extent(e) {
             continue;
         }
@@ -1208,7 +1208,7 @@ pub fn within_report(ds: &Dataset, rows: &[usize], at: Coord, radius_m: f64) -> 
     let mut out: Vec<(usize, f64)> = rows
         .iter()
         .filter_map(|r| {
-            let own = ds.features.get(*r)?.geometry.as_ref()?;
+            let own = ds.features.geometry(*r)?;
             let converted;
             let g = if lonlat.is_identity() {
                 own
@@ -1777,11 +1777,11 @@ mod tests {
         let other = network_for(&cache, &ds, &[0], Some(1)).unwrap();
         assert!(!Arc::ptr_eq(&cost, &other));
         assert_eq!(route_on(&other, &ds, from, to, 50.0).unwrap().cost.to_bits(), (before.cost * 2.0).to_bits());
-        ds.features[0].attrs[1] = Value::Float(3.0);
+        ds.features.set_value(0, 1, Value::Float(3.0));
         let edited = network_for(&cache, &ds, &[0], Some(1)).unwrap();
         assert!(!Arc::ptr_eq(&other, &edited));
         assert_eq!(edited.adj[0][0].1.to_bits(), (edited.adj[0][0].2 * 3.0).to_bits());
-        ds.features[0].geometry = Some(Geometry::Line(vec![vec![Coord::new(0.0, 0.0), Coord::new(0.18, 0.0)]]));
+        ds.features.set_geometry(0, Some(Geometry::Line(vec![vec![Coord::new(0.0, 0.0), Coord::new(0.18, 0.0)]])));
         let moved = network_for(&cache, &ds, &[0], Some(1)).unwrap();
         assert!(!Arc::ptr_eq(&edited, &moved));
         assert_eq!(moved.nodes[1], Coord::new(0.18, 0.0));

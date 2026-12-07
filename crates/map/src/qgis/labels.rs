@@ -114,7 +114,7 @@ pub(super) fn read(l: Node, geometry: Option<&str>, layer: &str, report: &mut Re
         LabelClass { name: DEFAULT_LABEL_CLASS.into(), visible: false, where_: None, ..first }
     };
     let classes = if l.attribute("type") == Some("simple") { Vec::new() } else { classes };
-    Some(Labeling { enabled: true, default, classes })
+    Some(Labeling { enabled: true, default, classes, obstacle_weight: 0 })
 }
 
 fn is_else(f: &str) -> bool {
@@ -307,6 +307,7 @@ fn class(
         farthest: None,
         placement,
         other_positions: false,
+        stack: false,
         italic,
         font,
         halo_color,

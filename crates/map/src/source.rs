@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::projection::Flat;
-use rustgis_data::source::{Batch, FeatureSource, Request, SourceInfo};
+use rustgis_data::RowRef;
+use rustgis_data::source::{Batch, FeatureSource, Request, SourceInfo, WindowRowOrder};
 use rustgis_geom::{Coord, Extent};
 use serde::{Deserialize, Serialize};
 
@@ -80,20 +81,20 @@ pub struct AmbiguousAreas {
 
 impl AmbiguousAreas {
     /// Count each affected feature once and all of its ambiguous rings.
-    pub fn from_features(features: &[rustgis_data::Feature]) -> Self {
-        Self::from_geometries(features.iter().filter_map(|feature| feature.geometry.as_ref()))
+    pub fn from_features<'a>(features: impl IntoIterator<Item = rustgis_data::RowRef<'a>>) -> Self {
+        Self::from_geometries(features.into_iter().filter_map(rustgis_data::RowRef::geometry))
     }
 
     /// [`AmbiguousAreas::from_features`] of features given in `crs`, read in longitude/latitude
     /// (a place that can't be given there is left out of its ring).
-    pub fn from_features_in(features: &[rustgis_data::Feature], crs: rustgis_data::raster::Crs) -> Self {
+    pub fn from_features_in<'a>(features: impl IntoIterator<Item = rustgis_data::RowRef<'a>>, crs: rustgis_data::raster::Crs) -> Self {
         if crs == rustgis_data::raster::Crs::LonLat {
             return Self::from_features(features);
         }
         let Ok(to) = crs.to(rustgis_data::raster::Crs::LonLat) else { return Self::default() };
         // One converted geometry at a time, not a copy of the layer.
         let mut counts = Self::default();
-        for g in features.iter().filter_map(|f| f.geometry.as_ref()) {
+        for g in features.into_iter().filter_map(rustgis_data::RowRef::geometry) {
             counts.include(Self::from_geometries(std::iter::once(&to.geometry(g))));
         }
         counts
@@ -132,6 +133,9 @@ pub struct SourceLayer {
     /// A Shapefile's source CRS override, reapplied when its path is reopened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shapefile_crs: Option<rustgis_data::raster::Crs>,
+    /// A Shapefile's dBASE encoding override, reapplied when its path is reopened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dbf_encoding: Option<String>,
     /// The original file, kept in the project when there is no path (a browser upload).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::raster::b64")]
     pub embedded: Option<Arc<Vec<u8>>>,
@@ -182,6 +186,12 @@ pub struct SourceLayer {
     read_note_kinds: Vec<String>,
     #[serde(skip)]
     window: Option<Window>,
+    /// How positions in the current window relate to positions in the layer.
+    #[serde(skip)]
+    pub(crate) row_order: Option<WindowRowOrder>,
+    /// The window's numbering refusal outlives a temporary read or traversal error.
+    #[serde(skip)]
+    row_order_refused: bool,
     /// Whole-source thinning decisions shared by render snapshots, independent of view rows.
     #[serde(skip)]
     render_lod: Arc<Mutex<render_lod::Decisions>>,
@@ -253,7 +263,7 @@ pub struct SourceLayer {
     pub(crate) area_counts: AmbiguousAreas,
     /// A public dataset mutation invalidates these counts just as it invalidates view caches.
     #[serde(skip)]
-    pub(crate) area_features: Option<Weak<Vec<rustgis_data::Feature>>>,
+    pub(crate) area_features: Option<Weak<rustgis_data::Table>>,
     /// For a layer read through GDAL: the original file, converted again into the cache when the
     /// converted copy is gone (desktop only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -354,7 +364,14 @@ fn fnv1a(h: u64, bytes: &[u8]) -> u64 {
 /// How a loaded row is told apart from the same row edited: a hash of its geometry and
 /// attributes (FNV-1a over their JSON, the same in every build). Non-finite attributes also
 /// contribute their position and native bits, since output JSON substitutes Null for them.
-pub fn row_hash(f: &rustgis_data::Feature) -> u64 {
+pub fn row_hash(f: RowRef<'_>) -> u64 {
+    struct Values<'a>(RowRef<'a>);
+    impl Serialize for Values<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.collect_seq(self.0.values())
+        }
+    }
+
     /// FNV-1a over the bytes written to it, kept as they come (no buffer per row).
     struct Fnv(u64);
     impl Fnv {
@@ -374,10 +391,10 @@ pub fn row_hash(f: &rustgis_data::Feature) -> u64 {
     }
     let mut h = Fnv(FNV_OFFSET);
     // As before, a row that can't be written hashes as no bytes.
-    if serde_json::to_writer(&mut h, &(&f.geometry, &f.attrs)).is_err() {
+    if serde_json::to_writer(&mut h, &(f.geometry(), Values(f))).is_err() {
         return FNV_OFFSET;
     }
-    for (index, value) in f.attrs.iter().enumerate() {
+    for (index, value) in f.values().enumerate() {
         if let rustgis_data::Value::Float(number) = value
             && !number.is_finite()
         {
@@ -479,18 +496,19 @@ impl RowChanges {
 impl Versions {
     /// What changed in `features` since the rows were read. A feature whose id is a loaded row's
     /// is that row (once: a copy with the same id is new).
-    pub fn changes(&self, features: &[rustgis_data::Feature]) -> RowChanges {
+    pub fn changes<'a>(&self, features: impl IntoIterator<Item = RowRef<'a>>) -> RowChanges {
         let mut out = RowChanges::default();
         let mut seen = std::collections::HashSet::new();
-        for (i, f) in features.iter().enumerate() {
-            match self.get(f.id) {
-                Some(row) if seen.insert(f.id) => {
+        for (i, f) in features.into_iter().enumerate() {
+            let id = f.id();
+            match self.get(id) {
+                Some(row) if seen.insert(id) => {
                     if row_hash(f) != row.hash {
-                        out.updates.push((f.clone(), row.version));
+                        out.updates.push((f.to_feature(), row.version));
                     }
                 }
                 _ => {
-                    out.inserts.push(f.clone());
+                    out.inserts.push(f.to_feature());
                     out.insert_rows.push(i);
                 }
             }
@@ -501,13 +519,18 @@ impl Versions {
 }
 
 /// The loaded rows' new baseline after a save or load.
-pub fn versions_of(features: &[rustgis_data::Feature], old: &Versions, saved: &std::collections::HashMap<u64, i64>) -> Versions {
+pub fn versions_of<'a>(
+    features: impl IntoIterator<Item = RowRef<'a>>,
+    old: &Versions,
+    saved: &std::collections::HashMap<u64, i64>,
+) -> Versions {
     let mut seen = std::collections::HashSet::new();
     features
-        .iter()
+        .into_iter()
         .filter_map(|f| {
-            let version = saved.get(&f.id).copied().or_else(|| old.get(f.id).map(|r| r.version))?;
-            seen.insert(f.id).then(|| (f.id, RowVersion { version, hash: row_hash(f) }))
+            let id = f.id();
+            let version = saved.get(&id).copied().or_else(|| old.get(id).map(|r| r.version))?;
+            seen.insert(id).then(|| (id, RowVersion { version, hash: row_hash(f) }))
         })
         .collect()
 }
@@ -876,6 +899,13 @@ pub enum Polled {
     Failed(String),
 }
 
+/// Why a layer's file can't be reopened: a Parquet file that lost its geometry column since the
+/// layer was saved opens as a standalone table, whose rows have no place on the map (#3539).
+fn lost_geometry(src: &dyn FeatureSource) -> Option<&'static str> {
+    (src.info().format == rustgis_data::source::parquet::TABLE_FORMAT)
+        .then_some("the file has no geometry column any more, so it is a table: add it again with Add Data")
+}
+
 impl SourceLayer {
     /// Whether saving this source serializes a [`rustgis_data::raster::Crs`] requiring `crs-wkt`.
     /// Exhaustively destructured so any new `Crs`-bearing field forces an explicit decision.
@@ -885,6 +915,7 @@ impl SourceLayer {
             file_name: _,
             table: _,
             shapefile_crs,
+            dbf_encoding: _,
             embedded: _,
             handle: _,
             conversion_info: _,
@@ -911,6 +942,8 @@ impl SourceLayer {
             byte_budget: _,
             estimated_row_bytes: _,
             full_read: _,
+            row_order: _,
+            row_order_refused: _,
             saved_selection: _,
             grids: _,
             window_fields: _,
@@ -1111,11 +1144,18 @@ impl SourceLayer {
         })
     }
 
-    /// Clears a recovered failure and its notice marker, even between notice passes.
+    /// Clears a recovered failure, retaining any unresolved window-numbering refusal.
     pub fn clear_error(&mut self) {
         self.schema_refused = false;
-        self.error = None;
+        self.error = self.row_order_refused.then(|| window::ROW_ORDER_REFUSAL.to_string());
         self.error_said = None;
+    }
+
+    /// A whole-source draw can succeed while the window still cannot number its rows.
+    pub fn clear_whole_draw_error(&mut self) {
+        if !self.row_order_refused || self.error.as_deref() != Some(window::ROW_ORDER_REFUSAL) {
+            self.clear_error();
+        }
     }
 
     /// Takes each persistent read failure once, so redraws do not repeat its notice. A successful
@@ -1131,12 +1171,22 @@ impl SourceLayer {
 
     /// Opens a replacement with fresh handles, windows, caches and selection.
     pub fn relinked(&self, path: &str, table: Option<&str>) -> Result<SourceLayer, String> {
+        self.relinked_for_fields(path, table, &[])
+    }
+
+    /// Opens a replacement, decoding linked GeoJSON properties in the layer's saved order.
+    pub fn relinked_for_fields(&self, path: &str, table: Option<&str>, fields: &[rustgis_data::Field]) -> Result<SourceLayer, String> {
         use rustgis_data::loss::{Counted, Finder, Note, Tally};
         if self.embedded.is_some() || self.postgis.is_some() || self.mysql.is_some() || self.sqlserver.is_some() {
             return Err("the layer reads a database or data kept in the project: there's no file to repair".into());
         }
-        let mut new =
-            SourceLayer { shapefile_crs: self.shapefile_crs, limit: self.limit, byte_budget: self.byte_budget, ..Default::default() };
+        let mut new = SourceLayer {
+            shapefile_crs: self.shapefile_crs,
+            dbf_encoding: self.dbf_encoding.clone().filter(|_| path.to_ascii_lowercase().ends_with(".shp")),
+            limit: self.limit,
+            byte_budget: self.byte_budget,
+            ..Default::default()
+        };
         let mut conversion_notes = rustgis_data::loss::Notes::new();
         let declared_empty;
         let conversion_zm_dropped;
@@ -1241,7 +1291,7 @@ impl SourceLayer {
                     rustgis_data::source::open_path(std::path::Path::new(path), new.table.as_deref()).map_err(|e| named(&e.to_string()))?,
                 ));
             } else {
-                new.open().map_err(|e| named(&e))?;
+                new.open_for_fields(fields).map_err(|e| named(&e))?;
             }
         }
         // Opening a header alone doesn't establish that its payload is readable. Probe the
@@ -1520,9 +1570,14 @@ impl SourceLayer {
         }
     }
 
-    /// Opens the source again (after a project loads). Web addresses and native FlatGeobuf date
-    /// scans open off the frame: `Ok` while pending, open once a later call installs the result.
+    /// Opens a standalone source in its inferred or declared field order. Web addresses and
+    /// native FlatGeobuf date scans open off the frame and return `Ok` while pending.
     pub fn open(&mut self) -> Result<(), String> {
+        self.open_for_fields(&[])
+    }
+
+    /// Opens a linked layer with its saved field order where the file supports name-based reads.
+    pub(crate) fn open_for_fields(&mut self, fields: &[rustgis_data::Field]) -> Result<(), String> {
         rustgis_data::source::remote::check_still(&rustgis_data::source::remote::current_still())?;
         if self.reconnect_required {
             self.error = Some(RECONNECT_REQUIRED.into());
@@ -1595,7 +1650,7 @@ impl SourceLayer {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            let overridden = self.shapefile_crs.filter(|_| p.to_ascii_lowercase().ends_with(".shp"));
+            let overridden = (self.shapefile_crs.is_some() || self.dbf_encoding.is_some()) && p.to_ascii_lowercase().ends_with(".shp");
             #[cfg(not(target_arch = "wasm32"))]
             if p.to_ascii_lowercase().ends_with(".fgb") {
                 let path = std::path::Path::new(p);
@@ -1619,15 +1674,20 @@ impl SourceLayer {
                     let path = std::path::Path::new(p);
                     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("layer");
                     ParquetSource::open_converted_path(path, name, original, None).map(|src| Box::new(src) as Box<dyn FeatureSource>)
-                } else if let Some(crs) = overridden {
+                } else if overridden {
                     let name = std::path::Path::new(p).file_stem().and_then(|s| s.to_str()).unwrap_or("layer");
-                    rustgis_data::source::shp::ShpSource::open_path_in(std::path::Path::new(p), name, Some(crs))
-                        .map(|src| Box::new(src) as Box<dyn FeatureSource>)
+                    rustgis_data::source::shp::ShpSource::open_path_with_encoding(
+                        std::path::Path::new(p),
+                        name,
+                        self.shapefile_crs,
+                        self.dbf_encoding.as_deref(),
+                    )
+                    .map(|src| Box::new(src) as Box<dyn FeatureSource>)
                 } else {
-                    rustgis_data::source::open_path(std::path::Path::new(p), self.table.as_deref())
+                    rustgis_data::source::open_path_for_fields(std::path::Path::new(p), self.table.as_deref(), fields)
                 }
                 #[cfg(target_arch = "wasm32")]
-                rustgis_data::source::open_path(std::path::Path::new(p), self.table.as_deref())
+                rustgis_data::source::open_path_for_fields(std::path::Path::new(p), self.table.as_deref(), fields)
             };
             match (opened, &self.duckdb) {
                 // Queries and server origins retain their existing restoration restrictions.
@@ -1655,6 +1715,10 @@ impl SourceLayer {
         } else {
             return Err("the layer has no source".into());
         };
+        let src = src.and_then(|s| match lost_geometry(s.as_ref()) {
+            Some(e) => Err(rustgis_data::DataError::Format(e.into())),
+            None => Ok(s),
+        });
         match src {
             Ok(s) => {
                 self.conversion_info = None;
@@ -1851,6 +1915,11 @@ impl SourceLayer {
     }
 
     fn opened(&mut self, r: Result<Arc<dyn FeatureSource>, String>) -> Result<(), String> {
+        // A file by its web address downloaded whole (`open_whole`) may have changed since.
+        let r = r.and_then(|s| match lost_geometry(s.as_ref()) {
+            Some(e) => Err(e.to_string()),
+            None => Ok(s),
+        });
         match r {
             Ok(s) => {
                 self.handle = Some(s);
@@ -1973,8 +2042,9 @@ impl SourceLayer {
 
     /// Opens the source afresh, forgetting a failed or never-started open (and the window read
     /// from the old one): a source by its web address read again once what signs it has changed
-    /// (its address, or the login behind it). Its symbology and place in the project stay.
-    pub fn reopen(&mut self) -> Result<(), String> {
+    /// (its address, or the login behind it). Pass the owning layer's current fields so a
+    /// name-based reader keeps their order, even after the layer's schema has changed.
+    pub fn reopen(&mut self, fields: &[rustgis_data::Field]) -> Result<(), String> {
         self.handle = None;
         self.opening = None;
         self.pending = None;
@@ -1992,7 +2062,7 @@ impl SourceLayer {
         self.not_utf8_said = false;
         self.forget_read_notes();
         self.reset();
-        self.open()
+        self.open_for_fields(fields)
     }
 
     /// Leaves a read under way to the layer this one was copied from, which takes it when it
@@ -2046,13 +2116,15 @@ impl SourceLayer {
         let text = text.map(str::trim).filter(|t| !t.is_empty());
         let page = env.page.as_ref().filter(|_| text.is_some_and(rustgis_data::query::reads_series_page));
         if self.query.as_ref().map(|q| (q.text.as_str(), q.fields.as_slice(), q.env.page.as_ref())) != text.map(|t| (t, fields, page)) {
+            let reread = self.handle.as_ref().is_some_and(|h| h.visits_chunks())
+                || [text, self.query.as_ref().map(|q| q.text.as_str())].into_iter().flatten().any(rustgis_data::query::reads_row_number);
             self.query = text.map(|t| Query {
                 text: t.to_string(),
                 fields: fields.to_vec(),
                 env: rustgis_data::query::Env { page: page.cloned(), ..Default::default() },
             });
-            // A source that can't be walked reads the same rows whatever the query.
-            if self.handle.as_ref().is_some_and(|h| h.visits_chunks()) {
+            // Row numbering also needs a fresh window to verify its order or report a refusal.
+            if reread {
                 self.reread();
             }
         }
@@ -2060,6 +2132,11 @@ impl SourceLayer {
 
     /// Drops disposable view rows while retaining decisions about the unchanged full source.
     pub(crate) fn reset_window(&mut self) {
+        self.row_order = None;
+        self.row_order_refused = false;
+        if self.error.as_deref() == Some(window::ROW_ORDER_REFUSAL) {
+            self.clear_error();
+        }
         self.window = None;
         self.pending = None;
         self.ready_cache = None;
@@ -2246,14 +2323,21 @@ impl SourceLayer {
                     let (extent, own) = (p.extent, p.own);
                     let (kept, filtered, whole) = (b.features.len(), cache.filtered, cache.whole);
                     let w = Window { extent, complete: b.complete, whole, matched: b.matched, kept, filtered, own };
+                    self.row_order = cache.row_order;
+                    self.row_order_refused = cache.row_order_refused;
                     self.ready_cache = Some(cache);
                     self.window = Some(w);
-                    self.clear_error();
+                    if self.row_order_refused {
+                        self.error = Some(window::ROW_ORDER_REFUSAL.into());
+                    } else {
+                        self.clear_error();
+                    }
                     return Polled::Done(w, Box::new(b));
                 }
                 Some(Err(e)) => {
                     self.pending = None;
                     self.ready_cache = None;
+                    self.row_order = None;
                     self.saved_selection.clear();
                     self.error = Some(e.clone());
                     // Not read again until the view moves past it.
@@ -2396,6 +2480,7 @@ impl SourceLayer {
             file_name: _,
             table: _,
             shapefile_crs: _,
+            dbf_encoding: _,
             embedded,
             handle: _,
             window: _,
@@ -2408,6 +2493,8 @@ impl SourceLayer {
             byte_budget: _,
             estimated_row_bytes: _,
             full_read: _,
+            row_order: _,
+            row_order_refused: _,
             saved_selection: _,
             grids: _,
             window_fields: _,
@@ -2499,6 +2586,52 @@ impl SourceLayer {
 
 #[cfg(test)]
 mod tests {
+    /// A failed window read followed by successful whole drawing cannot erase its numbering refusal.
+    #[test]
+    fn row_number_refusal_survives_a_failed_read_and_recovered_draw() {
+        use super::{Pending, Polled, SourceLayer, window};
+        use rustgis_data::source::Request;
+        use rustgis_data::{Dataset, Geometry, GeometryType};
+        use rustgis_geom::Coord;
+        use std::sync::{Arc, Mutex};
+
+        let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+        for x in [-20.0, 20.0] {
+            ds.push(Some(Geometry::Point(Coord::new(x, 0.0))), Vec::new());
+        }
+        let bytes = Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let handle = rustgis_data::source::open_shared("sites.fgb", bytes.clone(), None).unwrap();
+        let all = handle.read(&Request { extent: None, own: None, limit: 2 }).unwrap();
+        let first = all.features.first().unwrap().geometry.as_ref().unwrap().extent().padded(0.0, 0.1);
+        let second = all.features.last().unwrap().geometry.as_ref().unwrap().extent().padded(0.0, 0.1);
+        let mut source = SourceLayer::from_bytes("sites.fgb", bytes, None, handle);
+        source.set_query(Some("@row_number = 1"), &[], &Default::default());
+        source.start(second, true);
+        assert!(matches!(source.poll(true), Polled::Done(..)));
+        assert_eq!(source.error_unsaid().as_deref(), Some(window::ROW_ORDER_REFUSAL));
+
+        // Land a worker's I/O failure through the same poll path as a real failed read.
+        source.pending = Some(Arc::new(Pending {
+            extent: second,
+            own: None,
+            result: Mutex::new(Some(Err("temporary source failure".into()))),
+            still: None,
+        }));
+        assert!(matches!(source.poll(true), Polled::Failed(_)));
+        assert_eq!(source.error_unsaid().as_deref(), Some("temporary source failure"));
+        source.clear_whole_draw_error();
+        assert_eq!(source.error_unsaid().as_deref(), Some(window::ROW_ORDER_REFUSAL));
+        source.clear_whole_draw_error();
+        assert_eq!(source.error_unsaid(), None, "a repeated draw must not repeat the refusal notice");
+
+        source.start(first, true);
+        assert!(matches!(source.poll(true), Polled::Done(..)));
+        assert!(source.read_error().is_none(), "a proven window recovers the refusal");
+        source.error = Some("ordinary traversal failure".into());
+        source.clear_whole_draw_error();
+        assert!(source.read_error().is_none(), "ordinary recovered failures still clear");
+    }
+
     #[test]
     fn whole_layer_report_keeps_effective_conversion_notes_and_dimensions() {
         use rustgis_data::{Dataset, GeometryType};
@@ -2887,9 +3020,9 @@ mod tests {
         };
         let bytes = serde_json::to_vec(&(&f.geometry, &f.attrs)).unwrap();
         let fnv = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
-        assert_eq!(super::row_hash(&f), fnv);
+        assert_eq!(super::row_hash(f.as_row()), fnv);
         // And the value itself: a change in how rows are written would show every saved row edited.
-        assert_eq!(super::row_hash(&f), 8_547_063_913_914_077_080);
+        assert_eq!(super::row_hash(f.as_row()), 8_547_063_913_914_077_080);
     }
 
     /// Clearing a non-finite source cell is a write-back update even though output JSON uses Null.
@@ -2898,10 +3031,11 @@ mod tests {
         use rustgis_data::{Feature, Value};
         for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let loaded = Feature { id: 1, geometry: None, attrs: vec![Value::Float(number)] };
-            let versions: super::Versions = [(1, super::RowVersion { version: 7, hash: super::row_hash(&loaded) })].into_iter().collect();
-            assert!(versions.changes(std::slice::from_ref(&loaded)).is_empty());
+            let versions: super::Versions =
+                [(1, super::RowVersion { version: 7, hash: super::row_hash(loaded.as_row()) })].into_iter().collect();
+            assert!(versions.changes([loaded.as_row()]).is_empty());
             let cleared = Feature { attrs: vec![Value::Null], ..loaded };
-            let changes = versions.changes(std::slice::from_ref(&cleared));
+            let changes = versions.changes([cleared.as_row()]);
             assert_eq!(changes.updates.iter().map(|(feature, version)| (feature.id, *version)).collect::<Vec<_>>(), [(1, 7)]);
             assert_eq!(changes.updates[0].0.attrs, [Value::Null]);
         }
@@ -2923,17 +3057,20 @@ mod tests {
             writable: true,
             condition: None,
             limit: 0,
-            versions: loaded.iter().map(|f| (f.id, super::RowVersion { version: f.id as i64 * 10, hash: super::row_hash(f) })).collect(),
+            versions: loaded
+                .iter()
+                .map(|f| (f.id, super::RowVersion { version: f.id as i64 * 10, hash: super::row_hash(f.as_row()) }))
+                .collect(),
         };
-        assert!(edit.versions.changes(&loaded).is_empty());
+        assert!(edit.versions.changes(loaded.iter().map(Feature::as_row)).is_empty());
         // Row 1 as it was, row 2 renamed, row 3 deleted, a new feature and a copy of row 1.
         let now = [row(1, "a"), row(2, "bee"), row(9, "new"), row(1, "copy")];
-        let c = edit.versions.changes(&now);
+        let c = edit.versions.changes(now.iter().map(Feature::as_row));
         assert_eq!(c.updates.iter().map(|(f, v)| (f.id, *v)).collect::<Vec<_>>(), vec![(2, 20)]);
         assert_eq!(c.deletes, vec![(3, 30)]);
         assert_eq!(c.inserts.iter().map(|f| f.id).collect::<Vec<_>>(), vec![9, 1]);
         assert_eq!(c.insert_rows, vec![2, 3]);
         // The hash is the same however often it is taken.
-        assert_eq!(super::row_hash(&now[1]), super::row_hash(&row(2, "bee")));
+        assert_eq!(super::row_hash(now[1].as_row()), super::row_hash(row(2, "bee").as_row()));
     }
 }

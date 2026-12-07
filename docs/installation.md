@@ -53,6 +53,10 @@ On macOS the command-line tool is a separate `rustgis-cli-<version>-macos-<arch>
 the other packages include it (the Windows installers and the MSIX add `rustgis-cli` to every
 new terminal). `SHA256SUMS` lists the checksum of every file.
 
+On macOS, put the extracted `rustgis-cli` in `~/.local/bin`, or install it with Homebrew as
+shown below. **Test connection** in the desktop Assistant checks that folder and the formula's
+path under the standard Homebrew prefix (`/opt/homebrew` on Apple Silicon, `/usr/local` on Intel).
+
 The AppImages carry update information, so tools such as Gear Lever can update them to the
 latest release. AppImageUpdate, and AppImageLauncher through the AppImageUpdate library, download
 only the parts that changed, with the `.zsync` file published beside each AppImage.
@@ -124,7 +128,7 @@ managers shortly after it is published (winget after Microsoft's review).
 
 ## From source
 
-RustGIS builds from source with a recent stable Rust toolchain (1.92 or later), a C compiler (for
+RustGIS builds from source with a recent stable Rust toolchain (1.95 or later), a C compiler (for
 the C code some dependencies bundle; see [Architecture](architecture.md#pure-rust)) and `curl`
 (to download the sample data).
 

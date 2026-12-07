@@ -19,6 +19,8 @@ use wasm_bindgen::JsCast as _;
 
 const DATA_EXTS: &[&str] = &[
     "geojson",
+    // A QGIS style, picked together with its data file (#882 piece 15).
+    "qml",
     // Geotagged photos (points in the Photos layer).
     "jpg",
     "jpeg",
@@ -708,8 +710,8 @@ fn read_bitmap(bitmap: &web_sys::ImageBitmap, w: u32, h: u32) -> Result<Vec<u8>,
 /// How long a tile or document fetch may go without anything coming in: the answer's headers,
 /// or the next part of its body. A slow but steady answer is never cut off; one that stalls is
 /// given up, so it doesn't stay under way forever, holding its server's place in the queue.
-/// So is a picture the pop-up fetches. Downloads the user asked for have none
-/// (`cache::gives_up_when_stalled`).
+/// So are a picture the pop-up fetches and the parts of a file read in place. Whole downloads
+/// the user asked for have none (`cache::gives_up_when_stalled`).
 const STALL_MS: i32 = 30_000;
 
 /// What a step of a fetch waits for, or `None` once it has gone [`STALL_MS`] with nothing (the
@@ -800,7 +802,9 @@ async fn fetch_reached(
                 }
                 // Share native GET routing: explicit service logins outrank implicit S3 endpoint signing.
                 let bound = url;
-                let prepared = cache::prepare_get(url)?;
+                // The request context isn't held across the awaits, so preparation re-enters it: a
+                // scope without reserved authority signs with no implicit S3 connection.
+                let prepared = cache::with_optional_still(still.clone(), || cache::prepare_get(url))?;
                 let url = prepared.url.as_str();
                 let destination = check_destination(url, ceiling)?;
                 // A connection's own ArcGIS token (already in the login's address) outranks the portal
@@ -982,7 +986,11 @@ async fn fetch_reached(
             if whole_tail.is_some_and(|n| bytes.len() as u64 > n) {
                 return Err(message_with_address(&url, cache::NO_RANGES));
             }
-            Ok(cache::Fetched { bytes, origin: address::Origin::named(&url).retain_binding(&bound)? })
+            let validators = cache::Validators::from_headers(
+                resp.headers().get("etag").ok().flatten().as_deref(),
+                resp.headers().get("last-modified").ok().flatten().as_deref(),
+            );
+            Ok(cache::Fetched { validators, bytes, origin: address::Origin::named(&url).retain_binding(&bound)? })
         }
         .await;
         cache::check_still(&still)?;
@@ -1012,7 +1020,9 @@ async fn post_json(
                 let window = web_sys::window().ok_or("no window")?;
                 logins::check(url).map_err(str::to_string)?;
                 // Preparation supplies the reached URL, never GET signing headers for a POST.
-                let prepared = s3::prepare(logins::inner(url))?;
+                // The request context isn't held across the awaits, so preparation re-enters it
+                // (a scope without reserved authority signs with no implicit S3 connection).
+                let prepared = cache::with_optional_still(still.clone(), || s3::prepare(logins::inner(url)))?;
                 if prepared.signed {
                     return Err("S3 signed JSON POST requests are not supported.".into());
                 }
@@ -1071,6 +1081,7 @@ async fn post_json(
             }
             let destination = check_destination(&resp.url(), ceiling)?;
             let origin = cache::Fetched {
+                validators: Default::default(),
                 bytes: bytes.to_vec(),
                 origin: rustgis_ui_egui::rustgis_engine::render::rustgis_tiles::address::Origin::named(&destination)
                     .retain_binding(url)?
@@ -1106,7 +1117,9 @@ async fn head(
                 let window = web_sys::window().ok_or("no window")?;
                 logins::check(url).map_err(str::to_string)?;
                 let bound = url;
-                let prepared = s3::prepare(logins::inner(url))?;
+                // The request context isn't held across the awaits, so preparation re-enters it
+                // (a scope without reserved authority signs with no implicit S3 connection).
+                let prepared = cache::with_optional_still(still.clone(), || s3::prepare(logins::inner(url)))?;
                 // A request signed for S3 is signed for a GET.
                 if prepared.signed {
                     return Ok(None);
@@ -1281,12 +1294,29 @@ fn clipboard() -> Option<web_sys::Clipboard> {
     Some(navigator.clipboard())
 }
 
+/// Waits `ms`; an error when no timer can be set (the caller gives up rather than spin).
+pub(crate) async fn delay(ms: i32) -> Result<(), String> {
+    let window = web_sys::window().ok_or("no window")?;
+    let mut timed = Ok(());
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        timed = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms).map(drop);
+    });
+    timed.map_err(|_| "the browser could not schedule a timer".to_string())?;
+    wasm_bindgen_futures::JsFuture::from(promise).await.map(drop).map_err(|e| format!("{e:?}"))
+}
+
 /// The browser's services. Embedded, settings live in memory for the visit: the page that embeds
 /// the app must not read what the user saved on the site.
 /// `?embed` and a pull request preview never touch browser storage: embedded, preferences aren't
 /// kept (the page that embeds the app holds the work) and plugin settings last for the visit; in a
 /// preview, both last for the visit.
 fn services(inbox: Inbox, font_inbox: Inbox, notes: Notes, ctx: egui::Context, embedded: bool, preview: bool) -> Services {
+    rustgis_ui_egui::rustgis_engine::cooperative::install(|resume| {
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = delay(0).await.map_err(|_| "the browser could not schedule the next part of the read".to_string());
+            resume(result);
+        });
+    });
     // Map tiles come through the browser's fetch (the app repaints when they arrive).
     rustgis_ui_egui::rustgis_engine::render::rustgis_tiles::cache::set_fetcher_with_origin(|url, ceiling, done, omit| {
         wasm_bindgen_futures::spawn_local(crate::request::handoff(
@@ -1375,6 +1405,12 @@ fn services(inbox: Inbox, font_inbox: Inbox, notes: Notes, ctx: egui::Context, e
         })),
         load_pref: Some(load_pref),
         save_pref: Some(save_pref),
+        // One copy of RustGIS a page keeps its preferences: nothing stored to merge with.
+        update_pref: None,
+        retry_prefs: None,
+        // Nothing is left to save, so nothing is dropped.
+        overtaken_prefs: None,
+        load_access_pref: None,
         // No keychain in the browser: script on the page could read anything stored (#754).
         secrets: None,
         // No autosave in the browser yet: localStorage is too small for a project (#873).

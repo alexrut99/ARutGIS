@@ -13,8 +13,8 @@ abstract: >-
 authors:
   - given-names: Anirut
     family-names: Ladawadee
-version: 0.9.1
-date-released: 2026-12-02
+version: 0.10.0
+date-released: 2026-12-07
 repository-code: "https://github.com/alexrut99/ARutGIS"
 url: "https://alexrut99.github.io/ARutGIS/"
 license: Apache-2.0

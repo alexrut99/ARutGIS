@@ -6815,3 +6815,405 @@ Set Up the Assistant	ตั้งค่าผู้ช่วย
 What was typed for {field} wasn't kept: Capture no longer adds to its layer, or the layer no longer has the field.	ไม่ได้เก็บสิ่งที่พิมพ์ให้ {field}: การเก็บข้อมูลไม่ได้เพิ่มลงชั้นข้อมูลแล้ว หรือชั้นข้อมูลไม่มีฟิลด์นั้นแล้ว
 Layers sets the text the legend shows; here a layer's name or a class's label takes a type of its own. Symbology changes the symbols.	ส่วนชั้นข้อมูลกำหนดข้อความที่คำอธิบายสัญลักษณ์แสดง ส่วนนี้ให้ชื่อชั้นข้อมูลหรือป้ายของคลาสมีแบบตัวอักษรของตัวเอง กดปุ่มสัญลักษณ์เพื่อเปลี่ยนสัญลักษณ์
 Administrative level	ระดับการปกครอง
+1 setting changed here wasn't saved: another copy of RustGIS saved it since, so that copy's value is kept.	การตั้งค่า 1 รายการที่เปลี่ยนที่นี่ไม่ได้บันทึก: ARutGIS อีกหน้าต่างหนึ่งบันทึกค่านั้นไว้ก่อนแล้ว จึงคงค่าของหน้าต่างนั้นไว้
+Settings are saved without a lock ({why}), so two copies of RustGIS open at once can overwrite each other's saved settings, data sources included.	การตั้งค่าถูกบันทึกโดยไม่ได้ล็อก ({why}) ARutGIS ที่เปิดพร้อมกันสองหน้าต่างจึงอาจเขียนทับการตั้งค่าที่บันทึกไว้ของกันและกัน รวมถึงแหล่งข้อมูลด้วย
+{count} settings changed here weren't saved: another copy of RustGIS saved them since, so that copy's values are kept.	การตั้งค่า {count} รายการที่เปลี่ยนที่นี่ไม่ได้บันทึก: ARutGIS อีกหน้าต่างหนึ่งบันทึกค่าเหล่านั้นไว้ก่อนแล้ว จึงคงค่าของหน้าต่างนั้นไว้
+Access	สิทธิ์เข้าถึง
+Agent stopped because a command switched the Assistant conversation.	เอเจนต์หยุดทำงาน เพราะมีคำสั่งสลับบทสนทนาของผู้ช่วย
+Agent stopped. Send a message to start a new session.	เอเจนต์หยุดทำงานแล้ว ส่งข้อความเพื่อเริ่มเซสชันใหม่
+Also opens supported files and creates new exports in the saved project's folder.	เปิดไฟล์ที่รองรับและสร้างไฟล์ส่งออกใหม่ในโฟลเดอร์ของโปรเจกต์ที่บันทึกไว้ได้ด้วย
+Also uses files, the internet, scripts and installed plugins until RustGIS closes. Protected files, SQL and changes to app settings still ask.	ใช้ไฟล์ อินเทอร์เน็ต สคริปต์ และปลั๊กอินที่ติดตั้งไว้ได้ด้วย จนกว่าจะปิด ARutGIS ส่วนไฟล์ที่ได้รับการปกป้อง SQL และการเปลี่ยนการตั้งค่าแอปยังต้องขออนุญาต
+Another AI…	AI อื่น…
+Ask	ถามก่อน
+Before sending, set an approval mode in OpenCode. Its default Build mode cannot confirm Ask or Project folder permissions.	ก่อนส่ง ให้ตั้งโหมดการอนุมัติใน OpenCode โหมด Build ที่เป็นค่าเริ่มต้นยืนยันสิทธิ์แบบถามก่อนหรือโฟลเดอร์โปรเจกต์ไม่ได้
+Changing model…	กำลังเปลี่ยนโมเดล…
+Choose a model between messages.	เลือกโมเดลได้ระหว่างข้อความ
+Choose the AI that answers.	เลือก AI ที่จะตอบ
+Choose the account or key to use.	เลือกบัญชีหรือคีย์ที่จะใช้
+How it answers	วิธีตอบ
+Message to the agent	ข้อความถึงเอเจนต์
+Project edits run. Files, the internet, SQL, scripts and plugins ask.	การแก้ไขโปรเจกต์ทำได้ทันที ส่วนไฟล์ อินเทอร์เน็ต SQL สคริปต์ และปลั๊กอินต้องขออนุญาต
+Project folder	โฟลเดอร์โปรเจกต์
+Runs {agent} on this computer. Its own sign-in, limits and costs apply. Its shell, files and web access follow its permissions.	เรียกใช้ {agent} บนคอมพิวเตอร์เครื่องนี้ ใช้การลงชื่อเข้าใช้ ขีดจำกัด และค่าใช้จ่ายของเอเจนต์นั้นเอง เชลล์ ไฟล์ และการเข้าถึงเว็บเป็นไปตามสิทธิ์ของเอเจนต์
+RustGIS actions: {access} The agent's own shell, files and web access follow its permissions.	การทำงานใน ARutGIS: {access} เชลล์ ไฟล์ และการเข้าถึงเว็บของเอเจนต์เองเป็นไปตามสิทธิ์ของเอเจนต์
+Starting agent…	กำลังเริ่มเอเจนต์…
+The MCP relay couldn't start.	เริ่มรีเลย์ MCP ไม่ได้
+The agent couldn't start. Try again.	เริ่มเอเจนต์ไม่ได้ ลองอีกครั้ง
+The agent couldn't take the message. Send it again to start a new session.	เอเจนต์รับข้อความไม่ได้ ส่งอีกครั้งเพื่อเริ่มเซสชันใหม่
+The agent did not confirm the model change.	เอเจนต์ไม่ได้ยืนยันการเปลี่ยนโมเดล
+The agent exited. Send a message to start a new session.	เอเจนต์ปิดตัวแล้ว ส่งข้อความเพื่อเริ่มเซสชันใหม่
+The agent session closed after being idle. Send a message to start a new session.	เซสชันของเอเจนต์ปิดไปเพราะไม่มีการใช้งาน ส่งข้อความเพื่อเริ่มเซสชันใหม่
+The agent's requests that offer a one-time approval are allowed automatically.	คำขอของเอเจนต์ที่ให้อนุมัติครั้งเดียวจะได้รับอนุญาตโดยอัตโนมัติ
+Using	ใช้
+Who answers	ผู้ตอบ
+rustgis-cli isn't beside RustGIS or where the macOS installs put it	ไม่พบ rustgis-cli ข้าง ARutGIS หรือในตำแหน่งที่ตัวติดตั้งบน macOS วางไว้
+rustgis-cli isn't beside RustGIS	ไม่พบ rustgis-cli ข้าง ARutGIS
+Attach	ติดกลับ
+Collapse long lines	ย่อบรรทัดยาว
+Detach	แยกออก
+Edit the script in a window of its own, with line numbers	แก้ไขสคริปต์ในหน้าต่างของตัวเอง พร้อมเลขบรรทัด
+Open Model Designer	เปิดตัวออกแบบโมเดล
+Open in Model Designer	เปิดในตัวออกแบบโมเดล
+Put the editor back in the side pane	นำตัวแก้ไขกลับไปไว้ในบานด้านข้าง
+Show each line that doesn't fit one row as its beginning and …, except the one with the cursor	แสดงบรรทัดที่ยาวเกินหนึ่งแถวเป็นเพียงส่วนต้นตามด้วย … ยกเว้นบรรทัดที่มีเคอร์เซอร์
+Add or create a point or polygon feature layer using Data, then choose it here.	เพิ่มหรือสร้างชั้นข้อมูลจุดหรือรูปหลายเหลี่ยมในแท็บข้อมูล แล้วเลือกที่นี่
+Choose a loaded editable point or polygon layer.	เลือกชั้นข้อมูลจุดหรือรูปหลายเหลี่ยมที่โหลดไว้และแก้ไขได้
+Choose a point or polygon layer	เลือกชั้นข้อมูลจุดหรือรูปหลายเหลี่ยม
+Circle and rotated box drawing requires editing enabled, a loaded polygon layer and a flat Earth map with zero pitch.	การวาดวงกลมและกล่องหมุนต้องเปิดการแก้ไข มีชั้นข้อมูลรูปหลายเหลี่ยมที่โหลดไว้ และใช้แผนที่โลกแบนที่มุมเอียงเป็นศูนย์
+Click an annotation to select it. Known circles and boxes show their editing handles.	คลิกคำอธิบายประกอบเพื่อเลือก วงกลมและกล่องที่รู้จักจะแสดงจุดจับสำหรับแก้ไข
+Click to add vertices. Double-click to finish, or press Escape to cancel.	คลิกเพื่อเพิ่มจุดยอด ดับเบิลคลิกเพื่อจบ หรือกด Escape เพื่อยกเลิก
+GeoJSON keeps points, polygons and their properties. Circles and rotated boxes reopen as polygons. Right-click a polygon and choose Convert to Shape… to restore constrained editing.	GeoJSON เก็บจุด รูปหลายเหลี่ยม และคุณสมบัติไว้ วงกลมและกล่องหมุนจะเปิดกลับมาเป็นรูปหลายเหลี่ยม คลิกขวาที่รูปหลายเหลี่ยมแล้วเลือก แปลงเป็นรูปทรง… เพื่อกลับมาแก้ไขแบบมีข้อกำหนด
+New circles and rotated boxes use original GeoTIFF pixels, including rotation and shear. Existing shapes keep their construction grid.	วงกลมและกล่องหมุนใหม่ใช้พิกเซลเดิมของ GeoTIFF รวมถึงการหมุนและการเฉือน รูปทรงที่มีอยู่แล้วคงกริดที่ใช้สร้างไว้
+Reset map tilt	รีเซ็ตมุมเอียงแผนที่
+Select / Edit	เลือก / แก้ไข
+Selecting an image defaults circles and rotated boxes to its pixel grid.	การเลือกภาพทำให้วงกลมและกล่องหมุนใช้กริดพิกเซลของภาพนั้นเป็นค่าเริ่มต้น
+Space, middle-drag or right-drag pans; releasing Space returns to the active drawing tool. Map rotation and tilt gestures are disabled while annotating. Undo/Redo use the existing commands.	Space ลากด้วยปุ่มกลาง หรือลากด้วยปุ่มขวาเพื่อเลื่อนแผนที่ ปล่อย Space เพื่อกลับไปยังเครื่องมือวาดที่ใช้อยู่ ระหว่างใส่คำอธิบายจะหมุนหรือเอียงแผนที่ไม่ได้ เลิกทำ/ทำซ้ำใช้คำสั่งเดิม
+The map is tilted. Circle and box editing requires zero pitch.	แผนที่เอียงอยู่ การแก้ไขวงกลมและกล่องต้องใช้มุมเอียงเป็นศูนย์
+This is an ordinary polygon. To edit it as an exact shape, right-click it and choose Convert to Shape…; otherwise use Edit Vertices.	นี่เป็นรูปหลายเหลี่ยมธรรมดา หากต้องการแก้ไขเป็นรูปทรงที่แม่นยำ ให้คลิกขวาแล้วเลือก แปลงเป็นรูปทรง… หรือใช้ แก้ไขจุดยอด
+A field named class already exists. Choose a text field, or rename the existing field in Data.	มีฟิลด์ชื่อ class อยู่แล้ว เลือกฟิลด์ข้อความ หรือเปลี่ยนชื่อฟิลด์เดิมในแท็บข้อมูล
+Active class	คลาสที่ใช้อยู่
+Assign to selected annotation	กำหนดให้คำอธิบายประกอบที่เลือก
+Change class	เปลี่ยนคลาส
+Choose a class field first.	เลือกฟิลด์คลาสก่อน
+Choose a non-empty class name, or null for no class default.	เลือกชื่อคลาสที่ไม่ว่าง หรือ null เพื่อไม่ใช้คลาสเริ่มต้น
+Choose a non-empty class name.	เลือกชื่อคลาสที่ไม่ว่าง
+Choose a point or polygon layer that is visible at this scale.	เลือกชั้นข้อมูลจุดหรือรูปหลายเหลี่ยมที่แสดงที่มาตราส่วนนี้
+Choose a text class field in Annotate first.	เลือกฟิลด์คลาสที่เป็นข้อความในใส่คำอธิบายก่อน
+Choose a text field, or create class, to label new shapes.	เลือกฟิลด์ข้อความ หรือสร้าง class เพื่อใช้กำกับรูปทรงใหม่
+Choose an active class first.	เลือกคลาสที่ใช้อยู่ก่อน
+Choose an existing text field for classes.	เลือกฟิลด์ข้อความที่มีอยู่สำหรับคลาส
+Class colours…	สีของคลาส…
+Class field creation is already running.	กำลังสร้างฟิลด์คลาสอยู่แล้ว
+Class field names must be unique ignoring case. Rename the duplicate fields first.	ชื่อฟิลด์คลาสต้องไม่ซ้ำกันโดยไม่สนตัวพิมพ์ใหญ่เล็ก เปลี่ยนชื่อฟิลด์ที่ซ้ำก่อน
+Class field	ฟิลด์คลาส
+Create class field	สร้างฟิลด์คลาส
+Creating class field…	กำลังสร้างฟิลด์คลาส…
+Editing was turned off, so the annotation sketch was cancelled.	การแก้ไขถูกปิด ภาพร่างคำอธิบายประกอบจึงถูกยกเลิก
+Enable editing before drawing an annotation.	เปิดการแก้ไขก่อนวาดคำอธิบายประกอบ
+New class	คลาสใหม่
+New shapes use the active class. New classes get a legend entry and an automatic colour; existing colours are kept. Class colours opens Symbology to customise them. GeoJSON keeps class values, not these colours.	รูปทรงใหม่ใช้คลาสที่ใช้อยู่ คลาสใหม่จะได้รายการในคำอธิบายสัญลักษณ์และสีอัตโนมัติ ส่วนสีเดิมคงไว้ สีของคลาสจะเปิดสัญลักษณ์เพื่อปรับแต่ง GeoJSON เก็บค่าคลาสไว้ แต่ไม่เก็บสีเหล่านี้
+No class default	ไม่มีคลาสเริ่มต้น
+No class field	ไม่มีฟิลด์คลาส
+Other class…	คลาสอื่น…
+Retry class field creation	ลองสร้างฟิลด์คลาสอีกครั้ง
+Select exactly one annotation to change its class.	เลือกคำอธิบายประกอบเพียงหนึ่งรายการเพื่อเปลี่ยนคลาส
+Selected class: {value}	คลาสที่เลือก: {value}
+Showing the first 64 styled classes and recent choices. Enter another class below.	แสดง 64 คลาสแรกที่มีสไตล์และตัวเลือกล่าสุด ป้อนคลาสอื่นด้านล่าง
+Showing the first 64 styled classes and recent choices.	แสดง 64 คลาสแรกที่มีสไตล์และตัวเลือกล่าสุด
+The annotation target changed. Start drawing again.	ชั้นข้อมูลเป้าหมายของคำอธิบายประกอบเปลี่ยนไป เริ่มวาดใหม่
+The class field is missing or is no longer text. Choose another class field.	ไม่มีฟิลด์คลาส หรือฟิลด์นั้นไม่ใช่ข้อความแล้ว เลือกฟิลด์คลาสอื่น
+The existing class field is not text. Add a text field in Data, or rename the existing field first.	ฟิลด์คลาสที่มีอยู่ไม่ใช่ข้อความ เพิ่มฟิลด์ข้อความในแท็บข้อมูล หรือเปลี่ยนชื่อฟิลด์เดิมก่อน
+The selected annotation is no longer available.	คำอธิบายประกอบที่เลือกไม่มีอยู่แล้ว
+The target layer changed. Choose its class field again.	ชั้นข้อมูลเป้าหมายเปลี่ยนไป เลือกฟิลด์คลาสของชั้นนั้นอีกครั้ง
+Use class	ใช้คลาส
+Wait for the class field before drawing.	รอให้ฟิลด์คลาสพร้อมก่อนวาด
+field must be a text field name or null.	field ต้องเป็นชื่อฟิลด์ข้อความหรือ null
+Secret values are hidden here, but the request runs with them.	ค่าลับถูกซ่อนไว้ที่นี่ แต่คำขอจะส่งพร้อมค่าเหล่านั้น
+A pending action from this reply can change the project later. Use Undo History.	การทำงานที่ค้างอยู่จากคำตอบนี้อาจเปลี่ยนโปรเจกต์ภายหลัง ใช้ประวัติการเลิกทำ
+Adding data from files in the saved project's folder, and exporting maps, layers and tables to new files there, run without asking. It still asks before overwriting a file, using files elsewhere or hidden ones, the internet, SQL, scripts and plugins. The assistant is told the folder's path. This choice is remembered.	การเพิ่มข้อมูลจากไฟล์ในโฟลเดอร์ของโปรเจกต์ที่บันทึกไว้ และการส่งออกแผนที่ ชั้นข้อมูล และตารางเป็นไฟล์ใหม่ในโฟลเดอร์นั้น ทำได้โดยไม่ต้องถาม แต่ยังถามก่อนเขียนทับไฟล์ ใช้ไฟล์ที่อื่นหรือไฟล์ที่ซ่อนไว้ อินเทอร์เน็ต SQL สคริปต์ และปลั๊กอิน ผู้ช่วยจะได้รับแจ้งพาธของโฟลเดอร์ และจะจำตัวเลือกนี้ไว้
+Any files this reply touched stay where they are.	ไฟล์ที่คำตอบนี้แตะต้องยังอยู่ที่เดิม
+Asks before opening or writing files until the project is saved.	ถามก่อนเปิดหรือเขียนไฟล์ จนกว่าจะบันทึกโปรเจกต์
+Continue or stop the Assistant first.	ให้ผู้ช่วยทำต่อหรือหยุดก่อน
+Full access, for this session	สิทธิ์เข้าถึงเต็มที่ สำหรับเซสชันนี้
+Other changes or history moves interrupted this reply.	การเปลี่ยนแปลงอื่นหรือการย้ายในประวัติขัดจังหวะคำตอบนี้
+Project edits run without asking. Files, the internet, SQL, scripts and plugins wait for your approval.	การแก้ไขโปรเจกต์ทำได้โดยไม่ต้องถาม ส่วนไฟล์ อินเทอร์เน็ต SQL สคริปต์ และปลั๊กอินรอการอนุมัติจากคุณ
+Ran several commands	เรียกใช้หลายคำสั่ง
+Ran {commands}	เรียกใช้ {commands}
+Read features of {layer}	อ่านฟีเจอร์ของ {layer}
+Redo the earlier changes first.	ทำซ้ำการเปลี่ยนแปลงก่อนหน้าก่อน
+Redo the rest of this reply first.	ทำซ้ำส่วนที่เหลือของคำตอบนี้ก่อน
+Redo this reply	ทำซ้ำคำตอบนี้
+The AI Assistant's full access ended.	สิทธิ์เข้าถึงเต็มที่ของผู้ช่วย AI สิ้นสุดแล้ว
+The assistant can use files, the internet, scripts and installed plugins without asking. It still asks about protected or unidentified file paths, SQL queries, plugin installs, connections, sign-ins, saved credentials, app settings and replacing the project. It lasts until RustGIS closes.	ผู้ช่วยใช้ไฟล์ อินเทอร์เน็ต สคริปต์ และปลั๊กอินที่ติดตั้งไว้ได้โดยไม่ต้องถาม แต่ยังถามเรื่องพาธไฟล์ที่ได้รับการปกป้องหรือระบุไม่ได้ คำสั่ง SQL การติดตั้งปลั๊กอิน การเชื่อมต่อ การลงชื่อเข้าใช้ ข้อมูลรับรองที่บันทึกไว้ การตั้งค่าแอป และการแทนที่โปรเจกต์ ใช้ได้จนกว่าจะปิด ARutGIS
+The effort {effort} isn't offered for {model}; {used} is used.	{model} ไม่มีระดับความพยายาม {effort} จึงใช้ {used}
+The internet, downloads of exported files, scripts and installed plugins run without asking. It still asks before installing plugins, changing connections, sign-ins, saved credentials or app settings, and replacing the project. It lasts until you close or reload this page.	อินเทอร์เน็ต การดาวน์โหลดไฟล์ที่ส่งออก สคริปต์ และปลั๊กอินที่ติดตั้งไว้ทำงานได้โดยไม่ต้องถาม แต่ยังถามก่อนติดตั้งปลั๊กอิน เปลี่ยนการเชื่อมต่อ การลงชื่อเข้าใช้ ข้อมูลรับรองที่บันทึกไว้ หรือการตั้งค่าแอป และก่อนแทนที่โปรเจกต์ ใช้ได้จนกว่าจะปิดหรือโหลดหน้านี้ใหม่
+The old automatic approval setting for agent windows has been retired, and agent windows now start at Project folder. To use automatic approval, choose Full access under Agent access in the Assistant settings.	การตั้งค่าอนุมัติอัตโนมัติแบบเดิมสำหรับหน้าต่างเอเจนต์ถูกยกเลิกแล้ว และหน้าต่างเอเจนต์จะเริ่มที่โฟลเดอร์โปรเจกต์ หากต้องการอนุมัติอัตโนมัติ ให้เลือก สิทธิ์เข้าถึงเต็มที่ ใต้ สิทธิ์ของเอเจนต์ ในการตั้งค่าผู้ช่วย
+The project is saved in your home folder or above it, so the assistant asks, as at Ask.	โปรเจกต์บันทึกอยู่ในโฟลเดอร์บ้านหรือสูงกว่านั้น ผู้ช่วยจึงถามก่อน เหมือนแบบถามก่อน
+This reply made no project changes.	คำตอบนี้ไม่ได้เปลี่ยนแปลงโปรเจกต์
+Tokens for this message: at least {input} in, {output} out (some requests didn't say)	โทเค็นของข้อความนี้: เข้าอย่างน้อย {input} ออก {output} (บางคำขอไม่ได้ระบุ)
+Tokens for this message: {input} in, {output} out	โทเค็นของข้อความนี้: เข้า {input} ออก {output}
+Undo history no longer contains the whole reply.	ประวัติการเลิกทำไม่มีคำตอบนี้ครบทั้งหมดแล้ว
+Undo the later changes first.	เลิกทำการเปลี่ยนแปลงที่ตามมาก่อน
+Undo this reply	เลิกทำคำตอบนี้
+Wait for the Assistant to finish.	รอให้ผู้ช่วยทำงานเสร็จ
+Wait for the current history jump to finish.	รอให้การย้ายในประวัติที่ทำอยู่เสร็จก่อน
+Worked through {count} actions	ทำไปแล้ว {count} การทำงาน
+and more	และอื่นๆ
+{count} actions so far	ทำไปแล้ว {count} การทำงาน
+{count} declined	ปฏิเสธ {count} รายการ
+{count} failed	ล้มเหลว {count} รายการ
+{name} is {value}, not a number of steps or off: the default is used.	{name} เป็น {value} ซึ่งไม่ใช่จำนวนขั้นหรือ off จึงใช้ค่าเริ่มต้น
+A step is one reply of the model's that uses tools. By default, runs pause only where the provider bills each request, not on a ChatGPT plan or a model on this computer or its network.	หนึ่งขั้นคือคำตอบหนึ่งครั้งของโมเดลที่ใช้เครื่องมือ โดยค่าเริ่มต้น การทำงานจะหยุดพักเฉพาะเมื่อผู้ให้บริการคิดเงินต่อคำขอ ไม่ใช่เมื่อใช้แผน ChatGPT หรือโมเดลบนคอมพิวเตอร์เครื่องนี้หรือในเครือข่าย
+Agent access	สิทธิ์ของเอเจนต์
+An action is waiting for your approval.	มีการทำงานรอการอนุมัติจากคุณ
+An agent's own shell, files and web access follow that agent's permissions.	เชลล์ ไฟล์ และการเข้าถึงเว็บของเอเจนต์เองเป็นไปตามสิทธิ์ของเอเจนต์นั้น
+As the provider counts them, under the last reply. Some servers don't say.	ตามที่ผู้ให้บริการนับ แสดงใต้คำตอบล่าสุด บางเซิร์ฟเวอร์ไม่ได้ระบุ
+Ask a question about your data, or describe what to do with the map. The assistant runs RustGIS commands for you. Changes to the project can be undone; files it writes can't.	ถามคำถามเกี่ยวกับข้อมูลของคุณ หรือบอกสิ่งที่ต้องการทำกับแผนที่ ผู้ช่วยจะเรียกใช้คำสั่งของ ARutGIS ให้คุณ การเปลี่ยนแปลงโปรเจกต์เลิกทำได้ แต่ไฟล์ที่เขียนไปแล้วเลิกทำไม่ได้
+Assistant has full access	ผู้ช่วยมีสิทธิ์เข้าถึงเต็มที่
+Back to Ask	กลับไปที่ถามก่อน
+Configure a model	ตั้งค่าโมเดล
+Continue and don't pause again	ทำต่อและไม่ต้องหยุดพักอีก
+Copy code	คัดลอกโค้ด
+Copy link address	คัดลอกที่อยู่ลิงก์
+Copy reply	คัดลอกคำตอบ
+Don't ask again for exactly this action	ไม่ต้องถามอีกสำหรับการทำงานนี้โดยเฉพาะ
+Effort	ความพยายาม
+For the assistant in this pane. Connected agents and agent windows keep their own settings.	สำหรับผู้ช่วยในบานนี้ เอเจนต์ที่เชื่อมต่อและหน้าต่างเอเจนต์ใช้การตั้งค่าของตัวเอง
+Found: {names}. Agent work is kept in Documents › RustGIS › Agent work.	พบ: {names} งานของเอเจนต์เก็บไว้ใน Documents › ARutGIS › Agent work
+Give each action of the assistant's a line of its own, instead of one line for those it takes in a row.	แสดงการทำงานแต่ละครั้งของผู้ช่วยแยกบรรทัด แทนการรวมการทำงานที่ต่อเนื่องกันไว้ในบรรทัดเดียว
+How much the model thinks before it answers. More is slower and uses more of your plan.	โมเดลคิดมากเพียงใดก่อนตอบ ยิ่งมากยิ่งช้าและใช้โควตาแผนของคุณมากขึ้น
+Image: {alt}	รูปภาพ: {alt}
+Pause long runs, after this many steps:	หยุดพักการทำงานที่ยาว หลังจากจำนวนขั้นนี้:
+Review it	ตรวจดู
+Right-click to copy a link address	คลิกขวาเพื่อคัดลอกที่อยู่ลิงก์
+Runs with this provider no longer pause by their steps. The settings turn it back on.	การทำงานกับผู้ให้บริการนี้จะไม่หยุดพักตามจำนวนขั้นอีก เปิดกลับได้ในการตั้งค่า
+Show every step	แสดงทุกขั้น
+Show the tokens each message uses	แสดงโทเค็นที่แต่ละข้อความใช้
+With a plan you have	ด้วยแผนที่คุณมี
+With an API key, billed by use	ด้วยคีย์ API คิดเงินตามการใช้งาน
+Your own server, or another address	เซิร์ฟเวอร์ของคุณเอง หรือที่อยู่อื่น
+Recent Projects	โปรเจกต์ล่าสุด
+Remove from Recent Projects	ลบออกจากโปรเจกต์ล่าสุด
+Remove {name} from Recent Projects	ลบ {name} ออกจากโปรเจกต์ล่าสุด
+{path} is no longer there, so it was taken off Recent Projects.	ไม่พบ {path} แล้ว จึงนำออกจากโปรเจกต์ล่าสุด
+Assistant: full access	ผู้ช่วย: สิทธิ์เข้าถึงเต็มที่
+The assistant runs files, the internet, scripts and plugins without asking. Click to go back to Ask	ผู้ช่วยใช้ไฟล์ อินเทอร์เน็ต สคริปต์ และปลั๊กอินได้โดยไม่ต้องถาม คลิกเพื่อกลับไปที่ถามก่อน
+Ctrl+Shift+Space	Ctrl+Shift+Space
+Drag to move it. Double-click to put it back.	ลากเพื่อย้าย ดับเบิลคลิกเพื่อนำกลับที่เดิม
+Less	น้อยลง
+Move the help	ย้ายคำอธิบาย
+An agent connects when it starts, once RustGIS is added to it. One that uses HTTP doesn't stay connected: only its calls show here.	เอเจนต์จะเชื่อมต่อเมื่อเริ่มทำงาน หลังจากเพิ่ม ARutGIS ให้เอเจนต์แล้ว เอเจนต์ที่ใช้ HTTP จะไม่เชื่อมต่อค้างไว้ ที่นี่จะแสดงเฉพาะการเรียกของเอเจนต์นั้น
+Connect my agent	เชื่อมต่อเอเจนต์ของฉัน
+Connected agent access	สิทธิ์ของเอเจนต์ที่เชื่อมต่อ
+Connected agent approval	การอนุมัติของเอเจนต์ที่เชื่อมต่อ
+Connected agents and scripts sent through the file bridge can work on the open map. The choice is remembered across launches; Full access lasts until RustGIS closes.	เอเจนต์ที่เชื่อมต่อและสคริปต์ที่ส่งผ่านสะพานไฟล์ทำงานกับแผนที่ที่เปิดอยู่ได้ ตัวเลือกนี้จะจำไว้ทุกครั้งที่เปิดแอป ส่วนสิทธิ์เข้าถึงเต็มที่ใช้ได้จนกว่าจะปิด ARutGIS
+Connected agents: {n} ({names})	เอเจนต์ที่เชื่อมต่อ: {n} ({names})
+Connected agents: {n}	เอเจนต์ที่เชื่อมต่อ: {n}
+Copy Claude Code command	คัดลอกคำสั่ง Claude Code
+Copy Codex command	คัดลอกคำสั่ง Codex
+Copy HTTP registration command	คัดลอกคำสั่งลงทะเบียน HTTP
+Copy MCP configuration	คัดลอกการกำหนดค่า MCP
+Copy result path	คัดลอกพาธผลลัพธ์
+Copy script path	คัดลอกพาธสคริปต์
+Found on this computer: {names}. You can connect one to work on this map with its own sign-in, alongside the assistant here.	พบบนคอมพิวเตอร์เครื่องนี้: {names} คุณเชื่อมต่อเอเจนต์หนึ่งให้ทำงานกับแผนที่นี้ด้วยการลงชื่อเข้าใช้ของเอเจนต์เองได้ ควบคู่กับผู้ช่วยที่นี่
+If your agent sets RUSTGIS_MCP_PORT to another port, add {port} after --attach to connect here.	หากเอเจนต์ของคุณตั้ง RUSTGIS_MCP_PORT เป็นพอร์ตอื่น ให้เพิ่ม {port} หลัง --attach เพื่อเชื่อมต่อที่นี่
+Install rustgis-cli with brew install opengeos/rustgis/rustgis-cli in the standard Homebrew location, or place the release's rustgis-cli in ~/.local/bin.	ติดตั้ง rustgis-cli ด้วย brew install opengeos/rustgis/rustgis-cli ในตำแหน่งมาตรฐานของ Homebrew หรือวาง rustgis-cli จากรุ่นที่เผยแพร่ไว้ใน ~/.local/bin
+Keep using Claude Code, Codex, Cursor or another agent in its own terminal or app, with its own sign-in. It works on the map open here with RustGIS's tools.	ใช้ Claude Code, Codex, Cursor หรือเอเจนต์อื่นต่อไปในเทอร์มินัลหรือแอปของเอเจนต์ ด้วยการลงชื่อเข้าใช้ของเอเจนต์เอง เอเจนต์จะทำงานกับแผนที่ที่เปิดที่นี่ด้วยเครื่องมือของ ARutGIS
+MCP relay on	รีเลย์ MCP เปิดอยู่
+No agent is connected.	ไม่มีเอเจนต์ที่เชื่อมต่อ
+Not now	ไม่ใช่ตอนนี้
+Show how to connect	แสดงวิธีเชื่อมต่อ
+Starts rustgis-cli as your agent would and asks this app for an answer. It doesn't check the agent's own setup.	เริ่ม rustgis-cli เหมือนที่เอเจนต์ทำ แล้วขอคำตอบจากแอปนี้ ไม่ได้ตรวจการตั้งค่าของเอเจนต์เอง
+Test connection	ทดสอบการเชื่อมต่อ
+Test failed: {error}	ทดสอบไม่ผ่าน: {error}
+Test passed: rustgis-cli reached this app.	ทดสอบผ่าน: rustgis-cli ติดต่อแอปนี้ได้
+The agent's own shell, files and web access follow that agent's permissions. RustGIS controls only what it does through RustGIS.	เชลล์ ไฟล์ และการเข้าถึงเว็บของเอเจนต์เองเป็นไปตามสิทธิ์ของเอเจนต์นั้น ARutGIS ควบคุมเฉพาะสิ่งที่ทำผ่าน ARutGIS
+The connection test's token file path isn't valid text	พาธไฟล์โทเค็นของการทดสอบการเชื่อมต่อไม่ใช่ข้อความที่ถูกต้อง
+Use Claude Code, Codex or another agent you already have on this map	ใช้ Claude Code, Codex หรือเอเจนต์อื่นที่คุณมีอยู่แล้วกับแผนที่นี้
+no answer after {secs} seconds	ไม่มีคำตอบหลังจาก {secs} วินาที
+{n} connected	เชื่อมต่อ {n}
+A MapLibre style (.json) on this computer.	สไตล์ MapLibre (.json) บนคอมพิวเตอร์เครื่องนี้
+A tile service's address: raster tiles with {z}/{x}/{y} (or {-y}, {q}, {bbox-epsg-3857} for WMS), vector tiles (.pbf) or TileJSON, a MapLibre style (a web address, or a .json file on this computer), a PMTiles archive (a web address, or a file on this computer), or an MBTiles file on this computer.	ที่อยู่ของบริการไทล์: ไทล์ราสเตอร์ที่มี {z}/{x}/{y} (หรือ {-y}, {q}, {bbox-epsg-3857} สำหรับ WMS) ไทล์เวกเตอร์ (.pbf) หรือ TileJSON สไตล์ MapLibre (ที่อยู่เว็บ หรือไฟล์ .json บนคอมพิวเตอร์เครื่องนี้) ไฟล์ PMTiles (ที่อยู่เว็บ หรือไฟล์บนคอมพิวเตอร์เครื่องนี้) หรือไฟล์ MBTiles บนคอมพิวเตอร์เครื่องนี้
+MapLibre style	สไตล์ MapLibre
+Saving point… Coordinates kept until the edit finishes.	กำลังบันทึกจุด… พิกัดจะคงไว้จนกว่าการแก้ไขจะเสร็จ
+Style File…	ไฟล์สไตล์…
+This address has no advanced options.	ที่อยู่นี้ไม่มีตัวเลือกขั้นสูง
+A label whose class's weight isn't above this isn't placed over one of this layer's points, lines or polygons, their outlines and drawn fills (an extruded roof counts until it is raised further than its edge reaches), except its own feature's. 0: they are no obstacle.	ป้ายชื่อที่น้ำหนักของคลาสไม่สูงกว่าค่านี้จะไม่ถูกวางทับจุด เส้น หรือรูปหลายเหลี่ยมของชั้นข้อมูลนี้ รวมถึงเส้นขอบและพื้นที่ระบายสี (หลังคาที่ยกเป็น 3 มิตินับด้วย จนกว่าจะยกสูงเกินระยะที่ขอบเอื้อมถึง) ยกเว้นฟีเจอร์ของป้ายชื่อนั้นเอง 0: ไม่เป็นสิ่งกีดขวาง
+Labels keep off this layer: weight	ป้ายชื่อหลบชั้นข้อมูลนี้: น้ำหนัก
+Stack the text on two lines when it doesn't fit	ซ้อนข้อความเป็นสองบรรทัดเมื่อวางไม่พอ
+The label goes where it fits best inside the polygon; if that is taken, where it goes without this, then elsewhere inside, or round a polygon its text doesn't fit.	ป้ายชื่อจะไปอยู่ตำแหน่งที่พอดีที่สุดภายในรูปหลายเหลี่ยม หากตำแหน่งนั้นถูกใช้แล้ว จะไปที่ตำแหน่งที่ใช้เมื่อไม่มีตัวเลือกนี้ แล้วจึงไปที่อื่นภายใน หรือรอบรูปหลายเหลี่ยมที่ข้อความวางไม่พอ
+Try other places inside and around the polygon	ลองตำแหน่งอื่นภายในและรอบรูปหลายเหลี่ยม
+When the label fits nowhere on one line, it tries the same places with its text on two, broken at a space. Not for one word, text already on lines, a label moved by hand or turned by its angle expression, or a class showing all labels; nor for a label along a curve or a guide where it finds one.	เมื่อป้ายชื่อวางเป็นบรรทัดเดียวไม่ได้ที่ใดเลย จะลองตำแหน่งเดิมโดยแบ่งข้อความเป็นสองบรรทัดที่ช่องว่าง ไม่ใช้กับคำเดียว ข้อความที่แบ่งบรรทัดอยู่แล้ว ป้ายชื่อที่ย้ายด้วยมือหรือหมุนตามนิพจน์มุม หรือคลาสที่แสดงป้ายชื่อทั้งหมด และไม่ใช้กับป้ายชื่อตามเส้นโค้งหรือตามเส้นนำทางเมื่อพบเส้นนำทาง
+When the label fits nowhere on one line, it tries the same places with its text on two, broken at a space. Not for one word, text already on lines, a label moved by hand, or a class showing all labels; nor for a label square to a line or along a guide where it finds one.	เมื่อป้ายชื่อวางเป็นบรรทัดเดียวไม่ได้ที่ใดเลย จะลองตำแหน่งเดิมโดยแบ่งข้อความเป็นสองบรรทัดที่ช่องว่าง ไม่ใช้กับคำเดียว ข้อความที่แบ่งบรรทัดอยู่แล้ว ป้ายชื่อที่ย้ายด้วยมือ หรือคลาสที่แสดงป้ายชื่อทั้งหมด และไม่ใช้กับป้ายชื่อที่ตั้งฉากกับเส้นหรือตามเส้นนำทางเมื่อพบเส้นนำทาง
+Enter a code page name or number, such as Shift_JIS or 932.	ป้อนชื่อหรือหมายเลขโค้ดเพจ เช่น Shift_JIS หรือ 932
+dBASE encoding	การเข้ารหัส dBASE
+Credit	เครดิต
+Credits keep up to 500 characters.	เครดิตยาวได้ไม่เกิน 500 ตัวอักษร
+Show the credit the file gives	แสดงเครดิตที่ไฟล์ระบุไว้
+Use Load All Features to preview the match count.	ใช้ โหลดฟีเจอร์ทั้งหมด เพื่อดูตัวอย่างจำนวนที่ตรงเงื่อนไข
+Use the File's Credit	ใช้เครดิตของไฟล์
+Who the data is from, shown in the map's credits	แหล่งที่มาของข้อมูล แสดงในเครดิตของแผนที่
+{n} of {total} features match	ตรงเงื่อนไข {n} จาก {total} ฟีเจอร์
+As percentages	เป็นร้อยละ
+Form	รูปแบบแผนภูมิ
+Let the legend share its rows out among its columns again	ให้คำอธิบายสัญลักษณ์แบ่งแถวลงในคอลัมน์เองอีกครั้ง
+Remove Column Breaks	ลบตัวแบ่งคอลัมน์
+Set by the legend's column breaks	กำหนดโดยตัวแบ่งคอลัมน์ของคำอธิบายสัญลักษณ์
+Starts a column	เริ่มคอลัมน์ใหม่
+{name} starts a column	{name} เริ่มคอลัมน์ใหม่
+A legend has at most {max} columns	คำอธิบายสัญลักษณ์มีได้ไม่เกิน {max} คอลัมน์
+Not listed in the legend	ไม่ได้แสดงในคำอธิบายสัญลักษณ์
+The first layer starts the first column	ชั้นข้อมูลแรกเริ่มคอลัมน์แรกเสมอ
+Only the layer's selected features	เฉพาะฟีเจอร์ที่เลือกของชั้นข้อมูล
+That model is unavailable now.	โมเดลนั้นใช้ไม่ได้ในขณะนี้
+The agent session closed.	เซสชันของเอเจนต์ปิดแล้ว
+The agent stopped before it could start.	เอเจนต์หยุดทำงานก่อนที่จะเริ่มได้
+{agent} did not finish starting. Check that it can run in a terminal, then try again.	{agent} เริ่มทำงานไม่สำเร็จ ตรวจว่าเรียกใช้ในเทอร์มินัลได้ แล้วลองอีกครั้ง
+Close Model Designer	ปิดตัวออกแบบโมเดล
+NoData at full resolution	ไม่มีข้อมูล (NoData) ที่ความละเอียดเต็ม
+Precision	ความแม่นยำ
+Read failed	อ่านไม่สำเร็จ
+Reading full-resolution pixel…	กำลังอ่านพิกเซลที่ความละเอียดเต็ม…
+The pixel could not be read	อ่านพิกเซลไม่ได้
+This polygon was started in Edit. To apply the active class, choose Assign to selected annotation.	รูปหลายเหลี่ยมนี้เริ่มสร้างในการแก้ไข หากต้องการใช้คลาสที่ใช้อยู่ ให้เลือก กำหนดให้คำอธิบายประกอบที่เลือก
+Values rounded to f32	ค่าถูกปัดเป็น f32
+A warm sun and a cool light in the shadows, which come from the sky: on a grey relief the hue changes, not the brightness	แสงแดดอุ่นและแสงเย็นในเงาที่มาจากท้องฟ้า: บนภาพนูนสีเทาจะเปลี่ยนเฉดสี ไม่ใช่ความสว่าง
+Alpine	เทือกเขาสูง
+Apply…	ใช้…
+Channel	แชนเนล
+Coastal plain and escarpment	ที่ราบชายฝั่งและหน้าผา
+Coloured light	แสงสี
+Darkens valleys and keeps ridges in the sun by the terrain's texture (its drainage and ridges, at every scale, with no light direction), from 0 (none) to 1	ทำให้หุบเขามืดลงและให้สันเขายังรับแดด ตามเนื้อผิวของภูมิประเทศ (ร่องน้ำและสันเขาทุกมาตราส่วน โดยไม่ขึ้นกับทิศของแสง) ตั้งแต่ 0 (ไม่มี) ถึง 1
+Drag a point to move it, double-click to add one, right-click a point to remove it	ลากจุดเพื่อย้าย ดับเบิลคลิกเพื่อเพิ่มจุด คลิกขวาที่จุดเพื่อลบ
+Every channel back to a straight line	ทุกแชนเนลกลับเป็นเส้นตรง
+How many values become classes; the rest are drawn as <all other values>	จำนวนค่าที่จะเป็นคลาส ที่เหลือจะวาดเป็น <ค่าอื่นทั้งหมด>
+In a straight line	แบบเส้นตรง
+In a straight line: the width grows evenly from the smallest value to the largest. By area: the width grows with the square root of the value's place in the range.	แบบเส้นตรง: ความกว้างเพิ่มขึ้นสม่ำเสมอจากค่าน้อยสุดถึงค่ามากสุด ตามพื้นที่: ความกว้างเพิ่มตามรากที่สองของตำแหน่งของค่าในช่วง
+In the legend	ในคำอธิบายสัญลักษณ์
+Lights the relief with a preset's sun, Z factor, shadows, sky and other light settings; its colours stay	ให้แสงภาพนูนด้วยดวงอาทิตย์ ค่า Z เงา ท้องฟ้า และการตั้งค่าแสงอื่นของค่าที่ตั้งไว้ล่วงหน้า สีคงเดิม
+Only the hue counts on a grey relief: its brightness is kept. A grey or black colour is white light.	บนภาพนูนสีเทา มีผลเฉพาะเฉดสี ความสว่างคงเดิม สีเทาหรือดำคือแสงขาว
+Plain	ที่ราบ
+Preset name	ชื่อค่าที่ตั้งไว้ล่วงหน้า
+Read a Photoshop curves file (.acv): its curves replace every channel's	อ่านไฟล์เส้นโค้งของ Photoshop (.acv): เส้นโค้งในไฟล์จะแทนที่ของทุกแชนเนล
+Remove Preset	ลบค่าที่ตั้งไว้ล่วงหน้า
+Rolling hills (humid tropics)	เนินเขาลอนลาด (เขตร้อนชื้น)
+Save Preset	บันทึกค่าที่ตั้งไว้ล่วงหน้า
+Save the curves as a Photoshop curves file (.acv)	บันทึกเส้นโค้งเป็นไฟล์เส้นโค้งของ Photoshop (.acv)
+Saves this relief's light under the name, for any map	บันทึกแสงของภาพนูนนี้ไว้ใต้ชื่อนี้ ใช้กับแผนที่ใดก็ได้
+Save…	บันทึก…
+Shadow colour	สีเงา
+Soft for print	นุ่มนวลสำหรับงานพิมพ์
+Sun colour	สีแสงแดด
+The values drawn smallest and largest: give two maps the same ones to share a scale	ค่าที่วาดเล็กที่สุดและใหญ่ที่สุด: กำหนดค่าเดียวกันให้สองแผนที่เพื่อใช้สเกลร่วมกัน
+This channel back to a straight line	แชนเนลนี้กลับเป็นเส้นตรง
+Tone curve	เส้นโค้งโทนสี
+Turns the light, at most this many degrees, toward the faces of the major landforms, so a ridge along the light is lit across rather than lost; 0 (one light) to 45	หมุนแสงได้ไม่เกินจำนวนองศานี้ เข้าหาด้านของภูมิประเทศหลัก เพื่อให้สันเขาที่ขนานกับแสงได้รับแสงขวาง แทนที่จะหายไป ตั้งแต่ 0 (แสงเดียว) ถึง 45
+Widen each line by a number field, such as a stream's order, keeping its colours	ขยายความกว้างของแต่ละเส้นตามฟิลด์ตัวเลข เช่น ลำดับของลำน้ำ โดยคงสีไว้
+Width by	ความกว้างตาม
+Widths	ความกว้าง
+octets {first} to {last}	ออกเต็ต {first} ถึง {last}
+Around the panels	รอบแผงย่อย
+The key map holds every panel.	แผนที่หลักครอบคลุมทุกแผงย่อย
+Panels	แผงย่อย
+A mosaic takes at least one panel.	โมเสกต้องมีอย่างน้อยหนึ่งแผงย่อย
+A mosaic takes at most {max} panels.	โมเสกมีได้ไม่เกิน {max} แผงย่อย
+Add panel	เพิ่มแผงย่อย
+Bookmark "{name}"	บุ๊กมาร์ก "{name}"
+Bookmark	บุ๊กมาร์ก
+Each panel is a detail map, numbered on the key map. Areas are in degrees (longitude and latitude), on any map.	แต่ละแผงย่อยเป็นแผนที่ขยาย ที่มีหมายเลขกำกับบนแผนที่หลัก พื้นที่เป็นองศา (ลองจิจูดและละติจูด) ใช้ได้กับแผนที่ใดก็ได้
+Panel {n}	แผงย่อย {n}
+Panel {n}: {reason}	แผงย่อย {n}: {reason}
+Remove panel {n}	ลบแผงย่อย {n}
+The bookmark is no longer in the map (deleted or renamed): pick another.	บุ๊กมาร์กไม่อยู่ในแผนที่แล้ว (ถูกลบหรือเปลี่ยนชื่อ): เลือกอันอื่น
+The map has no bookmarks.	แผนที่ไม่มีบุ๊กมาร์ก
+The map was switched or renamed since the bookmark was picked: pick it again.	มีการสลับหรือเปลี่ยนชื่อแผนที่หลังจากเลือกบุ๊กมาร์ก: เลือกใหม่อีกครั้ง
+Cancel preview	ยกเลิกการแสดงตัวอย่าง
+Cancelling the preview…	กำลังยกเลิกการแสดงตัวอย่าง…
+Preview of the sheet	ตัวอย่างของแผ่นงาน
+Preview	แสดงตัวอย่าง
+Some content was still loading: press Preview to draw it again.	เนื้อหาบางส่วนยังโหลดไม่เสร็จ: กด แสดงตัวอย่าง เพื่อวาดใหม่
+The preview couldn't be drawn.	วาดตัวอย่างไม่ได้
+A key map and up to six detail maps, each numbered on it.	แผนที่หลักและแผนที่ขยายสูงสุดหกแผ่น แต่ละแผ่นมีหมายเลขกำกับบนแผนที่หลัก
+A lone point of weight 1 gives 1 at its centre.	จุดเดี่ยวที่มีน้ำหนัก 1 ให้ค่า 1 ที่จุดศูนย์กลาง
+Colour up to a density of your own, so maps of several places compare. Off: up to the densest place in the view.	ไล่สีถึงความหนาแน่นที่คุณกำหนดเอง เพื่อให้แผนที่ของหลายพื้นที่เทียบกันได้ ปิด: ไล่สีถึงจุดที่หนาแน่นที่สุดในมุมมอง
+Colours	สี
+Fixed maximum	ค่าสูงสุดคงที่
+None (1 each)	ไม่มี (จุดละ 1)
+The same ground at every zoom.	ระยะบนพื้นดินเท่ากันทุกระดับการซูม
+The same size on the screen at every zoom.	ขนาดบนหน้าจอเท่ากันทุกระดับการซูม
+Use theme color	ใช้สีของธีม
+A question waits for its answer in the main window.	มีคำถามรอคำตอบอยู่ในหน้าต่างหลัก
+Bring it back	นำกลับมา
+Command Search is open in the main window.	การค้นหาคำสั่งเปิดอยู่ในหน้าต่างหลัก
+The script is in a window of its own.	สคริปต์อยู่ในหน้าต่างของตัวเอง
+The shortcut editor in the main window waits for an answer.	ตัวแก้ไขคีย์ลัดในหน้าต่างหลักรอคำตอบอยู่
+"detached" is true or false	"detached" เป็น true หรือ false
+Convert to Shape	แปลงเป็นรูปทรง
+Convert to Shape…	แปลงเป็นรูปทรง…
+Fit this polygon as an editable circle or rotated box.	ปรับรูปหลายเหลี่ยมนี้เป็นวงกลมหรือกล่องหมุนที่แก้ไขได้
+Shape conversion requires a flat Earth map with zero pitch.	การแปลงรูปทรงต้องใช้แผนที่โลกแบนที่มุมเอียงเป็นศูนย์
+Some settings changed in this session weren't saved as RustGIS closed: {why}.	การตั้งค่าบางรายการที่เปลี่ยนในเซสชันนี้ไม่ได้บันทึกขณะปิด ARutGIS: {why}
+The data sources aren't saved yet: another copy of RustGIS keeps its preferences busy. Trying again.	ยังบันทึกแหล่งข้อมูลไม่ได้: ARutGIS อีกหน้าต่างหนึ่งกำลังใช้การตั้งค่าอยู่ กำลังลองอีกครั้ง
+The data sources aren't saved: a newer RustGIS saved them in a form this version can't read, so they are kept as they are.	ไม่ได้บันทึกแหล่งข้อมูล: ARutGIS รุ่นที่ใหม่กว่าบันทึกไว้ในรูปแบบที่รุ่นนี้อ่านไม่ได้ จึงคงไว้ตามเดิม
+The data sources changed in this session weren't saved as RustGIS closed: {why}.	แหล่งข้อมูลที่เปลี่ยนในเซสชันนี้ไม่ได้บันทึกขณะปิด ARutGIS: {why}
+a newer RustGIS saved them in a form this version can't read	ARutGIS รุ่นที่ใหม่กว่าบันทึกไว้ในรูปแบบที่รุ่นนี้อ่านไม่ได้
+another copy of RustGIS kept its preferences busy	ARutGIS อีกหน้าต่างหนึ่งกำลังใช้การตั้งค่าอยู่
+the stored sources couldn't be read	อ่านแหล่งข้อมูลที่เก็บไว้ไม่ได้
+they couldn't be written	เขียนไม่ได้
+A zone is a polygon layer's name or id.	โซนคือชื่อหรือ id ของชั้นข้อมูลรูปหลายเหลี่ยม
+Clear zone result	ล้างผลของโซน
+Reading full-resolution spectral point…	กำลังอ่านจุดสเปกตรัมที่ความละเอียดเต็ม…
+Reading full-resolution spectral zone…	กำลังอ่านโซนสเปกตรัมที่ความละเอียดเต็ม…
+Spectral read cancelled.	ยกเลิกการอ่านสเปกตรัมแล้ว
+Spectral read discarded: the project, map or chosen raster changed.	ทิ้งผลการอ่านสเปกตรัม: โปรเจกต์ แผนที่ หรือราสเตอร์ที่เลือกเปลี่ยนไป
+Spectral read failed: {error}	อ่านสเปกตรัมไม่สำเร็จ: {error}
+Spectral zone result discarded: its raster or polygon changed.	ทิ้งผลของโซนสเปกตรัม: ราสเตอร์หรือรูปหลายเหลี่ยมเปลี่ยนไป
+Up to {n} spectral reads can wait: let one finish or press Cancel.	การอ่านสเปกตรัมรอคิวได้ไม่เกิน {n} รายการ: รอให้รายการหนึ่งเสร็จหรือกด ยกเลิก
+Zone means: {zone} (1 pixel)	ค่าเฉลี่ยของโซน: {zone} (1 พิกเซล)
+Zone means: {zone} ({pixels} pixels)	ค่าเฉลี่ยของโซน: {zone} ({pixels} พิกเซล)
+{done} of {total} steps	{done} จาก {total} ขั้น
+{n} earlier profile(s) not charted: up to {max} points are compared.	ไม่ได้แสดงโปรไฟล์ก่อนหน้า {n} รายการในแผนภูมิ: เปรียบเทียบได้ไม่เกิน {max} จุด
+Reading full-resolution surface elevations…	กำลังอ่านค่าความสูงของพื้นผิวที่ความละเอียดเต็ม…
+Surface edit did not finish; try again.	การแก้ไขพื้นผิวไม่เสร็จ ลองอีกครั้ง
+Surface edits discarded: another project or map is open.	ทิ้งการแก้ไขพื้นผิว: มีโปรเจกต์หรือแผนที่อื่นเปิดอยู่
+Up to 16 surface edits can wait: let one finish or press Cancel.	การแก้ไขพื้นผิวรอคิวได้ไม่เกิน 16 รายการ: รอให้รายการหนึ่งเสร็จหรือกด ยกเลิก
+{n} surface edit cancelled.	ยกเลิกการแก้ไขพื้นผิว {n} รายการ
+Load All Features before renaming a column.	โหลดฟีเจอร์ทั้งหมดก่อนเปลี่ยนชื่อคอลัมน์
+Rename Column…	เปลี่ยนชื่อคอลัมน์…
+Show the column by another name; the field keeps its own.	แสดงคอลัมน์ด้วยชื่ออื่น ฟิลด์ยังคงชื่อเดิม
+Too many separate row ranges. Delete in smaller groups.	ช่วงแถวแยกกันมากเกินไป ลบเป็นกลุ่มที่เล็กลง
+{alias}: field {field} ({type}) · click to sort, right-click for columns	{alias}: ฟิลด์ {field} ({type}) · คลิกเพื่อเรียงลำดับ คลิกขวาเพื่อจัดการคอลัมน์
+“{text}” wasn't written to {field}: the table's last edit is still being made. Type it again once it has finished.	“{text}” ไม่ได้เขียนลงใน {field}: การแก้ไขล่าสุดของตารางยังไม่เสร็จ พิมพ์อีกครั้งเมื่อเสร็จแล้ว
+Ask about the map, or tell the Assistant what to do with it. It runs RustGIS's commands for you. Changes to the project can be undone; files it writes can't.	ถามเกี่ยวกับแผนที่ หรือบอกผู้ช่วยว่าต้องการทำอะไรกับแผนที่ ผู้ช่วยจะเรียกใช้คำสั่งของ ARutGIS ให้คุณ การเปลี่ยนแปลงโปรเจกต์เลิกทำได้ แต่ไฟล์ที่เขียนไปแล้วเลิกทำไม่ได้
+Full access · {step}	สิทธิ์เข้าถึงเต็มที่ · {step}
+Full access: the assistant acts without asking.	สิทธิ์เข้าถึงเต็มที่: ผู้ช่วยทำงานโดยไม่ต้องถาม
+Never	ไม่เลย
+Pause long runs after this many steps	หยุดพักการทำงานที่ยาวหลังจากจำนวนขั้นนี้
+Model Designer: {name}	ตัวออกแบบโมเดล: {name}
+Saving feature… Draft kept until the edit finishes.	กำลังบันทึกฟีเจอร์… ร่างจะคงไว้จนกว่าการแก้ไขจะเสร็จ
+Saving track…	กำลังบันทึกเส้นทาง…
+Wait for the track to save or press Cancel first.	รอให้บันทึกเส้นทางเสร็จ หรือกด ยกเลิก ก่อน
+<br />	<br />
+<br/>	<br/>
+<br>	<br>
+a suite shows its surfaces at one size at least	ชุดทดสอบต้องแสดงพื้นผิวอย่างน้อยหนึ่งขนาด
+Adapt light to landforms	ปรับแสงตามภูมิประเทศ
+Analyze › Geoprocessing	วิเคราะห์ › การประมวลผลเชิงพื้นที่
+Box	ขอบเขต
+Cancelling… {size}	กำลังยกเลิก… {size}
+Clear Spectral Zone Result	ล้างผลโซนสเปกตรัม
+Downloading… {size}	กำลังดาวน์โหลด… {size}
+Draw points as bins coloured by how many fall in each, or as a heat map.	วาดจุดเป็นช่องที่ระบายสีตามจำนวนจุดในแต่ละช่อง หรือเป็นแผนที่ความร้อน
+Export the layout as PDF, PNG or SVG.	ส่งออกเลย์เอาต์เป็น PDF, PNG หรือ SVG
+Export the open layout as PDF, PNG or SVG.	ส่งออกเลย์เอาต์ที่เปิดอยู่เป็น PDF, PNG หรือ SVG
+Generalise	ทำให้เรียบง่าย
+GeoLibre tool installed: {count} tool	ติดตั้งเครื่องมือ GeoLibre แล้ว: {count} เครื่องมือ
+GeoLibre tools installed: {count} tools	ติดตั้งเครื่องมือ GeoLibre แล้ว: {count} เครื่องมือ
+Heat Map	แผนที่ความร้อน
+Imagery › Image Analysis	ภาพถ่าย › การวิเคราะห์ภาพ
+Input Line Features	ฟีเจอร์เส้นอินพุต
+Joins a line layer's lines at exact endpoint matches through degree-two nodes when all attributes agree. Branches stay separate.	เชื่อมเส้นของชั้นข้อมูลเส้นที่ปลายตรงกันพอดี ผ่านจุดต่อที่มีสองเส้นมาบรรจบ เมื่อแอตทริบิวต์ทุกตัวตรงกัน ส่วนแยกสาขาคงแยกไว้
+Leftarrow	Leftarrow
+Leftrightarrow	Leftrightarrow
+Model\nDesigner	ตัวออกแบบ\nโมเดล
+Model Designer	ตัวออกแบบโมเดล
+no raster layer	ไม่มีชั้นข้อมูลราสเตอร์
+no spectral layer	ไม่มีชั้นข้อมูลสเปกตรัม
+no surfaces to test	ไม่มีพื้นผิวให้ทดสอบ
+nothing is selected	ไม่ได้เลือกสิ่งใด
+only {each} controls were read on a surface, on average	อ่านตัวควบคุมได้เฉลี่ยเพียง {each} ตัวต่อพื้นผิว
+PNG	PNG
+Read from	อ่านจาก
+read parameters must be an object	พารามิเตอร์การอ่านต้องเป็นออบเจกต์
+Relief Preset	ค่าที่ตั้งไว้ล่วงหน้าของภาพนูน
+Rename Column	เปลี่ยนชื่อคอลัมน์
+Rightarrow	Rightarrow
+Save Relief Preset	บันทึกค่าที่ตั้งไว้ล่วงหน้าของภาพนูน
+Script in Its Own Window	สคริปต์ในหน้าต่างของตัวเอง
+SVG	SVG
+Texture	เนื้อผิว
+The heat map's radius, weight, maximum and colours.	รัศมี น้ำหนัก ค่าสูงสุด และสีของแผนที่ความร้อน
+the table's last edit is still being made: delete once it has finished	การแก้ไขล่าสุดของตารางยังไม่เสร็จ: ลบเมื่อเสร็จแล้ว
+two surfaces share a name	มีพื้นผิวสองรายการชื่อเดียวกัน
+Writes a separate two-vertex line for each consecutive vertex pair of a line layer.	เขียนเส้นแยกที่มีสองจุดยอด สำหรับจุดยอดแต่ละคู่ที่ต่อกันของชั้นข้อมูลเส้น
+XYZ tiles	ไทล์ XYZ

@@ -6,6 +6,13 @@ use egui::Ui;
 use rustgis_engine::map::layout::{ArrowStyle, Element, ElementKind, Layout, ScaleBarStyle};
 use serde_json::{Value, json};
 
+/// A text's own rows in the grid: its halo.
+pub(super) fn text_rows(app: &mut RustGisApp, ui: &mut Ui, e: &Element, update: &dyn Fn(&mut RustGisApp, Value)) {
+    let ElementKind::Text { halo, color, .. } = &e.kind else { return };
+    // Its text, size, colour and boldness are the shared form, below the grid.
+    crate::textform::halo_rows(app, ui, egui::Id::unique(("text_halo", e.id)), halo, *color, update);
+}
+
 /// The shared text form below the grid.
 pub(super) fn text_section(
     app: &mut RustGisApp,

@@ -679,6 +679,12 @@ pub(super) fn is_zero_usize(v: &usize) -> bool {
 
 /// The most divisions a scale bar has.
 pub const MAX_SCALE_DIVISIONS: usize = 10;
+/// The longest division a scale bar is asked for, in its units (#3741): past any bar a page draws
+/// (a million kilometres in metres).
+pub const MAX_SCALE_DIVISION_VALUE: f64 = 1e9;
+/// The shortest division a scale bar is asked for, in its units: far below it every label would
+/// read 0, and the bar is under a pixel anyway.
+pub const MIN_SCALE_DIVISION_VALUE: f64 = 1e-3;
 
 pub(super) fn divisions() -> usize {
     4
@@ -695,118 +701,6 @@ pub const MAX_SCALE_DECIMALS: usize = 3;
 
 /// The most characters a scale bar's unit label has.
 pub const MAX_UNIT_LABEL_CHARS: usize = 100;
-
-/// Where a scale bar's numbers sit against the bar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ScaleLabelPosition {
-    /// Over the bar.
-    #[default]
-    Above,
-    /// Under the bar.
-    Below,
-}
-
-impl ScaleLabelPosition {
-    pub const ALL: [ScaleLabelPosition; 2] = [ScaleLabelPosition::Above, ScaleLabelPosition::Below];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            ScaleLabelPosition::Above => "above",
-            ScaleLabelPosition::Below => "below",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ScaleLabelPosition::Above => "Above the bar",
-            ScaleLabelPosition::Below => "Below the bar",
-        }
-    }
-
-    pub fn from_name(s: &str) -> Option<ScaleLabelPosition> {
-        ScaleLabelPosition::ALL.into_iter().find(|v| v.code().eq_ignore_ascii_case(s.trim()))
-    }
-}
-
-/// Where a scale bar's unit label sits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UnitLabelPosition {
-    /// After the last number, on the same line.
-    #[default]
-    AfterLabels,
-    /// Beside the end of the bar.
-    AfterBar,
-    /// Over the bar.
-    Above,
-    /// Under the bar.
-    Below,
-}
-
-impl UnitLabelPosition {
-    pub const ALL: [UnitLabelPosition; 4] =
-        [UnitLabelPosition::AfterLabels, UnitLabelPosition::AfterBar, UnitLabelPosition::Above, UnitLabelPosition::Below];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            UnitLabelPosition::AfterLabels => "afterLabels",
-            UnitLabelPosition::AfterBar => "afterBar",
-            UnitLabelPosition::Above => "above",
-            UnitLabelPosition::Below => "below",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            UnitLabelPosition::AfterLabels => "After the labels",
-            UnitLabelPosition::AfterBar => "After the bar",
-            UnitLabelPosition::Above => "Above the bar",
-            UnitLabelPosition::Below => "Below the bar",
-        }
-    }
-
-    pub fn from_name(s: &str) -> Option<UnitLabelPosition> {
-        UnitLabelPosition::ALL.into_iter().find(|v| v.code().eq_ignore_ascii_case(s.trim()))
-    }
-}
-
-/// What a scale bar gives way on when its length does not fit its box.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ScaleBarFit {
-    /// Keep the number of divisions and the bar's width; the value of a division changes.
-    #[default]
-    AdjustDivisionValue,
-    /// Keep the value of a division and the bar's width; the number of divisions changes.
-    AdjustDivision,
-    /// Keep the value and the number of divisions; the bar's width changes.
-    AdjustWidth,
-}
-
-impl ScaleBarFit {
-    pub const ALL: [ScaleBarFit; 3] = [ScaleBarFit::AdjustDivisionValue, ScaleBarFit::AdjustDivision, ScaleBarFit::AdjustWidth];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            ScaleBarFit::AdjustDivisionValue => "adjustDivisionValue",
-            ScaleBarFit::AdjustDivision => "adjustDivision",
-            ScaleBarFit::AdjustWidth => "adjustWidth",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ScaleBarFit::AdjustDivisionValue => "Adjust division value",
-            ScaleBarFit::AdjustDivision => "Adjust number of divisions",
-            ScaleBarFit::AdjustWidth => "Adjust width",
-        }
-    }
-
-    pub fn from_name(s: &str) -> Option<ScaleBarFit> {
-        ScaleBarFit::ALL.into_iter().find(|v| v.code().eq_ignore_ascii_case(s.trim()))
-    }
-}
 
 /// What a file's scale bar or colorbar decimals that are no count at all (negative, fractional,
 /// not a number) read as: read from a file only, never kept. `Layout::clamp` sends it back to

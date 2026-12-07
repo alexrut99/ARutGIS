@@ -18,9 +18,13 @@ Before picking work, read [ROADMAP.md](ROADMAP.md) (check Underway) and
 ## Never silent
 - A reader, writer, tool or command that drops, truncates or approximates data says what, how
   much and where: Z values dropped, field names cut, a CRS assumed, features skipped.
-- Report through `Session::notify` (app, CLI, Python `take_notices`) or `ToolResult::messages`,
-  one notice per kind with a count; `eprintln!` alone doesn't count. Unusable results are errors.
-- Test both ways: lossy input gives the notice, clean input none. Existing silent losses are bugs.
+- Report a loss with a `LossCode` (`Session::notify_loss` or `notify_counted` in the engine,
+  `Note::loss` in readers and writers, `ToolResult::losses` in tools), so `--strict`, Python and
+  MCP see it; a loss no code fits gets a new one. Plain `Session::notify` is for what isn't a
+  loss, such as an ignored parameter or a "may". One notice per kind with a count; `eprintln!`
+  alone doesn't count. Unusable results are errors.
+- Test both ways: lossy input gives the notice and its code, clean input none. Existing silent
+  losses are bugs.
 - A file or setting from a newer RustGIS is refused or kept unchanged, never saved again without
   what this version couldn't read; a reader checks the version it is given
   ([saved files](docs/maintaining.md#saved-files-and-settings)).
@@ -175,12 +179,12 @@ marks, not the help text): a pull request that adds, removes or renames a comman
 `cargo xtask commands` and commits the file. A removal or rename is a coordinate-first change.
 `cargo xtask memory` (in CI on Linux) fails when a command line workflow's peak memory grows past
 its limit in `xtask/memory-limits.txt`; a change that lowers one commits the lower limit with it.
-`cargo xtask rows` (also in CI) fails when code outside `rustgis-data` uses a layer's rows directly
-(`Feature` fields, the row vector) more often than `xtask/row-uses.txt` allows: use the accessors on
-`Features` (`row`, `rows`, `value`, `set_value`, …), and `--update` when you lower the count (#2431).
+`cargo xtask rows` (also in CI) fails when code outside `rustgis-data` reads or sets a `Feature`'s
+fields directly: `xtask/row-uses.txt` allows none, as a layer's rows are kept in columns (#2431). Use
+the accessors on `Features` (`row`, `rows`, `value`, `set_value`, …) and `Feature::new`/`into_parts`.
 It counts only the libraries and programs built for the host, not tests, examples, benches or code
-built only for other targets, nor a row indexed without reading a field (`features[i]` alone); use
-the accessors there too.
+built only for other targets. Tests may read rows as a slice and change them with `edit_rows`
+through `rustgis-data`'s `row-slice` feature, which only dev-dependencies turn on.
 Both limit files only go down: CI's `Limits only go down` job fails a pull request that raises or
 removes a limit against its base (a new memory scenario is fine). A maintainer approves a deliberate
 raise by commenting on the pull request with the line the failure prints for it, on a line of its
@@ -192,6 +196,15 @@ command leaves the lists that name it, such as `ON_A_COPY`, the policy tables an
 at nothing. A literal that isn't a command goes in its `EXEMPT` list with a reason (file and host names
 ending in a `NOT_IDS` word need none), and an `EXEMPT` entry the source no longer
 holds fails it too.
+The tests `every_control_can_be_reached_*` (`crates/ui-egui/src/layout_reach/desktop.rs`, and the phone's in
+`crates/ui-touch/src/layout_reach.rs`; Linux) show each ribbon tab, Workflows section and listed pane, dialog and
+main view, and each of the phone's sheets, with every English word 40% longer (labels that hold a placeholder, and
+text that isn't passed through `tl!` or `tl_raw!`, keep their length), at 1280×720 and the smallest window (360×760
+and 800×360 on the phone). They open each menu, list and context menu on them in turn, and fail on a control that
+lies on another or that scrolling doesn't bring into view, and on text painted on other text: let the row wrap,
+scroll or shrink rather than listing it. `KNOWN` holds the problems there are; take lines out, don't add them. A
+new pane, dialog, main view or sheet goes in the test's lists, with how to tell it is shown; a control drawn by
+hand gives itself a role and name (`widget_info`), or the test can't see it.
 While you work, `cargo xtask changed` runs the same checks on only the packages your branch changes
 and those that depend on them (and `test-hygiene` on the whole workspace, and formatting, `layers`,
 `attribution` and `rows` when packages are checked; `attribution` also when only non-code files change), or everything when a

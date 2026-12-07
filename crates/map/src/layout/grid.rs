@@ -390,6 +390,11 @@ pub(super) fn grid_width() -> f64 {
 }
 
 impl Grid {
+    /// Whether it writes its edge labels on the page, outside its frame.
+    pub fn labels_outside(&self) -> bool {
+        self.labels && self.outside
+    }
+
     /// A graticule label: `v` degrees of longitude (`lon`) or latitude, on lines `step` apart.
     ///
     /// The Equator and prime meridian are `0°` (neither hemisphere), and so is the antimeridian

@@ -178,3 +178,39 @@ fn a_scale_box_measured_again_stays_off_either_locator() {
         assert!(s.notices_since(mark).iter().any(|n| n.text.contains(&said)), "{name}: said");
     }
 }
+
+/// A scale box measured again stays as it was where it would grow over a turned north arrow, as
+/// the arrow lies turned.
+#[test]
+fn a_scale_box_measured_again_stays_off_a_turned_north_arrow() {
+    let (mut s, _) = sheet(json!({"locator": ["inset", "globe"]}));
+    let id = |s: &Session, n: &str| find(s, n).id;
+    let (frame, text, boxed, arrow) = (id(&s, "Map Frame"), id(&s, "Scale"), id(&s, "Scale Box"), id(&s, "North Arrow"));
+    s.run("layout.update", &json!({"element": text, "text": "{scale}"})).unwrap();
+    s.run("layout.update", &json!({"element": frame, "scale": 1_500_000.0})).unwrap();
+    let (narrow, map) = (find(&s, "Scale Box").clone(), find(&s, "Map Frame").clone());
+    // Upright, well clear of where the box grows to; turned a quarter, reaching right up to it.
+    let left = narrow.x + narrow.w / 2.0 > map.x + map.w / 2.0;
+    let centre = if left { narrow.x - 30.5 } else { narrow.x + narrow.w + 30.5 };
+    s.run(
+        "layout.update",
+        &json!({"element": arrow, "x": centre - 1.5, "y": narrow.y + narrow.h / 2.0 - 30.0, "w": 3.0, "h": 60.0, "rotation": 90}),
+    )
+    .unwrap();
+    // A text that needs a box wider than the gap to the turned arrow, measured in the font this
+    // machine draws it in, which is narrower on some systems (macOS) than others.
+    let ElementKind::Text { size, bold, .. } = find(&s, "Scale").kind else { panic!("the scale is a text") };
+    let widest = (map.w * 0.3).max(25.0);
+    let room = |t: &str| crate::render::report::width_mm(&t.replace("{scale}", "1:1,500,000"), size as f32, bold) + 2.0;
+    let mut written = "Escala aproximada da folha {scale}".to_string();
+    while room(&written) < narrow.w + 2.0 {
+        written.insert_str(0, "A ");
+    }
+    assert!(room(&written) < widest - 1.0, "{written} fits the widest box");
+    let mark = s.notice_mark();
+    s.run("layout.update", &json!({"element": text, "text": written})).unwrap();
+    s.run("layout.update", &json!({"element": frame, "scale": 30_000_000.0})).unwrap();
+    let after = find(&s, "Scale Box");
+    assert_eq!((after.id, after.x, after.w), (boxed, narrow.x, narrow.w), "the box stays");
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("would now cover the north arrow")));
+}
