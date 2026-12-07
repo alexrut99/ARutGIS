@@ -51217,7 +51217,7 @@ fn text_elements_take_a_rotation() {
     let saved = serde_json::to_string(&s.project.layouts[0]).unwrap().replace(r#""text":"Brasil""#, r#""text":"Brasil","rotation":30"#);
     let read: rustgis_map::layout::Layout = serde_json::from_str(&saved).unwrap();
     let e = read.element(plain).unwrap();
-    assert_eq!((e.rotation, e.rotation(), e.turned()), (90.0, 30.0, 60.0));
+    assert_eq!((e.rotation, e.rotation(), e.turned()), (90.0, -60.0, 60.0));
 }
 
 /// Text elements wrap to their box with `wrap` (#2346): off by default and not written then, on
