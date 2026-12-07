@@ -497,3 +497,321 @@ fn an_export_counts_a_layer_read_in_place_after_drawing_it() {
         assert_eq!(said, [want], "{ext}");
     }
 }
+
+/// What exporting to `ext` says of a table whose layer is read in place (#3449).
+fn in_place_said(s: &mut Session, ext: &str) -> Vec<String> {
+    let dir = Dir::new("in-place");
+    let mark = s.notice_mark();
+    s.run("layout.export", &json!({"path": dir.0.join(format!("page.{ext}")), "dpi": 36})).unwrap();
+    s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.contains("read in place")).collect()
+}
+
+/// A table of a layer read in place lists the rows its frame read, so adding it, an export and a
+/// report say so, once; a layer held whole says nothing, and neither does one loaded whole.
+#[test]
+fn a_table_of_a_layer_read_in_place_says_it_lists_only_the_rows_in_view() {
+    let features: Vec<Value> = (0..20)
+        .map(|n| json!({"type": "Feature", "properties": {"f1": n}, "geometry": {"type": "Point", "coordinates": [f64::from(n), 0.0]}}))
+        .collect();
+    let dir = Dir::new("in-place-data");
+    let data = dir.0.join("streamed.geojson");
+    std::fs::write(&data, json!({"type": "FeatureCollection", "features": features}).to_string()).unwrap();
+    let mut s = parcels();
+    s.run("layer.addData", &json!({"path": data.display().to_string(), "stream": true, "name": "Streamed"})).unwrap();
+    let say = |s: &mut Session, command: &str, p: Value| {
+        let mark = s.notice_mark();
+        s.run(command, &p).unwrap();
+        s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.contains("read in place")).collect::<Vec<_>>()
+    };
+    let table = |layer: &str| json!({"kind": "table", "layer": layer, "rows": 20, "x": 10, "y": 10, "w": 100, "h": 100});
+    let held = say(&mut s, "layout.addElement", table("Parcels"));
+    assert!(held.is_empty(), "{held:?}");
+    // Nothing is read yet, so adding it says it lists only what is loaded.
+    say(&mut s, "layout.addElement", table("Streamed"));
+    let id = s.project.layouts[0].elements.last().unwrap().id;
+    let name = s.project.layouts[0].element(id).unwrap().name.clone();
+    let one = format!(
+        "Table \"{name}\" ({id}): its layer \"Streamed\" is read in place, so it lists only the rows its map frame has read for its view; use Load All Features (layer.loadAll) to list every row"
+    );
+    // The default frame reads all 20 rows: the layer holds the whole source, so it says nothing.
+    assert!(in_place_said(&mut s, "png").is_empty());
+    // The frame looks at one corner of the layer.
+    let frame = s.project.layouts[0].first_frame().unwrap();
+    s.run("layout.update", &json!({"element": frame, "center": [0.0, 0.0], "scale": 1000})).unwrap();
+    for ext in ["png", "pdf", "svg"] {
+        assert_eq!(in_place_said(&mut s, ext), std::slice::from_ref(&one), "{ext}");
+    }
+    // Changing it now, after a page has been drawn, says it as well.
+    assert_eq!(say(&mut s, "layout.update", json!({"element": id, "rows": 19})), std::slice::from_ref(&one));
+    s.run("report.new", &json!({"layer": "Few", "name": "R"})).unwrap();
+    s.run("report.existingTemplate", &json!({"report": "R", "layout": "Tables", "end": true})).unwrap();
+    let mark = s.notice_mark();
+    s.run("report.export", &json!({"report": "R", "path": dir.0.join("r.pdf"), "dpi": 36})).unwrap();
+    let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.contains("read in place")).collect();
+    assert_eq!(said, [format!("The report: {}", in_layout(&one, u64::from(id), "Tables"))]);
+    // Loaded whole, it is a layer like any other.
+    s.run("layer.loadAll", &json!({"layer": "Streamed"})).unwrap();
+    assert!(in_place_said(&mut s, "png").is_empty());
+}
+
+/// A map series counts a table over all its pages: its layer is read in place on the first, where
+/// the frame looks at a corner of it, and the table box-cuts on the second, where the frame holds the
+/// whole layer, so the series says both.
+#[test]
+fn a_map_series_says_a_layer_read_in_place_on_a_later_page_beside_a_cut_on_the_first() {
+    let dir = Dir::new("series-in-place");
+    let points: Vec<Value> = (0..20)
+        .map(|n| json!({"type": "Feature", "properties": {"f1": n}, "geometry": {"type": "Point", "coordinates": [f64::from(n), 0.0]}}))
+        .collect();
+    let square = |name: &str, r: f64| {
+        let ring = json!([[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]]);
+        json!({"type": "Feature", "properties": {"f1": name}, "geometry": {"type": "Polygon", "coordinates": [ring]}})
+    };
+    let write = |name: &str, features: Vec<Value>| {
+        let path = dir.0.join(name);
+        std::fs::write(&path, json!({"type": "FeatureCollection", "features": features}).to_string()).unwrap();
+        path.display().to_string()
+    };
+    let mut s = parcels();
+    let streamed = write("streamed.geojson", points);
+    s.run("layer.addData", &json!({"path": streamed, "stream": true, "name": "Streamed"})).unwrap();
+    // The first page's polygon holds only the first point, the second's every point.
+    let pages = write("pages.geojson", vec![square("corner", 0.01), square("all", 40.0)]);
+    s.run("layer.addData", &json!({"path": pages, "name": "Pages"})).unwrap();
+    let (id, _) = added(&mut s, 100.0, 42.0, json!({"layer": "Streamed"}));
+    s.run("layout.series", &json!({"layer": "Pages", "nameField": "f1"})).unwrap();
+    let mark = s.notice_mark();
+    s.run("layout.export", &json!({"path": dir.0.join("series.pdf"), "dpi": 36})).unwrap();
+    use rustgis_data::loss::LossCode;
+    let said: Vec<String> = s
+        .notices_since(mark)
+        .iter()
+        .filter_map(|n| {
+            let expected = if n.text.contains("box shows") {
+                LossCode::ChangedCut
+            } else if n.text.contains("read in place") {
+                LossCode::DroppedFeature
+            } else {
+                return None;
+            };
+            assert_eq!(n.loss(), Some(expected), "{}", n.text);
+            Some(n.text.clone())
+        })
+        .collect();
+    let name = s.project.layouts[0].element(id as u32).unwrap().name.clone();
+    assert_eq!(
+        said,
+        [
+            cut(&s, id, "8 of 20 rows"),
+            format!(
+                "Table \"{name}\" ({id}): its layer \"Streamed\" is read in place, so it lists only the rows its map frame has read for its view; use Load All Features (layer.loadAll) to list every row"
+            )
+        ]
+    );
+}
+
+/// The selected rows of layer `name`, set as given.
+fn select(s: &mut Session, name: &str, rows: &[usize]) {
+    let layer = s.map_mut().layers.iter_mut().find(|l| l.name == name).unwrap();
+    layer.selection = rows.to_vec();
+}
+
+#[test]
+fn a_table_is_sorted_by_a_field_kept_by_its_own_name() {
+    let (mut s, id) = tabled();
+    let [b, a] = two_fields(&s);
+    update(&mut s, id, json!({"sort": b.to_uppercase(), "descending": true, "selectedOnly": true})).unwrap();
+    let stored = table(&s, id);
+    assert_eq!((&stored["sort"], &stored["descending"], &stored["selected_only"]), (&json!(b), &json!(true), &json!(true)));
+    // Null leaves the switches; it takes the sort away.
+    update(&mut s, id, json!({"descending": null, "selectedOnly": null, "rows": 3})).unwrap();
+    assert_eq!(table(&s, id)["sort"], json!(b));
+    update(&mut s, id, json!({"sort": null})).unwrap();
+    assert!(table(&s, id).get("sort").is_none());
+    assert_eq!(table(&s, id)["descending"], json!(true));
+    update(&mut s, id, json!({"descending": false, "selectedOnly": false})).unwrap();
+    let stored = table(&s, id);
+    for key in ["sort", "descending", "selected_only"] {
+        assert!(stored.get(key).is_none(), "{key}: {stored}");
+    }
+    let out = s
+        .run("layout.addElement", &json!({"kind": "table", "layer": "Countries", "sort": a, "descending": true, "selectedOnly": true}))
+        .unwrap();
+    let added = table(&s, out["element"].as_u64().unwrap());
+    assert_eq!((&added["sort"], &added["descending"], &added["selected_only"]), (&json!(a), &json!(true), &json!(true)));
+}
+
+#[test]
+fn a_sort_or_a_row_switch_of_the_wrong_kind_is_refused() {
+    let (mut s, id) = tabled();
+    for (key, value, said) in [
+        ("sort", json!("nope"), "no field 'nope'"),
+        ("sort", json!(""), "no field ''"),
+        ("sort", json!(3), "sort is "),
+        ("sort", json!(["f1"]), "sort is "),
+        ("descending", json!("sideways"), "descending must be"),
+        ("descending", json!(2), "descending must be"),
+        ("selectedOnly", json!("some"), "selectedOnly must be"),
+        ("selectedOnly", json!([]), "selectedOnly must be"),
+    ] {
+        let mut add = json!({"kind": "table", "layer": "Countries"});
+        add[key] = value.clone();
+        refused(&mut s, "layout.addElement", add, said);
+        let mut change = json!({"element": id});
+        change[key] = value;
+        refused(&mut s, "layout.update", change, said);
+    }
+}
+
+#[test]
+fn only_tables_take_a_sort_and_selected_rows() {
+    let (mut s, _) = tabled();
+    let other = s.run("layout.addElement", &json!({"kind": "legend"})).unwrap()["element"].clone();
+    for (key, value) in [("sort", json!("NAME")), ("descending", json!(true)), ("selectedOnly", json!(true))] {
+        let mut add = json!({"kind": "legend"});
+        add[key] = value.clone();
+        refused(&mut s, "layout.addElement", add, "only tables take");
+        let mut change = json!({"element": other});
+        change[key] = value;
+        refused(&mut s, "layout.update", change, "only tables take");
+    }
+}
+
+#[test]
+fn another_layer_drops_the_sort_unless_it_comes_with_its_own_and_says_so() {
+    let (mut s, id) = tabled();
+    let [b, _] = two_fields(&s);
+    let cities = s.map().layer_by_name("Cities").unwrap().dataset.fields[0].name.clone();
+    let said = |s: &Session, mark: u64| {
+        s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.contains("no longer sorted")).collect::<Vec<_>>()
+    };
+    update(&mut s, id, json!({"sort": b})).unwrap();
+    let mark = s.notice_mark();
+    update(&mut s, id, json!({"layer": "countries"})).unwrap();
+    assert_eq!(table(&s, id)["sort"], json!(b));
+    assert!(said(&s, mark).is_empty());
+    update(&mut s, id, json!({"layer": "Cities"})).unwrap();
+    assert!(table(&s, id).get("sort").is_none());
+    assert_eq!(said(&s, mark), [format!("Update Element: Table Frame ({id}) is no longer sorted: {b} was a field of Countries")]);
+    // A sort of the new layer is read against it, and nothing is said.
+    update(&mut s, id, json!({"layer": "Countries", "sort": b})).unwrap();
+    let mark = s.notice_mark();
+    update(&mut s, id, json!({"layer": "Cities", "sort": cities.to_uppercase()})).unwrap();
+    assert_eq!(table(&s, id)["sort"], json!(cities));
+    assert!(said(&s, mark).is_empty());
+    refused(&mut s, "layout.update", json!({"element": id, "layer": "Countries", "sort": "nope"}), "no field 'nope'");
+}
+
+/// A sort field removed afterwards stays as stored, and the table can still be changed.
+#[test]
+fn a_sort_field_the_layer_loses_stays_until_changed() {
+    let (mut s, id) = tabled();
+    let [b, _] = two_fields(&s);
+    update(&mut s, id, json!({"sort": b})).unwrap();
+    s.run("edit.deleteField", &json!({"layer": "Countries", "field": b})).unwrap();
+    update(&mut s, id, json!({"rows": 3})).unwrap();
+    assert_eq!(table(&s, id)["sort"], json!(b));
+    // Given again as stored, it is kept, as a column's name is.
+    update(&mut s, id, json!({"sort": b})).unwrap();
+    assert_eq!(table(&s, id)["sort"], json!(b));
+    refused(&mut s, "layout.update", json!({"element": id, "sort": b.to_uppercase()}), "no field");
+}
+
+#[test]
+fn undo_redo_and_a_reopened_project_keep_the_sort_and_the_row_switches() {
+    let (mut s, id) = tabled();
+    let plain = table(&s, id);
+    let [b, _] = two_fields(&s);
+    update(&mut s, id, json!({"sort": b, "descending": true, "selectedOnly": true})).unwrap();
+    let set = table(&s, id);
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(table(&s, id), plain);
+    s.run("edit.redo", &Value::Null).unwrap();
+    assert_eq!(table(&s, id), set);
+    let saved = serde_json::to_value(&s.project).unwrap();
+    let requires = saved["requires"].as_array().unwrap();
+    assert!(requires.contains(&json!("layout-table-rows")), "{requires:?}");
+    assert!(!requires.contains(&json!("layout-table-look")), "{requires:?}");
+    let reopened = Project::from_json(&saved.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&reopened.layouts).unwrap(), saved["layouts"]);
+}
+
+#[test]
+fn selected_rows_alone_are_counted_as_asked_for() {
+    let mut s = parcels();
+    // No selection: no rows asked for, so nothing cut.
+    let (id, said) = added(&mut s, 100.0, 42.0, json!({"selectedOnly": true}));
+    assert!(said.is_empty(), "{said:?}");
+    select(&mut s, "Parcels", &[7, 2]);
+    assert!(table_exported(&mut s, "png").is_empty());
+    assert_eq!(cut_said(&mut s, "layout.update", json!({"element": id, "h": 10})), [cut(&s, id, "1 of 2 rows")]);
+    // Turned off, all twenty are asked for again.
+    assert_eq!(cut_said(&mut s, "layout.update", json!({"element": id, "selectedOnly": false})), [cut(&s, id, "1 of 20 rows")]);
+}
+
+/// What `command` with `p` says of tables whose sort field is gone.
+fn unsorted_said(s: &mut Session, command: &str, p: Value) -> Vec<String> {
+    let mark = s.notice_mark();
+    s.run(command, &p).unwrap();
+    s.notices_since(mark)
+        .iter()
+        .filter_map(|notice| {
+            let missing_sort = notice.text.contains("no longer");
+            assert_eq!(notice.loss() == Some(rustgis_data::loss::LossCode::ChangedRepaired), missing_sort, "{}", notice.text);
+            missing_sort.then(|| notice.text.clone())
+        })
+        .collect()
+}
+
+/// A table sorted by a field its layer then loses draws in the layer's order: a change to it, an
+/// export and a report say so (#3409), and say nothing while the field is there.
+#[test]
+fn a_lost_sort_field_is_said_by_changes_exports_and_reports() {
+    let mut s = parcels();
+    let (id, _) = added(&mut s, 100.0, 100.0, json!({"rows": 5, "sort": "f2"}));
+    let dir = Dir::new("unsorted");
+    let export =
+        |s: &mut Session, ext: &str| unsorted_said(s, "layout.export", json!({"path": dir.0.join(format!("page.{ext}")), "dpi": 36}));
+    let report = |s: &mut Session| unsorted_said(s, "report.export", json!({"report": "R", "path": dir.0.join("r.pdf"), "dpi": 36}));
+    s.run("report.new", &json!({"layer": "Few", "name": "R"})).unwrap();
+    for _ in 0..2 {
+        s.run("report.existingTemplate", &json!({"report": "R", "layout": "Tables", "end": true})).unwrap();
+    }
+    assert!(export(&mut s, "png").is_empty() && report(&mut s).is_empty());
+    assert!(unsorted_said(&mut s, "layout.update", json!({"element": id, "rows": 4})).is_empty());
+    s.run("edit.deleteField", &json!({"layer": "Parcels", "field": "f2"})).unwrap();
+    let name = s.project.layouts[0].element(id as u32).unwrap().name.clone();
+    let one = format!(
+        "Table \"{name}\" ({id}): its layer no longer has the field \"f2\" it sorts by, so its rows come in the layer's order; choose another field to sort by, or none"
+    );
+    for ext in ["png", "pdf", "svg"] {
+        assert_eq!(export(&mut s, ext), std::slice::from_ref(&one), "{ext}");
+    }
+    assert_eq!(report(&mut s), [format!("The report: {}", in_layout(&one, id, "Tables"))]);
+    assert_eq!(unsorted_said(&mut s, "layout.update", json!({"element": id, "rows": 3})), std::slice::from_ref(&one));
+    // Whatever changes the rows it lists says it.
+    for change in [json!({"descending": true}), json!({"selectedOnly": false}), json!({"sort": "f2"}), json!({"fields": ["f1"]})] {
+        let mut p = change.clone();
+        p["element"] = json!(id);
+        let said = unsorted_said(&mut s, "layout.update", p);
+        // The same field named again is held, as a lost column's name is.
+        assert_eq!(said, std::slice::from_ref(&one), "{change}");
+    }
+    // Two of them, in one notice; cut as well, each kind says its own.
+    let (other, _) = added(&mut s, 100.0, 100.0, json!({"rows": 3, "sort": "f3", "y": 110}));
+    s.run("edit.deleteField", &json!({"layer": "Parcels", "field": "f3"})).unwrap();
+    let second = s.project.layouts[0].element(other as u32).unwrap().name.clone();
+    let both = format!(
+        "2 tables sort by a field their layer no longer has, so their rows come in the layer's order: \"{name}\" ({id}) by \"f2\"; \"{second}\" ({other}) by \"f3\"; choose another field to sort each by, or none"
+    );
+    assert_eq!(export(&mut s, "png"), [both]);
+    let mark = s.notice_mark();
+    s.run("layout.update", &json!({"element": other, "h": 9})).unwrap();
+    let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| t.contains("box shows")).count(), 1, "{said:?}");
+    assert_eq!(said.iter().filter(|t| t.contains("no longer")).count(), 1, "{said:?}");
+    // Sorted by a field it has, or by none, there is nothing to say.
+    assert!(unsorted_said(&mut s, "layout.update", json!({"element": id, "sort": "f1"})).is_empty());
+    assert!(unsorted_said(&mut s, "layout.update", json!({"element": other, "sort": null})).is_empty());
+    assert!(export(&mut s, "png").is_empty());
+}

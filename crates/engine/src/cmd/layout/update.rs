@@ -6,6 +6,9 @@ use super::*;
 pub(in crate::cmd::layout) const SCALE_BAR_LOOK_KEYS: [&str; 12] =
     ["style", "units", "divisions", "color", "fill", "altColor", "textSize", "textColor", "bold", "italic", "font", "fallback"];
 
+/// Keys read by [`changed_indicators`] (`layout.update`'s `"extentIndicator"` object).
+const UPDATE_INDICATOR_KEYS: &[&str] = &["of", "color", "width", "remove"];
+
 /// A map frame's extent indicators with the one the object `v` names restyled, or removed with
 /// `"remove": true`. `of` is the frame it outlines; left out, the frame's only one (#3394).
 fn changed_indicators(kind: &ElementKind, v: &Value) -> Result<Vec<ExtentIndicator>, String> {
@@ -209,6 +212,10 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
     if let Ok(li) = index(s, p)
         && is_profile(s, li, id)
     {
+        // A scale bar's division (#3741), even null, is no profile's: refused, not ignored.
+        if p.get("divisionValue").is_some() {
+            return Err(ONLY_SCALE_BAR_DETAILS.into());
+        }
         return update_profile(s, p, li, id);
     }
     // The first frame's map as it is, to say what the texts lose only when it changes (#2853).
@@ -236,6 +243,11 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
         ps(p, "text").map(|t| crate::cmd::within("text", "a text element's text", t, rustgis_map::layout::MAX_TEXT_CHARS)).transpose()?;
     let new_title = ps(p, "title").map(|t| crate::cmd::within("title", "a legend's, colorbar's or chart's title", t, 200)).transpose()?;
     let li = index(s, p)?;
+    // How the element and its frame's profiles run off the page before this change (#3389): said
+    // after it only where that changed, so a move, a resize, a turn, a wider stroke or an element
+    // shown again is told, and a colour picked step by step isn't told again.
+    let off_before = off_page(s, li, id);
+    let profiles_before: Vec<_> = frame_profiles(s, li, id).into_iter().map(|pid| (pid, off_page(s, li, pid))).collect();
     // What a publication's scale bar box was measured from, before this change.
     let basis = scale_box_basis(s, li);
     // Locked, it takes no change but being unlocked, which may come with other changes.
@@ -266,26 +278,36 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
         _ => None,
     };
     // A table's fields, read against the layer it will show; its header.
-    if !matches!(current, Some(ElementKind::Table { .. })) && (gives(p, "fields") || gives(p, "header")) {
+    if !matches!(current, Some(ElementKind::Table { .. })) && TABLE_ONLY_KEYS.iter().any(|k| gives(p, k)) {
         return Err(ONLY_TABLE_LOOK.into());
     }
     let new_header = table_header(p)?;
     let new_fields = table_update(s, p, li, id, checked.as_ref())?;
+    let new_sort = table_sort_update(s, p, li, id, checked.as_ref())?;
+    let new_descending = table_switch(p, "descending")?;
+    let new_selected_only = table_switch(p, "selectedOnly")?;
     // A chart's options, read over its own on the layer it will chart.
     let (new_chart, chart_field, chart_said) = match chart_update(s, p, li, id, checked.as_ref())? {
         Some((o, f, said)) => (Some(o), f, said),
         None => (None, None, Vec::new()),
     };
+    // What its form doesn't read of what it is given (#2860), kept for its bars.
+    let chart_unread = new_chart.as_ref().and_then(|o| unread_by_form(p, o));
     // A colorbar's new layer must be a raster in its frame's map; empty follows the top visible
     // raster with a colour scale, not drawn by classes.
     let colorbar = {
         let l = s.project.layouts.get(li).ok_or("no layout")?;
         match l.element(id).map(|e| &e.kind) {
             Some(ElementKind::Colorbar { frame, .. }) => {
-                let layer = match given_name(p, "layer", "a raster layer's name")? {
-                    Some(n) if n.trim().is_empty() => Some(None),
-                    Some(n) => Some(colorbar_layer(s, l, *frame, Some(n))?),
+                // The frame's map is read only for a layer given: a colorbar whose map is gone still
+                // takes its other changes, and empty sets it back to the map's default.
+                let layer = match p.get("layer").filter(|v| !v.is_null()) {
                     None => None,
+                    Some(Value::String(n)) if n.trim().is_empty() => Some(None),
+                    Some(_) => {
+                        let named = given_layer_in(frame_map(s, l, *frame)?, p, "a raster layer's name")?;
+                        Some(colorbar_layer(s, l, *frame, named)?)
+                    }
                 };
                 Some((layer, orientation(p)?, tick_side(p)?, ticks(p)?))
             }
@@ -404,6 +426,12 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
         None => None,
     };
     let kind_now = s.project.layouts.get(li).and_then(|l| l.element(id)).map(|e| &e.kind);
+    if gives(p, "color") && matches!(kind_now, Some(ElementKind::NorthArrow { .. })) {
+        return Err(NORTH_ARROW_NO_COLOR.into());
+    }
+    if gives(p, "outline") && matches!(kind_now, Some(ElementKind::ScaleBar { .. })) {
+        return Err(SCALE_BAR_NO_OUTLINE.into());
+    }
     if gives(p, "color")
         && !kind_now.is_some_and(ElementKind::takes_ink)
         && !matches!(
@@ -450,6 +478,16 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
     let new_block = match kind_now {
         Some(ElementKind::Text { valign, line_spacing, case, .. }) => Some(text_block_settings(p, (*valign, *line_spacing, *case))?),
         _ if gives_text_block(p) => return Err(ONLY_TEXT_BLOCK.into()),
+        _ => None,
+    };
+    // Only a text takes a halo here; a grid's is in its own options.
+    let takes_halo = matches!(kind_now, Some(ElementKind::Text { .. }));
+    if !takes_halo && HALO_KEYS.iter().any(|k| gives(p, k)) {
+        return Err(ONLY_HALO.into());
+    }
+    // A text's halo, checked before anything changes.
+    let new_halo = match kind_now {
+        Some(ElementKind::Text { halo, .. }) => Some(text_halo(p, *halo)?),
         _ => None,
     };
     // "unitLabel": null too, since it means something on a scale bar.
@@ -660,6 +698,15 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
     if rotation.is_some() && s.project.layouts.get(li).and_then(|l| l.element(id)).is_some_and(|e| !e.kind.turns()) {
         return Err("a line turns by its angle, not a rotation".into());
     }
+    // And one that was sorted is no longer, unless a field of the new layer comes.
+    let sort_dropped = match (s.project.layouts.get(li).and_then(|l| l.element(id)), moved) {
+        (Some(rustgis_map::layout::Element { name, kind: ElementKind::Table { layer, sort: Some(sort), .. }, .. }), Some(to))
+            if new_sort.is_none() && !to.eq_ignore_ascii_case(layer) =>
+        {
+            Some(format!("Update Element: {name} ({id}) is no longer sorted: {sort} was a field of {layer}"))
+        }
+        _ => None,
+    };
     let l = active(s, p)?;
     let e = l.element_mut(id).ok_or_else(|| format!("no element {id}"))?;
     // Text is wrapped after the call's other changes, and may then be too long to keep: the
@@ -746,7 +793,12 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
             valign,
             line_spacing,
             case,
+            halo,
+            ..
         } => {
+            if let Some(h) = new_halo {
+                *halo = h;
+            }
             if let Some(((i, a, l), (f, n))) = new_text_style {
                 (*italic, *align, *letter_spacing, *font, *font_name) = (i, a, l, f, n);
             }
@@ -933,7 +985,7 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
                 *center = c;
             }
         }
-        ElementKind::Table { rows, layer, fields, text_size, header, .. } => {
+        ElementKind::Table { rows, layer, fields, text_size, header, sort, descending, selected_only, .. } => {
             if let Some(v) = new_rows {
                 *rows = v;
             }
@@ -941,6 +993,7 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
                 // Another layer's fields aren't this one's: they go unless new ones come.
                 if !l.eq_ignore_ascii_case(layer) {
                     fields.clear();
+                    *sort = None;
                 }
                 *layer = l.clone();
             }
@@ -952,6 +1005,15 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
             }
             if let Some(v) = new_header {
                 *header = v;
+            }
+            if let Some(v) = new_sort {
+                *sort = v;
+            }
+            if let Some(v) = new_descending {
+                *descending = v;
+            }
+            if let Some(v) = new_selected_only {
+                *selected_only = v;
             }
         }
         ElementKind::Chart {
@@ -975,6 +1037,8 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
             max,
             hide_labels,
             bar_outline,
+            form,
+            percent,
             ..
         } => {
             if let Some((l, f)) = &checked {
@@ -988,7 +1052,8 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
                 (*orientation, *values, *decimals, *title, *bar_color, *label_align) =
                     (o.orientation, o.values, o.decimals, o.title, o.bar_color, o.label_align);
                 (*classes, *stack) = (o.classes, o.stack);
-                (*mirror, *max, *hide_labels, *bar_outline) = (o.mirror, o.max, o.hide_labels, o.bar_outline);
+                (*mirror, *max, *hide_labels, *bar_outline, *form, *percent) =
+                    (o.mirror, o.max, o.hide_labels, o.bar_outline, o.form, o.percent);
             }
             if let Some(f) = chart_field {
                 *field = f;
@@ -1014,13 +1079,25 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
     let fit = tells_legend_fit(&e.kind, p);
     // `null` included: it gives a text size or the header back.
     let tells_table_fit = TABLE_FIT_KEYS.iter().any(|k| p.get(*k).is_some());
+    for (key, name, known) in [
+        ("extentIndicator", "layout.update extentIndicator", UPDATE_INDICATOR_KEYS),
+        ("border", "layout.update border", OUTLINE_STYLE_KEYS),
+        ("grid", "layout.update grid", GRID_OPTION_KEYS),
+        ("barOutline", "layout.update barOutline", OUTLINE_STYLE_KEYS),
+    ] {
+        if let Some(v) = p.get(key)
+            && let Some(said) = nested_ignored_keys(name, v, known)
+        {
+            s.warn(said);
+        }
+    }
     if unremembered {
         s.notify(picture_unremembered(), false);
     }
     if forgotten {
         s.notify(PICTURE_FORGOTTEN, false);
     }
-    if let Some(said) = fields_dropped {
+    for said in [fields_dropped, sort_dropped].into_iter().flatten() {
         s.notify(said, false);
     }
     if fit {
@@ -1034,8 +1111,13 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
     }
     // A chart told what to draw, or coloured by classes, says what it leaves out of it.
     // Given a maximum, it says the bars past it.
+    if let Some(said) = chart_unread {
+        s.notify(said, false);
+    }
+    // Drawn in another form, it says what that form leaves out (#2860).
     if !chart_said.is_empty()
-        || ((checked.is_some() || gives_chart_data(p) || b(p, "classes") == Some(true) || gives(p, "max")) && is_chart(s, li, id))
+        || ((checked.is_some() || gives_chart_data(p) || b(p, "classes") == Some(true) || gives(p, "max") || gives(p, "form"))
+            && is_chart(s, li, id))
     {
         for said in chart_said {
             s.warn(said);
@@ -1080,13 +1162,21 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
     }
     // After the scale box is refitted: a text is measured in the box it is saved with, and a text
     // or scale bar moved, whose ink can then run off the page, too.
-    if shown || TEXT_FIT_KEYS.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) || BAR_FIT_KEYS.iter().any(|k| p.get(*k).is_some()) {
+    // A legend's title or subtitle too: its lines may not fit the box they are wrapped to (#3129).
+    if shown
+        || TEXT_FIT_KEYS.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()))
+        || BAR_FIT_KEYS.iter().any(|k| p.get(*k).is_some())
+        || given(&["title", "subtitle"])
+        // `null` too, which gives the title its own weight or ink back (#3676).
+        || (is_legend && ["titleBold", "titleColor", "titleSizeFactor"].iter().any(|k| p.get(*k).is_some()))
+    {
         say_text_fit(s, li, id, true);
     } else if given(&["x", "y", "rotation", "valign"]) {
         // A move, a turn or a block alignment changes no line a text breaks into, but can take its
         // ink past the page's edge (#2703); a scale bar's labels move with it (#2581).
         say_text_fit(s, li, id, false);
     }
+    say_fit_unread(s, li, id, p);
     if p.get("text").is_some_and(Value::is_string) {
         say_text_statistics(s, li, id);
     }
@@ -1121,6 +1211,15 @@ pub(in crate::cmd::layout) fn update(s: &mut Session, p: &Value) -> CmdResult {
         }
         l.fit_profiles();
     }
+    if shown {
+        say_off_page(s, li, id);
+    } else {
+        say_off_page_changed(s, li, id, off_before.as_ref());
+    }
+    for pid in frame_profiles(s, li, id) {
+        let before = profiles_before.iter().find(|(p, _)| *p == pid).and_then(|(_, o)| o.as_ref());
+        say_off_page_changed(s, li, pid, before);
+    }
     say_held(s, "Element Properties", held);
     if let Some(w) = font_told {
         return Ok(json!({"warning": w}));
@@ -1146,6 +1245,26 @@ fn table_update(
     Ok(Some(table_columns(frame_dataset(s, l, *frame, layer).ok_or("no such layer")?, &names, held)?))
 }
 
+/// The sort a table is given, read against the layer it will show: `Some(None)` takes it away.
+fn table_sort_update(
+    s: &Session,
+    p: &Value,
+    li: usize,
+    id: u32,
+    checked: Option<&(String, Option<String>)>,
+) -> Result<Option<Option<String>>, String> {
+    let Some(l) = s.project.layouts.get(li) else { return Ok(None) };
+    let Some(ElementKind::Table { frame, layer: shown, sort, .. }) = l.element(id).map(|e| &e.kind) else { return Ok(None) };
+    if p.get("sort").is_some_and(Value::is_null) {
+        return Ok(Some(None));
+    }
+    let Some(name) = given_name(p, "sort", "a field's name")? else { return Ok(None) };
+    let Some((layer, _)) = checked else { return Err("sort needs the table's layer".into()) };
+    // Another layer's sort field isn't held for this one.
+    let held = sort.as_deref().filter(|_| layer.eq_ignore_ascii_case(shown));
+    Ok(Some(Some(table_sort(frame_dataset(s, l, *frame, layer).ok_or("no such layer")?, name, held)?)))
+}
+
 /// Validates a table/chart's effective layer and field before mutation; input binding uses this same choice.
 pub(in crate::cmd::layout) fn checked_update(
     input: &impl crate::cmd::InputSource,
@@ -1159,24 +1278,25 @@ pub(in crate::cmd::layout) fn checked_update(
         let l = s.project.layouts.get(li).ok_or("no layout")?;
         let e = l.element(id).ok_or_else(|| format!("no element {id}"))?;
         let new_layer = match &e.kind {
-            ElementKind::Table { .. } | ElementKind::Chart { .. } => given_name(p, "layer", "a feature layer's name")?,
-            _ => None,
+            ElementKind::Table { .. } | ElementKind::Chart { .. } => p.get("layer").is_some_and(|v| !v.is_null()),
+            _ => false,
         };
         let new_field = match &e.kind {
             ElementKind::Chart { .. } => given_name(p, "field", "a field's name")?,
             _ => ps(p, "field"),
         };
-        // A table's fields are read against its layer, so they bind it too.
-        let columns = matches!(e.kind, ElementKind::Table { .. }) && gives(p, "fields");
+        // A table's fields and sort are read against its layer, so they bind it too.
+        let columns = matches!(e.kind, ElementKind::Table { .. }) && (gives(p, "fields") || gives(p, "sort"));
         match (&e.kind, new_layer, new_field) {
             (ElementKind::Table { frame, layer, .. } | ElementKind::Chart { frame, layer, .. }, nl, nf)
-                if nl.is_some() || nf.is_some() || columns =>
+                if nl || nf.is_some() || columns =>
             {
                 let map = match l.element(*frame).map(|f| &f.kind) {
                     Some(ElementKind::MapFrame { map, .. }) => map.clone(),
                     _ => return Err("the element's map frame is gone".into()),
                 };
                 let m = s.project.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&map)).ok_or_else(|| format!("no map '{map}'"))?;
+                let nl = if nl { given_layer_in(m, p, "a feature layer's name")? } else { None };
                 let target = m
                     .layer_by_name(nl.unwrap_or(layer))
                     .filter(|l| !l.is_raster())
@@ -1221,5 +1341,12 @@ pub(in crate::cmd::layout) fn checked_update(
             }
             _ => None,
         }
+    })
+}
+
+/// The profiles that follow the frame `id` of the layout `li` (#2863): none when it isn't a frame.
+fn frame_profiles(s: &Session, li: usize, id: u32) -> Vec<u32> {
+    s.project.layouts.get(li).map_or_else(Vec::new, |l| {
+        l.elements.iter().filter(|e| matches!(&e.kind, ElementKind::Profile(pr) if pr.frame == id)).map(|e| e.id).collect()
     })
 }

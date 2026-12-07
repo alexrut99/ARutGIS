@@ -348,7 +348,14 @@ Each layer keeps its look:
   rule whose filter can't be read on the layer is left out, noted by its label; when none can be,
   or there are more than 200 rules, or they are too long for one expression, every feature is
   drawn with the first rule's symbol, noted. Point cluster, displacement and
-  other renderers that wrap one are drawn by the one inside.
+  other renderers that wrap one are drawn by the one inside. The 2.5D renderer becomes an
+  [extrusion](cartography.md#layer-effects): the roofs' colour as the fill, raised by its height
+  (a number above 0, a field, or a field times a number above 0, in the layer's units and
+  converted to metres; features whose field holds no number above 0 lie flat, counted, or for a
+  layer read in place said without a count; another expression, a layer in degrees or a missing
+  field lies flat, and an extrusion the layer had is taken off), walls shaded when its wall
+  shading is on and a cast shadow when its shadow is. The roofs rise straight up RustGIS's
+  oblique view, not at QGIS's angle, and the walls take the roofs' colour shaded: both noted.
 - **Symbols**: simple fills, lines and markers with their colours, widths in any unit, offsets,
   caps, joins, dashes and the symbol's opacity; a line's simple lines as stacked strokes, its
   rendering passes as their levels when the renderer draws in symbol levels; marker and hashed
@@ -426,6 +433,87 @@ does a line of several strokes. They apply to every feature, so a layer whose cl
 ones (or one with a class switched off) leaves them out, noted. One using a
 function or variable it lacks, or a field the layer hasn't, is noted and left out.
 
+The project's print layouts come in as [layouts](layouts.md) of the project, each page a layout of
+its own (a second page as `Plan (page 2)`), named as QGIS names them (numbered when the project has
+a layout of that name). Their items are placed where QGIS draws them, from any of QGIS's units, in
+QGIS's drawing order: map items as map frames showing the map the import makes, at the extent and
+turn each shows; labels as text, with their font, size, colour, alignment, margins and turn, and
+`[% … %]` expressions as the tokens that print the same (`@layout_page` as `{page}`, the layout's
+name as written, the project's title as `{map}`, the map's name, or as written on a page without a
+map), or in RustGIS's format, noted (`now()` as `{date} {time}`, `@map_scale` as `{scale}`,
+`@project_crs` as `{crs}`, the map's coordinate system by its name, nothing on a page without a
+map); braces in a label's own words become parentheses, noted, so they don't print as tokens; older
+QGIS 3 labels keep their font and colour too; a page keeps its paper's colour; pictures from their
+PNG or JPEG files, or kept in the project as written (a picture kept inside a `.qgz` isn't read,
+noted: save it as a file beside the project and point the item at it); rectangles and ellipses with
+their fill, outline and rounded corners; and lines and polygons as straight lines along their
+edges, with arrowheads. Scale bars, north arrows and map overviews show the frame of the map item
+they follow, on their page: a scale bar in RustGIS's nearest style (a single box, ticks or a
+stepped line), with its label placement and, within what RustGIS takes, its units (metres,
+kilometres, feet or miles; others RustGIS's choice, with its own abbreviation), divisions (several
+before zero, which QGIS splits one division into, drawn each whole), text size and unit label, each
+change noted; its fixed division length kept in a length unit RustGIS
+reads (in metres where RustGIS chooses the units; a bar this makes longer than its box drawn past
+its right edge, noted), and other division values (a bar QGIS fits to
+its width, one in degrees, map units, inches or another unit RustGIS doesn't convert, or a length
+missing, zero or out of range) chosen anew to fit its box, noted; a numeric scale bar as a text
+printing `{scale}`, the scale of the layout's first map (noted when it follows another); a north
+arrow (QGIS's is a picture) as RustGIS's arrow, noted; an overview as an
+extent indicator in its outline's colour, its fill noted. A legend lists the project's layers with
+every class, or, filtered by its map, what the map draws, or its own list of layers in its order
+(the project's others left out) under its own names for them; it takes its rows' text size and
+colour, its columns and its symbols' size, and shows `<all other values>` only where a layer has
+that category or an ELSE rule. Its groups (listed flat), its classes' own labels and rows, hidden
+layers it lists (unless filtered by its map), one of two layers of a name, a layer kept whole
+across columns and text styles of its own are noted; one QGIS hasn't sized yet is given room for a
+row a layer, and one of a map on another page shows its page's first map, noted. One on a page
+without a map is left out, noted. A map item's first grid shown becomes its frame's grid: in
+degrees a graticule, else a measured grid in its coordinate system, with its step (a step in
+millimetres or centimetres on the page as map units at the map's scale when the grid is in its
+map's coordinate system, else RustGIS's own), lines, ticks inside the map and their length, line
+colour and width, and its annotations' sides (following a map turned a quarter), direction, format
+and size. A grid with no step in either direction, unless fitted to the page, draws no lines in QGIS and
+isn't read (a zebra, line border or nautical frame it has, which QGIS still draws, is noted): the
+next grid shown is taken instead. Further grids, zebra, line border and nautical frames, crosses
+and markers (drawn as lines), ticks or annotations outside the map (drawn inside), offsets,
+different steps across and up, a step on the page (drawn at round map coordinates and labelled with
+them), annotations' own fonts, decimals and formats RustGIS writes otherwise, a side of latitudes
+or longitudes only on a map turned other than a quarter or half turn or with grid lines running
+askew across it, steps finer than RustGIS draws (or unchecked, when the map's extent doesn't
+convert to the grid's coordinate system), a step fitted to the page and a coordinate system that
+doesn't read are noted. An attribute table's first frame becomes a table of the layer it lists,
+showing its page's first map: its columns of fields (an expression, or a field RustGIS doesn't read
+as one such as a GeoPackage's fid, left out), its first sort column (by an expression, in the
+layer's order), its most rows (1 to 500), its header and its cells' text size and colour. It is
+widened to hold its columns as RustGIS draws them (QGIS fits a table's columns to their text),
+within its page, noted. Headings of its own (headed by the fields' names), its frames past the
+first, several sort columns, its filters (all the layer's features listed, as its definition query
+keeps them), a text format that doesn't read (10 pt black), its grid lines
+(drawn as banded rows), background, cell styles, column widths, alignment, wrapping and text styles
+of its own are noted. One on a page without a map, of the atlas's feature or a relation's children,
+of a layer that didn't come in, with no column of a field, or past the 100,000 columns an import's
+tables keep is left out, noted. A layout's atlas becomes a [map series](layouts.md#map-series) on each page
+with a map following it, stepping that page's first such map through the coverage layer as it
+came in, a page a feature, at the atlas map's margin, its pages named by the field the page name
+expression names (one by another expression, or a field the layer hasn't, named by their numbers);
+`@atlas_pagename`, `@atlas_featurenumber` and `@atlas_totalfeatures` print its page there, and
+`@layout_page` the layout's own page. Its filter and sort (a page for each feature, in the layer's
+order), a hidden coverage layer (shown), a file name pattern or a PDF for each feature (one PDF
+of all), a fixed or predefined scale or an atlas of points (zoomed to an area around each
+feature), a margin a map series doesn't take, a first feature too small for a frame's largest scale
+(shown at 2:1) or without geometry the map can place (the map at its extent in QGIS), an atlas over
+several pages (a map series on each, stepping on its own), a map following it with its view turned
+other than upside down (each feature fitted as if upright), clipping to the feature, further maps
+following it on a page (kept at their extent) and its page printed on a page without its map (kept
+as written) are noted. One of a layer that isn't the project's or didn't come in as a feature layer,
+that has no features or is read in place, or with no map following it, is left out, noted. Labels'
+and pictures' backgrounds and frames, a map's frame, hidden items, locked ones and every turn but a
+map's carry over. What a layout can't hold is noted: HTML and other items, SVG pictures, scale bars'
+subdivisions and other styles, groups (their items kept on their own), turned maps (drawn upright),
+a picture's image turned inside its box, stretched or clipped pictures, a polygon's fill, a map's
+background colour, label styling RustGIS's text lacks (underlines, buffers, shadows), blending, and
+settings set by expressions.
+
 QGIS filter expressions (a layer's filter, label and renderer rules) carry over: those that are
 SQL (fields compared with values, `LIKE`, `IN`, `IS NULL`, joined by `AND`, `OR` and `NOT`) as
 before, the rest (functions, arithmetic, `CASE`, `@map_scale`) as they are, for the
@@ -459,7 +547,7 @@ alone, events lasting a fixed time shown at their date, a layer accumulating its
 settings, draw effects, label callouts, contours and other raster
 renderers RustGIS has no match for, PostGIS and SQL Server tables, WFS and other sources
 RustGIS doesn't read, virtual layers with other queries, histogram, stacked bar and text diagrams, joins, virtual fields, a layer's other styles,
-time from an expression, a fixed range or redrawn as the time changes, a raster's or a service's time, and the project's print layouts, QGIS 3's older annotation balloons, map themes,
+time from an expression, a fixed range or redrawn as the time changes, a raster's or a service's time, the print layout items above, QGIS 2's print composers, QGIS 3's older annotation balloons, map themes,
 bookmark groups and bookmarks the map's projection doesn't reach, polymorphic relations and its time span and steps). A database
 password in a project never reaches the notes.
 
@@ -470,6 +558,25 @@ raster as it was. On a raster still loading (a remote file), the bands can't be 
 style is applied, noted as unchecked, and a band the file hasn't is drawn from its last band.
 In the desktop app the style file and its raster image and SVG markers' files are read in the
 background, with Cancel: the layer is styled once they are read, and a cancelled import leaves it as it was.
+
+A file added with a QGIS style of its base name beside it (`landuse.qml` beside `landuse.tif`,
+`roads.qml` beside `roads.shp`) takes that style, as QGIS applies it when it opens the file: Add
+Data reads it as Import QGIS Style does, with the same notes, names each layer the file gave, and
+says that the style was applied (or why it wasn't, leaving the layer as it was added). One Undo
+removes the layer and its style. `"qgisStyle": false` in `layer.addData` leaves it unapplied.
+Since the style and the pictures it names can be anywhere, the Assistant asks before adding a
+local file that can take one at every access level, unless it passes `"qgisStyle": false`. A
+ZIP or KMZ, a folder (a File Geodatabase) and the layers of a QGIS or GeoLibre project take no
+style beside them: a project's layers keep the project's own style. Saved in a RustGIS project,
+a layer keeps the style it has there when the project is opened again.
+
+In the browser a picked file has no folder to look in, so pick or drop the `.qml` together with
+the file (`roads.qml` with `roads.shp`, `roads.shx` and `roads.dbf`): it is applied to that file's
+layers in the same way, a ZIP's included, and isn't opened as a file of its own. Only pictures
+embedded in such a style are read; one it names by its file is noted. A file that opens a dialog
+first (a DXF drawing, a text opened with Add Delimited Text) or doesn't open doesn't take it,
+and that is said: once its layer is added, apply the style with Import QGIS Style. The same style can be given
+to `layer.addDataBytes` and `layer.addDataText` as `"qgisStyleText"`.
 
 RustGIS works out a map's scale with the OGC's 0.28 mm screen pixel, QGIS at 96 pixels to the
 inch, so the same view is a larger scale in QGIS; scales from QGIS (reference scales, visibility
@@ -719,3 +826,5 @@ duplication and nudging have their own [layout shortcuts](layouts.md#layouts).
   starting `rustgis --sample` also skips the start-up project. The choices are remembered on this
   computer, or in this browser for the web app. Opening files from the command line starts a blank
   map.
+  The Project › Start page's **Recent Projects** list (the desktop app, [see Projects](index.md#projects)) is
+  kept the same way and doesn't change what RustGIS opens with.

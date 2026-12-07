@@ -113,7 +113,8 @@ same files. New and changed code follows these rules; not every existing reader 
   `crates/engine/src/project.rs`), so what is added to format 2 after that comes with a capability
   name, added to `CAPABILITIES` where it is read.
   Independent sizes on classified point layers use `classified-point-size`; only documents
-  containing a `size_by` mapping list that requirement.
+  containing a `size_by` mapping list that requirement, and those where it widens a line layer's
+  lines also `line-width-by-field`.
 - `schema/project.schema.json` is the JSON Schema of the project file, generated from the types
   it is saved from by `cargo xtask schema`. A pull request that changes what a project saves
   regenerates it and commits it in the same pull request; CI's `cargo xtask schema --check` fails
@@ -148,6 +149,7 @@ diagram cut to a circle or to polygons), `terrain-block-polygon` (one cut to pol
 `terrain-block-walls-top` (the band along the top of its walls from a second layer),
 `layer-raster-mask` (a layer masked by a raster's values, stored as `raster_mask` or set by a saved
 `layer.mask` step whose `"mask"` is an object),
+`layer-credit` (a layer's own credit, stored as `credit` or set by a saved `layer.credit` step),
 `unique-keep-order` (Unique Values classes kept in the order they are listed in, stored as
 `keep_order` on a layer or in a saved style, or brought by a saved `style.add`, `style.import`,
 `layer.addLayerFile`, `map.import` or `project.openText` step whose inline text has it),
@@ -165,7 +167,19 @@ saved step, where `false`, `null` and an amount of 0 are none),
 over `generalize` metres, left out at 0, or set by a saved step's `"generalize"` on a Shaded
 Relief, where 0 and `null` are none, or held by a style, layer, map or project a saved step gives
 inline),
-`blank-paper` (a blank basemap's paper colour) and
+`shaded-relief-light-color` (a Shaded Relief's coloured light, a sun or shadow colour stored or set by a
+saved step or a recorded relief preset's settings; `null` is white),
+`raster-tone-curve` (a raster layer's tone curve, stored when it changes a tone, or a saved
+`raster.curve` or `raster.saveCurve` step, which an older reader doesn't have),
+`shaded-relief-adapt` (a Shaded Relief's light adapted to the landforms, stored as `adapt`, left out
+at 0, or set by a saved step's `"adapt"` on a Shaded Relief or in a recorded relief preset's
+settings, where 0 and `null` are one light),
+`raster-relief-preset` (a saved `raster.reliefPreset` or `raster.saveReliefPreset` step, which an
+older reader doesn't have; presets themselves are preferences, and a project holds only the values
+applied),
+`shaded-relief-texture` (a Shaded Relief's texture shading, stored as `texture`, left out at 0, or
+set by a saved step's `"texture"` on a Shaded Relief, where 0 and `null` are none),
+`blank-paper` (a blank basemap's paper colour), `blank-paper-white` (a saved command that fixes a Blank map's paper to white) and
 `normalized-legend-urls` for normalized legend addresses. Project
 requirements include offline map snapshots. `table-export-order` protects saved task commands,
 command notebook cells and replayable history using Export Table sort or limit options.
@@ -206,7 +220,9 @@ tool as a step needs.
 
 `report.existingTemplate` imports a layout file as `layout.import` does. Wherever this section says
 a saved `layout.import` whose `text` has something requires a capability, so does a saved
-`report.existingTemplate` step that passes it as `text` or as base64 `data`.
+`report.existingTemplate` step that passes it as `text` or as base64 `data`. Each step is read as
+its command reads it: `layout.import` reads `text`, never `data`; `report.existingTemplate` reads
+`data` before `text`, and neither when `layout` names a layout.
 
 Projects with a background on a layout element, or a saved task step, script, notebook command
 cell or history entry that gives one (`layout.addElement` or `layout.update` with a
@@ -222,10 +238,16 @@ Projects, map files and layer files with a window of a Zarr variable that follow
 reader refuses them instead of reading the whole map at each step. A saved `layer.addZarr` command
 with both needs nothing: an older RustGIS refuses it when it runs.
 
-Projects, map files and layer files with a label class curved along a guide line layer
-(`labels.placement` with a `guide`) require `label-guide`, so an older reader refuses them instead
-of placing those labels as without it and saving them again without the guide. A saved
-`labels.placement` command with a guide needs nothing: an older RustGIS refuses the key when it runs.
+Projects, map files and layer files with the rows of a box of a GRIB record (`layer.addUrl` with
+`"bytes"` and `"bbox"`, #3055) require `grib-rows-source`: the layer keeps the record's address,
+range and box beside the box's cells, and an older reader refuses it instead of saving it again
+without them.
+
+Projects, map files, layer files and saved styles with a label class curved along a guide line
+layer (`labels.placement` with a `guide`) require `label-guide`, so an older reader refuses them
+instead of placing those labels as without it and saving them again without the guide. So does a
+saved `style.add` step whose inline text or data holds such a style. A saved `labels.placement`
+command with a guide needs nothing: an older RustGIS refuses the key when it runs.
 
 Projects, map files and layer files with a label class weighing other than 5 (`labels.placement`
 with a `weight`) require `label-weight`, so an older reader refuses them instead of placing their
@@ -239,9 +261,18 @@ Likewise a label class keeping other than 2 points free round its labels (`label
 step: an older reader would place the labels 2 points apart and save them again without the
 clearances, or run the step without it.
 
+A layer whose features are obstacles for labels (`labels.placement` with an `obstacleWeight` other
+than 0) requires `label-obstacles`, in a layer, a saved style or a saved `labels.placement` step:
+an older reader would place the labels over the features and save the layer again without the weight,
+or run the step without it.
+
 A label class removing duplicates (`labels.placement` with a `removeDuplicates` distance) requires
 `label-duplicates`, in a layer, a saved style or a saved `labels.placement` step: an older reader
 would place and save every label, or run the step without it.
+
+A label class stacking (`labels.placement` with `"stack": true`) requires `label-stack`, in a layer,
+a saved style or a saved `labels.placement` step: an older reader would keep its labels on one line
+and save the layer again without the setting, or run the step without it.
 
 Projects and map files with a tile layer drawn nearest (`map.setTiles` with `"resampling":
 "nearest"`) require `tile-resampling`, so an older reader refuses them instead of drawing the layer
@@ -329,9 +360,31 @@ object without a width or with one above 0 require it too (only a chart takes th
 a width of 0 need nothing. A saved `layout.import` whose `text` has such a chart requires it as
 well.
 
+Projects with a layout chart drawn as a treemap (`"form": "treemap"` on a chart element)
+require `layout-chart-treemap`, so an older reader refuses them instead of drawing its bars and
+saving the chart again without (#2860). It is required whenever the form is stored, even where
+the chart draws bars (grouped and taking a mean, minimum or maximum, which commands refuse or
+turn back to bars). Saved `layout.addElement` commands for a chart and `layout.update` commands
+that set `"form": "treemap"` require it too (only a chart takes the key); `"bars"` and `null` need
+nothing. A saved `layout.import` whose `text` has such a chart requires it as well. Each further
+form takes a capability of its own (`ChartForm::capability`).
+
+Projects with a layout chart that writes its values as shares of the whole (`"percent": true` on a
+chart element) require `layout-chart-percent`, so an older reader refuses them instead of writing
+the values themselves and saving the chart again without (#2860 part 2). It is required whenever
+it is stored, even on a chart that doesn't read it (bars, or values off). Saved
+`layout.addElement` commands for a chart and `layout.update` commands that set `"percent": true`
+require it too (only a chart takes the key); `false` and `null` need nothing. A saved
+`layout.import` whose `text` has such a chart requires it as well.
+
 Projects saved with a layout open (`open_layout`) require `project-open-layout`, so an older
 reader refuses them instead of saving them again without it (#3446). A project saved on the map
 view has no such key and requires nothing for it.
+
+Projects with a dBASE encoding override in a layer, table or saved command that may read
+dBASE text require `dbf-encoding`. Older readers refuse the project before they can drop the
+setting or read a linked Shapefile with a different decoder. An override on a command whose
+source names a format that ignores it adds no requirement.
 
 Projects with a layout table whose columns are chosen (`fields` on a table element), whose text
 isn't 8 points (`text_size`) or whose header is off (`header`) require `layout-table-look`, so an
@@ -341,12 +394,28 @@ as a value out of range. Saved `layout.addElement` commands for a table with any
 `layout.update` commands that give `fields` or `header`, require it too; `null` needs nothing. A
 saved `layout.import` whose `text` has such a table requires it as well.
 
+Projects with a layout table that is sorted (`sort`), largest first (`descending`) or lists only
+selected features (`selected_only`) require `layout-table-rows`, so an older reader refuses them
+instead of drawing the layer's first rows and saving it again without (#3409). Saved
+`layout.addElement` commands for a table with any of them, and `layout.update` commands that give
+one, require it too; `null` needs nothing. A saved `layout.import` whose `text` has such a table
+requires it as well.
+
 Projects with a layout colorbar whose labels aren't 8 points (`text_size`) or have their decimals
 chosen (`decimals`) require `layout-colorbar-labels`, so an older reader refuses them instead of
 drawing the default labels and saving the colorbar again without (#3437). In a hand-edited file, a
 text size outside 4 to 100 points or a count of decimals past 6 is brought into range on read, and
 one that is no count reads as automatic. Saved `layout.addElement` commands for a colorbar with
 either require it too, as does a saved `layout.import` whose `text` has such a colorbar.
+
+Projects with a layout text whose halo is on (`halo.on` on a text) require `layout-text-halo`, so
+an older reader refuses them instead of drawing the text bare and saving it again without
+(#3690). Saved `layout.addElement` commands for a text with `"halo": true` require it too, as do a
+saved `layout.import` or `report.existingTemplate` carrying such a text and a saved
+`project.openText` whose project needs it. A saved `layout.update` doesn't: it names no element
+kind, and an older reader refuses a halo on a text when the step runs. A halo turned off keeps its
+colour and width without requiring it: an older reader draws the same text and, saving it again,
+forgets only those.
 
 Projects with a map frame whose border isn't the default dark grey 0.8 pt line (`border_color`,
 `border_width` on a map frame, a width of 0 drawing none) require `layout-frame-border`, so an
@@ -470,6 +539,12 @@ too: a saved `layout.update` can't tell whose they are, so a number there requir
 (`.rgislayout`) with such a bar lists it in its header, so an older reader refuses the file too.
 A scale bar's text size isn't one of its details: it requires `layout-text-size`, as above.
 
+Projects with a layout whose `{date}` reads day first (`day_first_date` on the layout, #3740)
+require `layout-day-first-date`, so an older reader refuses them instead of printing the date year
+first and saving the layout again without. A saved `layout.page` with `"date": "dd/mm/yyyy"`, a
+saved `layout.publication` in a language that dates so (`pt`, `es`), and a saved `layout.import`
+whose `text` has such a layout require it too.
+
 Projects with a layout whose page isn't white (`paper` on the layout, #2855) require
 `layout-page-color`, so an older reader refuses them instead of opening the page white and saving
 it again without its colour. A saved `layout.page` that gives a `color` other than white requires
@@ -523,6 +598,13 @@ an empty `exclude` need nothing.
 A saved `layout.publication` that gives its extent in the map's coordinate system (`crs`, #3322)
 requires `layout-publication-crs`, so an older reader refuses it instead of reading the extent as
 degrees. A `crs` of `null` needs nothing.
+
+A saved `layout.publication` that asks for its main frame's `scale` (#3739) requires
+`layout-publication-scale`, so an older reader refuses it instead of fitting the extent at a round
+scale; one with a `locatorMap` requires `layout-publication-locator-map`, so an older reader refuses
+it instead of drawing the active map in the inset. One written in a `language` other than English
+(#3740) requires `layout-publication-language`, so an older reader refuses it instead of writing
+the sheet's words in English. `null` needs none of them.
 
 ## New dependencies
 

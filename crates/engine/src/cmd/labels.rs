@@ -143,14 +143,14 @@ pub fn commands() -> Vec<C> {
                 // A position that isn't a placement name is refused, not dropped for the others (null:
                 // none, as for the other keys).
                 None if p.get("position").is_some_and(|v| !v.is_null()) => return Err("position must be a placement name".into()),
-                None if ["offset", "repeat", "lineOffset", "otherPositions", "showAll", "weight", "clearance", "removeDuplicates", "callout", "to", "side", "fit", "abbreviations", "guide"]
+                None if ["offset", "repeat", "lineOffset", "otherPositions", "stack", "showAll", "weight", "obstacleWeight", "clearance", "removeDuplicates", "callout", "to", "side", "fit", "abbreviations", "guide"]
                     .iter()
                     .any(|k| p.get(k).is_some()) =>
                 {
                     None
                 }
                 None => {
-                    return Err("position is required (or an offset, a repeat, a lineOffset, otherPositions, showAll, a weight, a clearance, removeDuplicates, a callout, to, side, fit, abbreviations or a guide)".into());
+                    return Err("position is required (or an offset, a repeat, a lineOffset, otherPositions, stack, showAll, a weight, an obstacleWeight, a clearance, removeDuplicates, a callout, to, side, fit, abbreviations or a guide)".into());
                 }
             };
             // Along a line placed curved, the label fitted to the room the line gives (#2265).
@@ -213,6 +213,16 @@ pub fn commands() -> Vec<C> {
             };
             let weight_asked = weight.filter(|w| w.fract() != 0.0 || !rustgis_map::symbology::LABEL_WEIGHT.contains(w));
             let weight = weight.map(rustgis_map::symbology::label_weight);
+            // How much labels keep off the layer's points, lines or polygons (#3526, #3613, #3675,
+            // step 5c of #995): 0 to 10, null back to 0. A number out of range or a fraction is held to a whole
+            // one, and says so.
+            let obstacle = match p.get("obstacleWeight") {
+                None => None,
+                Some(Value::Null) => Some(0.0),
+                Some(v) => Some(number(v).ok_or("obstacleWeight must be a number from 0 to 10 (0 or null: none)")?),
+            };
+            let obstacle_asked = obstacle.filter(|w| w.fract() != 0.0 || !rustgis_map::symbology::LABEL_WEIGHT.contains(w));
+            let obstacle = obstacle.map(rustgis_map::symbology::label_weight);
             // The room its labels keep free of other labels (#2828): 0 to 100 points, null back to
             // 2. A number out of range is held to it, and says so.
             let clearance = match p.get("clearance") {
@@ -267,6 +277,14 @@ pub fn commands() -> Vec<C> {
                 Some(Value::Bool(on)) => Some(*on),
                 Some(_) => return Err("otherPositions must be true or false".into()),
             };
+            // A point's or a polygon's label that fits nowhere on one line tries its places on two
+            // (#3779, #3849).
+            let stack = match p.get("stack") {
+                None => None,
+                Some(Value::Null) => Some(false),
+                Some(Value::Bool(on)) => Some(*on),
+                Some(_) => return Err("stack must be true or false".into()),
+            };
             let to = square_to(s, p)?;
             let side = match p.get("side") {
                 None => None,
@@ -275,13 +293,32 @@ pub fn commands() -> Vec<C> {
             // `to: null`: this call takes the line away.
             let clears = matches!(to, Some(None));
             let id = s.layer_id(p)?;
-            let held = held_geometries(s.map().layer(id).ok_or("no such layer")?);
-            let (_, lines, _) = held;
+            let layer = s.map().layer(id).ok_or("no such layer")?;
+            let held = held_geometries(layer);
+            let (points, lines, polygons) = held;
+            // On a layer with nothing that can be an obstacle it would do nothing; off is taken anywhere.
+            // The rule is the layer's, shared with the Labeling pane's row.
+            if obstacle.is_some_and(|w| w > 0) && !layer.takes_obstacle_weight() {
+                return Err(if layer.graphics {
+                    "obstacleWeight isn't for a graphics layer: its elements are no obstacle"
+                } else if !points && !lines && !polygons {
+                    "obstacleWeight is for layers with points, lines or polygons"
+                } else {
+                    "obstacleWeight isn't for a cluster or heat map layer: it draws none of its features as they are"
+                }
+                .into());
+            }
             let guide = label_guide(s, p, s.map().layer(id).ok_or("no such layer")?)?;
             // A repeat or line offset given where it does nothing (not along a line), kept for
             // when the class is placed along one, and said (#2639).
             let mut unused: Vec<&str> = Vec::new();
+            // Stacking asked of a class that shows all its labels, each at its own place (#3779).
+            let mut shows_all = false;
             let done = with_labels(s, p, |labels| {
+                // The layer's, whatever class is named.
+                if let Some(w) = obstacle {
+                    labels.obstacle_weight = w;
+                }
                 let c = class_in(labels, p)?;
                 if let Some(pos) = pos {
                     c.placement = pos;
@@ -302,6 +339,9 @@ pub fn commands() -> Vec<C> {
                 }
                 if let Some(on) = others {
                     c.other_positions = on;
+                }
+                if let Some(on) = stack {
+                    c.stack = on;
                 }
                 if let Some(o) = offset {
                     c.offset = o;
@@ -348,6 +388,10 @@ pub fn commands() -> Vec<C> {
                 if others == Some(true) && !tries_other_places(held, c) {
                     return Err("otherPositions is for points, for polygons whose labels aren't curved or along a guide, and for lines placed parallel or curved without a repeat".into());
                 }
+                if stack == Some(true) && !(points || polygons) {
+                    return Err("stack is for points and polygons".into());
+                }
+                shows_all = c.stack && c.show_all && (stack == Some(true) || show_all == Some(true));
                 if !(lines && c.placement.along_line()) {
                     if repeat.is_some_and(|r| r.is_some()) {
                         unused.push("repeat");
@@ -358,6 +402,16 @@ pub fn commands() -> Vec<C> {
                 }
                 Ok(())
             })?;
+            if shows_all {
+                let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
+                s.notify_text(
+                    NoticeText::format(
+                        "{name}: stack kept, but it does nothing while the class shows all labels",
+                        [("name", name.into())],
+                    ),
+                    false,
+                );
+            }
             if !unused.is_empty() {
                 let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
                 s.notify_text(
@@ -401,6 +455,18 @@ pub fn commands() -> Vec<C> {
                     false,
                 );
             }
+            if let Some(asked) = obstacle_asked {
+                let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
+                let kept = rustgis_map::symbology::label_weight(asked);
+                let asked = if asked.abs() < 1e6 { asked.to_string() } else { format!("{asked:e}") };
+                s.notify_text(
+                    NoticeText::format(
+                        "{name}: obstacleWeight {asked} adjusted to {kept} (an obstacle weight is a whole number from 0 to 10)",
+                        [("name", name.into()), ("asked", asked.into()), ("kept", kept.to_string().into())],
+                    ),
+                    false,
+                );
+            }
             if let Some(asked) = clearance_asked {
                 let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
                 let kept = rustgis_map::symbology::label_clearance(asked);
@@ -430,7 +496,7 @@ pub fn commands() -> Vec<C> {
         .inputs(super::Inputs::single_layer)
         .when(need_feature_layer)
         .params(
-            r#"{"layer"?, "class"?: name (none: the Default class, by whatever name it has), "position"?: "auto"|"center"|"above"|"below"|"left"|"right"|"aboveRight"|"aboveLeft"|"belowRight"|"belowLeft"|"parallel" (along a line, straight)|"curved" (along a line, following its bends)|"perpendicular" (a point's, square to the nearest line of `to`, starting at the point; none that near: as auto) (required without offset, repeat, lineOffset, otherPositions, showAll, weight, clearance, removeDuplicates, callout, to, side, fit, abbreviations or guide), "to"?: {"layer": a line or polygon layer's name, "within"?: points (1 to 500; 20)} | null, "side"?: "away" (the side of the line the point isn't on; the default)|"left"|"right" (as the line runs), "offset"?: [right, down] points (-200 to 200 each) the label moves from where its position puts it ([0, 0]: none; perpendicular: [out along the normal, down as the text reads]; a label along a line isn't moved), "repeat"?: points (10 to 10000) between a line's labels, spaced out from the one at its middle, at most 32 a line (0 or null: the one at its middle; parallel and curved only), "lineOffset"?: points (-200 to 200) between a line and its label's nearest edge, above the line as the text reads, negative below it (0 or null: on the line; parallel and curved only), "otherPositions"?: bool (a label whose place is taken tries others: a point's round the point, corners first; a line's along the line, nearest its middle first, placed parallel or curved without a repeat; a polygon's goes first where its shape fits best inside it, then where it goes without this; true is refused for any other line label, and on polygons for a curved label or one along a guide), "fit"?: "auto"|"off" (curved along a line: "auto" abbreviates a name that can't follow the line, sets one longer than a third of it on its straightest stretch, and spreads one over labels.style's stretch of a line more than three times its length; "off" or null: as placed), "abbreviations"?: {word: abbreviation} (whole words a fitted label puts short, ignoring case, over the built-in English, Portuguese and Spanish list, as {"Creek": "Cr.", "Córrego": "Cór."}; null or {}: the built-in list alone), "showAll"?: bool (every label drawn, over the others where they crowd), "weight"?: 0 to 10 (where labels compete for a place, the heavier class's wins, whatever its layer's place; equal weights: the layer above, then the class listed first; a fraction rounded; null: 5), "clearance"?: points (0 to 100: the room the class's labels keep free of other labels, two labels keeping both their clearances apart; null: 2), "removeDuplicates"?: points (1 to 2000: a label is left out within this distance of one placed before it for another feature of its layer and class with the same text; a label moved by hand always shows; false or null: off), "callout"?: true|false|points (5 to 500: a label crowded off its spot moves to a free one nearby, a line drawn back to its feature at most this long; true keeps its length, or 40; false, 0 or null: none; not labels along a line or with an icon), "guide"?: {"layer": a line layer's name (as ridge or valley lines; not drawn by this), "field"?: a field both layers have} | null (points and polygons, not perpendicular ones: each label curved along its guide line, the one with the feature's value in field, else the longest in view under the label inside its polygon, or the nearest to its point within the text's width; a feature with none its text fits along is labelled as without a guide; null: none)}"#,
+            r#"{"layer"?, "class"?: name (none: the Default class, by whatever name it has), "position"?: "auto"|"center"|"above"|"below"|"left"|"right"|"aboveRight"|"aboveLeft"|"belowRight"|"belowLeft"|"parallel" (along a line, straight)|"curved" (along a line, following its bends)|"perpendicular" (a point's, square to the nearest line of `to`, starting at the point; none that near: as auto) (required without offset, repeat, lineOffset, otherPositions, stack, showAll, weight, obstacleWeight, clearance, removeDuplicates, callout, to, side, fit, abbreviations or guide), "to"?: {"layer": a line or polygon layer's name, "within"?: points (1 to 500; 20)} | null, "side"?: "away" (the side of the line the point isn't on; the default)|"left"|"right" (as the line runs), "offset"?: [right, down] points (-200 to 200 each) the label moves from where its position puts it ([0, 0]: none; perpendicular: [out along the normal, down as the text reads]; a label along a line isn't moved), "repeat"?: points (10 to 10000) between a line's labels, spaced out from the one at its middle, at most 32 a line (0 or null: the one at its middle; parallel and curved only), "lineOffset"?: points (-200 to 200) between a line and its label's nearest edge, above the line as the text reads, negative below it (0 or null: on the line; parallel and curved only), "otherPositions"?: bool (a label whose place is taken tries others: a point's round the point, corners first; a line's along the line, nearest its middle first, placed parallel or curved without a repeat; a polygon's goes first where its shape fits best inside it, then where it goes without this; then, if its text fits the box of the polygon on the screen, up to 16 places further inside, a text box from the first and then two, corners first, where all of it is inside and in view, or else round that box, corners first; true is refused for any other line label, and on polygons for a curved label or one along a guide), "stack"?: bool (points and polygons: a label that fits nowhere on one line tries the same places with its text on two, broken at the space that leaves the longer line shortest in characters, its lines aligned by labels.style's lineAlign, further inside a polygon only where both lines are inside it; not text of one word or already on lines, a label moved by hand, square to a line or following a guide or curve, a polygon's turned by its angle expression, or with showAll; false or null: off), "fit"?: "auto"|"off" (curved along a line: "auto" abbreviates a name that can't follow the line, sets one longer than a third of it on its straightest stretch, and spreads one over labels.style's stretch of a line more than three times its length; "off" or null: as placed), "abbreviations"?: {word: abbreviation} (whole words a fitted label puts short, ignoring case, over the built-in English, Portuguese and Spanish list, as {"Creek": "Cr.", "Córrego": "Cór."}; null or {}: the built-in list alone), "showAll"?: bool (every label drawn, over the others where they crowd), "weight"?: 0 to 10 (where labels compete for a place, the heavier class's wins, whatever its layer's place; equal weights: the layer above, then the class listed first; a fraction rounded; null: 5), "obstacleWeight"?: 0 to 10 (the layer's, for layers with points, lines or polygons, whatever class is named: a label whose class's weight isn't above it isn't placed over one of the layer's points, lines or polygons, their outlines and the fill where it is drawn, holes aside (an extruded polygon's roof counts only while it isn't raised further than its edge reaches; on the globe polygons are flat), its own feature's aside; labels moved by hand go where they were put; a fraction rounded; 0 or null: no obstacle), "clearance"?: points (0 to 100: the room the class's labels keep free of other labels, two labels keeping both their clearances apart; null: 2), "removeDuplicates"?: points (1 to 2000: a label is left out within this distance of one placed before it for another feature of its layer and class with the same text; a label moved by hand always shows; false or null: off), "callout"?: true|false|points (5 to 500: a label crowded off its spot moves to a free one nearby, a line drawn back to its feature at most this long; true keeps its length, or 40; false, 0 or null: none; not labels along a line or with an icon), "guide"?: {"layer": a line layer's name (as ridge or valley lines; not drawn by this), "field"?: a field both layers have} | null (points and polygons, not perpendicular ones: each label curved along its guide line, the one with the feature's value in field, else the longest in view under the label inside its polygon, or the nearest to its point within the text's width; a feature with none its text fits along is labelled as without a guide; null: none)}"#,
         ),
         // Labels moved by hand (the Move Label tool, as QGIS's): kept by their feature's id.
         C::new("labels.move", "Move Label", "Labeling › Label Placement", |s, p| {
@@ -464,13 +530,13 @@ pub fn commands() -> Vec<C> {
             };
             // A class at its most drops the moves of features since deleted, to make room.
             let layer = s.layer_id(p).ok().and_then(|id| s.map().layer(id));
-            if to.is_some() && layer.is_some_and(|l| !l.dataset.features.iter().any(|f| f.id == feature)) {
+            if to.is_some() && layer.is_some_and(|l| !l.dataset.features.rows().any(|f| f.id() == feature)) {
                 return Err("feature is not present in the layer's loaded features".into());
             }
             let live: Option<std::collections::HashSet<u64>> = layer
                 .filter(|l| !l.dataset.windowed)
                 .filter(|l| l.labels.in_order().any(|c| c.moved.len() >= rustgis_map::symbology::MAX_MOVED_LABELS))
-                .map(|l| l.dataset.features.iter().map(|f| f.id).collect());
+                .map(|l| l.dataset.features.rows().map(|f| f.id()).collect());
             let mut pruned = 0usize;
             with_labels(s, p, |labels| {
                 let c = class_in(labels, p)?;
@@ -687,7 +753,7 @@ fn label_guide(s: &Session, p: &Value, labelled: &Layer) -> Result<Option<Option
 
 /// Whether a class on a layer holding these (points, lines, polygons) has other places to try when
 /// its label's own is taken: round a point at any position (#1011), along a line for a label at its
-/// middle (#1187), or inside a polygon for a label neither curved nor along a guide (#3268). Each
+/// middle (#1187), or in and round a polygon for a label neither curved nor along a guide (#3268). Each
 /// repeat is already a place of its own, so repeats get none.
 fn tries_other_places((points, lines, polygons): (bool, bool, bool), c: &LabelClass) -> bool {
     points || (lines && c.placement.along_line() && c.repeat.is_none()) || (polygons && c.places_inside_polygons())
@@ -843,6 +909,7 @@ pub(crate) fn lock_holds(l: &Layer, b: &Labeling) -> bool {
 /// repeat, it does nothing ([`tries_other_places`]). Along a line, off it, each place is tried on
 /// both sides, the label's own first: its number says which, so the other side, or a distance
 /// where there was none, locks the labels again too; another distance on the same side doesn't.
+/// Stacking a point's or a polygon's label adds places after those, so it counts as trying others does (#3779).
 fn same_places(l: &Layer, b: &Labeling) -> bool {
     let held = held_geometries(l);
     let (_, lines, _) = held;
@@ -852,11 +919,17 @@ fn same_places(l: &Layer, b: &Labeling) -> bool {
         let side = |c: &LabelClass| {
             if lines && c.placement.along_line() { i8::from(c.line_offset > 0.0) - i8::from(c.line_offset < 0.0) } else { 0 }
         };
+        // Stacking counts only for points and polygons.
+        let stacks = |c: &LabelClass| (held.0 || held.2) && c.stack;
         // A repeat counts only along a line, where it places labels.
         let repeats = |c: &LabelClass| lines && c.placement.along_line() && c.repeat.is_some();
-        labels.classes.iter().chain([&labels.default]).map(|c| (c.placement, tries(c), repeats(c), side(c))).collect::<Vec<_>>()
+        // A polygon's places inside count on their own: on a layer with points or lines too, a guide
+        // can leave a class trying other places and end those.
+        let inside = |c: &LabelClass| held.2 && c.other_positions && c.places_inside_polygons();
+        let places = |c: &LabelClass| (c.placement, tries(c), stacks(c), repeats(c), side(c), inside(c));
+        labels.classes.iter().chain([&labels.default]).map(places).collect::<Vec<_>>()
     };
-    classes(&l.labels).into_iter().zip(classes(b)).all(|(x, y)| x == y || !(x.1 || y.1))
+    classes(&l.labels).into_iter().zip(classes(b)).all(|(x, y)| x == y || !(x.1 || x.2 || y.1 || y.2))
 }
 
 /// The place of the class named `name` among those checked before Default (of the
@@ -1195,8 +1268,8 @@ fn convert(s: &mut Session, p: &Value) -> CmdResult {
             let flat = moved_to.is_none() && along(class, ft.geometry());
             flattened += usize::from(flat);
             repeated += usize::from(flat && class.repeat.is_some());
-            if let (Some(put), Some(new)) = (put, ds.features.last()) {
-                moved.push((i, new.id, put));
+            if let (Some(put), Some(new)) = (put, ds.features.rows().next_back()) {
+                moved.push((i, new.id(), put));
             }
         }
     }
@@ -1256,6 +1329,8 @@ fn convert(s: &mut Session, p: &Value) -> CmdResult {
         // On its point, never round it: an annotation stays where it is (#1011).
         c.placement = LabelPlacement::Center;
         c.other_positions = false;
+        // And on one line.
+        c.stack = false;
         // Not along a line any more, so its distance from one goes too (#1187).
         c.line_offset = 0.0;
         // The annotations' ids aren't the features': each moved label is already at its place.

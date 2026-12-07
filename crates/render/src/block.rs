@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use rustgis_data::{Feature, Geometry};
+use rustgis_data::Geometry;
 use rustgis_geom::{Coord, Extent, lonlat_to_merc, merc_to_lonlat};
 use rustgis_map::fills::{FillLayer, FillPattern};
 use rustgis_map::{Map, Rgba};
@@ -625,7 +625,7 @@ const MAX_BED_SAMPLES: usize = 16_384;
 /// The rows, layer, query, query context, box, circle and outline a [`Cut`] was read for, whether
 /// for the water, and the bed raster (by name and data) read with it (#2434).
 struct Key {
-    rows: Weak<Vec<Feature>>,
+    rows: Weak<rustgis_data::Table>,
     layer: String,
     query: Option<String>,
     page: Option<Arc<rustgis_data::query::SeriesPage>>,
@@ -948,14 +948,13 @@ fn units(layer: &rustgis_map::Layer, b: &Block, water: bool, env: &rustgis_data:
     // Its conversion to longitude/latitude, made once for its polygons (none: a system that can't
     // be converted, of which the map draws nothing either).
     let to = layer.dataset.shown_conversion().ok();
-    for (row, ft) in layer.dataset.features.iter().enumerate() {
+    for (row, ft) in layer.dataset.features.rows().enumerate() {
         if keep.as_ref().is_some_and(|k| !k.get(row).copied().unwrap_or(false)) {
             continue;
         }
         // In longitude/latitude, whatever system the layer holds its coordinates in; a polygon
         // that can't be given there makes no contact, as the map draws none of it.
-        let Some(lonlat) = ft.geometry.as_ref().zip(to.as_ref()).and_then(|(g, to)| rustgis_data::Dataset::converted_to_lonlat(to, g))
-        else {
+        let Some(lonlat) = ft.geometry().zip(to.as_ref()).and_then(|(g, to)| rustgis_data::Dataset::converted_to_lonlat(to, g)) else {
             continue;
         };
         let Geometry::Polygon(polys) = &*lonlat else { continue };
@@ -2243,7 +2242,7 @@ pub struct FlatWalls {
     /// How many stretches of the walls run through water (#2317): the pictures leave its section out.
     pub water: usize,
     /// What the drawing approximated, as the map view says it (gradient fills left plain).
-    pub gaps: Vec<String>,
+    pub gaps: Vec<rustgis_data::loss::Note>,
 }
 
 /// The walls of box `b` on `map` as `draw_walls` colours them, unlit and unfogged (a 3D viewer
@@ -2271,7 +2270,7 @@ pub fn flat_walls(map: &Map, ground: &Ground, b: &Block, res: f64, per_unit: f64
     // The walls' top band (#2607) is the map view's only.
     let top = map.view.terrain.as_ref().and_then(|t| t.block.as_ref()).and_then(|t| t.walls_top.as_ref());
     if let Some(top) = top.filter(|t| crate::terrain::walls_layer(map, &t.layer).is_some()) {
-        gaps.push(format!("the walls' top band from '{}' is drawn on the map view only, not on the model's walls", top.layer));
+        gaps.push(format!("the walls' top band from '{}' is drawn on the map view only, not on the model's walls", top.layer).into());
     }
     let water = water_runs(map, b, ground, res, scale, &env).iter().map(Vec::len).sum();
     let mut out = FlatWalls { pictures: None, squeeze: 1.0, water, gaps };
@@ -2298,7 +2297,7 @@ pub fn flat_walls(map: &Map, ground: &Ground, b: &Block, res: f64, per_unit: f64
         // Both sides are 1 to `MAX_SIDE` pixels, which a pixmap and a mask take, unless the
         // box's geometry is broken (NaN): then the walls stay plain, said.
         let (Some(mut pm), Some(mut mask)) = (Pixmap::new(w as u32, h as u32), Mask::new(w as u32, h as u32)) else {
-            out.gaps.push(format!("the walls' {w} by {h} pixel pictures can't be drawn, so they are their plain colour"));
+            out.gaps.push(format!("the walls' {w} by {h} pixel pictures can't be drawn, so they are their plain colour").into());
             return out;
         };
         // Across as the view lays a pattern out: Web Mercator along the side over `res`, left to
@@ -2844,8 +2843,8 @@ mod tests {
         let deg = |x: f64, y: f64| rustgis_geom::merc_to_lonlat(Coord::new(x, y));
         let a = vec![deg(-5000.0, -5000.0), deg(-gap, -5000.0), deg(-gap, 5000.0), deg(-5000.0, 5000.0), deg(-5000.0, -5000.0)];
         let bb = vec![deg(gap, 0.0), deg(5000.0, 0.0), deg(5000.0, 5000.0), deg(gap, 5000.0), deg(gap, 0.0)];
-        l.dataset.features[0].geometry = Some(Geometry::Polygon(vec![vec![a]]));
-        l.dataset.features[1].geometry = Some(Geometry::Polygon(vec![vec![bb]]));
+        l.dataset.features.set_geometry(0, Some(Geometry::Polygon(vec![vec![a]])));
+        l.dataset.features.set_geometry(1, Some(Geometry::Polygon(vec![vec![bb]])));
         l.touch_geometry();
         let u = units(m.layer_by_name("geo").unwrap(), &b, false, &Default::default()).units;
         u.get(2).cloned().unwrap_or_default()

@@ -10,11 +10,12 @@ use std::sync::Weak;
 
 use egui::{Sense, Stroke, Ui, vec2};
 use egui_extras::{Column, TableBuilder};
-use rustgis_engine::data::{Dataset, Feature, Field, Value as V};
+use rustgis_engine::data::value::cmp_values;
+use rustgis_engine::data::{Dataset, Field, Value as V};
 use serde_json::{Value, json};
 
 use crate::theme::{Tokens, semibold};
-use crate::widgets::{small, small_for};
+use crate::widgets::{small, small_for, small_for_clicked, small_local};
 use crate::{RustGisApp, icons};
 pub(crate) use cursor::take_keys;
 
@@ -28,7 +29,9 @@ pub struct TableState {
     sort_schema: Option<(ViewKey, Vec<Field>)>,
     selected_only: bool,
     editing: Option<CellEdit>,
-    /// The pass the cell editor last had the focus in (see [`had_focus`]).
+    /// The column header being renamed (Rename Column…), typed in where its name is shown.
+    renaming: Option<ColumnRename>,
+    /// The pass the cell editor or the rename box last had the focus in (see [`had_focus`]).
     focus_pass: Option<u64>,
     filter: String,
     /// The sorted or filtered row indices for the table on screen.
@@ -47,11 +50,146 @@ pub struct TableState {
     keys: Vec<egui::Key>,
     /// Whether the next frame scrolls the current cell into view.
     reveal: bool,
+    /// Each standalone table's selected rows, by table id: the attribute table's own (a layer's
+    /// selection is the layer's), kept for the session and not an Undo step.
+    table_selection: HashMap<u32, TableSelection>,
+}
+
+/// The rows selected in a standalone table: dataset rows, sorted and once each, for the table
+/// (`instance`) and the very rows (`source`) they were picked in. Any change to the rows forgets
+/// them (rows deleted or added by the view, a script, the Assistant or Undo; a value edited; the
+/// table replaced): a row number never points at another record, even when a delete and an add
+/// leave as many rows as before.
+struct TableSelection {
+    instance: u64,
+    /// The rows the numbers are for: a weak key, as [`RowOrder`]'s, that stops matching after any
+    /// change to them without keeping the old rows alive.
+    source: Weak<rustgis_engine::data::Table>,
+    rows: Vec<usize>,
+}
+
+impl TableSelection {
+    /// Whether these rows are still `table`'s, unchanged.
+    fn fits(&self, table: &rustgis_engine::project::Table) -> bool {
+        self.instance == table.instance_id() && self.source.ptr_eq(&table.dataset.features.allocation_key())
+    }
+}
+
+/// The standalone table the attribute table shows (none while it shows a layer), with its
+/// selected rows: what Delete deletes there.
+pub(crate) fn shown_table_selection(app: &RustGisApp) -> Option<(u32, &[usize])> {
+    if app.session.table_layer.is_some() {
+        return None;
+    }
+    let table = app.session.project.table(app.session.table_standalone?)?;
+    Some((table.id, table_rows(&app.table.table_selection, table)))
+}
+
+/// Why standalone table `id`'s rows can't be deleted by number now: an edit of it is still to
+/// land, after which the numbers picked in the rows on screen would name other records. Only the
+/// desktop queues table edits; in the browser each runs as it is asked, so none is ever pending.
+pub(crate) fn rows_moving(app: &RustGisApp, id: u32) -> Option<&'static str> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let table = app.session.project.table(id)?;
+        app.reads
+            .writing_table(app.session.opened, id, &table.name)
+            .then_some("the table's last edit is still being made: delete once it has finished")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (app, id);
+        None
+    }
+}
+
+/// `edit.delete`'s `"rows"` for a table's selected rows (sorted, once each): a row alone as its
+/// number, consecutive rows as one `[first, last]` run, so that every row of a large table goes
+/// as one value rather than one a row.
+fn rows_param(rows: &[usize]) -> Option<Value> {
+    let limit = rustgis_engine::cmd::edit::table_delete_run_limit();
+    let mut out = Vec::new();
+    let mut rest = rows.iter().copied().peekable();
+    while let Some(first) = rest.next() {
+        let mut last = first;
+        while rest.peek().is_some_and(|&next| Some(next) == last.checked_add(1)) {
+            last = rest.next().unwrap_or(last);
+        }
+        if out.len() == limit {
+            return None;
+        }
+        out.push(if first == last { json!(first) } else { json!([first, last]) });
+    }
+    Some(Value::Array(out))
+}
+
+/// Deletes the current selection with bounded parameter storage.
+pub(crate) fn delete_picked_rows(app: &mut RustGisApp, id: u32) {
+    let Some(table) = app.session.project.table(id) else { return };
+    match rows_param(table_rows(&app.table.table_selection, table)) {
+        Some(rows) => {
+            let _ = app.run_by_user("edit.delete", json!({"table": id, "rows": rows}));
+        }
+        None => app.session.warn(tl!("Too many separate row ranges. Delete in smaller groups.")),
+    }
+}
+
+/// Why a Delete bound with its own `"table"` and `"rows"` (`p`) can't run now: as the toolbar's
+/// Delete, not while an edit of that table is still to land ([`rows_moving`]), whose rows the
+/// numbers would then be applied to, and otherwise as the command's conditions judge `p`.
+pub(crate) fn targeted_delete_refusal(app: &mut RustGisApp, p: &Value) -> Option<&'static str> {
+    let named = app.session.table_index(p).ok().and_then(|i| app.session.project.tables.get(i)).map(|t| t.id);
+    named.and_then(|id| rows_moving(app, id)).or_else(|| app.session.why_blocked("edit.delete", p))
+}
+
+/// Select All in the standalone table the attribute table shows: every row. False when it shows
+/// none (a layer's view selects with `select.all`).
+pub(crate) fn select_all_shown_table(app: &mut RustGisApp) -> bool {
+    if app.session.table_layer.is_some() {
+        return false;
+    }
+    let Some(table) = app.session.table_standalone.and_then(|id| app.session.project.table(id)) else { return false };
+    // Every row, sorted and once each already: one list of exactly that size (8 bytes a row),
+    // with no copy to pass through `select_table_rows`.
+    let rows: Vec<usize> = (0..table.dataset.features.len()).collect();
+    let source = table.dataset.features.allocation_key();
+    app.table.table_selection.insert(table.id, TableSelection { instance: table.instance_id(), source, rows });
+    true
+}
+
+/// Standalone table `table`'s selected rows in `selections`, while they still fit it. A function
+/// of the selections alone, so the grid can hold them while it changes the rest of the state.
+fn table_rows<'a>(selections: &'a HashMap<u32, TableSelection>, table: &rustgis_engine::project::Table) -> &'a [usize] {
+    match selections.get(&table.id) {
+        Some(sel) if sel.fits(table) => &sel.rows,
+        _ => &[],
+    }
+}
+
+impl TableState {
+    /// Selects `rows` of standalone table `table` as `mode` says ("new", "add" or "remove"), as
+    /// `select.rows` selects a layer's.
+    fn select_table_rows(&mut self, table: &rustgis_engine::project::Table, rows: &[usize], mode: &str) {
+        let len = table.dataset.features.len();
+        let mut now = if mode == "new" { Vec::new() } else { table_rows(&self.table_selection, table).to_vec() };
+        let rows = rows.iter().copied().filter(|&r| r < len);
+        match mode {
+            "remove" => {
+                let gone: Vec<usize> = rows.collect();
+                now.retain(|r| !gone.contains(r));
+            }
+            _ => now.extend(rows),
+        }
+        now.sort_unstable();
+        now.dedup();
+        let source = table.dataset.features.allocation_key();
+        self.table_selection.insert(table.id, TableSelection { instance: table.instance_id(), source, rows: now });
+    }
 }
 
 struct RowOrder {
     /// A weak key sees edits and replacements without keeping the old features alive.
-    source: Weak<Vec<Feature>>,
+    source: Weak<rustgis_engine::data::Table>,
     sort: Option<(usize, bool)>,
     filter: String,
     /// Selection participates only in the selected-only view.
@@ -80,13 +218,13 @@ impl RowOrder {
         }) {
             let mut indices = selection.map_or_else(|| (0..ds.features.len()).collect::<Vec<_>>(), <[usize]>::to_vec);
             if !filter.is_empty() {
-                indices.retain(|r| {
-                    ds.features.get(*r).is_some_and(|ft| ft.attrs.iter().any(|v| v.to_string().to_lowercase().contains(&filter)))
-                });
+                indices
+                    .retain(|r| ds.features.row(*r).is_some_and(|ft| ft.values().any(|v| v.to_string().to_lowercase().contains(&filter))));
             }
             if let Some((c, asc)) = sort {
                 indices.sort_by(|a, b| {
-                    let o = ds.value(*a, c).partial_cmp(ds.value(*b, c)).unwrap_or(std::cmp::Ordering::Equal);
+                    // Not `Value`'s `partial_cmp`, which isn't a total order: see `cmp_values`.
+                    let o = cmp_values(ds.value(*a, c), ds.value(*b, c));
                     if asc { o } else { o.reverse() }
                 });
             }
@@ -110,7 +248,7 @@ struct ColumnStats {
     /// The rows it counted, by their allocation ([`rustgis_engine::data::Features::allocation_key`]):
     /// an edit to a value, or a row added or deleted, stops it matching, so the window goes rather
     /// than show a sum the layer no longer has.
-    rows: std::sync::Weak<Vec<Feature>>,
+    rows: std::sync::Weak<rustgis_engine::data::Table>,
     /// Selected-only answers cease to match when the layer's selection changes.
     selection: Option<Vec<usize>>,
     answer: Value,
@@ -192,14 +330,17 @@ pub(crate) fn prune_views(app: &mut RustGisApp) {
         app.table.views.clear();
         app.table.stats = None;
         app.table.editing = None;
+        app.table.renaming = None;
         app.table.sort = None;
         app.table.sort_schema = None;
         app.table.row_order = None;
         app.table.menu = None;
         app.table.current = None;
+        app.table.table_selection.clear();
         app.table.opened = app.session.opened;
     }
     let project = &app.session.project;
+    app.table.table_selection.retain(|id, sel| project.table(*id).is_some_and(|t| sel.fits(t)));
     let fields_for = |key: ViewKey| match key {
         ViewKey::Layer(instance) => {
             project.maps.iter().flat_map(|m| &m.layers).find(|l| l.instance_id() == instance).map(|l| &l.dataset.fields)
@@ -209,18 +350,33 @@ pub(crate) fn prune_views(app: &mut RustGisApp) {
     app.table.views.retain(|key, view| fields_for(*key).map(|fields| view.repair(fields)).is_some());
     if let Some((key, schema)) = &app.table.sort_schema {
         let current = fields_for(*key);
-        if current.is_none_or(|fields| fields != schema) {
+        if current.is_none_or(|fields| !same_columns(fields, schema)) {
             let key = *key;
             app.table.sort = None;
             app.table.sort_schema = current.map(|fields| (key, fields.clone()));
         }
     }
     if app.table.editing.as_ref().is_some_and(|edit| {
-        fields_for(edit.view).is_none_or(|fields| fields != &edit.schema)
+        // By the columns alone: a column renamed (its alias) keeps the draft typed in it.
+        fields_for(edit.view).is_none_or(|fields| !same_columns(fields, &edit.schema))
             || matches!(edit.view, ViewKey::Table(id) if project.table(id).is_none_or(|t| Some(t.instance_id()) != edit.table_instance))
     }) {
         app.table.editing = None;
     }
+    // The column being renamed is gone, or another field took its place.
+    if app.table.renaming.as_ref().is_some_and(|r| {
+        fields_for(r.view).is_none_or(|fields| !same_columns(fields, &r.schema))
+            || matches!(r.view, ViewKey::Table(id) if project.table(id).is_none_or(|t| Some(t.instance_id()) != r.table_instance))
+    }) {
+        app.table.renaming = None;
+    }
+}
+
+/// Whether two schemas have the same columns: the same fields, of the same types, in the same
+/// order. An alias is only the name a column is shown by, so renaming a column (Rename Column…)
+/// keeps the rows sorted by it.
+fn same_columns(a: &[Field], b: &[Field]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.name == b.name && a.ty == b.ty)
 }
 
 #[cfg(test)]
@@ -346,6 +502,21 @@ pub fn had_focus(st: &TableState, pass: u64) -> bool {
     st.focus_pass.is_some_and(|p| p + 1 == pass)
 }
 
+/// A column's new display name being typed into its header (Rename Column…), set with
+/// `edit.fieldAlias`: Enter or a click elsewhere keeps it, Escape leaves the column as it was.
+struct ColumnRename {
+    view: ViewKey,
+    /// The table contents this draft belongs to; ordinary edits preserve the identity.
+    table_instance: Option<u64>,
+    schema: Vec<Field>,
+    col: usize,
+    /// The field's name, which the command finds it by.
+    name: String,
+    text: String,
+    /// Whether the box still has to take the focus (on the frame it first shows).
+    focus: bool,
+}
+
 /// A value being typed into a cell.
 struct CellEdit {
     /// The layer or table the view showed: shown another (Ctrl+T), the edit is dropped.
@@ -390,6 +561,9 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
     if app.table.editing.as_ref().is_some_and(|e| Some(e.view) != showing) {
         app.table.editing = None;
     }
+    if app.table.renaming.as_ref().is_some_and(|r| Some(r.view) != showing) {
+        app.table.renaming = None;
+    }
     if layer_id.is_none() && app.session.table_standalone.is_none() {
         app.table.stats = None;
         app.table.row_order = None;
@@ -416,14 +590,20 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                 let (ds, selected_n, title, key, table_instance) = match layer_id.and_then(|id| app.session.map().layer(id)) {
                     Some(l) => (&l.dataset, l.selection.len(), l.name.clone(), ViewKey::Layer(l.instance_id()), None),
                     None => match app.session.table_standalone.and_then(|id| app.session.project.table(id)) {
-                        Some(tb) => (&tb.dataset, 0, tb.name.clone(), ViewKey::Table(tb.id), Some(tb.instance_id())),
+                        Some(tb) => (
+                            &tb.dataset,
+                            table_rows(&app.table.table_selection, tb).len(),
+                            tb.name.clone(),
+                            ViewKey::Table(tb.id),
+                            Some(tb.instance_id()),
+                        ),
                         None => {
                             app.session.table_standalone = None;
                             return;
                         }
                     },
                 };
-                if app.table.sort_schema.as_ref().is_none_or(|(view, fields)| *view != key || *fields != ds.fields) {
+                if app.table.sort_schema.as_ref().is_none_or(|(view, fields)| *view != key || !same_columns(fields, &ds.fields)) {
                     app.table.sort = None;
                     app.table.sort_schema = Some((key, ds.fields.clone()));
                 }
@@ -445,83 +625,116 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
             );
             {
                 let ui = &mut header_ui;
-                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                icons::paint(ui.painter(), r, "table", t.icon, t.accent);
-                ui.label(egui::RichText::new(&title).font(semibold(13.0)));
-                ui.label(
-                    egui::RichText::new(crate::i18n::fmt(
-                        "{n} of {total} selected",
-                        &[("n", &selected_n.to_string()), ("total", &total_n.to_string())],
-                    ))
-                    .size(11.5)
-                    .color(t.text_dim),
-                );
-                if hidden_n > 0
-                    && ui
-                        .add(egui::Button::new(
-                            egui::RichText::new(crate::i18n::fmt("Hidden columns: {n}", &[("n", &hidden_n.to_string())]))
-                                .size(11.5)
-                                .color(t.accent),
-                        ))
-                        .on_hover_text(tl!("Show All Columns"))
-                        .clicked()
-                {
-                    show_all = true;
-                }
-                ui.add_space(10.0);
-                if is_layer {
-                    small(
-                        ui,
-                        app,
-                        "select_attr",
-                        "Select By Attributes",
-                        "Select rows with a SQL expression.",
-                        "ui.dialog",
-                        json!({"name": "selectByAttributes"}),
-                        false,
-                    );
-                    small(ui, app, "zoom_sel", "", "Zoom to selection", "select.zoomTo", Value::Null, false);
-                    small(ui, app, "select", "", "Switch selection", "select.switch", Value::Null, false);
-                    small(ui, app, "clear_sel", "", "Clear selection", "select.clear", Value::Null, false);
-                    small(ui, app, "delete", "", "Delete selected rows", "edit.delete", Value::Null, false);
-                    small(ui, app, "field", "", "Add field", "ui.dialog", json!({"name": "addField"}), false);
-                    small(ui, app, "calculate", "", "Calculate field", "ui.dialog", json!({"name": "calculateField"}), false);
-                    // The table's layer, even when another layer is active in Layers.
-                    small(
-                        ui,
-                        app,
-                        "calc_geom",
-                        "",
-                        "Calculate Geometry",
-                        "ui.dialog",
-                        json!({"name": "calculateGeometry", "layer": layer_id}),
-                        false,
-                    );
-                    ui.add_space(6.0);
-                    ui.checkbox(&mut app.table.selected_only, egui::RichText::new(tl!("Selected only")).size(11.5));
-                } else if let ViewKey::Table(id) = key {
-                    // A standalone table: rows and fields, judged as the commands judge them.
-                    let add_row = json!({"table": id});
-                    let why = app.session.why_blocked("edit.addFeature", &add_row);
-                    small_for(ui, app, "new", "", "Add row", "edit.addFeature", add_row, why);
-                    small(ui, app, "field", "", "Add field", "ui.dialog", json!({"name": "addField", "table": id}), false);
-                    small(ui, app, "calculate", "", "Calculate field", "ui.dialog", json!({"name": "calculateField", "table": id}), false);
-                    ui.add_space(6.0);
-                }
-                ui.add(egui::TextEdit::singleline(&mut app.table.filter).hint_text(tl!("Filter rows…")).desired_width(160.0));
+                // Close stays at the end in sight; the rest scrolls sideways where the view is
+                // narrower than the toolbar.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(tl!("×")).frame(false)).on_hover_text(tl!("Close table")).clicked() {
                         app.session.table_layer = None;
                         app.session.table_standalone = None;
                         app.table.editing = None;
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        crate::widgets::scrolling_row(ui, "table_toolbar", |ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                            icons::paint(ui.painter(), r, "table", t.icon, t.accent);
+                            ui.label(egui::RichText::new(&title).font(semibold(13.0)));
+                            ui.label(
+                                egui::RichText::new(crate::i18n::fmt(
+                                    "{n} of {total} selected",
+                                    &[("n", &selected_n.to_string()), ("total", &total_n.to_string())],
+                                ))
+                                .size(11.5)
+                                .color(t.text_dim),
+                            );
+                            if hidden_n > 0
+                                && ui
+                                    .add(egui::Button::new(
+                                        egui::RichText::new(crate::i18n::fmt("Hidden columns: {n}", &[("n", &hidden_n.to_string())]))
+                                            .size(11.5)
+                                            .color(t.accent),
+                                    ))
+                                    .on_hover_text(tl!("Show All Columns"))
+                                    .clicked()
+                            {
+                                show_all = true;
+                            }
+                            ui.add_space(10.0);
+                            if is_layer {
+                                small(
+                                    ui,
+                                    app,
+                                    "select_attr",
+                                    "Select By Attributes",
+                                    "Select rows with a SQL expression.",
+                                    "ui.dialog",
+                                    json!({"name": "selectByAttributes"}),
+                                    false,
+                                );
+                                small(ui, app, "zoom_sel", "", "Zoom to selection", "select.zoomTo", Value::Null, false);
+                                small(ui, app, "select", "", "Switch selection", "select.switch", Value::Null, false);
+                                small(ui, app, "clear_sel", "", "Clear selection", "select.clear", Value::Null, false);
+                                small(ui, app, "delete", "", "Delete selected rows", "edit.delete", Value::Null, false);
+                                small(ui, app, "field", "", "Add field", "ui.dialog", json!({"name": "addField"}), false);
+                                small(ui, app, "calculate", "", "Calculate field", "ui.dialog", json!({"name": "calculateField"}), false);
+                                // The table's layer, even when another layer is active in Layers.
+                                small(
+                                    ui,
+                                    app,
+                                    "calc_geom",
+                                    "",
+                                    "Calculate Geometry",
+                                    "ui.dialog",
+                                    json!({"name": "calculateGeometry", "layer": layer_id}),
+                                    false,
+                                );
+                                ui.add_space(6.0);
+                                ui.checkbox(&mut app.table.selected_only, egui::RichText::new(tl!("Selected only")).size(11.5));
+                            } else if let ViewKey::Table(id) = key {
+                                // A standalone table: rows and fields, judged as the commands judge them.
+                                let add_row = json!({"table": id});
+                                let why = app.session.why_blocked("edit.addFeature", &add_row);
+                                small_for(ui, app, "new", "", "Add row", "edit.addFeature", add_row, why);
+                                // Its selection is the table view's own: cleared here, deleted by number.
+                                let selected =
+                                    app.session.project.table(id).is_some_and(|tb| !table_rows(&app.table.table_selection, tb).is_empty());
+                                let none = (!selected).then_some("nothing is selected");
+                                if small_local(ui, app, "clear_sel", "Clear selection", none.is_none(), none) {
+                                    app.table.table_selection.remove(&id);
+                                }
+                                // Judged by the table alone, which is all its conditions read; the
+                                // rows, as many as the table has, go into the command only when
+                                // clicked, not on every frame the button is drawn.
+                                let delete = json!({"table": id});
+                                let why = none.or_else(|| rows_moving(app, id)).or_else(|| app.session.why_blocked("edit.delete", &delete));
+                                if small_for_clicked(ui, app, "delete", "", "Delete selected rows", "edit.delete", &delete, why) {
+                                    delete_picked_rows(app, id);
+                                }
+                                small(ui, app, "field", "", "Add field", "ui.dialog", json!({"name": "addField", "table": id}), false);
+                                small(
+                                    ui,
+                                    app,
+                                    "calculate",
+                                    "",
+                                    "Calculate field",
+                                    "ui.dialog",
+                                    json!({"name": "calculateField", "table": id}),
+                                    false,
+                                );
+                                ui.add_space(6.0);
+                                ui.checkbox(&mut app.table.selected_only, egui::RichText::new(tl!("Selected only")).size(11.5));
+                                ui.add_space(6.0);
+                            }
+                            ui.add(egui::TextEdit::singleline(&mut app.table.filter).hint_text(tl!("Filter rows…")).desired_width(160.0));
+                        });
+                    });
                 });
             }
             // The grid borrows the data source (the toolbar's commands may have changed it) until
             // the frame's commands are resolved to what they need, below.
+            let streamed = is_layer && layer_id.and_then(|id| app.session.map().layer(id)).is_some_and(|l| l.is_streamed());
             let source = match key {
                 ViewKey::Layer(_) => layer_id.and_then(|id| app.session.map().layer(id)).map(|l| (&l.dataset, l.selection.as_slice())),
-                ViewKey::Table(id) => app.session.project.table(id).map(|tb| (&tb.dataset, &[] as &[usize])),
+                ViewKey::Table(id) => app.session.project.table(id).map(|tb| (&tb.dataset, table_rows(&app.table.table_selection, tb))),
             };
             let Some((ds, selection)) = source else { return };
             let rows = RowOrder::displayed(
@@ -529,7 +742,7 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                 ds,
                 app.table.sort,
                 &app.table.filter,
-                (app.table.selected_only && is_layer).then_some(selection),
+                app.table.selected_only.then_some(selection),
             );
             let row_count = rows.map_or(ds.features.len(), <[usize]>::len);
             let table = cursor::Shown { view: key, table_instance, ds, rows, columns: &shown };
@@ -563,6 +776,10 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
             let mut statistics: Option<usize> = None;
             // A field to delete.
             let mut delete_field: Option<usize> = None;
+            // A column to start renaming; and the rename box closed: with the field and the name
+            // typed, or `None` when Escape left it as it was.
+            let mut rename_column: Option<usize> = None;
+            let mut renamed: Option<Option<(String, String)>> = None;
             // A cell double-clicked in a column whose name finds another field.
             let mut by_other_name = false;
             // The row right-clicked, or whose menu is open.
@@ -593,6 +810,31 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                             h.col(|ui| {
                                 reveal_column(ui, Some(i));
                                 let Some(fd) = ds.fields.get(i) else { return };
+                                if let Some(r) = app.table.renaming.as_mut().filter(|r| r.view == key && r.col == i) {
+                                    // Hinted with the field's name (a screen reader says what it renames).
+                                    let mut edit = egui::TextEdit::singleline(&mut r.text)
+                                        .hint_text(fd.name.as_str())
+                                        .font(semibold(11.5))
+                                        .desired_width(f32::INFINITY)
+                                        .show(ui);
+                                    // Opened with the name selected, so typing replaces it.
+                                    if std::mem::take(&mut r.focus) {
+                                        edit.response.response.request_focus();
+                                        let end = edit.galley.text().chars().count();
+                                        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(end));
+                                        edit.state.cursor.set_char_range(Some(all));
+                                        edit.state.store(ui.ctx(), edit.response.id);
+                                    }
+                                    let te = edit.response.response;
+                                    if te.has_focus() {
+                                        app.table.focus_pass = Some(pass);
+                                    }
+                                    if te.lost_focus() {
+                                        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                                        renamed = Some((!escaped).then(|| (r.name.clone(), r.text.clone())));
+                                    }
+                                    return;
+                                }
                                 let arrow = match app.table.sort {
                                     Some((c, true)) if c == i => " ↑",
                                     Some((c, false)) if c == i => " ↓",
@@ -602,10 +844,17 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                                     egui::Label::new(egui::RichText::new(format!("{}{arrow}", fd.display())).font(semibold(11.5)))
                                         .sense(Sense::click()),
                                 );
-                                let r = r.on_hover_text(crate::i18n::fmt(
-                                    "{field} ({type}) · click to sort, right-click for columns",
-                                    &[("field", &fd.name), ("type", tl_raw!(fd.ty.label()))],
-                                ));
+                                let r = r.on_hover_text(match &fd.alias {
+                                    // The field's own name, which expressions read it by.
+                                    Some(alias) => crate::i18n::fmt(
+                                        "{alias}: field {field} ({type}) · click to sort, right-click for columns",
+                                        &[("alias", alias), ("field", &fd.name), ("type", tl_raw!(fd.ty.label()))],
+                                    ),
+                                    None => crate::i18n::fmt(
+                                        "{field} ({type}) · click to sort, right-click for columns",
+                                        &[("field", &fd.name), ("type", tl_raw!(fd.ty.label()))],
+                                    ),
+                                });
                                 if r.clicked() {
                                     sort_click = Some(i);
                                 }
@@ -621,6 +870,23 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                                     }
                                     if ui.add_enabled(can(false), egui::Button::new(tl!("Move Right"))).clicked() {
                                         column_action = Some((i, ColumnAction::Right));
+                                        ui.close();
+                                    }
+                                    // Found by the field's name, as Convert and Delete are.
+                                    if ui
+                                        .add_enabled(
+                                            !streamed && ds.field_index(&fd.name) == Some(i),
+                                            egui::Button::new(tl!("Rename Column…")),
+                                        )
+                                        .on_hover_text(tl!("Show the column by another name; the field keeps its own."))
+                                        .on_disabled_hover_text(if streamed {
+                                            tl!("Load All Features before renaming a column.")
+                                        } else {
+                                            shadowed()
+                                        })
+                                        .clicked()
+                                    {
+                                        rename_column = Some(i);
                                         ui.close();
                                     }
                                     ui.separator();
@@ -683,9 +949,11 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                                 }
                                 None => row.index(),
                             };
-                            let sel = selection.contains(&r);
+                            // A table's selection is sorted and once each (`select_table_rows`, Select All): found by
+                            // halving, not by a scan per row and frame. A layer's isn't kept sorted.
+                            let sel = if is_layer { selection.contains(&r) } else { selection.binary_search(&r).is_ok() };
                             row.set_selected(sel);
-                            let oid = ds.features.get(r).map(|f| f.id).unwrap_or(0);
+                            let oid = ds.features.row(r).map(|f| f.id()).unwrap_or(0);
                             // The row's cells and the text in them, one response for its menu,
                             // and the cell right-clicked.
                             let mut over: Option<egui::Response> = None;
@@ -849,11 +1117,20 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
             // runs while the grid's borrow (or a copy) holds the rows.
             let field_name = |i: usize| ds.fields.get(i).map(|fd| fd.name.clone());
             let statistics = statistics.and_then(|i| field_name(i).map(|name| (i, name)));
-            let streamed = is_layer && layer_id.and_then(|id| app.session.map().layer(id)).is_some_and(|l| l.is_streamed());
             // Only the dialog's background scan takes a copy, and only when it opens.
             let convert = convert.and_then(|(i, ty)| field_name(i).map(|name| (i, ty, name, (!streamed).then(|| ds.clone()))));
             let delete_field = delete_field.and_then(field_name);
-            let clicked = clicked.filter(|_| is_layer).map(|(r, add)| {
+            let rename_column =
+                rename_column.and_then(|i| ds.fields.get(i).map(|fd| (i, fd.name.clone(), fd.display().to_string(), ds.fields.clone())));
+            // A rename kept with the column shown as it was runs nothing: no Undo step for it.
+            let rename = renamed.map(|kept| {
+                kept.filter(|(name, text)| {
+                    // Left empty, the column is shown by the field's name.
+                    let wanted = Some(text.trim()).filter(|t| !t.is_empty()).unwrap_or(name.as_str());
+                    ds.fields.iter().find(|f| f.name == *name).is_some_and(|f| f.display() != wanted)
+                })
+            });
+            let clicked = clicked.map(|(r, add)| {
                 let mode = if add { if selection.contains(&r) { "remove" } else { "add" } } else { "new" };
                 (r, mode)
             });
@@ -886,6 +1163,22 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
             if by_other_name {
                 app.session.notify(shadowed().to_string(), true);
             }
+            if let Some(rename) = rename {
+                app.table.renaming = None;
+                if let Some((name, text)) = rename {
+                    // Refused (an alias too long): said, unless the command said so.
+                    let mark = app.session.notice_mark();
+                    if let Err(e) = app.run("edit.fieldAlias", target(json!({"field": name, "alias": text})))
+                        && app.session.notices_since(mark).is_empty()
+                    {
+                        app.session.notify(e, true);
+                    }
+                }
+            }
+            if let Some((col, name, text, schema)) = rename_column {
+                app.table.editing = None;
+                app.table.renaming = Some(ColumnRename { view: key, table_instance, schema, col, name, text, focus: true });
+            }
             if let Some(name) = delete_field {
                 // Refused (a definition query reading it): said, unless the command said so.
                 let mark = app.session.notice_mark();
@@ -896,7 +1189,17 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                 }
             }
             if let Some((r, mode)) = clicked {
-                let _ = app.run("select.rows", json!({"layer": layer_id, "rows": [r], "mode": mode}));
+                match key {
+                    ViewKey::Layer(_) => {
+                        let _ = app.run("select.rows", json!({"layer": layer_id, "rows": [r], "mode": mode}));
+                    }
+                    // A standalone table's selection is the view's own: no command, no Undo step.
+                    ViewKey::Table(id) => {
+                        if let Some(tb) = app.session.project.table(id) {
+                            app.table.select_table_rows(tb, &[r], mode);
+                        }
+                    }
+                }
             }
             let ends = |editing: &Option<CellEdit>, fid: u64, c: usize| editing.as_ref().is_some_and(|e| e.fid == fid && e.col == c);
             if let Some((fid, c)) = cancel
@@ -914,7 +1217,7 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                     ViewKey::Layer(_) => layer_id.and_then(|id| app.session.map().layer(id)).map(|l| &l.dataset.features),
                     ViewKey::Table(id) => app.session.project.table(id).map(|t| &t.dataset.features),
                 };
-                let live = rows.and_then(|rows| rows.iter().position(|f| f.id == fid));
+                let live = rows.and_then(|rows| rows.rows().position(|f| f.id() == fid));
                 let (Some(fd), Some(r)) = (field, live) else { continue };
                 if text == was {
                     continue;
@@ -925,6 +1228,19 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                     let msg = crate::i18n::fmt(
                         "“{text}” isn't a {type} value: {field} is left as it was.",
                         &[("text", text.trim()), ("type", tl_raw!(fd.ty.label())), ("field", &fd.name)],
+                    );
+                    app.session.notify(msg, true);
+                    continue;
+                }
+                // A standalone table's value goes by row number: while an edit of the table is still
+                // to land (a Delete), the number would name another record once it has. Said, and
+                // nothing is written.
+                if let ViewKey::Table(id) = key
+                    && rows_moving(app, id).is_some()
+                {
+                    let msg = crate::i18n::fmt(
+                        "“{text}” wasn't written to {field}: the table's last edit is still being made. Type it again once it has finished.",
+                        &[("text", text.trim()), ("field", &fd.name)],
                     );
                     app.session.notify(msg, true);
                     continue;
@@ -1179,6 +1495,82 @@ mod tests {
         assert!(h.query_by_label("Aardvark parcel").is_some());
     }
 
+    /// The values of a one-column table in the order the table lists them.
+    fn row_order(values: &[V], ascending: bool, filter: &str, selection: Option<&[usize]>) -> Vec<String> {
+        let mut ds = Dataset::new("Values", rustgis_engine::data::GeometryType::Point, fields(&["v"]));
+        for v in values {
+            ds.push(None, vec![v.clone()]);
+        }
+        let mut cache = None;
+        let rows = RowOrder::displayed(&mut cache, &ds, Some((0, ascending)), filter, selection).unwrap();
+        rows.iter().map(|&r| format!("{:?}", ds.value(r, 0))).collect()
+    }
+
+    /// Values as their debug text, so that NaN, which doesn't equal itself, can be compared.
+    fn shown(values: &[V]) -> Vec<String> {
+        values.iter().map(|v| format!("{v:?}")).collect()
+    }
+
+    #[test]
+    fn row_order_puts_negative_infinity_first() {
+        let values = [-4.5, 3.5, -0.5, 10.5, 7.5, f64::NEG_INFINITY].map(V::Float);
+        let mut want = shown(&[f64::NEG_INFINITY, -4.5, -0.5, 3.5, 7.5, 10.5].map(V::Float));
+        assert_eq!(row_order(&values, true, "", None), want);
+        want.reverse();
+        assert_eq!(row_order(&values, false, "", None), want);
+    }
+
+    #[test]
+    fn row_order_puts_infinity_and_nan_after_the_numbers() {
+        let values = [V::Float(f64::NAN), V::Float(f64::INFINITY), V::Float(20.0), V::Null, V::Float(-3.0)];
+        let want = shown(&[V::Null, V::Float(-3.0), V::Float(20.0), V::Float(f64::INFINITY), V::Float(f64::NAN)]);
+        assert_eq!(row_order(&values, true, "", None), want);
+    }
+
+    /// The same order however the rows came, whatever mix of kinds the column holds.
+    #[test]
+    fn row_order_of_mixed_kinds_does_not_depend_on_how_the_rows_came() {
+        let date = rustgis_engine::data::Date::parse("2026-12-01").unwrap();
+        let want = [
+            V::Null,
+            V::Bool(true),
+            V::Int(9),
+            V::Float(9.5),
+            V::Date(date),
+            V::Text("10".into()),
+            V::Text("A".into()),
+            V::Text("a".into()),
+        ];
+        let expected = shown(&want);
+        // Every permutation, by Heap's algorithm.
+        let mut values = want.to_vec();
+        let mut counts = vec![0; values.len()];
+        let mut i = 1;
+        assert_eq!(row_order(&values, true, "", None), expected);
+        while i < values.len() {
+            if counts[i] < i {
+                values.swap(if i % 2 == 0 { 0 } else { counts[i] }, i);
+                assert_eq!(row_order(&values, true, "", None), expected, "rows {values:?}");
+                counts[i] += 1;
+                i = 1;
+            } else {
+                counts[i] = 0;
+                i += 1;
+            }
+        }
+        let reversed: Vec<_> = expected.iter().rev().cloned().collect();
+        assert_eq!(row_order(&values, false, "", None), reversed);
+    }
+
+    #[test]
+    fn row_order_sorts_only_the_rows_a_filter_or_the_selection_keeps() {
+        let values = [-4.5, 3.5, -0.5, f64::NEG_INFINITY].map(V::Float);
+        assert_eq!(row_order(&values, true, ".5", None), shown(&[-4.5, -0.5, 3.5].map(V::Float)));
+        assert_eq!(row_order(&values, true, "", Some(&[2, 3])), shown(&[f64::NEG_INFINITY, -0.5].map(V::Float)));
+        assert_eq!(row_order(&values[..1], true, "", None), shown(&values[..1]));
+        assert!(row_order(&[], true, "", None).is_empty());
+    }
+
     /// A value typed into a cell is kept on Enter, and Escape leaves the cell as it was (not the
     /// tool: the shortcuts run first, egui has dropped the focus on Escape by then). The editor
     /// took the focus back every frame, so Enter never ended it and nothing was kept (#1182).
@@ -1418,12 +1810,209 @@ mod tests {
         h.run_steps(2);
         h.get_by_label("Delta").click_secondary();
         h.run_steps(3);
-        for row in ["Zoom To", "Remove from Selection", "Copy", "Delete"] {
+        for row in ["Zoom To", "Copy"] {
             assert!(h.get_by_label(row).accesskit_node().is_disabled(), "{row} can't act on a table's row");
         }
+        // The right-click selected the row: it can leave the selection, and is deleted while
+        // editing is on.
+        assert!(!h.get_by_label("Remove from Selection").accesskit_node().is_disabled());
+        assert!(h.get_by_label("Delete Delete").accesskit_node().is_disabled(), "editing is off");
         h.get_by_label("Copy Value").click();
         h.step();
         assert_eq!(h.state().ui.copy_out.as_deref(), Some("Delta"));
+    }
+
+    /// A value typed in a standalone table's cell while a Delete of its rows is still to land isn't
+    /// written (its row number would name another record once the Delete lands), and says so;
+    /// once it has landed, a value is written again. Only the table is drawn, so the Delete waits
+    /// until the test lands it.
+    #[test]
+    fn a_cell_isnt_written_while_a_delete_of_its_table_is_pending() {
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+        let added = app.run("layer.addDataText", json!({"fileName": "sites.csv", "text": "Name\nEcho\nFoxtrot\nGolf\n"})).unwrap();
+        let table = added["id"].as_u64().and_then(|t| u32::try_from(t).ok()).unwrap();
+        app.session.table_standalone = Some(table);
+        app.run("edit.enable", json!({"on": true})).unwrap();
+        app.reads_off_frame = true;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 1000.0)).with_max_steps(64).build_ui_state(
+            {
+                // The app's frame once, for its fonts; after that the table alone, which lands
+                // nothing.
+                let mut first = true;
+                move |ui, app: &mut RustGisApp| {
+                    if std::mem::take(&mut first) {
+                        app.logic(&ui.ctx().clone());
+                    }
+                    show(app, ui);
+                }
+            },
+            app,
+        );
+        h.run_steps(3);
+        let names = |h: &egui_kittest::Harness<RustGisApp>| -> Vec<String> {
+            let t = &h.state().session.project.table(table).unwrap().dataset;
+            (0..t.features.len()).map(|r| t.value(r, 0).to_string()).collect()
+        };
+        let edit_row = |h: &mut egui_kittest::Harness<RustGisApp>, row: usize, text: &str| {
+            let t = h.state().session.project.table(table).unwrap();
+            let (fid, fields, instance) = (t.dataset.features.row(row).unwrap().id(), t.dataset.fields.clone(), Some(t.instance_id()));
+            h.state_mut().table.editing = Some(CellEdit::new(ViewKey::Table(table), fid, 0, String::new(), &fields, instance));
+            h.run_steps(2);
+            h.event(egui::Event::Text(text.into()));
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(2);
+        };
+        assert!(h.state_mut().run_by_user("edit.delete", json!({"table": table, "rows": [0]})).unwrap().get("started").is_some());
+        let mark = h.state().session.notice_mark();
+        edit_row(&mut h, 1, "Zulu");
+        assert!(
+            h.state().session.notices_since(mark).iter().any(|n| n.text.contains("wasn't written") && n.text.contains("Zulu")),
+            "said: {:?}",
+            h.state().session.notices_since(mark)
+        );
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while crate::readjob::land(h.state_mut()) {
+            assert!(std::time::Instant::now() < end, "the delete never landed");
+            std::thread::sleep(std::time::Duration::from_millis(5)); // test-wait: the queued table delete lands on its worker
+        }
+        h.run_steps(2);
+        assert_eq!(names(&h), ["Foxtrot", "Golf"], "the delete landed and no value went to another record");
+        edit_row(&mut h, 0, "Zulu");
+        // The value is a table write too, on the worker: landed here as the Delete was.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while crate::readjob::land(h.state_mut()) {
+            assert!(std::time::Instant::now() < end, "the value never landed");
+            std::thread::sleep(std::time::Duration::from_millis(5)); // test-wait: the queued cell write lands on its worker
+        }
+        assert_eq!(names(&h), ["Zulu", "Golf"], "with nothing pending, the value is written");
+    }
+
+    /// A table's selected rows go to `edit.delete` as runs: consecutive rows as one `[first, last]`,
+    /// a row alone as its number, so every row of a large table is one value.
+    #[test]
+    fn selected_rows_are_sent_as_runs() {
+        assert_eq!(rows_param(&[]), Some(json!([])));
+        assert_eq!(rows_param(&[4]), Some(json!([4])));
+        assert_eq!(rows_param(&[0, 1, 2, 5, 7, 8]), Some(json!([[0, 2], 5, [7, 8]])));
+        let all: Vec<usize> = (0..1_000_000).collect();
+        assert_eq!(rows_param(&all), Some(json!([[0, 999_999]])));
+        let limit = rustgis_engine::cmd::edit::table_delete_run_limit();
+        let scattered: Vec<_> = (0..=limit).map(|row| row * 2).collect();
+        assert!(rows_param(&scattered).is_none());
+        assert_eq!(rows_param(&[usize::MAX - 1, usize::MAX]), Some(json!([[usize::MAX - 1, usize::MAX]])));
+    }
+
+    /// A standalone table's rows are selected as a layer's are (a click picks one, Ctrl-click adds
+    /// or takes one away, Ctrl+A picks them all) and deleted by the toolbar, the row menu or the
+    /// Delete key, each an Undo step. The selection is the table view's own: the map's selected
+    /// feature is never deleted from there, and a change to the rows forgets it.
+    #[test]
+    fn a_standalone_tables_rows_are_selected_and_deleted() {
+        use egui::Modifiers;
+        use egui_kittest::kittest::NodeT;
+        let (mut app, id) = places();
+        app.run("select.rows", json!({"layer": id, "rows": [0]})).unwrap();
+        let added = app.run("layer.addDataText", json!({"fileName": "sites.csv", "text": "Name\nEcho\nFoxtrot\nGolf\nHotel\n"})).unwrap();
+        let table = added["id"].as_u64().and_then(|t| u32::try_from(t).ok()).unwrap();
+        app.session.table_layer = None;
+        app.session.table_standalone = Some(table);
+        let mut h = window(app);
+        let names = |h: &Window| -> Vec<String> {
+            let t = &h.state().session.project.table(table).unwrap().dataset;
+            (0..t.features.len()).map(|r| t.value(r, 0).to_string()).collect()
+        };
+        let selected = |h: &Window| crate::table::shown_table_selection(h.state()).map(|(_, rows)| rows.to_vec()).unwrap_or_default();
+        let places = |h: &Window| h.state().session.map().layer(id).unwrap().dataset.features.len();
+        let undo = |h: &mut Window| {
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+            h.run_steps(2);
+        };
+
+        h.get_by_label("Foxtrot").click();
+        h.run_steps(3);
+        assert_eq!(selected(&h), [1]);
+        h.get_by_label("Hotel").click_modifiers(Modifiers::COMMAND);
+        h.run_steps(3);
+        assert_eq!(selected(&h), [1, 3]);
+        assert_eq!(h.state().session.map().layer(id).unwrap().selection, [0], "the map's selection is its own");
+        let depth = h.state().session.undo_depth();
+        h.get_by_label("Foxtrot").click_modifiers(Modifiers::COMMAND);
+        h.run_steps(3);
+        assert_eq!(selected(&h), [3]);
+        assert_eq!(h.state().session.undo_depth(), depth, "selecting a table's rows is no Undo step");
+
+        // A row deleted and another added elsewhere (a script, the command line) leave as many
+        // rows as before, but row 3 now holds another record: the selection is forgotten.
+        h.state_mut().run("edit.delete", json!({"table": table, "rows": [0]})).unwrap();
+        h.state_mut().run("edit.addFeature", json!({"table": table, "attributes": {"Name": "India"}})).unwrap();
+        h.run_steps(2);
+        assert_eq!(names(&h), ["Foxtrot", "Golf", "Hotel", "India"]);
+        assert!(selected(&h).is_empty(), "row 3 is India now, not the Hotel selected");
+        undo(&mut h);
+        undo(&mut h);
+        assert_eq!(names(&h), ["Echo", "Foxtrot", "Golf", "Hotel"]);
+        assert!(selected(&h).is_empty(), "nor after Undo");
+        // (The table's last rows sit under the status bar and the notices in this window: the
+        // clicks are on its first.)
+        h.get_by_label("Foxtrot").click();
+        h.run_steps(3);
+        assert_eq!(selected(&h), [1]);
+
+        // Selected only shows the selected rows.
+        h.get_by_label("Selected only").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Echo").is_none() && h.query_by_label("Foxtrot").is_some());
+        h.get_by_label("Selected only").click();
+        h.run_steps(3);
+
+        // The toolbar's Delete: one Undo step, and the selection is forgotten with the rows.
+        h.get_by_label("Delete selected rows").click();
+        h.run_steps(3);
+        assert_eq!(names(&h), ["Echo", "Golf", "Hotel"]);
+        assert!(selected(&h).is_empty());
+        assert!(h.get_by_label("Delete selected rows").accesskit_node().is_disabled(), "nothing is selected");
+        undo(&mut h);
+        assert_eq!(names(&h), ["Echo", "Foxtrot", "Golf", "Hotel"]);
+
+        // The Delete key deletes the table's selected rows, never the map's selected feature.
+        h.get_by_label("Echo").click();
+        h.run_steps(3);
+        key(&mut h, egui::Key::Delete);
+        assert_eq!(names(&h), ["Foxtrot", "Golf", "Hotel"]);
+        assert_eq!(places(&h), 4, "the map's selected feature stays");
+        undo(&mut h);
+        // With nothing selected in the table, Delete still leaves the map's feature alone.
+        key(&mut h, egui::Key::Delete);
+        assert_eq!((names(&h).len(), places(&h)), (4, 4));
+        assert!(h.state().session.notices.iter().any(|n| n.text == "Delete: nothing is selected"), "said why");
+
+        // A key bound to delete given rows deletes those, not the rows selected in the view.
+        let f9 = crate::keymap::Chord::parse("F9").unwrap();
+        h.state_mut().ui.keymap.assign(f9, "edit.delete", json!({"table": table, "rows": [3]}));
+        h.get_by_label("Echo").click();
+        h.run_steps(3);
+        assert_eq!(selected(&h), [0]);
+        key(&mut h, egui::Key::F9);
+        assert_eq!(names(&h), ["Echo", "Foxtrot", "Golf"], "row 3 went, not the selected Echo");
+        assert_eq!(places(&h), 4);
+        undo(&mut h);
+        h.state_mut().ui.keymap.remove(f9);
+
+        // Ctrl+A selects every row, and the row menu deletes them all. (The table's last rows sit
+        // under the status bar in this window: the clicks are on its first.)
+        h.get_by_label("Echo").click();
+        h.run_steps(3);
+        assert_eq!(selected(&h), [0]);
+        h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        assert_eq!(selected(&h), [0, 1, 2, 3]);
+        h.get_by_label("Echo").click_secondary();
+        h.run_steps(3);
+        h.get_by_label("Delete 4 Rows Delete").click();
+        h.run_steps(3);
+        assert!(names(&h).is_empty());
+        assert_eq!(places(&h), 4);
     }
 
     type Window = egui_kittest::Harness<'static, RustGisApp>;
@@ -2087,7 +2676,7 @@ mod tests {
                 }
                 "replacement" => {
                     let mut data = h.state().session.project.table(id).unwrap().dataset.clone();
-                    data.features[0].attrs[1] = V::Text("replacement".into());
+                    data.features.set_value(0, 1, V::Text("replacement".into()));
                     assert_eq!(h.state_mut().session.project.put_table(data), id);
                 }
                 _ => {
@@ -2154,6 +2743,209 @@ mod tests {
             assert!(h.state().session.project.tables[0].dataset.field_index("alpha").is_none());
             assert!(h.state().table.sort.is_none(), "the old index would now sort by delta instead of gamma");
         }
+    }
+
+    /// Rename Column… in a header's menu opens its name for typing: Enter shows the column by the
+    /// new name, the field and the sort by it kept; Undo shows the field's name again; Escape and
+    /// a rename left as it was change nothing and leave no Undo step.
+    #[test]
+    fn renaming_a_column_from_its_menu() {
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+        let added = app.run("layer.addDataText", json!({"fileName": "columns.csv", "text": "alpha,beta\n1,8\n2,7\n"})).unwrap();
+        app.session.table_standalone = Some(added["id"].as_u64().unwrap() as u32);
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 1000.0)).with_max_steps(64).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(&ui.ctx().clone());
+                show(app, ui);
+            },
+            app,
+        );
+        let field = |h: &egui_kittest::Harness<RustGisApp>| h.state().session.project.tables[0].dataset.fields[0].clone();
+        let undo_steps = |h: &egui_kittest::Harness<RustGisApp>| h.state().session.undo_depth();
+        h.run_steps(4);
+        h.state_mut().table.sort = Some((0, false));
+        h.run_steps(2);
+        let before = undo_steps(&h);
+
+        // Escape: typed, then left as it was.
+        h.get_by_label("alpha ↓").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Rename Column…").click();
+        h.run_steps(2);
+        assert!(h.state().table.renaming.is_some(), "the header opened for typing");
+        h.event(egui::Event::Text("Nope".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().table.renaming.is_none());
+        assert_eq!(field(&h).alias, None);
+        // Kept as it was: nothing runs.
+        h.get_by_label("alpha ↓").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Rename Column…").click();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(field(&h).alias, None);
+        assert_eq!(undo_steps(&h), before, "no Undo step for a rename that changed nothing");
+
+        // Typing replaces the name, which was selected; Enter keeps it.
+        h.get_by_label("alpha ↓").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Rename Column…").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("Alpha count".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(h.state().table.renaming.is_none());
+        assert_eq!((field(&h).name.as_str(), field(&h).alias.as_deref()), ("alpha", Some("Alpha count")));
+        assert_eq!(h.state().table.sort, Some((0, false)), "still sorted by the renamed column");
+        h.get_by_label("Alpha count ↓");
+
+        // Undo shows the field's name again.
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        h.run_steps(2);
+        assert_eq!(field(&h).alias, None);
+        h.get_by_label("alpha ↓");
+
+        // A value being typed in a cell stays through a rename (a script's, Undo's): the column
+        // is the same field. A field added after it is another schema, and the draft goes.
+        let table = h.state().session.project.tables[0].id;
+        let (fid, schema, instance) = {
+            let t = &h.state().session.project.tables[0];
+            (t.dataset.features.row(0).unwrap().id(), t.dataset.fields.clone(), Some(t.instance_id()))
+        };
+        h.state_mut().table.editing = Some(CellEdit::new(ViewKey::Table(table), fid, 1, "draft".into(), &schema, instance));
+        h.state_mut().run("edit.fieldAlias", json!({"table": table, "field": "beta", "alias": "Beta"})).unwrap();
+        h.run_steps(2);
+        assert_eq!(h.state().table.editing.as_ref().map(|e| e.text.as_str()), Some("draft"), "kept through a rename");
+        h.state_mut().run("edit.addField", json!({"table": table, "name": "gamma", "type": "text"})).unwrap();
+        h.run_steps(2);
+        assert!(h.state().table.editing.is_none(), "dropped when the fields change");
+        let before_close = undo_steps(&h);
+        h.get_by_label("alpha").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Rename Column…").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("Kept on close".into()));
+        h.run_steps(2);
+        h.get_by_label("×").click();
+        h.run_steps(2);
+        assert_eq!(field(&h).alias.as_deref(), Some("Kept on close"), "Close commits like a click elsewhere");
+        assert_eq!(undo_steps(&h), before_close + 1);
+        assert!(h.state().session.table_standalone.is_none());
+    }
+
+    #[test]
+    fn switching_tables_discards_a_column_rename() {
+        for another_table in [false, true] {
+            let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+            let first = app.run("layer.addDataText", json!({"fileName": "first.csv", "text": "alpha,beta\n1,8\n"})).unwrap();
+            let second = app.run("layer.addDataText", json!({"fileName": "second.csv", "text": "gamma,delta\n2,7\n"})).unwrap();
+            let first = first["id"].as_u64().unwrap() as u32;
+            let second = second["id"].as_u64().unwrap() as u32;
+            app.session.table_standalone = Some(first);
+            let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 1000.0)).with_max_steps(64).build_ui_state(
+                |ui, app: &mut RustGisApp| {
+                    app.logic(&ui.ctx().clone());
+                    show(app, ui);
+                },
+                app,
+            );
+            h.run_steps(4);
+            let before = h.state().session.undo_depth();
+            h.get_by_label("alpha").click_secondary();
+            h.run_steps(2);
+            h.get_by_label("Rename Column…").click();
+            h.run_steps(2);
+            h.event(egui::Event::Text("Stale name".into()));
+            h.run_steps(2);
+            assert_eq!(h.state().table.renaming.as_ref().unwrap().text, "Stale name");
+            h.state_mut().session.table_standalone = another_table.then_some(second);
+            h.run_steps(2);
+            assert!(h.state().table.renaming.is_none(), "a hidden rename must be discarded");
+            h.state_mut().session.table_standalone = Some(first);
+            h.run_steps(2);
+            assert!(h.state().table.renaming.is_none(), "returning must not restore a rename draft");
+            h.get_by_label("alpha");
+            h.key_press(egui::Key::Enter);
+            h.run_steps(2);
+            assert_eq!(h.state().session.project.table(first).unwrap().dataset.fields[0].alias, None);
+            assert_eq!(h.state().session.undo_depth(), before, "returning must not commit a stale rename");
+        }
+    }
+
+    #[test]
+    fn a_column_rename_belongs_to_its_table_instance() {
+        for replaced in [true, false] {
+            let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+            let added = app.run("layer.addDataText", json!({"fileName": "columns.csv", "text": "alpha,beta\n1,8\n"})).unwrap();
+            let id = added["id"].as_u64().unwrap() as u32;
+            app.session.table_standalone = Some(id);
+            let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 1000.0)).with_max_steps(64).build_ui_state(
+                |ui, app: &mut RustGisApp| {
+                    app.logic(&ui.ctx().clone());
+                    show(app, ui);
+                },
+                app,
+            );
+            h.run_steps(4);
+            h.get_by_label("alpha").click_secondary();
+            h.run_steps(2);
+            h.get_by_label("Rename Column…").click();
+            h.run_steps(2);
+            h.event(egui::Event::Text("Draft".into()));
+            h.run_steps(2);
+            assert_eq!(h.state().table.renaming.as_ref().unwrap().text, "Draft");
+            if replaced {
+                let data = h.state().session.project.table(id).unwrap().dataset.clone();
+                assert_eq!(h.state_mut().session.project.put_table(data), id);
+            } else {
+                h.state_mut().run("edit.fieldAlias", json!({"table": id, "field": "beta", "alias": "Beta"})).unwrap();
+            }
+            let before = h.state().session.undo_depth();
+            h.run_steps(2);
+            assert_eq!(h.state().table.renaming.is_none(), replaced, "rename draft reached a replacement table");
+            h.key_press(egui::Key::Enter);
+            h.run_steps(2);
+            assert_eq!(h.state().session.project.table(id).unwrap().dataset.fields[0].alias.as_deref(), (!replaced).then_some("Draft"));
+            assert_eq!(h.state().session.undo_depth(), before + usize::from(!replaced));
+        }
+    }
+
+    #[test]
+    fn a_column_rename_does_not_follow_a_deleted_duplicate() {
+        use rustgis_engine::data::{FieldType, GeometryType};
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+        let mut ds = Dataset::new("twins", GeometryType::None, vec![Field::new("alpha", FieldType::Integer); 2]);
+        ds.push(None, vec![V::Int(1), V::Int(2)]);
+        let id = app.session.project.add_table(ds);
+        app.session.table_standalone = Some(id);
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 1000.0)).with_max_steps(64).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(&ui.ctx().clone());
+                show(app, ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        h.query_all_by_label("alpha").next().unwrap().click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Rename Column…").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("Old draft".into()));
+        h.run_steps(2);
+        h.state_mut().session.run("edit.deleteField", &json!({"table": id, "field": "alpha"})).unwrap();
+        let before = h.state().session.undo_depth();
+        h.run_steps(2);
+        assert!(h.state().table.renaming.is_none(), "schema changed under a column rename");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let table = h.state().session.project.table(id).unwrap();
+        assert_eq!(table.dataset.fields.len(), 1);
+        assert_eq!(table.dataset.fields[0].alias, None);
+        assert_eq!(h.state().session.undo_depth(), before);
     }
 
     /// Typing into a cell of a reordered table, with a column hidden before it, writes the field
@@ -2512,7 +3304,7 @@ mod tests {
             ds
         };
 
-        // 1. Cell edit (`edit.setValue`): only live + Undo snapshot (2), no extra table clone.
+        // 1. Cell edit (`edit.setValue`): when a part is copied, only the Undo snapshot still holds the old rows (1): no extra table clone.
         let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
         let id = app.session.map_mut().add_dataset(sample_ds());
         app.session.table_layer = Some(id);
@@ -2546,11 +3338,11 @@ mod tests {
             || h.step(),
         );
         assert!(fired);
-        assert_eq!(seen.load(Ordering::SeqCst), 2, "table::show must not hold an extra Dataset Arc across edit.setValue");
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "table::show must not hold an extra Dataset Arc across edit.setValue");
         h.run_steps(1);
         assert_eq!(h.state().session.map().layer(id).unwrap().dataset.value(0, 0).to_string(), "Parcel 0X");
 
-        // 2. Toolbar Delete (`edit.delete`): only live + Undo snapshot (2), no extra table clone.
+        // 2. Toolbar Delete (`edit.delete`): only the Undo snapshot holds the old rows (1), no extra table clone.
         let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
         let id = app.session.map_mut().add_dataset(sample_ds());
         app.session.table_layer = Some(id);
@@ -2578,7 +3370,7 @@ mod tests {
             || h.step(),
         );
         assert!(fired);
-        assert_eq!(seen.load(Ordering::SeqCst), 2, "table::show must not hold an extra Dataset Arc across edit.delete");
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "table::show must not hold an extra Dataset Arc across edit.delete");
 
         // 3. Standalone table Add row (`edit.addFeature`) and Delete Field (`edit.deleteField`).
         let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
@@ -2609,7 +3401,7 @@ mod tests {
             || h.step(),
         );
         assert!(fired);
-        assert_eq!(seen.load(Ordering::SeqCst), 2, "table::show must not hold an extra Dataset Arc across edit.addFeature");
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "table::show must not hold an extra Dataset Arc across edit.addFeature");
 
         // Fresh table for Delete Field so Undo starts empty.
         let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
@@ -2641,7 +3433,8 @@ mod tests {
             }),
             || h.step(),
         );
-        assert!(fired);
-        assert_eq!(seen.load(Ordering::SeqCst), 2, "table::show must not hold an extra Dataset Arc across edit.deleteField");
+        // Removing a column copies nothing shared; the Undo snapshot alone keeps the old rows.
+        assert!(!fired);
+        assert_eq!(weak.strong_count(), 1, "table::show must not hold an extra Dataset Arc across edit.deleteField");
     }
 }

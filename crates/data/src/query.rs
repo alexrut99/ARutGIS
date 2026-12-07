@@ -675,6 +675,32 @@ pub fn reads_series_page(text: &str) -> bool {
         })
 }
 
+/// Whether the text reads a value only drawing gives (`@map_scale`/`$scale`, `@row_number`, the
+/// series page's), outside quotes: worked out with no map, it gives null where a drawing gives a
+/// value.
+pub fn reads_drawing_context(text: &str) -> bool {
+    lex(text).is_ok_and(|tokens| {
+        tokens.iter().any(|t| {
+            let Tok::Var(name) = t else { return false };
+            VARS.iter().any(|s| {
+                matches!(s.var, Var::MapScale | Var::RowNumber | Var::PageFeatureId | Var::PageName | Var::PageNumber)
+                    && s.names.iter().any(|n| n.eq_ignore_ascii_case(name))
+            })
+        })
+    })
+}
+
+/// Whether the text refers to a row number outside quotes.
+pub fn reads_row_number(text: &str) -> bool {
+    text.contains('@')
+        && lex(text).is_ok_and(|tokens| {
+            tokens.iter().any(|t| {
+                let Tok::Var(name) = t else { return false };
+                VARS.iter().any(|s| matches!(s.var, Var::RowNumber) && s.names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+            })
+        })
+}
+
 fn lex(s: &str) -> Result<Vec<Tok>, String> {
     lex_spans(s, false).map(|l| l.toks)
 }
@@ -1408,7 +1434,7 @@ impl Parser<'_> {
         if self.validate_areas
             && m == Measure::Area
             && let Some(message) =
-                self.area_check.get_or_init(|| self.ds.ambiguous_area_message(self.ds.features.iter().filter_map(|f| f.geometry.as_ref())))
+                self.area_check.get_or_init(|| self.ds.ambiguous_area_message(self.ds.features.rows().filter_map(|f| f.geometry())))
         {
             return Err(format!("{}: {message}", self.ds.name));
         }
@@ -1830,19 +1856,28 @@ fn like_steps_chars<P: Copy + Into<char>>(t: &[char], p: &[P], left: &mut usize)
 /// Whether any branch can read polygon area, including unit-converted area functions.
 /// Source workers use this after parsing against metadata, before evaluating actual chunks.
 pub fn uses_area(e: &Expr) -> bool {
-    let any = |es: &[Expr]| es.iter().any(uses_area);
+    uses_measure(e, |kind| kind == Measure::Area)
+}
+
+/// Whether evaluating the expression can measure the feature's geometry.
+pub fn uses_geometry(e: &Expr) -> bool {
+    uses_measure(e, |_| true)
+}
+
+fn uses_measure(e: &Expr, measure: fn(Measure) -> bool) -> bool {
+    let any = |es: &[Expr]| es.iter().any(|e| uses_measure(e, measure));
     match e {
-        Expr::Var(Var::Measure(Measure::Area, _)) => true,
+        Expr::Var(Var::Measure(kind, _)) => measure(*kind),
         Expr::And(es) | Expr::Or(es) | Expr::Concat(es) | Expr::Call(_, es) => any(es),
-        Expr::Not(e) | Expr::IsNullExpr { e, .. } => uses_area(e),
-        Expr::Compare(_, a, b) | Expr::LikeExpr { e: a, pattern: b, .. } => uses_area(a) || uses_area(b),
-        Expr::InExpr { e, list, .. } => uses_area(e) || any(list),
-        Expr::Between { e, lo, hi, .. } => uses_area(e) || uses_area(lo) || uses_area(hi),
-        Expr::Chain(first, rest) => uses_area(first) || rest.iter().any(|(_, e)| uses_area(e)),
+        Expr::Not(e) | Expr::IsNullExpr { e, .. } => uses_measure(e, measure),
+        Expr::Compare(_, a, b) | Expr::LikeExpr { e: a, pattern: b, .. } => uses_measure(a, measure) || uses_measure(b, measure),
+        Expr::InExpr { e, list, .. } => uses_measure(e, measure) || any(list),
+        Expr::Between { e, lo, hi, .. } => uses_measure(e, measure) || uses_measure(lo, measure) || uses_measure(hi, measure),
+        Expr::Chain(first, rest) => uses_measure(first, measure) || rest.iter().any(|(_, e)| uses_measure(e, measure)),
         Expr::Case { subject, arms, otherwise } => {
-            subject.as_deref().is_some_and(uses_area)
-                || arms.iter().any(|(w, t)| uses_area(w) || uses_area(t))
-                || otherwise.as_deref().is_some_and(uses_area)
+            subject.as_deref().is_some_and(|e| uses_measure(e, measure))
+                || arms.iter().any(|(w, t)| uses_measure(w, measure) || uses_measure(t, measure))
+                || otherwise.as_deref().is_some_and(|e| uses_measure(e, measure))
         }
         Expr::Cmp { .. } | Expr::Like { .. } | Expr::IsNull { .. } | Expr::In { .. } | Expr::Lit(_) | Expr::Field(_) | Expr::Var(_) => {
             false
@@ -2228,8 +2263,8 @@ impl<'a> Eval<'a> {
                     .and_then(|r| r.checked_add(1))
                     .map(Value::Int)
                     .unwrap_or(Value::Null),
-                Var::Id => self.ds.features.get(self.row).and_then(|f| i64::try_from(f.id).ok()).map(Value::Int).unwrap_or(Value::Null),
-                Var::Measure(m, size) => match self.ds.features.get(self.row).and_then(|f| f.geometry.as_ref()) {
+                Var::Id => self.ds.features.row(self.row).and_then(|f| i64::try_from(f.id()).ok()).map(Value::Int).unwrap_or(Value::Null),
+                Var::Measure(m, size) => match self.ds.features.row(self.row).and_then(|f| f.geometry()) {
                     None => Value::Null,
                     // Measured in longitude/latitude: a place that can't be converted is an error.
                     Some(g) => match self.ds.wgs84_measure(g, *m) {

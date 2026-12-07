@@ -45,7 +45,7 @@ impl LidarSource {
                 e.expand(*c);
                 e
             }),
-            None => features.iter().filter_map(|f| f.geometry.as_ref()).fold(Extent::EMPTY, |e, g| e.union(&g.extent())),
+            None => features.rows().filter_map(|f| f.geometry()).fold(Extent::EMPTY, |e, g| e.union(&g.extent())),
         };
         // The reader's messages start with the layer's name, which the source's notes add.
         let prefix = format!("{name}: ");
@@ -74,6 +74,11 @@ impl FeatureSource for LidarSource {
     /// The file's own system, which its points are held in.
     fn coord_crs(&self) -> Crs {
         self.crs
+    }
+
+    /// Point ids are zero-based file offsets. They are dense when the reader retained every point.
+    fn window_row_order(&self, _: &Batch) -> Option<super::WindowRowOrder> {
+        (self.info.count == Some(self.features.len() as u64)).then_some(super::WindowRowOrder::IdsStartingAt(0))
     }
 
     /// A box in the file's own system is tested against the points as they are.

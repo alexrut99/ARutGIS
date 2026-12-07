@@ -74,17 +74,7 @@ fn named_parts(field: &[u8], text: &[u8], ldid: u8, cpg: Option<&[u8]>, rows: us
         .collect()
 }
 
-/// Why text was read as UTF-8, as the notes of text that isn't UTF-8 end.
-const NO_OTHER_ENCODING: &str = "no .cpg file names another encoding RustGIS reads (a .cpg file containing 950 names Big5)";
-
-/// The end of a notice of text that isn't valid in `encoding`: UTF-8 is read when no `.cpg` names
-/// another, so it says that; another encoding was declared, so it names it.
-fn cause(encoding: &str) -> String {
-    match encoding {
-        "UTF-8" => NO_OTHER_ENCODING.to_string(),
-        other => format!("the .cpg or the .dbf's language driver declares {other}"),
-    }
-}
+const ENCODING_HINT: &str = "if the file uses another code page, supply it with encoding or a .cpg file";
 
 /// What a read of `places` says of `values` text values of its field `field` that aren't valid in `encoding`.
 fn invalid_note(values: usize, field: &str, encoding: &str) -> String {
@@ -92,14 +82,13 @@ fn invalid_note(values: usize, field: &str, encoding: &str) -> String {
         1 => format!("1 text value isn't valid {encoding} and was"),
         n => format!("{n} text values aren't valid {encoding} and were"),
     };
-    format!("places: {what} read with U+FFFD in place of the bytes that can't be read, in '{field}'; {}", cause(encoding))
+    format!("places: {what} read with U+FFFD in place of the bytes that can't be read, in '{field}'; {ENCODING_HINT}")
 }
 
 /// What opening a `.dbf` says of its one field name that isn't valid in `encoding`, the first column.
 fn invalid_name_note(encoding: &str) -> String {
     format!(
-        "1 field name isn't valid {encoding} and was read with U+FFFD in place of the bytes that can't be read, in field 1; {}",
-        cause(encoding)
+        "1 field name isn't valid {encoding} and was read with U+FFFD in place of the bytes that can't be read, in field 1; {ENCODING_HINT}"
     )
 }
 
@@ -428,6 +417,35 @@ fn unreadable_cpg_reports_fallback_without_preventing_native_imports() {
     }
 }
 
+/// A named pipe at `places.cpg` (no writer, so opening it to read would wait forever) is never
+/// opened: both readers return at once, saying the `.cpg` couldn't be read.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_at_the_cpg_is_reported_without_waiting_on_it() {
+    use rustgis_data::source::FeatureSource;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in parts("München".as_bytes(), 0, None) {
+        std::fs::write(dir.path().join(name), bytes).unwrap();
+    }
+    let status = std::process::Command::new("mkfifo").arg(dir.path().join("places.cpg")).status().unwrap();
+    assert!(status.success());
+    let path = dir.path().join("places.shp");
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let (ds, report) = io::read_path(&path).unwrap();
+            let src = open_shp(&path, "places").unwrap();
+            let _ = done.send((ds.value(0, 0).clone(), report.messages, src.info().notes.clone()));
+        })
+        .unwrap();
+    // A read that opened the pipe would never finish: the deadline makes that a failure, not a hang.
+    let (value, messages, notes) =
+        finished.recv_timeout(std::time::Duration::from_secs(60)).expect("reading beside a named pipe must not wait on it");
+    assert_eq!(value, Value::Text("München".into()));
+    assert!(messages.iter().any(|m| m.contains(".cpg") && m.contains("not a regular file")), "{messages:?}");
+    assert!(notes.iter().any(|m| m.contains(".cpg") && m.contains("not a regular file")), "{notes:?}");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn shapefile_decodes_legacy_field_names_in_all_readers() {
@@ -523,6 +541,18 @@ fn dos_support_preserves_other_encodings_and_lossy_utf8_fallback() {
         let said = if replaced { vec![not_utf8_note(1, "name")] } else { Vec::new() };
         assert_eq!(texts(&layers[0].1.messages), said, "{expected}");
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn dbf_encoding_override_survives_reading_a_zip_by_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("places.zip");
+    let files = parts(b"\x93\x8c\x8b\x9e", 0, Some(b"UTF-8"));
+    std::fs::write(&path, rustgis_data::zip::write(&files).unwrap()).unwrap();
+    let (ds, report) = io::read_path_with_encoding(&path, Some("CP932")).unwrap();
+    assert_eq!(ds.value(0, 0), &Value::Text("東京".into()));
+    assert!(report.messages.iter().all(|note| note.loss.is_none()), "{:?}", report.messages);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

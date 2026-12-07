@@ -186,7 +186,7 @@ pub fn commands() -> Vec<C> {
             profile(s, p, &pts)
         }).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
-        .params(r#"{"layer": elevation raster, "points": [[lon, lat], …], "samples"?: number}"#),
+        .params(r#"{"layer": elevation raster name|id, "points": [[lon, lat], …], "samples"?: number}"#),
         C::new("profile.autoComplete", "Auto-complete Profile", "View › Profile Viewing", |s, p| {
             // Continue the line from its first point through its second to the raster's edge.
             let pts = points(p)?;
@@ -204,7 +204,7 @@ pub fn commands() -> Vec<C> {
             profile(s, p, &[a, Coord::new(a.x + dx * t, a.y + dy * t)])
         }).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
-        .params(r#"{"layer": elevation raster, "samples"?: number (default 200), "points": [[lon, lat], [lon, lat]] (a start and a direction)}"#),
+        .params(r#"{"layer": elevation raster name|id, "samples"?: number (default 200), "points": [[lon, lat], [lon, lat]] (a start and a direction)}"#),
         C::new("profile.crossSection", "Cross Section", "View › Profile Viewing", |s, p| {
             // Across a line at a point: perpendicular, `width` metres long.
             let pts = points(p)?;
@@ -221,7 +221,7 @@ pub fn commands() -> Vec<C> {
         }).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
         .params(
-            r#"{"layer": elevation raster, "samples"?: number (default 200), "points": [[lon, lat], [lon, lat]] (the line crossed), "at"?: 0..1 along it, "width"?: metres}"#,
+            r#"{"layer": elevation raster name|id, "samples"?: number (default 200), "points": [[lon, lat], [lon, lat]] (the line crossed), "at"?: 0..1 along it, "width"?: metres}"#,
         ),
         C::new("profile.alongLine", "Profile Along a Line", "View › Profile Viewing", |s, p| {
             let (lines, _) = selected_lines(s, p, false)?;
@@ -229,7 +229,7 @@ pub fn commands() -> Vec<C> {
             profile(s, p, &first)
         }).inputs(profile_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
-        .params(r#"{"layer": elevation raster, "samples"?: number (default 200), "lines": line layer, "row"?: number (the first selected when omitted)}"#),
+        .params(r#"{"layer": elevation raster name|id, "samples"?: number (default 200), "lines": line layer, "row"?: number (the first selected when omitted)}"#),
         C::new("profile.alongSelected", "Profile Along Selected Lines", "View › Profile Viewing", |s, p| {
             let (lines, unplaced) = selected_lines(s, p, true)?;
             // The lines past the first 50 get no profile, and that is said (#1896).
@@ -248,11 +248,11 @@ pub fn commands() -> Vec<C> {
             Ok(Value::Array(out))
         }).inputs(profile_inputs).roles(&[]).effects(crate::policy::Effects::NONE)
         .view()
-        .params(r#"{"layer": elevation raster, "samples"?: number (default 200), "lines": line layer}"#),
+        .params(r#"{"layer": elevation raster name|id, "samples"?: number (default 200), "lines": line layer}"#),
         // Infographics and diagnostics.
         C::new("info.infographic", "Infographics", "Home › Inspect", infographic).roles(&[]).effects(crate::policy::Effects::NONE)
             .view()
-            .params(r#"{"layer"? (every visible feature layer when omitted)}"#),
+            .params(r#"{"layer"?: name|id (every visible feature layer when omitted)}"#),
         C::new("info.diagnostics", "Diagnostic Monitor", "Help › Performance", |s, _| Ok(diagnostics(s))).roles(&[]).effects(crate::policy::Effects::NONE).view(),
         // Offline areas.
         C::new("offline.download", "Download Map", "Data › Offline", offline_download).roles(&[]).effects(crate::policy::Effects::NONE)
@@ -434,7 +434,7 @@ pub fn commands() -> Vec<C> {
                 s.project.active_map = s.project.maps.len() - 1;
                 // Nor their generalisations out of range (#3145), which are set and said here.
                 let opened = s.project.active_map;
-                super::raster::say_generalize_out_of_range(s, opened..opened + 1, |_| true);
+                super::raster::say_relief_out_of_range(s, opened..opened + 1, |_| true);
             }
             s.active_layer = s.map().layers.first().map(|l| l.id);
             s.zoom_to(&extent);
@@ -502,9 +502,16 @@ pub fn view_extent(s: &Session) -> Extent {
 }
 
 /// The longitude/latitude extent a `size` view of map `m` shows.
-pub fn view_extent_of(m: &rustgis_map::Map, (w, h): (f64, f64)) -> Extent {
+pub fn view_extent_of(m: &rustgis_map::Map, size: (f64, f64)) -> Extent {
+    camera_extent(m, &m.camera, size)
+}
+
+/// The longitude/latitude extent a `size` view through `camera` of map `m` shows: the places on a
+/// grid of 9 × 9 points over it (enough for its footprint on a flat or a curved map), those with no
+/// place on the Earth left out.
+pub(crate) fn camera_extent(m: &rustgis_map::Map, camera: &rustgis_map::Camera, (w, h): (f64, f64)) -> Extent {
     let mut ll = Extent::EMPTY;
-    for c in places_in(m, m.camera.extent(w, h), 8) {
+    for c in places_in(m, camera.extent(w, h), 8) {
         ll.expand(c);
     }
     ll
@@ -561,8 +568,8 @@ fn points(p: &Value) -> Result<Vec<Coord>, String> {
 }
 
 fn dem(s: &Session, p: &Value) -> Result<std::sync::Arc<rustgis_data::raster::Raster>, String> {
-    let n = ps(p, "layer").ok_or("layer (an elevation raster) is required")?;
-    s.map().layer_by_name(n).and_then(|l| l.raster.as_ref()).and_then(|r| r.data.clone()).ok_or_else(|| format!("no raster layer '{n}'"))
+    let l = super::given_layer(s.map(), p, "layer").ok_or("layer (an elevation raster) is required")??;
+    l.raster.as_ref().and_then(|r| r.data.clone()).ok_or_else(|| format!("no raster layer '{}'", l.name))
 }
 
 /// An elevation profile with its summary.
@@ -649,32 +656,36 @@ fn animation_zip(s: &mut Session, p: &Value) -> Result<Vec<u8>, String> {
             m.camera.center = mc;
         }
         m.set_scale(scale);
-        let png = super::share::map_png(s, Some(w), Some(h), Some(96.0))?;
+        let png = super::share::map_png_unsaid(s, Some(w), Some(h), Some(96.0))?;
         n += 1;
         frames.push((format!("frame_{n:04}.png"), png));
         Ok(())
     };
-    let mut result = Ok(());
-    'frames: for pair in keys.windows(2) {
-        let [a, b2] = pair else { continue };
-        let steps = (b2.seconds * fps).round().max(1.0) as usize;
-        for i in 0..steps {
-            let t = i as f64 / steps as f64;
-            // Smooth in and out; scale changes geometrically.
-            let e = t * t * (3.0 - 2.0 * t);
-            let c = Coord::new(a.center.x + (b2.center.x - a.center.x) * e, a.center.y + (b2.center.y - a.center.y) * e);
-            let sc = rustgis_map::camera::scale_between(a.scale, b2.scale, e);
-            if let Err(e) = render(s, c, sc) {
-                result = Err(e);
-                break 'frames;
+    // What the frames say of their cast shadows and credits is said once, about the animation.
+    let result = super::share::saying_shadows(s, "The animation", |s| {
+        let mut result = Ok(());
+        'frames: for pair in keys.windows(2) {
+            let [a, b2] = pair else { continue };
+            let steps = (b2.seconds * fps).round().max(1.0) as usize;
+            for i in 0..steps {
+                let t = i as f64 / steps as f64;
+                // Smooth in and out; scale changes geometrically.
+                let e = t * t * (3.0 - 2.0 * t);
+                let c = Coord::new(a.center.x + (b2.center.x - a.center.x) * e, a.center.y + (b2.center.y - a.center.y) * e);
+                let sc = rustgis_map::camera::scale_between(a.scale, b2.scale, e);
+                if let Err(e) = render(s, c, sc) {
+                    result = Err(e);
+                    break 'frames;
+                }
             }
         }
-    }
-    if result.is_ok()
-        && let Some(last) = keys.last()
-    {
-        result = render(s, last.center, last.scale);
-    }
+        if result.is_ok()
+            && let Some(last) = keys.last()
+        {
+            result = render(s, last.center, last.scale);
+        }
+        result
+    });
     s.map_mut().camera = saved;
     s.view_size = saved_size;
     result?;
@@ -694,8 +705,8 @@ pub fn diagnostics(s: &Session) -> Value {
         for l in &m.layers {
             layers += 1;
             features += l.dataset.features.len();
-            vertices = vertices
-                .saturating_add(l.dataset.features.iter().filter_map(|f| f.geometry.as_ref()).map(|g| g.coord_count()).sum::<usize>());
+            vertices =
+                vertices.saturating_add(l.dataset.features.rows().filter_map(|f| f.geometry()).map(|g| g.coord_count()).sum::<usize>());
             pixels = pixels.saturating_add(
                 l.raster
                     .as_ref()
@@ -714,7 +725,14 @@ pub fn diagnostics(s: &Session) -> Value {
 }
 
 fn infographic(s: &mut Session, p: &Value) -> CmdResult {
-    Ok(infographic_of(s, ps(p, "layer")))
+    // A layer's id, or its id as text, reads as its name (#3509); a name the map lacks still
+    // gives no cards, but an id it lacks is refused.
+    let only = match (super::given_layer(s.map(), p, "layer"), ps(p, "layer")) {
+        (Some(Err(_)), Some(name)) if name.parse::<u32>().is_ok() => return Err(format!("no layer with id {name}")),
+        (Some(Err(_)), Some(name)) => Some(name.to_string()),
+        (found, _) => found.transpose()?.map(|l| l.name.clone()),
+    };
+    Ok(infographic_of(s, only.as_deref()))
 }
 
 /// Cards summarising the features in view, for every visible feature layer or just `only`.
@@ -732,9 +750,7 @@ pub fn infographic_of(s: &Session, only: Option<&str>) -> Value {
             .visible_rows()
             .iter()
             .enumerate()
-            .filter(|(r, v)| {
-                **v && l.dataset.features.get(*r).and_then(|f| f.geometry.as_ref()).is_some_and(|g| g.extent().intersects(&own))
-            })
+            .filter(|(r, v)| **v && l.dataset.features.geometry(*r).is_some_and(|g| g.extent().intersects(&own)))
             .map(|(r, _)| r)
             .collect();
         let numbers: Vec<Value> = l
@@ -781,8 +797,13 @@ fn snapshot(m: &mut rustgis_map::Map, e: &Extent) -> rustgis_map::Map {
         l.dataset.features = features;
         // The extent in the layer's own coordinates, as its features' boxes are.
         let own = l.dataset.extent_from_lonlat(e);
-        c.dataset.features =
-            l.dataset.features.iter().filter(|f| f.geometry.as_ref().is_some_and(|g| g.extent().intersects(&own))).cloned().collect();
+        c.dataset.features = l
+            .dataset
+            .features
+            .rows()
+            .filter(|f| f.geometry().is_some_and(|g| g.extent().intersects(&own)))
+            .map(|f| f.to_feature())
+            .collect();
         // New features in the copy are given ids above every id the layer has or keeps, so none takes
         // the id of one left out, or deleted since a package of the area was made.
         c.dataset.features.keep_ids_above(l.dataset.features.highest_id());
@@ -1251,7 +1272,7 @@ pub(crate) fn sync_area(s: &mut Session, ai: usize, edited: &rustgis_map::Map, p
                         }
                     }
                     at.insert(id, sl.dataset.features.len());
-                    sl.dataset.features.push_row(rustgis_data::Feature { id, geometry: f.geometry().cloned(), attrs });
+                    sl.dataset.features.push_parts(id, f.geometry().cloned(), attrs);
                     written.insert(id);
                     added += 1;
                 }
@@ -1436,7 +1457,9 @@ pub(crate) fn area_map_index(project: &Project, ai: usize) -> Option<usize> {
 /// Binds the elevation raster and literal selected-line source.
 fn profile_inputs(input: &super::InputContext<'_>, p: &Value) -> Result<super::Inputs, String> {
     let s = input;
-    super::Inputs::named(s.map(), [super::imagery::raster_name(p)?, profile_lines(p)?])
+    let mut inputs = super::Inputs::given(s.map(), p, "layer")?.ok_or("layer is required")?;
+    inputs.extend(super::Inputs::named(s.map(), [profile_lines(p)?])?);
+    Ok(inputs)
 }
 
 /// Parses the same required line-layer name used by profile extraction.

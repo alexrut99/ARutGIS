@@ -11,7 +11,7 @@
 
 use std::sync::Weak;
 
-use rustgis_data::{Dataset, Feature};
+use rustgis_data::Dataset;
 
 use crate::raster::RasterLook;
 use crate::{Layer, Map};
@@ -33,7 +33,7 @@ pub enum Change {
 pub struct LayerLook {
     /// The layer, its rows, raster and caches taken out.
     layer: Layer,
-    rows: Weak<Vec<Feature>>,
+    rows: Weak<rustgis_data::Table>,
     raster: Option<RasterLook>,
 }
 
@@ -84,6 +84,7 @@ fn bare(layer: &Layer) -> Layer {
         synced: _,
         connection,
         anonymous,
+        credit,
         instance_id,
         replacement_rev,
         // Caches, emptied below.
@@ -135,7 +136,7 @@ fn bare(layer: &Layer) -> Layer {
         mask: mask.clone(),
         raster_mask: raster_mask.clone(),
         display_filters: display_filters.clone(),
-        aggregation: *aggregation,
+        aggregation: aggregation.clone(),
         extrusion: extrusion.clone(),
         line_strokes: line_strokes.clone(),
         fill_layers: fill_layers.clone(),
@@ -164,6 +165,7 @@ fn bare(layer: &Layer) -> Layer {
         synced: None,
         connection: connection.clone(),
         anonymous: *anonymous,
+        credit: credit.clone(),
         instance_id: *instance_id,
         replacement_rev: *replacement_rev,
         projected: projected.clone(),
@@ -263,6 +265,8 @@ impl LayerLook {
             synced: _,
             connection: _,
             anonymous: _,
+            // Shown in the map's credit line, drawn over the layers, not in the layer's picture.
+            credit: _,
             instance_id,
             replacement_rev,
             // Caches worked out from the rows, which are compared themselves.
@@ -351,7 +355,20 @@ fn same_time(a: Option<&crate::time::TimeBinding>, b: Option<&crate::time::TimeB
 
 /// Whether two datasets hold what a frame draws alike, their rows aside (compared by allocation).
 fn same_dataset(a: &Dataset, b: &Dataset) -> bool {
-    let Dataset { name, geometry_type, fields, features: _, source, crs, crs_incomplete, zm_dropped, windowed, held_in, shown_in } = a;
+    let Dataset {
+        name,
+        geometry_type,
+        fields,
+        features: _,
+        source,
+        dbf_encoding: _,
+        crs,
+        crs_incomplete,
+        zm_dropped,
+        windowed,
+        held_in,
+        shown_in,
+    } = a;
     *name == b.name
         && *geometry_type == b.geometry_type
         && *fields == b.fields
@@ -556,12 +573,7 @@ mod tests {
         assert_eq!(change(|l| l.min_scale = Some(1000.0)), Change::Drawn);
         assert_eq!(change(|l| l.renderer = Renderer::Single(crate::Symbol { fill: Rgba::rgb(1, 2, 3), ..l.symbol(0) })), Change::Drawn);
         // A row's value or geometry, however small the edit.
-        assert_eq!(
-            change(|l| if let Some(f) = l.dataset.features.get_mut(0) {
-                f.attrs = vec![Value::Int(7)]
-            }),
-            Change::Drawn
-        );
+        assert_eq!(change(|l| drop(l.dataset.features.set_value(0, 0, Value::Int(7)))), Change::Drawn);
         assert_eq!(change(|l| l.dataset.push(None, vec![Value::Int(8)])), Change::Drawn);
         assert_eq!(change(|l| l.touch_geometry()), Change::Drawn);
     }

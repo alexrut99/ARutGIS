@@ -1,6 +1,6 @@
 # Roadmap
 
-_Last reviewed: 2026-11-30 (v0.9.0). Reviewed at each release; if this date is old, trust the
+_Last reviewed: 2026-12-06 (v0.10.0). Reviewed at each release; if this date is old, trust the
 linked issues over this page._
 
 This page lists the work planned for RustGIS and where help is most useful; details of each item
@@ -69,11 +69,8 @@ The shared pieces the everyday workflow stands on.
 ### Correct results
 A result is right, or RustGIS says what it lost or assumed
 ([AGENTS.md](AGENTS.md#never-silent)).
-- Known silent losses: DXF polyface faces with missing vertices and unreadable supplied Z outside 3D POLYLINE vertices; and the text
-  reader loss listed as `Silent` in `crates/engine/tests/integration/never_silent_reading.rs`:
-  attribute fields/values in XLSB short-cell workbooks (the original SheetJS 0.18.5 clean
-  workbook retains its point but no attributes, without a notice). A fix makes
-  its case `Said` or `Imported` _(open)_.
+- Known silent losses still to cover: DXF unreadable extrusion Z (group 230); XLSB cached formula errors (`BrtFmlaError`) and
+  rich inline strings (`BrtCellRString`) skipped by the workbook reader _(open)_.
 - Lossy sample files in `never_silent_reading.rs` for the readers it doesn't cover yet:
   remaining distinct loss families and parser paths (see the finite
   [coverage inventory](crates/engine/testdata/reading-losses/README.md#coverage-boundaries)). It covers GeoJSON, TopoJSON, CSV,
@@ -148,9 +145,7 @@ Big layers work, or say plainly where they stop
   ([#891](https://github.com/opengeos/RustGIS/issues/891)).
 - Waiting on upstream releases: Control-click menus on macOS
   ([#707](https://github.com/opengeos/RustGIS/issues/707)) and asking to save on ⌘Q
-  ([#966](https://github.com/opengeos/RustGIS/issues/966)), both on winit; FlatGeobuf export in
-  the web app, on a `flatgeobuf` crate release
-  ([#1111](https://github.com/opengeos/RustGIS/issues/1111)).
+  ([#966](https://github.com/opengeos/RustGIS/issues/966)), both on winit.
 - Docs: a pass over the user guide and the comparison pages against the app today, and short task
   tutorials for newcomers: buffer, select and export a list; edit a layer and save the result; a
   print layout _(open)_.
@@ -206,9 +201,10 @@ On top of the expression language:
 And alongside it:
 - Label placement: candidate positions, conflicts, obstacles and fitting
   ([#995](https://github.com/opengeos/RustGIS/issues/995)) (a weight and clearance per label
-  class, duplicate labels removed, a polygon's label where its text fits best, and line labels
-  that try the other side or stretch along the line are done).
-- Kernel density (heat map) as a renderer; point clustering.
+  class, duplicate labels removed, a polygon's label where its text fits best, line labels that
+  try the other side or stretch along the line, point and polygon labels on two lines, and labels
+  that keep off other layers' points, lines and fills by an obstacle weight are done).
+- Point clustering (heat maps are done).
 - QGIS SVG markers from QGIS's own SVG library, brought in by the style importer (PNG, JPEG and
   SVG marker images are done, an SVG in its style's colours,
   [#2266](https://github.com/opengeos/RustGIS/issues/2266)), image fill patterns and a symbol
@@ -227,7 +223,6 @@ And alongside it:
   [#596](https://github.com/opengeos/RustGIS/issues/596)).
 
 ### Edit
-- Selecting and deleting rows of a standalone table (its cells, rows and fields are editable).
 - Shared edges, so that moving one polygon boundary moves its neighbour's too
   ([#872](https://github.com/opengeos/RustGIS/issues/872)). Coincident vertices already move
   together (`edit.moveSharedVertex`, with Shared Vertices on); boundaries with different vertex
@@ -235,7 +230,6 @@ And alongside it:
 - Traverse closure for `edit.traverse`: a misclosure report, an optional compass-rule adjustment,
   curve legs and a form.
 - Editor tracking fields (created/edited by and at).
-- Attribute table columns: rename (hide and reorder are done) _(open)_.
 - Attribute forms: widgets, constraints and conditional visibility, on top of domains and
   subtypes.
 

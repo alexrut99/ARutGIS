@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use rustgis_data::{Feature, Geometry};
+use rustgis_data::Geometry;
 use rustgis_geom::{Coord, lonlat_to_merc};
 use rustgis_map::Map;
 
@@ -61,7 +61,7 @@ pub struct Outline {
 /// read again only after an edit, a new query or a projection defined anew (which keeps the rows
 /// and changes their system). One that can't be read is kept too, so a block whose `where` picks
 /// nothing isn't looked for again every frame.
-type Kept = (Weak<Vec<Feature>>, rustgis_data::raster::Crs, String, Option<String>, Option<String>, Option<Arc<Outline>>);
+type Kept = (Weak<rustgis_data::Table>, rustgis_data::raster::Crs, String, Option<String>, Option<String>, Option<Arc<Outline>>);
 static LAST: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 /// How many outlines [`LAST`] keeps (maps drawn side by side, a layout's frames).
 const KEPT: usize = 4;

@@ -217,13 +217,13 @@ fn build_package(
     };
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut budget = most_unpacked() / 2;
-    // Each local archive goes in beside the project, its layer reading it from there.
+    // Each local tile source goes in beside the project, its layer reading it from there.
     let (mut online, mut unread, mut uploaded) = (Vec::new(), Vec::new(), Vec::new());
     let mut taken = std::collections::HashSet::new();
     progress::begin(map.tiles.len());
     for t in &mut map.tiles {
         progress::step(1).map_err(|e| e.to_string())?;
-        let Some(file) = t.archive_file().map(str::to_string) else {
+        let Some(file) = t.local_file().map(str::to_string) else {
             // An archive added to the web app lives in its memory, not in a file to put in.
             if t.url.starts_with(rustgis_map::tiles::UPLOAD) {
                 uploaded.push(t.name.clone());
@@ -232,6 +232,10 @@ fn build_package(
             }
             continue;
         };
+        if rustgis_map::paths::is_project_relative(&file) {
+            unread.push(format!("{} ({})", t.name, rustgis_map::paths::unknown_folder(&file)));
+            continue;
+        }
         match crate::project::read_file(Path::new(&file), budget) {
             Ok(bytes) => {
                 budget = budget.saturating_sub(bytes.len() as u64);
@@ -247,6 +251,7 @@ fn build_package(
                             .collect()
                     },
                 );
+                let stem = plain_name(&stem);
                 let mut name = stem.clone();
                 for n in 2.. {
                     if taken.insert(name.to_ascii_lowercase()) {
@@ -256,6 +261,9 @@ fn build_package(
                 }
                 t.url = format!("{BASEMAPS}/{name}");
                 entries.push((t.url.clone(), bytes));
+                if t.kind == rustgis_map::tiles::TileKind::Style {
+                    online.push(t.name.clone());
+                }
             }
             Err(e) => unread.push(format!("{} ({e})", t.name)),
         }
@@ -278,7 +286,7 @@ fn build_package(
         );
     }
     if !unread.is_empty() {
-        archive_error(s, format!("{} tile archive(s) couldn't be put in the field package: {}", unread.len(), unread.join(", ")));
+        archive_error(s, format!("{} tile source file(s) couldn't be put in the field package: {}", unread.len(), unread.join(", ")));
     }
     // The photos the features name go with them: going out, those named here, the features
     // naming them as before (the phone points them at the unpacked files); coming back, those
@@ -1970,7 +1978,7 @@ pub(crate) fn project_in_within(
                     crate::notice_text::NoticeText::format(
                         "The field package's photo index couldn't be read ({reason}): its photos keep the names they have at home, which may not be on this device.",
                         [("reason", e.into())],
-                    ),
+                    ).into(),
                 ));
                 Default::default()
             }
@@ -2021,7 +2029,7 @@ pub(crate) fn project_in_within(
             crate::notice_text::NoticeText::format(
                 "{count} photo(s) the field package lists aren't in it: their features keep the names they have at home, which may not be on this device.",
                 [("count", absent.len().to_string().into())],
-            ),
+            ).into(),
         ));
     }
     if !unshown.is_empty() {
@@ -2030,7 +2038,7 @@ pub(crate) fn project_in_within(
             crate::notice_text::NoticeText::format(
                 "{count} photo(s) the field package brought from home keep the names they have there, because the unpack folder is not UTF-8: they don't show on this device.",
                 [("count", unshown.len().to_string().into())],
-            ),
+            ).into(),
         ));
     }
     if relative > 0 {
@@ -2039,7 +2047,7 @@ pub(crate) fn project_in_within(
             crate::notice_text::NoticeText::format(
                 "{count} unpacked field photo reference(s) kept their relative paths because the unpack folder is not UTF-8. They may stop resolving after Save As or recovery.",
                 [("count", relative.to_string().into())],
-            ),
+            ).into(),
         ));
     }
     Ok((project, named))
@@ -2326,6 +2334,65 @@ mod tests {
         assert_eq!(again, temp.path().join("unpacked 2"));
         unpack_into(&bytes, &again).unwrap();
         assert!(into.join("basemaps/site.mbtiles").is_file() && again.join("basemaps/site.mbtiles").is_file());
+    }
+
+    /// The phone receives the style document; its web sources still need a connection.
+    #[test]
+    fn field_package_carries_a_local_style_file() {
+        for (file_name, packed_name) in [
+            ("style.json", "style.json"),
+            // Unix can create a name that Windows cannot unpack unchanged.
+            #[cfg(unix)]
+            ("CON.json", "_CON.json"),
+        ] {
+            let temp = Temp::new("local-style");
+            let file = temp.path().join(file_name);
+            let doc = br#"{"version":8,"sources":{},"layers":[]}"#;
+            std::fs::write(&file, doc).unwrap();
+            let mut s = sample();
+            s.map_mut().tiles.push(TileLayer::new("Local style", TileKind::Style, file.display().to_string()));
+            let mark = s.notice_mark();
+            let (_, bytes) = package(&mut s, &json!({"name":"Survey", "extent":[-20,-40,60,40]})).unwrap();
+            let entries = rustgis_data::zip::read(&bytes).unwrap();
+            let packaged = format!("basemaps/{packed_name}");
+            assert_eq!(entries.iter().find(|(name, _)| name == &packaged).unwrap().1, doc);
+            assert!(s.notices_since(mark).iter().any(|n| n.text.contains("Local style") && n.text.contains("online")));
+            assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("tile source file(s) couldn't")));
+            let into = temp.path().join("unpacked");
+            let text = unpack_into(&bytes, &into).unwrap().0;
+            let project = project_in(&text, &into).unwrap();
+            let tile = project.maps[0].tiles.iter().find(|t| t.name == "Local style").unwrap();
+            assert_eq!(Path::new(&tile.url), into.join(packaged));
+        }
+    }
+
+    /// An unbound project path must not pick up a same-named source in the process directory.
+    #[test]
+    fn field_package_leaves_unbound_relative_tile_sources_out_and_names_them() {
+        let serial = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = format!("rustgis-field-relative-{}-{serial}", std::process::id());
+        // Keep the process directory unchanged: other tests may be reading files concurrently.
+        let temp = Temp(std::env::current_dir().unwrap().join(&folder));
+        std::fs::create_dir(temp.path()).unwrap();
+        let mut s = sample();
+        s.map_mut().tiles.clear();
+        for (name, kind, file) in [
+            ("Style", TileKind::Style, "style.json"),
+            ("PMTiles", TileKind::PmTiles, "map.pmtiles"),
+            ("MBTiles", TileKind::MbTiles, "map.mbtiles"),
+        ] {
+            std::fs::write(temp.path().join(file), br#"{"version":8,"sources":{},"layers":[]}"#).unwrap();
+            s.map_mut().tiles.push(TileLayer::new(name, kind, format!("{folder}/{file}")));
+        }
+        let mut s = Session::new(Project::from_json(&serde_json::to_string(&s.project).unwrap()).unwrap());
+        assert!(s.map().tiles.iter().all(|t| t.error.as_ref().is_some_and(|e| e.contains("folder"))));
+        let mark = s.notice_mark();
+        let (_, bytes) = package(&mut s, &json!({"name":"Survey", "extent":[-20,-40,60,40]})).unwrap();
+        let entries = rustgis_data::zip::read(&bytes).unwrap();
+        assert!(entries.iter().all(|(name, _)| !name.starts_with("basemaps/")), "no source is read from the process directory");
+        let notice = s.notices_since(mark).iter().find(|n| n.text.starts_with("3 tile source file(s) couldn't")).unwrap();
+        assert!(notice.text.contains("Style") && notice.text.contains("PMTiles") && notice.text.contains("MBTiles"));
+        assert!(notice.text.contains("folder, which isn't known"));
     }
 
     #[test]
@@ -2653,7 +2720,7 @@ mod tests {
             project
                 .take_read_notices(&[crate::project::ReadPart::Maps])
                 .iter()
-                .map(crate::notice_text::NoticeText::english)
+                .map(crate::project::ReadNotice::english)
                 .filter(|notice| notice.contains("unpacked field photo reference"))
                 .collect::<Vec<_>>()
         };
@@ -3011,7 +3078,7 @@ mod tests {
         let text = unpack_into(&out, &unpacked).unwrap().0;
         let index = unpacked.join("photos").join("index.tsv");
         let notes = |project: &mut Project| -> Vec<String> {
-            project.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::notice_text::NoticeText::english).collect()
+            project.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::project::ReadNotice::english).collect()
         };
         // A photo the index lists that the package doesn't hold: counted.
         let listed = std::fs::read_to_string(&index).unwrap();
@@ -3040,13 +3107,13 @@ mod tests {
         std::fs::remove_file(&index).unwrap();
         let mut missing = project_in(&text, &unpacked).unwrap();
         let said: Vec<String> =
-            missing.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::notice_text::NoticeText::english).collect();
+            missing.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::project::ReadNotice::english).collect();
         assert!(said.iter().any(|t| t.contains("missing beside the photos")), "{said:?}");
         // The index damaged: a folder where the file was.
         std::fs::create_dir(&index).unwrap();
         let mut project = project_in(&text, &unpacked).unwrap();
         let opened_notes: Vec<String> =
-            project.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::notice_text::NoticeText::english).collect();
+            project.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::project::ReadNotice::english).collect();
         assert!(opened_notes.iter().any(|t| t.starts_with("The field package's photo index couldn't be read")), "{opened_notes:?}");
         let mut field = opened(project);
         field.opened_package = Some(temp.path().join("sent.rgisfield"));
@@ -3107,7 +3174,7 @@ mod tests {
         let text = unpack_into(&out, &unpacked).unwrap().0;
         let mut project = project_in(&text, &unpacked).unwrap();
         let said: Vec<String> =
-            project.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::notice_text::NoticeText::english).collect();
+            project.take_read_notices(&[crate::project::ReadPart::Maps]).iter().map(crate::project::ReadNotice::english).collect();
         assert!(said.iter().any(|t| t.starts_with("1 photo(s) the field package brought from home keep the names")), "{said:?}");
         assert_eq!(value(&Session::new(project), "Cities", 0, "photos"), photo.display().to_string());
     }

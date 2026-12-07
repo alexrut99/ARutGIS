@@ -13,6 +13,19 @@ mod annotation;
 mod diagram;
 mod expr;
 mod labels;
+mod layout;
+#[cfg(test)]
+mod layout_atlas_tests;
+#[cfg(test)]
+mod layout_grid_tests;
+#[cfg(test)]
+mod layout_legend_tests;
+#[cfg(test)]
+mod layout_surround_tests;
+#[cfg(test)]
+mod layout_table_tests;
+#[cfg(test)]
+mod layout_tests;
 mod raster;
 mod renderer;
 mod source;
@@ -31,6 +44,10 @@ use crate::effects::Blend;
 use crate::symbology::{Labeling, LineStroke, MarkerRotation, Renderer};
 pub use annotation::{Annotation, MAX_ITEMS as MAX_ANNOTATIONS};
 pub use expr::{reads_measure, to_sql};
+pub use layout::{
+    ATLAS_TEXTS_LEFT, LayoutFrame, LayoutPicture, LayoutSeries, LayoutTable, MAX_LAYOUTS, ProjectLayout, atlas_texts, picture_named,
+    unquoted_field,
+};
 use rustgis_data::loss::LossCode;
 pub use source::{
     ImageSource, MAX_MEMORY_FIELDS, Source, VirtualFrom, WebOptions, check_resolved_image_source, is_drive_relative, is_relative,
@@ -137,6 +154,21 @@ impl Report {
         self.note_coded(layer, kind, None, text.into());
     }
 
+    /// Takes `other`'s notes as notes about `layer`, each with its count and loss code.
+    /// `other`'s closing notes (past its cap) are counted in this report's, never listed.
+    pub(crate) fn merge_as(&mut self, layer: &str, other: &Report) {
+        for (i, n) in other.notes.iter().enumerate() {
+            if other.closing.get(&(n.kind, n.loss)) == Some(&i) {
+                self.count_past_cap(n.kind, n.loss, other.more.get(&(n.kind, n.loss)).copied().unwrap_or(n.count));
+                continue;
+            }
+            // Once per occurrence, so a note past the cap is counted in the closing note too.
+            for _ in 0..n.count {
+                self.note_coded(layer, n.kind, n.loss, n.text.clone());
+            }
+        }
+    }
+
     fn note_coded(&mut self, layer: &str, kind: NoteKind, loss: Option<LossCode>, text: String) {
         let key: NoteKey = (layer.to_string(), kind, loss, text);
         if let Some(n) = self.index.get(&key).and_then(|&i| self.notes.get_mut(i)) {
@@ -146,23 +178,30 @@ impl Report {
             let (layer, kind, loss, text) = key;
             self.notes.push(Note { layer, kind, text, count: 1, loss });
         } else {
-            // Past the cap, a new note is counted in the one closing note of its kind and code,
-            // never listed itself (a loss keeps its code there).
-            let at = (kind, loss);
-            let more = self.more.get(&at).copied().unwrap_or(0).saturating_add(1);
-            let text = format!("{more} more note(s) not listed");
-            match self.closing.get(&at).copied().and_then(|i| self.notes.get_mut(i)) {
-                Some(closing) => {
-                    closing.text = text;
-                    closing.count = closing.count.saturating_add(1);
-                }
-                None => {
-                    self.notes.push(Note { layer: String::new(), kind, text, count: 1, loss });
-                    self.closing.insert(at, self.notes.len() - 1);
-                }
-            }
-            self.more.insert(at, more);
+            self.count_past_cap(kind, loss, 1);
         }
+    }
+
+    /// Past the cap, `n` new notes are counted in the one closing note of their kind and code,
+    /// never listed themselves (a loss keeps its code there).
+    fn count_past_cap(&mut self, kind: NoteKind, loss: Option<LossCode>, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let at = (kind, loss);
+        let more = self.more.get(&at).copied().unwrap_or(0).saturating_add(n);
+        let text = format!("{more} more note(s) not listed");
+        match self.closing.get(&at).copied().and_then(|i| self.notes.get_mut(i)) {
+            Some(closing) => {
+                closing.text = text;
+                closing.count = closing.count.saturating_add(n);
+            }
+            None => {
+                self.notes.push(Note { layer: String::new(), kind, text, count: n, loss });
+                self.closing.insert(at, self.notes.len() - 1);
+            }
+        }
+        self.more.insert(at, more);
     }
 
     pub fn approximated(&mut self, layer: &str, text: impl Into<String>) {
@@ -186,17 +225,26 @@ impl Report {
     }
 
     /// Withdraws a provisional plain note once checking against the destination fields disproves it.
+    /// Found among the notes themselves, not the index, so a note renamed for the layer it went on
+    /// (a style read beside a file under the file's name) is found too.
     fn forget(&mut self, layer: &str, kind: NoteKind, text: &str) {
-        let key: NoteKey = (layer.to_string(), kind, None, text.to_string());
-        let Some(&at) = self.index.get(&key) else { return };
+        let Some(at) = self.notes.iter().position(|n| n.layer == layer && n.kind == kind && n.loss.is_none() && n.text == text) else {
+            return;
+        };
         if let Some(note) = self.notes.get_mut(at)
             && note.count > 1
         {
             note.count -= 1;
             return;
         }
-        self.notes.retain(|n| n.layer != layer || n.kind != kind || n.loss.is_some() || n.text != text);
-        self.index = self.notes.iter().enumerate().map(|(i, n)| ((n.layer.clone(), n.kind, n.loss, n.text.clone()), i)).collect();
+        self.notes.remove(at);
+        // The index follows: its entry goes, the ones after it move up (no rebuild).
+        self.index.retain(|_, i| *i != at);
+        for i in self.index.values_mut() {
+            if *i > at {
+                *i -= 1;
+            }
+        }
         // The closing notes moved up with the rest.
         self.closing.clear();
         for (&(kind, loss), &more) in &self.more {
@@ -227,11 +275,26 @@ pub struct Style {
     pub symbol_by: Option<crate::symbol_by::SymbolBy>,
     pub reference_scale: Option<f64>,
     pub labels: Option<Labeling>,
+    /// Its polygons raised (QGIS's 2.5D renderer), the height in the layer's units until
+    /// [`Style::check_extrusion`] makes it metres where the layer is added; `Some(None)`: a 2.5D
+    /// renderer whose height can't be read, so the polygons lie flat (one the layer had is taken
+    /// off).
+    pub extrusion: Option<Option<crate::effects::Extrusion>>,
+    /// What the extrusion draws otherwise than QGIS (its angle, walls, shadow), noted where it was
+    /// read and taken back where the layer it goes on lies flat. Import metadata only.
+    pub extrusion_notes: Vec<String>,
+    /// What a 2.5D layer left flat draws otherwise than QGIS (its farthest-first order), said
+    /// only where it lies flat ([`Style::left_flat`]). Import metadata only.
+    pub extrusion_flat_notes: Vec<String>,
     /// Its diagram: a pie or bar chart on each feature.
     pub diagram: Option<crate::DiagramSettings>,
     /// The scaled diagram's original classification, for checking once the destination fields
     /// are known. Import metadata only, not a saved diagram setting.
     pub diagram_by: Option<String>,
+    /// Drawn by categories or rules, one of them QGIS's "all other values" (a category of an
+    /// empty or NULL value, an ELSE rule taken as the rest), whatever its symbol: a legend's
+    /// `<all other values>` row. Import metadata only, not a saved setting.
+    pub other_values: bool,
     /// 0 opaque to 100 invisible.
     pub transparency: Option<f32>,
     /// The field whose dates the time slider reads (QGIS's time settings). Not applied by
@@ -531,6 +594,84 @@ impl Style {
         if let Some(d) = self.diagram.as_ref().filter(|_| !layer.graphics) {
             layer.diagram = Some(d.clone());
         }
+        // Only a polygon layer stands up.
+        if let Some(x) = self.extrusion.as_ref().filter(|_| layer.geometry_type() == rustgis_data::GeometryType::Polygon) {
+            layer.extrusion.clone_from(x);
+        }
+    }
+
+    /// Checks an applied 2.5D extrusion against the layer it went on: its height field must be
+    /// one of the layer's, and its height, in the layer's units as QGIS reads it, becomes metres
+    /// (feet times 0.3048); a layer in degrees, whose height QGIS reads as degrees, or one whose
+    /// field is missing (QGIS's height is then empty), lies flat. Noted either way; the notes on
+    /// how it is raised are the caller's to take back ([`Style::left_flat`]) where
+    /// the layer isn't raised in the end, once whatever left it flat. The heights are counted in
+    /// one pass over the rows, a comparison each, with no Cancel check.
+    pub fn check_extrusion(&self, layer: &mut crate::Layer, name: &str, report: &mut Report) {
+        let Some(Some(x)) = &self.extrusion else { return };
+        // The system its rows are held in: a layer read in place holds its source's (the file's
+        // own, or a database table's own), which its rows take only at its first view.
+        let crs = match &layer.source {
+            // Not open yet: its units unknown, said where it is raised.
+            Some(src) if !src.is_open() => None,
+            Some(src) => Some(src.coord_crs()),
+            None => Some(layer.dataset.coord_crs()),
+        };
+        let flat = if layer.geometry_type() != rustgis_data::GeometryType::Polygon {
+            "its 2.5D renderer, which raises only polygons".to_string()
+        } else if crs.is_some_and(|c| c.is_geographic()) {
+            "its 2.5D height, in degrees as the layer's coordinates are: drawn flat".to_string()
+        } else if let Some(f) = x.field.as_deref().filter(|f| layer.dataset.field_index(f).is_none()) {
+            format!("its 2.5D height from the field `{f}`, which the layer hasn't: drawn flat")
+        } else {
+            // Features whose height is no number, or 0 or less, lie flat (QGIS draws no number
+            // flat, and RustGIS's extrusion rises no lower than the ground): counted, said.
+            if let Some(f) = x.field.as_deref().filter(|_| layer.is_streamed()) {
+                // A layer read in place holds only its view's rows: said, without a count.
+                report.skipped(
+                    name,
+                    format!("the 2.5D height of features whose `{f}` is no number above 0, if there are any (not counted: the layer is read in place): drawn flat"),
+                );
+            } else if let Some((f, i)) = x.field.as_deref().and_then(|f| Some((f, layer.dataset.field_index(f)?))) {
+                let rows = layer.dataset.features.len();
+                let level = (0..rows).filter(|&r| layer.dataset.value(r, i).as_f64().is_none_or(|v| !(v.is_finite() && v > 0.0))).count();
+                if level > 0 {
+                    report.skipped(
+                        name,
+                        format!("the 2.5D height of {level} of {rows} features, whose `{f}` is no number above 0: drawn flat"),
+                    );
+                }
+            }
+            if crs.is_none() {
+                report.approximated(name, "its 2.5D height, taken as metres (the layer's source isn't open to say its units)");
+            }
+            let unit = crs.map_or(1.0, |c| c.metres_per_unit());
+            if let Some(l) = layer.extrusion.as_mut()
+                && unit != 1.0
+            {
+                // (Its metres are its field or height times the factor.)
+                l.factor *= unit;
+            }
+            return;
+        };
+        if layer.geometry_type() == rustgis_data::GeometryType::Polygon {
+            layer.extrusion = None;
+        }
+        report.skipped(name, flat);
+    }
+
+    /// For a layer a 2.5D style didn't raise: takes back the notes on how it is raised (once per
+    /// layer: a note said for two layers of one name counts twice) and, for a feature layer
+    /// (`features`), says what it draws otherwise lying flat.
+    pub fn left_flat(&self, name: &str, features: bool, report: &mut Report) {
+        for t in &self.extrusion_notes {
+            report.forget(name, NoteKind::Approximated, t);
+        }
+        if features {
+            for t in &self.extrusion_flat_notes {
+                report.approximated(name, t.clone());
+            }
+        }
     }
 
     /// Why this style's raster colouring doesn't fit the raster `r` (it reads a band the file
@@ -563,6 +704,8 @@ pub struct Project {
     pub bookmarks: Vec<ProjectBookmark>,
     /// Its relations between layers.
     pub relations: Vec<ProjectRelation>,
+    /// Its print layouts, each page a layout of its own ([`layout`]).
+    pub layouts: Vec<ProjectLayout>,
 }
 
 /// A group of a QGIS project's layer tree.
@@ -642,6 +785,7 @@ pub fn read_project(text: &str, dir: &str, images: &mut ReadImage, report: &mut 
         rotation: 0.0,
         bookmarks: Vec::new(),
         relations: Vec::new(),
+        layouts: Vec::new(),
     };
     // The layer tree (QGIS 2's legend before it): the order layers draw in (top first), which
     // are checked, and their groups.
@@ -767,6 +911,13 @@ pub fn read_project(text: &str, dir: &str, images: &mut ReadImage, report: &mut 
     layers.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));
     project.layers = layers.into_iter().map(|(_, l)| l).collect();
     resolve_virtual_layers(&mut project.layers, report);
+    // The print layouts, after the layers: their legends list the layers as the import made them.
+    project.layouts = layout::read_layouts(
+        root,
+        dir,
+        (&project.title, project.crs.as_deref(), &project.layers, project.main_annotations.as_ref()),
+        report,
+    );
     group_notes(&tree, &blended, &effects, report);
     if !unkept.is_empty() {
         let names = unkept.iter().take(8).map(String::as_str).collect::<Vec<_>>().join(", ");
@@ -1099,14 +1250,10 @@ fn layer_notes(node: Node, layer: &str, report: &mut Report) {
     }
 }
 
-/// Notes the project's parts RustGIS has no place for: print layouts, annotations of QGIS's
-/// older kind and map themes.
+/// Notes the project's parts RustGIS has no place for: annotations of QGIS's older kind and map
+/// themes (print layouts: [`layout::read_layouts`]).
 fn project_notes(root: Node, report: &mut Report) {
     let count = |list: &str, item: &str| child(root, list).map_or(0, |l| l.children().filter(|c| c.has_tag_name(item)).count());
-    let layouts = count("Layouts", "Layout") + root.children().filter(|c| c.has_tag_name("Composer")).count();
-    if layouts > 0 {
-        report.skipped("", format!("its print layouts ({layouts})"));
-    }
     // QGIS 3's older annotations, kept beside the annotation layers (form, HTML, SVG and text
     // balloons).
     let balloons = child(root, "Annotations").map_or(0, |a| a.children().filter(Node::is_element).count());

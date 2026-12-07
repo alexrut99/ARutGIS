@@ -14,7 +14,7 @@ use crate::{LeftPane, RustGisApp};
 /// A part of the window a key can act on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pane {
-    /// The map, layout or ModelBuilder canvas in view. Also before anything was pressed, and in a
+    /// The map, layout or Model Designer canvas in view. Also before anything was pressed, and in a
     /// shell that draws its own interface: the keys act as they do on the map.
     #[default]
     View,
@@ -206,6 +206,12 @@ pub fn follow(app: &mut RustGisApp, ctx: &egui::Context) {
 /// The pane in use.
 pub fn pane(app: &RustGisApp) -> Pane {
     app.ui.in_use.pane
+}
+
+/// Puts `pane` in use, as a press in it does.
+#[cfg(test)]
+pub(crate) fn use_for_tests(app: &mut RustGisApp, pane: Pane) {
+    app.ui.in_use.pane = pane;
 }
 
 /// Whether a mouse button or a finger is down, by this frame's events.

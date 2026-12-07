@@ -27,18 +27,20 @@ pub(super) fn long_commands(boundaries: bool) {
         // A few sample rows and simple shapes exercise the same commands without a world-sized
         // overlay on every retry. Fields, names and renderers remain those of the sample.
         for layer in &mut s.map_mut().layers {
-            layer.dataset.features.truncate(4);
-            for (i, feature) in layer.dataset.features.iter_mut().enumerate() {
-                use rustgis_data::{Coord, Geometry};
-                let x = 10.0 + i as f64 * 0.01;
-                let a = Coord::new(x, 45.0);
-                let b = Coord::new(x + 0.02, 45.03);
-                feature.geometry = feature.geometry.as_ref().map(|g| match g {
-                    Geometry::Point(_) => Geometry::Point(Coord::new(x, 45.005 + i as f64 * 0.005)),
-                    Geometry::Line(_) => Geometry::Line(vec![vec![a, b]]),
-                    _ => Geometry::Polygon(vec![vec![vec![a, Coord::new(b.x, a.y), b, Coord::new(a.x, b.y), a]]]),
-                });
-            }
+            layer.dataset.features.truncate_rows(4);
+            layer.dataset.features.edit_rows(|rows| {
+                for (i, feature) in rows.iter_mut().enumerate() {
+                    use rustgis_data::{Coord, Geometry};
+                    let x = 10.0 + i as f64 * 0.01;
+                    let a = Coord::new(x, 45.0);
+                    let b = Coord::new(x + 0.02, 45.03);
+                    feature.geometry = feature.geometry.as_ref().map(|g| match g {
+                        Geometry::Point(_) => Geometry::Point(Coord::new(x, 45.005 + i as f64 * 0.005)),
+                        Geometry::Line(_) => Geometry::Line(vec![vec![a, b]]),
+                        _ => Geometry::Polygon(vec![vec![vec![a, Coord::new(b.x, a.y), b, Coord::new(a.x, b.y), a]]]),
+                    });
+                }
+            });
             layer.touch_geometry();
         }
     }
@@ -65,6 +67,9 @@ pub(super) fn long_commands(boundaries: bool) {
     s.run("layer.addDataText", &json!({"fileName": "training.geojson", "text": training.to_string()})).unwrap();
     s.run("layout.new", &json!({"page": "a4", "orientation": "landscape", "template": "blank"})).unwrap();
     s.run("layout.addFrame", &json!({"x": 20, "y": 20, "w": 150, "h": 150})).unwrap();
+    // A sorted table and a chart read their layer's rows as the page is drawn (#3493).
+    s.run("layout.addElement", &json!({"kind": "table", "layer": "Cities", "sort": "pop_max"})).unwrap();
+    s.run("layout.addElement", &json!({"kind": "chart", "layer": "Cities", "field": "pop_max"})).unwrap();
     // A layer read from a Shapefile, edited, to publish.
     s.run("share.exportLayer", &json!({"layer": "Cities", "path": out("towns.shp")})).unwrap();
     s.run("layer.addData", &json!({"path": out("towns.shp"), "name": "towns"})).unwrap();
@@ -227,19 +232,90 @@ pub(super) fn long_commands(boundaries: bool) {
         s.run("share.exportLayer", &json!({"layer": "Cities", "path": out(file)})).unwrap();
         read(&s, "layer.addData", &json!({"path": out(file), "stream": true}));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = out("tiled.tif");
+        std::fs::write(&path, rustgis_data::raster::cog::example(32, 16)).unwrap();
+        crate::cmd::raster::HELD_WHOLE.with(|limit| {
+            let before = limit.replace(Some(1));
+            read(&s, "layer.addData", &json!({"path": path}));
+            limit.set(before);
+        });
+    }
     // Past the first few thousand features, the GeoJSON scan looks at Cancel again.
     let many: Vec<Value> = (0..4097)
         .map(|i| json!({"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [10.0 + f64::from(i) * 1e-4, 45.0]}}))
         .collect();
     std::fs::write(out("many.geojson"), json!({"type": "FeatureCollection", "features": many}).to_string()).unwrap();
     read(&s, "layer.addData", &json!({"path": out("many.geojson"), "stream": true}));
+    // A QGIS style beside a file is read after it on the same read, its checks part of the read's
+    // (#882 piece 15): a Cancel at any of them lands neither the layer nor its style.
+    s.run("share.exportLayer", &json!({"layer": "Cities", "path": out("styled.geojson")})).unwrap();
+    std::fs::write(out("styled.qml"), r#"<qgis version="3.40.0"><layerOpacity>0.4</layerOpacity></qgis>"#).unwrap();
+    read(&s, "layer.addData", &json!({"path": out("styled.geojson")}));
+    // Creating a class column also visits every feature, on the same field-edit worker.
+    {
+        let mut classes = Session::new(Project::default());
+        // The shared harness renames Cities to seed Undo/Redo before each cancellation.
+        let mut data = rustgis_data::Dataset::new("Cities", rustgis_data::GeometryType::Polygon, vec![]);
+        for _ in 0..3 {
+            data.push(None, vec![]);
+        }
+        let layer = classes.map_mut().add_dataset(data);
+        classes.active_layer = Some(layer);
+        read(&classes, "edit.addField", &json!({"layer":layer,"name":"class","type":"text"}));
+    }
     // Original TIFF headers share the read queue and both cancellation sweeps.
     read(&s, "raster.imageGrid", &json!({"layer": dem}));
+    {
+        let mut point = Session::new(s.project.clone());
+        let id = point.map().layers.iter().find(|l| l.name == dem).unwrap().id;
+        let layer = point.map_mut().layer_mut(id).unwrap();
+        let raster = layer.raster.as_mut().unwrap();
+        raster.in_place = true;
+        raster.path = Some(out("tile.tif"));
+        let r = raster.data.as_ref().unwrap();
+        let at = r.crs.transformer().unwrap().to_lonlat(r.transform.to_world(0.5, 0.5)).unwrap();
+        read(&point, "identify", &json!({"lon": at.x, "lat": at.y, "mode": "visible"}));
+        read(&point, "raster.spectral", &json!({"layer":id,"points":[[at.x,at.y],[at.x,at.y]]}));
+        read(&point, "raster.spectral", &json!({"layer":id,"zone":"Squares"}));
+        let surface = point.map().layer(id).unwrap().name.clone();
+        point.map_mut().editing.settings.elevation = rustgis_map::design::Elevation::Surface(surface);
+        let target = point.map_mut().add_dataset(rustgis_data::Dataset::new("Surface points", rustgis_data::GeometryType::Point, vec![]));
+        let geometry = json!({"type":"Point","coordinates":[at.x,at.y]});
+        read(&point, "edit.addFeature", &json!({"layer":target,"geometry":geometry}));
+        read(&point, "edit.addPoint", &json!({"layer":target,"x":at.x,"y":at.y}));
+        let text = json!({"type":"FeatureCollection","features":[{"type":"Feature","geometry":geometry,"properties":{}}]}).to_string();
+        read(&point, "edit.paste", &json!({"layer":target,"text":text}));
+        let lines = point.map_mut().add_dataset(rustgis_data::Dataset::new("Surface lines", rustgis_data::GeometryType::Polyline, vec![]));
+        read(&point, "edit.traverse", &json!({"layer":lines,"start":[at.x,at.y],"legs":[{"distance":1.,"bearing":90.}]}));
+        let polygons =
+            point.map_mut().add_dataset(rustgis_data::Dataset::new("Surface polygons", rustgis_data::GeometryType::Polygon, vec![]));
+        let merc = rustgis_geom::lonlat_to_merc(at);
+        read(&point, "edit.addBox", &json!({"layer":polygons,"box":{"center":[merc.x,-merc.y],"width":1.,"height":1.,"angle":0.}}));
+        read(&point, "edit.addCircle", &json!({"layer":polygons,"circle":{"center":[merc.x,-merc.y],"radius":1.}}));
+    }
     // A PDF's page is read on the same queue: the file, then its drawing, Cancel looked at between
     // (#2336).
-    s.run("layout.new", &json!({"page": "a4", "template": "map"})).unwrap();
+    // A small page: the sweep draws, measures and compares all its pixels at each check. At 50 mm it
+    // looks at Cancel as often as an A4 page does (32 times); at 25 mm, only 18.
+    s.run("layout.new", &json!({"width": 50, "height": 50, "template": "map"})).unwrap();
     s.run("layout.export", &json!({"path": out("page.pdf"), "dpi": 36, "allPages": false})).unwrap();
     read(&s, "layer.addData", &json!({"path": out("page.pdf")}));
+    // A Parquet table's contents, decoded and read whole ahead (#3539).
+    {
+        use base64::Engine;
+        let mut table = rustgis_data::Dataset::new(
+            "t",
+            rustgis_data::GeometryType::None,
+            vec![rustgis_data::Field::new("n", rustgis_data::FieldType::Integer)],
+        );
+        for i in 0..64 {
+            table.features.push_row(rustgis_data::Feature { id: i + 1, geometry: None, attrs: vec![rustgis_data::Value::Int(i as i64)] });
+        }
+        let data = base64::engine::general_purpose::STANDARD.encode(rustgis_data::source::parquet::write(&table).unwrap());
+        read(&s, "layer.addDataBytes", &json!({"fileName": "t.parquet", "data": data}));
+    }
     read(&s, "table.statistics", &json!({"layer": "Cities", "field": "pop_max"}));
     read(&s, "data.similar", &json!({"layer": "Cities", "row": 0, "fields": ["pop_max"], "count": 2}));
     // The topology worker evaluates the primary query before its geometric check.
@@ -306,7 +382,9 @@ pub(super) fn long_commands(boundaries: bool) {
         <layer-tree-layer id="Place" checked="Qt::Checked"/><layer-tree-layer id="Table" checked="Qt::Checked"/></layer-tree-group><projectlayers>
         <maplayer type="vector"><id>Place</id><datasource>./place.geojson</datasource><layername>Place</layername><provider>ogr</provider></maplayer>
         <maplayer type="vector"><id>Table</id><datasource>file:./place.csv?type=csv&amp;xField=x&amp;yField=y</datasource><layername>Table</layername><provider>delimitedtext</provider></maplayer>
-        </projectlayers></qgis>"#;
+        </projectlayers>
+        <Layouts><Layout name="Sheet"><PageCollection><LayoutItem type="65638" position="0,0,mm" size="210,297,mm"/></PageCollection>
+        <LayoutItem type="65641" labelText="Sheet" position="10,10,mm" size="100,10,mm"/></Layout></Layouts></qgis>"#;
     std::fs::write(out("import.qgs"), project).unwrap();
     read(&s, "project.importQgis", &json!({"path": out("import.qgs")}));
 
@@ -319,6 +397,7 @@ pub(super) fn long_commands(boundaries: bool) {
         ("edit.deleteField", json!({"table": "calc", "field": "day"})),
         ("edit.convertField", json!({"table": "calc", "field": "day", "type": "date", "format": "%m/%d/%Y"})),
         ("edit.calculateField", json!({"table": "calc", "field": "n", "expression": "n * 2"})),
+        ("edit.delete", json!({"table": "calc", "rows": [0]})),
     ];
     assert_eq!(listed(&edits), crate::cmd::edit::TABLE_EDITS.iter().map(|(id, ..)| *id).collect(), "add a new table worker here");
     for (command, p) in edits {
@@ -554,6 +633,16 @@ fn history(s: &Session) -> Value {
 /// A fresh session with meaningful Undo and Redo, on the same fixture, for each boundary.
 fn session(fixture: &Session) -> Session {
     let mut s = Session::new(fixture.project.clone());
+    // restore recreates the same fixture bytes with new file identities between runs. Refresh
+    // only at this fresh-session boundary, never before the immediate retry after Cancel.
+    for layer in &mut s.map_mut().layers {
+        if let Some(raster) = layer.raster.as_mut().filter(|r| r.in_place)
+            && let (Some(path), Some(data)) = (&raster.path, &mut raster.data)
+            && let Some(revision) = rustgis_data::raster::FileRevision::of(std::path::Path::new(path))
+        {
+            std::sync::Arc::make_mut(data).set_source_revision(revision);
+        }
+    }
     s.active_layout = fixture.active_layout;
     s.active_layer = fixture.active_layer;
     for name in ["Cities before", "Cities", "Cities redo"] {
@@ -763,4 +852,72 @@ fn tiny_raster(scene: bool) -> String {
     )
     .unwrap();
     base64::engine::general_purpose::STANDARD.encode(geotiff::write(&raster, 0).unwrap())
+}
+
+/// A public synchronous command is a transaction even when Cancel arrives after several rows.
+#[test]
+fn synchronous_add_field_mid_loop_cancel_restores_rows_fields_and_history() {
+    use rustgis_data::{Dataset, Field, FieldType, GeometryType, Value as Cell, progress};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    struct CancelAfter(AtomicU64);
+    impl progress::Probe for CancelAfter {
+        fn cancelled(&self) -> bool {
+            self.0.load(Ordering::Relaxed) >= 5
+        }
+        fn begin(&self, _: u64) {
+            self.0.store(0, Ordering::Relaxed);
+        }
+        fn advance(&self, n: u64) {
+            self.0.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+    for table in [false, true] {
+        let mut ds = Dataset::new("Rows", GeometryType::Polygon, vec![Field::new("name", FieldType::Text)]);
+        for i in 0..20 {
+            ds.push(None, vec![Cell::Text(format!("row{i}"))]);
+        }
+        let before = ds.clone();
+        let mut s = Session::new(Project::default());
+        let (id, p) = if table {
+            let id = s.project.add_table(ds);
+            (id, json!({"table":id,"name":"class","type":"text"}))
+        } else {
+            let id = s.map_mut().add_dataset(ds);
+            s.active_layer = Some(id);
+            (id, json!({"layer":id,"name":"class","type":"text"}))
+        };
+        let mut seed = p.clone();
+        seed["name"] = json!("temporary");
+        s.run("edit.addField", &seed).unwrap();
+        s.run("edit.undo", &json!({})).unwrap();
+        let depth = s.undo_depth();
+        let redo = s.redo_labels().collect::<Vec<_>>();
+        assert!(!redo.is_empty());
+        for shared in [false, true] {
+            let probe = Arc::new(CancelAfter(AtomicU64::new(0)));
+            let guard = progress::install(Some(probe.clone()));
+            let error = if shared {
+                let op = s.authorize("edit.addField", &p).unwrap();
+                s.invoke(op, crate::policy::Txn::Shared)
+            } else {
+                s.run("edit.addField", &p)
+            }
+            .unwrap_err();
+            drop(guard);
+            assert!(error.contains("cancelled"), "{error}");
+            assert_eq!(probe.0.load(Ordering::Relaxed), 5, "cancellation happened after several row writes");
+            let after = if table { &s.project.table(id).unwrap().dataset } else { &s.map().layer(id).unwrap().dataset };
+            assert_eq!(after.fields, before.fields);
+            assert_eq!(after.features.to_vec(), before.features.to_vec());
+            assert_eq!(s.undo_depth(), depth);
+            assert_eq!(s.redo_labels().collect::<Vec<_>>(), redo);
+        }
+        s.run("edit.addField", &p).unwrap();
+        let after = if table { &s.project.table(id).unwrap().dataset } else { &s.map().layer(id).unwrap().dataset };
+        assert_eq!(after.fields.len(), 2);
+        assert!(after.features.rows().all(|row| row.values().len() == 2 && row.value(1).is_null()));
+    }
 }
