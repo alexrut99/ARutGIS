@@ -1,3 +1,4 @@
+analysis.flood lon lat rise? level? radius? cells? layer? name?
 analysis.interpolate layer field crs? cellSize? power? neighbors? name? ran?
 analysis.lineOfSight layer from to band? observerHeight? targetHeight? name?
 analysis.neighborhood lon lat radius layers? select?
@@ -24,6 +25,8 @@ bookmark.save path
 bookmark.update name map?
 boundaries.add country level? name? text?
 boundaries.countries
+boundaries.thai source level name? text?
+buildings.add3d source? heights? bbox? url? name? answer? features?
 cache.auto on?
 cache.cancel
 cache.empty
@@ -282,33 +285,42 @@ layer.swipe layer? position? off?
 layer.symbolBy layer? size? fill? stroke? strokeWidth? angle?
 layer.symbology layer? type field? expression? classes? maxClasses? method? breaks? ramp? min? max? minSize? maxSize?
 layer.template template name?
+layer.thaiSheetGrid series bbox? datum? zone? name?
 layer.transparency layer? value
 layer.visibility layer? visible?
 layer.zoomTo layer?
 layout.activate name layout
-layout.addElement layout? kind frame? of? text? size? color? bold? italic? align? letterSpacing? rotation? wrap? halo? haloColor? haloWidth? valign? lineSpacing? case? font? fallback? title? subtitle? allClasses? hideOther? showNoData? exclude? layerOrder? columnBreaks? oneRow? columns? textSize? classLabels? patchWidth? patchHeight? patchShape? wrapWidth? titleBold? titleColor? layerNameBold? layerNameColor? labelBold? labelColor? titleSizeFactor? layerNameSizeFactor? labelSizeFactor? sizes? showCounts? showLayerNames? orientation? ticks? tickSide? reverse? fill? width? radius? dash? dir? head? angle? length? image? path? layer? field? label? group? statistic? order? bars? other? stack? values? decimals? barColor? classes? labelAlign? mirror? max? hideLabels? barOutline? form? percent? rows? fields? header? sort? descending? selectedOnly? step? type? crs? short? mgrs? labels? style? tickLength? format? hemisphere? edges? labelOrientation? labelSize? off? name? direction? at? section? band? side? gap? thickness? unit? lineColor? lineWidth? min? guides? outline? units? divisions? subdivisions? divisionsBeforeZero? labelPosition? unitLabel? unitLabelPosition? divisionValue? fit? x? y? w? h? background?
+layout.addElement layout? kind frame? of? text? size? color? bold? italic? align? letterSpacing? rotation? wrap? halo? haloColor? haloWidth? valign? lineSpacing? case? font? fallback? title? subtitle? allClasses? hideOther? showNoData? exclude? layerOrder? columnBreaks? columns? textSize? classLabels? sizes? showCounts? showLayerNames? orientation? ticks? tickSide? reverse? fill? width? radius? dash? dir? head? angle? length? image? path? layer? field? label? group? statistic? order? bars? other? stack? values? decimals? barColor? classes? labelAlign? mirror? max? hideLabels? barOutline? form? percent? rows? fields? header? sort? descending? selectedOnly? step? type? crs? short? mgrs? labels? style? tickLength? format? hemisphere? edges? labelOrientation? labelSize? off? name? direction? at? section? band? side? gap? thickness? unit? lineColor? lineWidth? min? guides? outline? units? divisions? subdivisions? division? unitLabel? unitText? unitPlace? numbers? altColor? barHeight? fit? textColor? titleType? layerType? labelType? patchWidth? patchHeight? linePatch? areaPatch? rowSpacing? layerNames? layerTypes? classTypes? outside? labelFont? halo? labelOffset? edgeOrientations? emphasis? fullCorners? suffix? minorTicks? labelEvery? dmsParts? thousands? second? x? y? w? h? background?
 layout.addFrame layout? shape? points? map? x? y? w? h?
+layout.align layout? elements to page?
 layout.arrange layout? element to
 layout.arrangement favourite? save? arrangement? remove?
 layout.close
+layout.convertLegend layout? element
+layout.copyElements layout? elements
 layout.duplicate name? layout? newName?
 layout.duplicateElement layout? element dx? dy?
 layout.export layout? path dpi? allPages? georeference? pdf?
 layout.frameZoom layout? element? frame? to? layer?
+layout.group layout? elements
 layout.guides layout? x? y? clear?
 layout.import path? text?
 layout.move name? layout? to
-layout.new name? page? orientation? width? height? template?
+layout.moveElements layout? elements dx? dy?
+layout.new name? page? orientation? width? height? template? title? sources? author? utm?
 layout.page layout? page? orientation? width? height? decimal? date? color?
+layout.paste layout? text dx? dy?
 layout.publication profile? extent? crs? name? title? subtitle? sources? reference? note? author? headings? language? scale? locatorMap? locator? decimal? colorbar? veil? contextInLegend? northArrow? grid? scaleBar? legend? legendBox? style? panels? paper? kicker? figures? accent? arrangement? coverage?
 layout.remove name? layout?
 layout.removeElement layout? element
+layout.removeElements layout? elements
 layout.rename name? layout? newName
 layout.save layout? path
 layout.series layout? layer nameField? frame? margin? off?
 layout.seriesPage layout? page
 layout.seriesRefresh layout?
-layout.update layout? element x? y? w? h? name? visible? locked? text? size? color? bold? italic? align? letterSpacing? rotation? wrap? halo? haloColor? haloWidth? valign? lineSpacing? case? font? fallback? title? subtitle? allClasses? hideOther? showNoData? exclude? layerOrder? columnBreaks? labels? classLabels? oneRow? columns? textSize? showLayerNames? patchWidth? patchHeight? patchShape? wrapWidth? titleBold? titleColor? layerNameBold? layerNameColor? labelBold? labelColor? titleSizeFactor? layerNameSizeFactor? labelSizeFactor? sizes? showCounts? orientation? ticks? tickSide? reverse? style? fill? outline? radius? width? dash? dir? head? angle? length? units? divisions? subdivisions? divisionsBeforeZero? labelPosition? unitLabel? unitLabelPosition? divisionValue? fit? map? scale? center? bearing? pitch? grid? extentIndicator? extentNumbers? border? section? layer? field? label? group? statistic? order? bars? other? stack? values? decimals? barColor? classes? labelAlign? mirror? max? band? side? gap? thickness? unit? lineColor? lineWidth? min? guides? barOutline? hideLabels? form? percent? rows? fields? header? sort? descending? selectedOnly? image? path? background?
+layout.ungroup layout? elements
+layout.update layout? element x? y? w? h? name? visible? locked? text? size? color? bold? italic? align? letterSpacing? rotation? wrapText? wrap? halo? haloColor? haloWidth? valign? lineSpacing? case? font? fallback? title? subtitle? allClasses? hideOther? showNoData? exclude? titleType? layerType? labelType? patchWidth? patchHeight? linePatch? areaPatch? rowSpacing? layerNames? layerTypes? classTypes? layerOrder? columnBreaks? labels? classLabels? columns? textSize? textColor? showLayerNames? sizes? showCounts? orientation? ticks? tickSide? reverse? style? fill? outline? radius? width? dash? dir? head? angle? length? units? divisions? subdivisions? division? unitLabel? unitText? unitPlace? numbers? altColor? barHeight? fit? map? scale? center? bearing? pitch? grid? extentIndicator? extentNumbers? frameLabels? border? section? layer? field? label? group? statistic? order? bars? other? stack? values? decimals? barColor? classes? labelAlign? mirror? max? band? side? gap? thickness? unit? lineColor? lineWidth? min? guides? barOutline? hideLabels? form? percent? rows? fields? header? sort? descending? selectedOnly? image? path? background?
 locator.find locator? text limit? zoom?
 map.activate name
 map.addTiles url kind? name? bounds? attribution? minZoom? maxZoom? tileSize? singleImage? tms? subdomains? layers? styleLayers? opacity? blend? resampling? overlay? top? replace? id? view? start? end? unit? interval? dates? legend? connection? anonymous?
@@ -329,6 +341,7 @@ map.exportOrbit path frames? turn? width? height? dpi? speed?
 map.extent
 map.findPlace query provider? url? limit? go?
 map.goToLink url
+map.goToThaiSheet sheet scale? datum? zone?
 map.goToXY lon x lat y crs? position? scale? bearing? pitch?
 map.graticule on? type? crs? onTop? color?
 map.import path text data
@@ -358,7 +371,8 @@ map.setBearing bearing by
 map.setPitch pitch by
 map.setScale scale
 map.setTiles name? index? id? visible? opacity? blend? resampling? move? to? rename? bands? range? dequantize? legend? hiddenLayers? singleImage? tileSize?
-map.terrain layer? tiles? encoding? exaggeration? block? water? off?
+map.terrain world? layer? tiles? encoding? exaggeration? block? water? off?
+map.thaiSheet lon? lat? datum? zone?
 map.thumbnail create? image? path? clear?
 map.tiles
 map.viewMode mode
@@ -427,7 +441,7 @@ presentation.blankPage presentation? title? text? background? at?
 presentation.export presentation? path dpi?
 presentation.imagePage presentation? path? image? data? title? caption? at?
 presentation.import path? text? data?
-presentation.mapPage presentation? map? lon? lat? widthM? title? at?
+presentation.mapPage presentation? map? lon? lat? widthM? bearing? pitch? title? at?
 presentation.new name? title?
 presentation.remove presentation?
 presentation.removePage presentation? page
@@ -521,6 +535,12 @@ s3.connect name? endpoint? region? buckets? accessKeyId? secretAccessKey? sessio
 s3.connections
 s3.disconnect name
 s3.list url? bucket? prefix? connection? limit?
+scene.camera heading? turn? tilt? zoom? target? reset?
+scene.export path width? height? smooth?
+scene.exportOrbit path frames? turn? width? height? speed?
+scene.layer layer kind? depth? top? water? elevation? height? heightM? offset? size? color? label? remove?
+scene.remove
+scene.set extent? bbox? extentOf? dem? exaggeration? depthExaggeration? groundOpacity? depth? walls? ruler? rulerStep? rulerMin? rulerMax? rulerFrom? grid? gridStep? gridZStep? layers? camera?
 script.run script
 select.all layer?
 select.atPoint lon lat tolerancePx? mode?
