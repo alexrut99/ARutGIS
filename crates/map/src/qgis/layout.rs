@@ -840,8 +840,11 @@ fn read_item(
     // A hidden item, and one QGIS leaves out of its exports, is kept hidden.
     let locked = item.attribute("positionLock") == Some("true");
     for e in target.layout.elements.iter_mut().skip(first) {
-        // Turned as QGIS turns it; a map frame and a line don't turn.
-        e.set_rotation(place.turn);
+        // Turned as QGIS turns it; a line doesn't turn, and a map frame comes in upright (said),
+        // as its turn in QGIS is its map's, which an ARutGIS frame takes as its bearing.
+        if !matches!(e.kind, crate::layout::ElementKind::MapFrame { .. }) {
+            e.set_rotation(place.turn);
+        }
         e.visible = shown && exported;
         e.locked = locked;
     }

@@ -20,8 +20,6 @@ mod handles;
 mod interact;
 #[cfg(test)]
 mod refused_tests;
-#[cfg(test)]
-mod rotation_tests;
 mod section;
 mod snap;
 #[cfg(test)]

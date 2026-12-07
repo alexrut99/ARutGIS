@@ -66,9 +66,16 @@ fn a_scale_bar_comes_in_showing_its_maps_frame() {
     assert!((text_size - 9.0).abs() < 1e-9);
     assert_eq!(text.font_name.as_deref(), Some("DejaVu Sans"));
     assert_eq!((*color, *fill), (Rgba::rgb(0, 0, 0), Rgba::rgb(255, 255, 255)));
-    // Only its division values, RustGIS's own (QGIS fits them within its bar's widths).
+    // Only its division values, ARutGIS's own (QGIS fits them within its bar's widths), and its
+    // division before zero, which ARutGIS's bar doesn't draw.
     let texts: Vec<&str> = report.notes.iter().map(|n| n.text.as_str()).collect();
-    assert_eq!(texts, ["its print layouts' scale bars' division values, chosen anew to fit their box (1)"]);
+    assert_eq!(
+        texts,
+        [
+            "its print layouts' scale bars' division values, chosen anew to fit their box (1)",
+            "its print layouts' scale bars' divisions before zero, left out: ARutGIS's bar starts at zero (1)",
+        ]
+    );
 }
 
 /// QGIS's styles as RustGIS's nearest: a single box, ticks up and a stepped line as they are; a

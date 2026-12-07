@@ -198,7 +198,8 @@ pub(in crate::cmd::layout) fn add_profile(s: &mut Session, p: &Value) -> CmdResu
         return Err("a profile's box is its frame's side: give it a gap and a thickness (mm), not x, y, w or h".into());
     }
     only_add_keys(p, "a profile", &keys, &["name"])?;
-    let turn = given_rotation(p)?;
+    // Anticlockwise, as every ARutGIS element turns.
+    let turn = given_num(p, "rotation", "a number of degrees")?.map(normalize_rotation);
     let background = match element_background(p, None)? {
         BackgroundParam::Set(b) => Some(b),
         BackgroundParam::Absent | BackgroundParam::Remove => None,
@@ -224,7 +225,7 @@ pub(in crate::cmd::layout) fn add_profile(s: &mut Session, p: &Value) -> CmdResu
     let id = l.add("Profile", rect, ElementKind::Profile(new));
     if let Some(e) = l.element_mut(id) {
         e.background = background;
-        e.set_rotation(turn.unwrap_or(0.0));
+        e.rotation = turn.unwrap_or(0.0);
     }
     say_held(s, "Add Element", held);
     if gives(p, "name") {
@@ -258,7 +259,7 @@ pub(in crate::cmd::layout) fn update_profile(s: &mut Session, p: &Value, li: usi
         unlocked(l, id)?;
     }
     let new_name = crate::cmd::name_given(p, "an element's name", 200)?;
-    let new_rotation = given_rotation(p)?;
+    let new_rotation = given_num(p, "rotation", "a number of degrees")?.map(normalize_rotation);
     let new_background = match element_background(p, e.background)? {
         BackgroundParam::Set(b) => Some(Some(b)),
         BackgroundParam::Remove => Some(None),
@@ -308,7 +309,7 @@ pub(in crate::cmd::layout) fn update_profile(s: &mut Session, p: &Value, li: usi
         e.background = v;
     }
     if let Some(r) = new_rotation {
-        e.set_rotation(r);
+        e.rotation = r;
     }
     l.fit_profiles();
     say_held(s, "Element Properties", held);

@@ -444,8 +444,6 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if matches!(kind, "line" | "arrow") && turn.is_some() {
         return Err("a line turns by its angle, not a rotation".into());
     }
-    // Read before anything is added; a text's is put in its kind below.
-    let turn = given_rotation(p)?;
     if !matches!(kind, "text" | "dynamicText") && gives(p, "wrap") {
         return Err(ONLY_TEXT_WRAP.into());
     }
@@ -882,9 +880,6 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     }
     if let Some(e) = l.element_mut(id) {
         e.background = background;
-        if let Some(turn) = turn {
-            e.set_rotation(turn);
-        }
     }
     if l.element(id).is_some_and(|e| tells_legend_fit(&e.kind, p)) {
         say_legend_fit(s, i, id);

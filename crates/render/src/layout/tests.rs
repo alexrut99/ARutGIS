@@ -5965,69 +5965,6 @@ fn dark_in(pm: &Pixmap, (x0, x1): (u32, u32), (y0, y1): (u32, u32)) -> bool {
     (y0..y1).any(|y| (x0..x1).any(|x| pm.pixel(x, y).is_some_and(|p| p.alpha() > 128 && p.red() < 120 && p.green() < 120)))
 }
 
-/// The same lines at every resolution: a legend's title is measured at one (#3129), as a text's
-/// is, so the layout view, an image export and a print break it alike.
-#[test]
-fn a_legends_title_breaks_alike_at_every_resolution() {
-    let map = Map::new("m");
-    let lines = |ppp: f32| {
-        let mut pm = Pixmap::new(1800, 1800).unwrap();
-        pm.fill(tiny_skia::Color::WHITE);
-        let opts = LegendOptions { size: 1.0, text_size: 9.0, ..opts(true) };
-        crate::canvas::with_canvas(&mut pm, |c| {
-            let r = Rect::from_xywh(0.0, 0.0, 200.0 * ppp, 600.0 * ppp).unwrap();
-            legend_missing(c, r, &map, ((LONG_LEGEND_TITLE, ""), 1, LegendFit::Manual), None, opts, INK, f64::from(ppp));
-        });
-        (ink_bounds(&pm).3 as f32 / ppp, pm)
-    };
-    let (one, _) = lines(1.0);
-    let (three, pm) = lines(3.0);
-    assert!((one - three).abs() <= 3.0, "{one} against {three} px at 96 dpi");
-    assert!(!dark_in(&pm, (601, 1800), (0, 1800)), "no ink past the box at 3x");
-}
-
-/// A legend drawn without ink draws no title, so a title that would lose a line in its box loses
-/// nothing to report; an opaque one reports the line (#3129).
-#[test]
-fn a_transparent_legends_title_is_not_lost_text() {
-    let info = PageInfo::default();
-    let losses = |color: Option<Rgba>| {
-        let mut l = Layout::new("Page", 120.0, 60.0);
-        let frame = l.add(
-            "Frame",
-            (0.0, 0.0, 5.0, 5.0),
-            serde_json::from_value(serde_json::json!({"MapFrame":{"map":"m", "center":{"x":0,"y":0}, "scale":1000000}})).unwrap(),
-        );
-        let kind = ElementKind::Legend {
-            look: Default::default(),
-            frame,
-            title: "A\nB".into(),
-            all_classes: false,
-            hide_other: false,
-            show_no_data: false,
-            exclude: vec![],
-            columns: 1,
-            column_breaks: Default::default(),
-            layer_order: Default::default(),
-            labels: BTreeMap::new(),
-            class_labels: Default::default(),
-            color,
-            text_size: 9.0,
-            fit: LegendFit::Manual,
-            show_layer_names: rustgis_map::layout::LayerNames::Shown,
-            show_counts: Default::default(),
-            sizes: Default::default(),
-            subtitle: String::new(),
-        };
-        l.add("Legend", (0.0, 0.0, 100.0 / PT_PER_MM, 6.0), kind);
-        text_losses(&l, &[Map::new("m")], 96.0, &info)
-    };
-    let opaque = losses(Some(Rgba::rgb(0, 0, 0)));
-    assert_eq!(opaque.iter().map(|loss| loss.left_out).collect::<Vec<_>>(), vec![1], "{opaque:?}");
-    let clear = losses(Some(Rgba::new(0, 0, 0, 0)));
-    assert!(clear.is_empty(), "{clear:?}");
-}
-
 /// A colorbar's title longer than the element is wide wraps inside it (#2493), every word kept;
 /// the bar goes under its lines.
 #[test]

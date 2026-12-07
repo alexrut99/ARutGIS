@@ -898,7 +898,7 @@ mod tests {
         assert!(!h.state().assistant.settings);
         h.get_by_label("Connect my agent").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Let your Agents Control RustGIS").is_some());
+        assert!(h.query_by_label("Let your Agents Control ARutGIS").is_some());
         assert!(h.query_by_label("Test connection").is_none(), "nothing to test while nothing listens");
         assert!(h.state().relay.is_none(), "opening the view turns nothing on");
         h.state_mut().run("ui.mcpRelay", json!({"port": 0})).unwrap();
@@ -917,7 +917,7 @@ mod tests {
         h.get_by_label("Back to the conversation").click();
         h.run_steps(3);
         assert!(!h.state().connect.view);
-        assert!(h.query_by_label("Let your Agents Control RustGIS").is_none());
+        assert!(h.query_by_label("Let your Agents Control ARutGIS").is_none());
     }
 
     /// The command that opens the view refuses a message to send with it.
