@@ -6959,7 +6959,7 @@ Copy reply	คัดลอกคำตอบ
 Don't ask again for exactly this action	ไม่ต้องถามอีกสำหรับการทำงานนี้โดยเฉพาะ
 Effort	ความพยายาม
 For the assistant in this pane. Connected agents and agent windows keep their own settings.	สำหรับผู้ช่วยในบานนี้ เอเจนต์ที่เชื่อมต่อและหน้าต่างเอเจนต์ใช้การตั้งค่าของตัวเอง
-Found: {names}. Agent work is kept in Documents › RustGIS › Agent work.	พบ: {names} งานของเอเจนต์เก็บไว้ใน Documents › RustGIS › Agent work
+Found: {names}. Agent work is kept in Documents › RustGIS › Agent work.	พบ: {names} งานของเอเจนต์เก็บไว้ใน Documents › ARutGIS › Agent work
 Give each action of the assistant's a line of its own, instead of one line for those it takes in a row.	แสดงการทำงานแต่ละครั้งของผู้ช่วยแยกบรรทัด แทนการรวมการทำงานที่ต่อเนื่องกันไว้ในบรรทัดเดียว
 How much the model thinks before it answers. More is slower and uses more of your plan.	โมเดลคิดมากเพียงใดก่อนตอบ ยิ่งมากยิ่งช้าและใช้โควตาแผนของคุณมากขึ้น
 Image: {alt}	รูปภาพ: {alt}
