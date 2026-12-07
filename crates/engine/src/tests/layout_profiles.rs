@@ -332,7 +332,8 @@ fn a_profile_takes_a_turn_added_and_updated() {
     let (mut s, frame) = with_dem();
     s.run("layout.addElement", &json!({"kind": "section", "at": [10, 50]})).unwrap();
     let id = s.run("layout.addElement", &json!({"kind": "profile", "frame": frame, "rotation": 90})).unwrap()["element"].as_u64().unwrap();
-    let turn = |s: &Session| s.project.layouts[0].element(id as u32).unwrap().rotation();
+    // Anticlockwise, as every ARutGIS element turns.
+    let turn = |s: &Session| s.project.layouts[0].element(id as u32).unwrap().turned();
     assert_eq!(turn(&s), 90.0);
     s.run("layout.update", &json!({"element": id, "rotation": 45})).unwrap();
     assert_eq!(turn(&s), 45.0);

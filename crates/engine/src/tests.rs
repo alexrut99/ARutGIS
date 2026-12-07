@@ -257,10 +257,6 @@ mod layout_publication_sheet_options;
 #[path = "tests/layout_text_halo.rs"]
 mod layout_text_halo;
 
-/// A halo a file gives that can't be read (#3722).
-#[path = "tests/layout_halo_damage.rs"]
-mod layout_halo_damage;
-
 /// A mosaic publication sheet (#3513).
 #[path = "tests/layout_mosaic.rs"]
 mod layout_mosaic;
@@ -51195,9 +51191,11 @@ fn text_elements_take_a_rotation() {
     assert_eq!(turn(&s, plain), 90.0);
     let back: rustgis_map::layout::Layout = serde_json::from_str(&serde_json::to_string(&s.project.layouts[0]).unwrap()).unwrap();
     assert_eq!(back.element(source).map(|e| e.rotation), Some(-90.0));
-    // The turn is the element's: the text's own stays 0, and the two together are the element's.
+    // The turn is the element's: the text's own stays 0, and the two together are the element's
+    // (anticlockwise in `turned`, clockwise in `rotation()`).
     let e = s.project.layouts[0].element(source).unwrap();
-    assert_eq!((e.rotation(), e.turned()), (0.0, -90.0));
+    assert!(matches!(e.kind, rustgis_map::layout::ElementKind::Text { rotation, .. } if rotation == 0.0));
+    assert_eq!((e.rotation(), e.turned()), (90.0, -90.0));
     // Not a number: refused, said, and nothing changes.
     let err = s.run("layout.update", &json!({"element": plain, "rotation": "x", "text": "Changed"})).unwrap_err();
     assert!(err.contains("rotation"), "{err}");

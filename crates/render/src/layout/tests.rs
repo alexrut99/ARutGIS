@@ -5957,14 +5957,6 @@ fn rgb(pm: &Pixmap, x: u32, y: u32) -> (u8, u8, u8) {
     pm.pixel(x, y).map(|p| (p.red(), p.green(), p.blue())).unwrap_or((255, 255, 255))
 }
 
-/// The long title of the legend in #3129.
-const LONG_LEGEND_TITLE: &str = "A very long legend title that is much wider than the legend itself";
-
-/// The columns from `x0` to `x1` and rows from `y0` to `y1` of `pm` holding dark ink.
-fn dark_in(pm: &Pixmap, (x0, x1): (u32, u32), (y0, y1): (u32, u32)) -> bool {
-    (y0..y1).any(|y| (x0..x1).any(|x| pm.pixel(x, y).is_some_and(|p| p.alpha() > 128 && p.red() < 120 && p.green() < 120)))
-}
-
 /// A colorbar's title longer than the element is wide wraps inside it (#2493), every word kept;
 /// the bar goes under its lines.
 #[test]
