@@ -7217,3 +7217,13 @@ the table's last edit is still being made: delete once it has finished	การ
 two surfaces share a name	มีพื้นผิวสองรายการชื่อเดียวกัน
 Writes a separate two-vertex line for each consecutive vertex pair of a line layer.	เขียนเส้นแยกที่มีสองจุดยอด สำหรับจุดยอดแต่ละคู่ที่ต่อกันของชั้นข้อมูลเส้น
 XYZ tiles	ไทล์ XYZ
+Find similar places	ค้นหาพื้นที่ที่คล้ายกัน
+Every cell of the map's view is scored from −1 to 1 by how alike it is to the example points (the selected ones, or all of them), for the year above	ทุกช่องในขอบเขตแผนที่ได้คะแนน −1 ถึง 1 ตามความคล้ายกับจุดตัวอย่าง (จุดที่เลือกไว้ หรือทุกจุด) ของปีที่เลือกด้านบน
+Example points	จุดตัวอย่าง
+Add or draw a point layer first	เพิ่มหรือวาดชั้นจุดก่อน
+Find similar	หาที่คล้ายกัน
+What changed	การเปลี่ยนแปลงระหว่างปี
+Every cell of the map's view is scored from 0 (the same) to 2 by how far it changed between the two years	ทุกช่องในขอบเขตแผนที่ได้คะแนน 0 (เหมือนเดิม) ถึง 2 ตามว่าเปลี่ยนไปมากแค่ไหนระหว่างสองปี
+Find change	หาการเปลี่ยนแปลง
+The second year comes after the first	ปีที่สองต้องอยู่หลังปีแรก
+Started: its progress and Cancel are in the Workflows pane; the result is added to the map	เริ่มแล้ว: ดูความคืบหน้าและยกเลิกได้ในแผงเวิร์กโฟลว์ ผลลัพธ์จะเพิ่มลงแผนที่เอง
