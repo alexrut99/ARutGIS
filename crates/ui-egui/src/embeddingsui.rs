@@ -67,6 +67,11 @@ pub struct State {
     footprints: Option<(u32, u64)>,
     pub error: Option<String>,
     pub info: Option<String>,
+    /// AlphaEarth's Find Similar: the point layer of example places (its selected points, or all).
+    pub reference: String,
+    /// AlphaEarth's What Changed: the two years compared.
+    pub change_from: i32,
+    pub change_to: i32,
 }
 
 impl Default for State {
@@ -88,6 +93,9 @@ impl Default for State {
             footprints: None,
             error: None,
             info: None,
+            reference: String::new(),
+            change_from: 2017,
+            change_to: 2025,
         }
     }
 }
@@ -586,6 +594,10 @@ pub fn pane(app: &mut RustGisApp, ui: &mut egui::Ui) {
     if go {
         search(app);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if d.id == "alphaearth" {
+        analyses(app, ui, &t, busy);
+    }
     let st = &app.ui.embeddings;
     let mut cancel = false;
     if busy {
@@ -634,6 +646,137 @@ pub fn pane(app: &mut RustGisApp, ui: &mut egui::Ui) {
         Some(Act::Add(i)) => add(app, i),
         None => {}
     }
+}
+
+/// AlphaEarth's two analyses of the map's view (ARutGIS): Find Similar scores every cell by how
+/// alike its embedding is to example places, a point layer's (its selected points, or all of
+/// them); What Changed scores how far each cell's embedding moved between two years. Both are
+/// started on a thread of their own, as from Command Search, their progress and Cancel in the
+/// Workflows pane, the raster added when they land.
+#[cfg(not(target_arch = "wasm32"))]
+fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, busy: bool) {
+    let points: Vec<String> = app
+        .session
+        .map()
+        .layers
+        .iter()
+        .filter(|l| !l.is_raster() && l.geometry_type() == rustgis_engine::data::GeometryType::Point)
+        .map(|l| l.name.clone())
+        .collect();
+    let st = &mut app.ui.embeddings;
+    if !points.contains(&st.reference) {
+        st.reference = points.first().cloned().unwrap_or_default();
+    }
+    let (first, last) = picked(st).years.unwrap_or((2017, 2025));
+    let w = (ui.available_width() - 110.0).clamp(160.0, 320.0);
+    let mut run: Option<(&'static str, serde_json::Value)> = None;
+    ui.separator();
+    ui.label(egui::RichText::new(tl!("Find similar places")).strong());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(tl!(
+                "Every cell of the map's view is scored from −1 to 1 by how alike it is to the example points (the selected ones, or all of them), for the year above"
+            ))
+            .small()
+            .color(t.text_dim),
+        )
+        .wrap(),
+    );
+    egui::Grid::new("emb_similar").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
+        let input_label = ui.label(tl!("Example points"));
+        if points.is_empty() {
+            ui.label(egui::RichText::new(tl!("Add or draw a point layer first")).color(t.text_dim));
+        } else {
+            egui::ComboBox::from_id_salt("emb_reference")
+                .selected_text(st.reference.clone())
+                .width(w)
+                .show_ui(ui, |ui| {
+                    for n in &points {
+                        ui.selectable_value(&mut st.reference, n.clone(), n);
+                    }
+                })
+                .response
+                .labelled_by(input_label.id);
+        }
+        ui.end_row();
+    });
+    let find = egui::Button::new(egui::RichText::new(tl!("Find similar")).color(t.on_accent)).fill(t.accent);
+    if ui.add_enabled(!busy && !st.reference.is_empty(), find).clicked() {
+        run = Some(("embeddings.similarity", json!({"dataset": "alphaearth", "points": st.reference, "year": st.year})));
+    }
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(tl!("What changed")).strong());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(tl!(
+                "Every cell of the map's view is scored from 0 (the same) to 2 by how far it changed between the two years"
+            ))
+            .small()
+            .color(t.text_dim),
+        )
+        .wrap(),
+    );
+    egui::Grid::new("emb_change").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
+        for (label, salt, year) in [(tl!("From"), "emb_from", &mut st.change_from), (tl!("To"), "emb_to", &mut st.change_to)] {
+            let input_label = ui.label(label);
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(year.to_string())
+                .width(w)
+                .show_ui(ui, |ui| {
+                    for y in (first..=last).rev() {
+                        ui.selectable_value(year, y, y.to_string());
+                    }
+                })
+                .response
+                .labelled_by(input_label.id);
+            ui.end_row();
+        }
+    });
+    let ordered = st.change_from < st.change_to;
+    let changed = ui
+        .add_enabled(!busy && ordered, egui::Button::new(tl!("Find change")))
+        .on_disabled_hover_text(tl!("The second year comes after the first"));
+    if changed.clicked() {
+        run = Some(("embeddings.change", json!({"dataset": "alphaearth", "from": st.change_from, "to": st.change_to})));
+    }
+    let Some((command, mut p)) = run else { return };
+    let Some((command, name)) = rustgis_engine::cmd::workflows::runs_in_background(command) else { return };
+    // A view wider than the command reads at 10 m a cell is read coarser, as `cellSize` asks.
+    if let Ok(b) = view_bbox(app)
+        && let Some(cell) = view_cell_size(b)
+    {
+        p["cellSize"] = json!(cell);
+    }
+    let r = crate::analysispane::start_from_dispatch(app, command, name, p);
+    let st = &mut app.ui.embeddings;
+    match r {
+        Ok(_) => {
+            st.error = None;
+            st.info = Some(tl!("Started: its progress and Cancel are in the Workflows pane; the result is added to the map").to_string());
+        }
+        Err(e) => {
+            st.info = None;
+            st.error = Some(e);
+        }
+    }
+}
+
+/// The cell size (metres) the view `b` ([west, south, east, north]) is read at for a similarity
+/// or change, when AlphaEarth's 10 m would make more cells than the command reads (about a
+/// million: 64 values a cell, 64 million at most): none when 10 m does. AlphaEarth's overviews
+/// halve the detail a step (20 m, 40 m, …), so the size doubles until the view fits, with a tenth
+/// to spare for the tile's own grid.
+#[cfg(not(target_arch = "wasm32"))]
+fn view_cell_size(b: [f64; 4]) -> Option<f64> {
+    const MOST_CELLS: f64 = 900_000.0;
+    let mid = ((b[1] + b[3]) / 2.0).to_radians();
+    let w = (b[2] - b[0]).abs() * 111_320.0 * mid.cos().abs().max(0.01);
+    let h = (b[3] - b[1]).abs() * 110_574.0;
+    let mut cell = 10.0;
+    while (w / cell) * (h / cell) > MOST_CELLS && cell < 10_240.0 {
+        cell *= 2.0;
+    }
+    (cell > 10.0).then_some(cell)
 }
 
 /// The dataset's facts and links.
@@ -745,5 +888,24 @@ mod tests {
         let part = Found { unusable: 4, ..Default::default() };
         let (info, _) = said(Read::Search(std::sync::Arc::new(std::sync::Mutex::new(Some(Ok(part))))));
         assert!(info.contains("more than one search reads") && info.ends_with("can't be read: 4 of those read"), "{info}");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod analyses_tests {
+    use super::view_cell_size;
+
+    /// A view AlphaEarth reads whole at 10 m asks no cell size; a wider one, one that keeps the
+    /// cells read within the command's million.
+    #[test]
+    fn a_wide_view_is_read_coarser() {
+        assert_eq!(view_cell_size([100.63, 13.50, 100.69, 13.56]), None);
+        let wide = [100.4, 13.4, 100.9, 13.8];
+        let cell = view_cell_size(wide).unwrap();
+        let mid = 13.6_f64.to_radians();
+        let cells = (0.5 * 111_320.0 * mid.cos() / cell) * (0.4 * 110_574.0 / cell);
+        assert!(cell > 10.0 && cells < 1_000_000.0, "{cell} m: {cells} cells");
+        // A step of AlphaEarth's overviews: 20 m, 40 m, …
+        assert_eq!((cell / 10.0).log2().fract(), 0.0, "{cell}");
     }
 }
