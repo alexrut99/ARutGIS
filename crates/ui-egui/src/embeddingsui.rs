@@ -72,6 +72,19 @@ pub struct State {
     /// AlphaEarth's What Changed: the two years compared.
     pub change_from: i32,
     pub change_to: i32,
+    /// Find Similar: whether the answer is the areas at least `threshold` similar, as polygons.
+    pub as_areas: bool,
+    pub threshold: f32,
+    /// By Area: the polygon layer whose features get AlphaEarth's mean vector.
+    pub zones: String,
+    /// From Fields: the layer and the fields its vectors are made of.
+    pub fields_layer: String,
+    pub fields: Vec<String>,
+    /// Similar Features: the layer with vectors, and whether only those at least `keep` similar
+    /// are kept.
+    pub compare: String,
+    pub keep_only: bool,
+    pub keep: f32,
 }
 
 impl Default for State {
@@ -96,6 +109,14 @@ impl Default for State {
             reference: String::new(),
             change_from: 2017,
             change_to: 2025,
+            as_areas: false,
+            threshold: 0.9,
+            zones: String::new(),
+            fields_layer: String::new(),
+            fields: Vec::new(),
+            compare: String::new(),
+            keep_only: false,
+            keep: 0.8,
         }
     }
 }
@@ -598,6 +619,7 @@ pub fn pane(app: &mut RustGisApp, ui: &mut egui::Ui) {
     if d.id == "alphaearth" {
         analyses(app, ui, &t, busy);
     }
+    features(app, ui, &t);
     let st = &app.ui.embeddings;
     let mut cancel = false;
     if busy {
@@ -655,18 +677,20 @@ pub fn pane(app: &mut RustGisApp, ui: &mut egui::Ui) {
 /// Workflows pane, the raster added when they land.
 #[cfg(not(target_arch = "wasm32"))]
 fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, busy: bool) {
-    let points: Vec<String> = app
-        .session
-        .map()
-        .layers
-        .iter()
-        .filter(|l| !l.is_raster() && l.geometry_type() == rustgis_engine::data::GeometryType::Point)
-        .map(|l| l.name.clone())
-        .collect();
+    use rustgis_engine::data::GeometryType;
+    let of = |kinds: &[GeometryType]| -> Vec<String> {
+        app.session.map().layers.iter().filter(|l| !l.is_raster() && kinds.contains(&l.geometry_type())).map(|l| l.name.clone()).collect()
+    };
+    let points = of(&[GeometryType::Point, GeometryType::Polygon]);
+    let polygons = of(&[GeometryType::Polygon]);
     let st = &mut app.ui.embeddings;
     if !points.contains(&st.reference) {
         st.reference = points.first().cloned().unwrap_or_default();
     }
+    if !polygons.contains(&st.zones) {
+        st.zones = polygons.first().cloned().unwrap_or_default();
+    }
+    let areas = polygons.contains(&st.reference);
     let (first, last) = picked(st).years.unwrap_or((2017, 2025));
     let w = (ui.available_width() - 110.0).clamp(160.0, 320.0);
     let mut run: Option<(&'static str, serde_json::Value)> = None;
@@ -675,7 +699,7 @@ fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, b
     ui.add(
         egui::Label::new(
             egui::RichText::new(tl!(
-                "Every cell of the map's view is scored from −1 to 1 by how alike it is to the example points (the selected ones, or all of them), for the year above"
+                "Every cell of the map's view is scored from −1 to 1 by how alike it is to the examples (the selected points or polygons, or all of them), for the year above"
             ))
             .small()
             .color(t.text_dim),
@@ -683,9 +707,9 @@ fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, b
         .wrap(),
     );
     egui::Grid::new("emb_similar").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
-        let input_label = ui.label(tl!("Example points"));
+        let input_label = ui.label(tl!("Examples"));
         if points.is_empty() {
-            ui.label(egui::RichText::new(tl!("Add or draw a point layer first")).color(t.text_dim));
+            ui.label(egui::RichText::new(tl!("Add or draw a point or polygon layer first")).color(t.text_dim));
         } else {
             egui::ComboBox::from_id_salt("emb_reference")
                 .selected_text(st.reference.clone())
@@ -700,9 +724,20 @@ fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, b
         }
         ui.end_row();
     });
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut st.as_areas, tl!("As polygons"))
+            .on_hover_text(tl!("The areas at least this similar, as a polygon layer with their area, instead of a raster"));
+        ui.add_enabled(st.as_areas, egui::Slider::new(&mut st.threshold, 0.5..=1.0).step_by(0.01).text(tl!("similar at least")));
+    });
     let find = egui::Button::new(egui::RichText::new(tl!("Find similar")).color(t.on_accent)).fill(t.accent);
     if ui.add_enabled(!busy && !st.reference.is_empty(), find).clicked() {
-        run = Some(("embeddings.similarity", json!({"dataset": "alphaearth", "points": st.reference, "year": st.year})));
+        let key = if areas { "areas" } else { "points" };
+        let mut p = json!({"dataset": "alphaearth", "year": st.year});
+        p[key] = json!(st.reference);
+        if st.as_areas {
+            p["threshold"] = json!((f64::from(st.threshold) * 100.0).round() / 100.0);
+        }
+        run = Some(("embeddings.similarity", p));
     }
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tl!("What changed")).strong());
@@ -739,10 +774,45 @@ fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, b
     if changed.clicked() {
         run = Some(("embeddings.change", json!({"dataset": "alphaearth", "from": st.change_from, "to": st.change_to})));
     }
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(tl!("Embeddings by area")).strong());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(tl!(
+                "Each polygon (a district, a plot, a hexagon) gets the mean of its cells' 64 values, for the year above: compare them below with Find similar features"
+            ))
+            .small()
+            .color(t.text_dim),
+        )
+        .wrap(),
+    );
+    egui::Grid::new("emb_zonal").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
+        let input_label = ui.label(tl!("Polygons"));
+        if polygons.is_empty() {
+            ui.label(egui::RichText::new(tl!("Add or draw a polygon layer first")).color(t.text_dim));
+        } else {
+            egui::ComboBox::from_id_salt("emb_zones")
+                .selected_text(st.zones.clone())
+                .width(w)
+                .show_ui(ui, |ui| {
+                    for n in &polygons {
+                        ui.selectable_value(&mut st.zones, n.clone(), n);
+                    }
+                })
+                .response
+                .labelled_by(input_label.id);
+        }
+        ui.end_row();
+    });
+    if ui.add_enabled(!busy && !st.zones.is_empty(), egui::Button::new(tl!("Average by area"))).clicked() {
+        run = Some(("embeddings.zonal", json!({"dataset": "alphaearth", "layer": st.zones, "year": st.year})));
+    }
     let Some((command, mut p)) = run else { return };
     let Some((command, name)) = rustgis_engine::cmd::workflows::runs_in_background(command) else { return };
-    // A view wider than the command reads at 10 m a cell is read coarser, as `cellSize` asks.
-    if let Ok(b) = view_bbox(app)
+    // A view wider than the command reads at 10 m a cell is read coarser, as `cellSize` asks (by
+    // area, the layer's extent sets it).
+    if command != "embeddings.zonal"
+        && let Ok(b) = view_bbox(app)
         && let Some(cell) = view_cell_size(b)
     {
         p["cellSize"] = json!(cell);
@@ -753,6 +823,140 @@ fn analyses(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens, b
         Ok(_) => {
             st.error = None;
             st.info = Some(tl!("Started: its progress and Cancel are in the Workflows pane; the result is added to the map").to_string());
+        }
+        Err(e) => {
+            st.info = None;
+            st.error = Some(e);
+        }
+    }
+}
+
+/// Compare features by vectors: made from a layer's own fields, or by area from AlphaEarth, and
+/// the features most like the selected ones.
+fn features(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
+    let layers: Vec<(String, Vec<String>, bool)> = app
+        .session
+        .map()
+        .layers
+        .iter()
+        .filter(|l| !l.is_raster() && !l.graphics && !l.is_streamed())
+        .map(|l| {
+            let names: Vec<String> = l.dataset.fields.iter().map(|f| f.name.clone()).collect();
+            let vectors = ["aef_", "emb_"].iter().any(|p| !rustgis_engine::cmd::embedding_areas::vector_fields(&l.dataset, p).is_empty());
+            (l.name.clone(), names, vectors)
+        })
+        .collect();
+    let with_vectors: Vec<String> = layers.iter().filter(|(_, _, v)| *v).map(|(n, ..)| n.clone()).collect();
+    let st = &mut app.ui.embeddings;
+    if !layers.iter().any(|(n, ..)| *n == st.fields_layer) {
+        st.fields_layer = layers.first().map(|(n, ..)| n.clone()).unwrap_or_default();
+        st.fields.clear();
+    }
+    if !with_vectors.contains(&st.compare) {
+        st.compare = with_vectors.last().cloned().unwrap_or_default();
+    }
+    let w = (ui.available_width() - 110.0).clamp(160.0, 320.0);
+    let mut run: Option<(&'static str, serde_json::Value)> = None;
+    ui.separator();
+    ui.label(egui::RichText::new(tl!("Embeddings from fields")).strong());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(tl!(
+                "A vector for each feature from the fields you tick: numbers standardised, each text value a category. A statistical vector, not a trained AI model"
+            ))
+            .small()
+            .color(t.text_dim),
+        )
+        .wrap(),
+    );
+    egui::Grid::new("emb_fields").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
+        let input_label = ui.label(tl!("Layer"));
+        if layers.is_empty() {
+            ui.label(egui::RichText::new(tl!("Add a layer of features first")).color(t.text_dim));
+        } else {
+            let before = st.fields_layer.clone();
+            egui::ComboBox::from_id_salt("emb_fields_layer")
+                .selected_text(st.fields_layer.clone())
+                .width(w)
+                .show_ui(ui, |ui| {
+                    for (n, ..) in &layers {
+                        ui.selectable_value(&mut st.fields_layer, n.clone(), n);
+                    }
+                })
+                .response
+                .labelled_by(input_label.id);
+            if before != st.fields_layer {
+                st.fields.clear();
+            }
+        }
+        ui.end_row();
+    });
+    if let Some((_, names, _)) = layers.iter().find(|(n, ..)| *n == st.fields_layer) {
+        egui::ScrollArea::vertical().id_salt("emb_field_list").max_height(120.0).show(ui, |ui| {
+            for n in names.iter().filter(|n| !n.to_ascii_lowercase().starts_with("emb_") && !n.to_ascii_lowercase().starts_with("aef_")) {
+                let mut on = st.fields.contains(n);
+                if ui.checkbox(&mut on, n.as_str()).changed() {
+                    if on {
+                        st.fields.push(n.clone());
+                    } else {
+                        st.fields.retain(|f| f != n);
+                    }
+                }
+            }
+        });
+    }
+    if ui.add_enabled(!st.fields.is_empty(), egui::Button::new(tl!("Make vectors"))).clicked() {
+        run = Some(("embeddings.fromFields", json!({"layer": st.fields_layer, "fields": st.fields})));
+    }
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(tl!("Find similar features")).strong());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(tl!(
+                "Select the example features on the map, then score every feature from −1 to 1 by how alike its vector is"
+            ))
+            .small()
+            .color(t.text_dim),
+        )
+        .wrap(),
+    );
+    egui::Grid::new("emb_compare").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
+        let input_label = ui.label(tl!("Layer"));
+        if with_vectors.is_empty() {
+            ui.label(egui::RichText::new(tl!("Make vectors first: by area, or from fields")).color(t.text_dim));
+        } else {
+            egui::ComboBox::from_id_salt("emb_compare_layer")
+                .selected_text(st.compare.clone())
+                .width(w)
+                .show_ui(ui, |ui| {
+                    for n in &with_vectors {
+                        ui.selectable_value(&mut st.compare, n.clone(), n);
+                    }
+                })
+                .response
+                .labelled_by(input_label.id);
+        }
+        ui.end_row();
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut st.keep_only, tl!("Keep only"));
+        ui.add_enabled(st.keep_only, egui::Slider::new(&mut st.keep, 0.0..=1.0).step_by(0.01).text(tl!("similar at least")));
+    });
+    if ui.add_enabled(!st.compare.is_empty(), egui::Button::new(tl!("Find similar features"))).clicked() {
+        let mut p = json!({"layer": st.compare});
+        if st.keep_only {
+            p["threshold"] = json!((f64::from(st.keep) * 100.0).round() / 100.0);
+        }
+        run = Some(("embeddings.similarFeatures", p));
+    }
+    let Some((command, p)) = run else { return };
+    let r = app.run(command, p);
+    let st = &mut app.ui.embeddings;
+    match r {
+        Ok(v) => {
+            st.error = None;
+            let n = v["features"].as_u64().unwrap_or(0).to_string();
+            st.info = Some(crate::i18n::fmt("Added a layer of {n} features", &[("n", &n)]));
         }
         Err(e) => {
             st.info = None;

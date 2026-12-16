@@ -371,7 +371,7 @@ fn point(p: &Value, k: &str) -> Result<Coord, String> {
 pub struct Made {
     inputs: Vec<rustgis_data::provenance::Fingerprint>,
     name: String,
-    layer: rustgis_map::RasterLayer,
+    layer: Output,
     extra: Option<Value>,
     then: Option<Then>,
     /// Made on another thread: the command's name and the map it was started on.
@@ -390,10 +390,13 @@ impl Made {
         self
     }
 
-    /// The layer it adds, to style.
+    /// The raster layer it adds, to style: `None` when it adds features.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn layer_mut(&mut self) -> &mut rustgis_map::RasterLayer {
-        &mut self.layer
+    pub(crate) fn layer_mut(&mut self) -> Option<&mut rustgis_map::RasterLayer> {
+        match &mut self.layer {
+            Output::Raster(l) => Some(l.as_mut()),
+            Output::Features(_) => None,
+        }
     }
 
     /// With `file` to commit as it is added; `said`, what the run had to say, goes with the
@@ -401,6 +404,42 @@ impl Made {
     pub(crate) fn committing(mut self, file: rustgis_data::io::StagedWrite, said: Vec<String>) -> Made {
         self.staged = Some((file, said));
         self
+    }
+}
+
+/// What a run adds: a raster layer, or a layer of features (the areas a similarity found).
+enum Output {
+    Raster(Box<rustgis_map::RasterLayer>),
+    Features(rustgis_data::Dataset),
+}
+
+/// Features made, added as a layer of their own by [`add_made`], with what to say of them once
+/// added ([`noted`]) and what the command answers besides (`extra`); `style` styles the layer
+/// once it is on the map.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn made_features(
+    ds: rustgis_data::Dataset,
+    notes: Vec<rustgis_data::loss::Note>,
+    extra: Value,
+    style: impl FnOnce(&mut Session, u32) + Send + 'static,
+) -> Made {
+    let name = ds.name.clone();
+    let noted = noted(name.clone(), notes);
+    let then: Then = Box::new(move |s: &mut Session, v: &mut Value| {
+        if let Some(id) = v.get("layer").and_then(Value::as_u64).and_then(|i| u32::try_from(i).ok()) {
+            style(s, id);
+        }
+        noted(s, v);
+    });
+    Made {
+        name,
+        layer: Output::Features(ds),
+        extra: Some(extra),
+        then: Some(then),
+        ran: None,
+        continuation: None,
+        inputs: Vec::new(),
+        staged: None,
     }
 }
 
@@ -461,13 +500,30 @@ pub(crate) fn made_noted(
 
 /// A layer made (styled, say), to be added as `name`.
 pub(crate) fn made_layer(name: String, layer: rustgis_map::RasterLayer, extra: Option<Value>, then: Option<Then>) -> Made {
-    Made { name, layer, extra, then, ran: None, continuation: None, inputs: Vec::new(), staged: None }
+    Made { name, layer: Output::Raster(Box::new(layer)), extra, then, ran: None, continuation: None, inputs: Vec::new(), staged: None }
 }
 
 /// Adds a made raster as a layer: the command's answer is the layer's (its id, size and bands) and
 /// what the command says besides (`extra`), and what it does then.
 pub(crate) fn add_made(s: &mut Session, m: Made) -> CmdResult {
     let Made { name, layer, extra, then, inputs, staged, .. } = m;
+    let layer = match layer {
+        Output::Raster(layer) => *layer,
+        Output::Features(ds) => {
+            rustgis_data::provenance::record(inputs);
+            let n = ds.features.len();
+            let id = super::layer::add_dataset(s, ds);
+            let added = s.map().layer(id).map_or(name, |l| l.name.clone());
+            let mut v = json!({"layer": id, "name": added, "features": n});
+            if let (Some(Value::Object(more)), Some(o)) = (extra, v.as_object_mut()) {
+                o.extend(more);
+            }
+            if let Some(then) = then {
+                then(s, &mut v);
+            }
+            return Ok(v);
+        }
+    };
     let layer = match staged {
         Some((file, said)) => {
             let dest = file.destination().to_path_buf();
@@ -587,6 +643,7 @@ pub(crate) const IN_BACKGROUND: &[(&str, &str, Start)] = &[
     ("dl.classify", "Deep Learning", super::deeplearning::classify_work),
     ("embeddings.similarity", "Satellite Embedding Similarity", super::embeddings::similarity_work),
     ("embeddings.change", "Satellite Embedding Change", super::embeddings::change_work),
+    ("embeddings.zonal", "Satellite Embeddings by Area", super::embedding_areas::zonal_work),
 ];
 
 /// `command` and what it is called, when it makes its raster on another thread from the app (see
@@ -1889,10 +1946,12 @@ fn made_hillshade(raster: Raster, defaults: &rustgis_map::RasterDefaults) -> Res
 
 /// A hillshade made, drawn as one: stretched in grey, as the raster defaults have it.
 fn hillshade_look(mut m: Made, defaults: &rustgis_map::RasterDefaults) -> Made {
-    let style = &mut m.layer.style;
-    style.renderer = rustgis_map::RasterRenderer::Stretch { band: 0, ramp: defaults.ramp.clone(), invert: defaults.invert };
-    style.stretch = defaults.stretch;
-    style.resampling = defaults.resampling;
+    if let Output::Raster(l) = &mut m.layer {
+        let style = &mut l.style;
+        style.renderer = rustgis_map::RasterRenderer::Stretch { band: 0, ramp: defaults.ramp.clone(), invert: defaults.invert };
+        style.stretch = defaults.stretch;
+        style.resampling = defaults.resampling;
+    }
     m
 }
 
