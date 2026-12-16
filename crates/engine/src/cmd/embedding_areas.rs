@@ -3,7 +3,10 @@
 //! vector), the cells of a similarity at or above a threshold as polygons, a vector made from a
 //! layer's own fields, and the features nearest a reference by those vectors.
 
-use rustgis_data::{Dataset, Field, FieldType, Geometry, GeometryType, Value as Cell};
+#[cfg(not(target_arch = "wasm32"))]
+use rustgis_data::Geometry;
+use rustgis_data::{Dataset, Field, FieldType, GeometryType, Value as Cell};
+#[cfg(not(target_arch = "wasm32"))]
 use rustgis_geom::Coord;
 use serde_json::{Value, json};
 
@@ -36,6 +39,7 @@ pub fn commands() -> Vec<C> {
     ]
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A connected area of a grid's cells (4-neighbour): its rings of the cells' edges, as corners
 /// (column, row) with rows going down, its outer ring first then its holes; and its cells.
 pub(crate) struct Area {
@@ -43,6 +47,7 @@ pub(crate) struct Area {
     pub cells: Vec<usize>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The connected areas (4-neighbour) of the cells of a `width` × `height` grid that `inside`
 /// keeps, each a polygon traced along its cells' edges: two cells touching at a corner only are
 /// two areas. Cancel is looked at every few thousand cells.
@@ -165,6 +170,7 @@ pub(crate) fn grid_areas(width: usize, height: usize, inside: &[bool]) -> Result
     Ok(areas)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// `ring` without the corners on a straight run.
 fn straightened(ring: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     let n = ring.len();
@@ -182,6 +188,7 @@ fn straightened(ring: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     out
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Twice a ring's signed area on the grid: positive clockwise with rows going down.
 fn doubled_area(ring: &[(i64, i64)]) -> i64 {
     let n = ring.len();
@@ -193,12 +200,15 @@ fn doubled_area(ring: &[(i64, i64)]) -> i64 {
         .sum()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The most areas a threshold makes into polygons.
 const MAX_AREAS: usize = 100_000;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A rai, the Thai measure of land, in square metres.
 const RAI_M2: f64 = 1600.0;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The cells of `band` (on `r`'s grid) whose value is at least `threshold`, as polygons in
 /// longitude/latitude, a feature each connected area, with its area (in square metres and rai,
 /// when the grid is in metres), its cells and their mean value.
@@ -253,6 +263,7 @@ pub(crate) fn threshold_areas(name: &str, r: &rustgis_data::raster::Raster, band
     Ok(ds)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Whether polygon `g` (its parts' rings: each an outer ring and its holes) holds `p`.
 fn holds(g: &[Vec<Vec<Coord>>], p: Coord) -> bool {
     g.iter().any(|part| {
@@ -262,6 +273,7 @@ fn holds(g: &[Vec<Vec<Coord>>], p: Coord) -> bool {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The cells of `r` whose centres fall in `polygon` (longitude/latitude), in order. A polygon
 /// with a corner that has no place in the raster's system holds none.
 pub(crate) fn cells_in(r: &rustgis_data::raster::Raster, polygon: &Geometry) -> Vec<usize> {
@@ -301,6 +313,7 @@ pub(crate) fn cells_in(r: &rustgis_data::raster::Raster, polygon: &Geometry) -> 
     cells
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The rows of layer `l` a tool takes: its selected features, or all of them without a
 /// selection, that its definition query keeps; with what to say of the rest.
 pub(crate) fn taken_rows(l: &rustgis_map::Layer) -> Result<(Vec<usize>, Vec<String>), String> {
@@ -354,6 +367,7 @@ pub(crate) fn polygon_layer(s: &Session, p: &Value) -> Result<rustgis_map::Layer
     Ok(read)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The polygons of `rows` of layer `l`, in longitude/latitude (`None` for a row without one, or
 /// one that can't be given there), and the extent they cover.
 pub(crate) fn lonlat_polygons(l: &rustgis_map::Layer, rows: &[usize]) -> Result<(Vec<Option<Geometry>>, Option<[f64; 4]>), String> {
@@ -382,6 +396,7 @@ pub(crate) fn lonlat_polygons(l: &rustgis_map::Layer, rows: &[usize]) -> Result<
     Ok((out, bbox))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The cell size (metres) that keeps `area` (longitude/latitude) within about 900,000 cells,
 /// doubling from AlphaEarth's 10 m; `None` at 10 m.
 pub(crate) fn cell_for(area: [f64; 4]) -> Option<f64> {

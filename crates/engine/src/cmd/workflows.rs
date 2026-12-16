@@ -410,6 +410,10 @@ impl Made {
 /// What a run adds: a raster layer, or a layer of features (the areas a similarity found).
 enum Output {
     Raster(Box<rustgis_map::RasterLayer>),
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "features are made by tools that read AlphaEarth, which the web app doesn't run")
+    )]
     Features(rustgis_data::Dataset),
 }
 
