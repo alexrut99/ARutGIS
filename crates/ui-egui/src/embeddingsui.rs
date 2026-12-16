@@ -892,7 +892,9 @@ fn features(app: &mut RustGisApp, ui: &mut egui::Ui, t: &crate::theme::Tokens) {
         ui.end_row();
     });
     if let Some((_, names, _)) = layers.iter().find(|(n, ..)| *n == st.fields_layer) {
-        egui::ScrollArea::vertical().id_salt("emb_field_list").max_height(120.0).show(ui, |ui| {
+        // At least as tall as its rows up to 160 points: in the pane's own scroll area, the room
+        // left below it is often less, which would cut the list to two rows.
+        egui::ScrollArea::vertical().id_salt("emb_field_list").max_height(160.0).min_scrolled_height(160.0).show(ui, |ui| {
             for n in names.iter().filter(|n| !n.to_ascii_lowercase().starts_with("emb_") && !n.to_ascii_lowercase().starts_with("aef_")) {
                 let mut on = st.fields.contains(n);
                 if ui.checkbox(&mut on, n.as_str()).changed() {

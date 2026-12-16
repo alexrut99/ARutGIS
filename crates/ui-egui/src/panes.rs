@@ -11,9 +11,9 @@ use rustgis_engine::data::GeometryType;
 use rustgis_engine::map::fills::FillLayer;
 use rustgis_engine::map::raster::{Flats, GENERALIZE_MAX, Normalizer, RasterLegend, RasterStyle, Rock, relief_ambient};
 use rustgis_engine::map::symbology::{
-    ClassRef, ClassStyle, Dash, LegendEntry, LineCap, LineJoin, LineMark, LineMarkers, LineStroke, MAX_LABEL, MAX_LINE_MARKER_SIZE,
-    MAX_MARKER_INTERVAL, MAX_STROKE_OFFSET, MAX_STROKE_WIDTH, MAX_STROKES, MAX_UNIQUE, MAX_UNIQUE_CLASSES, MIN_MARKER_INTERVAL, OPEN_ABOVE,
-    OPEN_BELOW, OTHER_VALUES, Placements, fmt_num, normalize_label, range_label,
+    BoundFormat, ClassRef, ClassStyle, Dash, LegendEntry, LineCap, LineJoin, LineMark, LineMarkers, LineStroke, MAX_LABEL,
+    MAX_LINE_MARKER_SIZE, MAX_MARKER_INTERVAL, MAX_STROKE_OFFSET, MAX_STROKE_WIDTH, MAX_STROKES, MAX_UNIQUE, MAX_UNIQUE_CLASSES,
+    MIN_MARKER_INTERVAL, OPEN_ABOVE, OPEN_BELOW, OTHER_VALUES, Placements, fmt_num, normalize_label, range_label_as,
 };
 use rustgis_engine::map::tiles::{TileKind, TileLayer};
 use rustgis_engine::map::{
@@ -6480,6 +6480,7 @@ fn interface_legend(r: &Renderer, mut rows: Vec<LegendEntry>) -> Vec<LegendEntry
     let Renderer::Graduated { breaks, min, class_labels, .. } = r else { return rows };
     let mut lo = *min;
     let mut open = Vec::new();
+    let f = BoundFormat::for_bounds(*min, breaks);
     for (i, &hi) in breaks.iter().enumerate() {
         if class_labels.contains_key(&i) {
             lo = hi;
@@ -6487,11 +6488,11 @@ fn interface_legend(r: &Renderer, mut rows: Vec<LegendEntry>) -> Vec<LegendEntry
         }
         let said = match (lo <= OPEN_BELOW, hi >= OPEN_ABOVE) {
             (true, true) => Some(tl!("every value").to_string()),
-            (true, false) => Some(crate::i18n::fmt("up to {bound}", &[("bound", &fmt_num(hi))])),
-            (false, true) => Some(crate::i18n::fmt("more than {bound}", &[("bound", &fmt_num(lo))])),
+            (true, false) => Some(crate::i18n::fmt("up to {bound}", &[("bound", &f.fmt(hi))])),
+            (false, true) => Some(crate::i18n::fmt("more than {bound}", &[("bound", &f.fmt(lo))])),
             (false, false) => None,
         };
-        let english = range_label(lo, hi);
+        let english = range_label_as(lo, hi, f);
         if let Some(said) = said
             && !class_labels.values().any(|own| *own == english)
         {
