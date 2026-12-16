@@ -1723,11 +1723,13 @@ pub(crate) fn supervised_work(s: &Session, p: &Value) -> Result<super::workflows
             let taken: Vec<f64> = present.into_inner().iter().enumerate().filter(|(_, p)| **p).map(|(i, _)| (i + 1) as f64).collect();
             let ramp = rustgis_map::Ramp::Harbour;
             let n = if taken.len() <= 256 { taken.len().min(rustgis_map::raster::MAX_UNIQUE_VALUES) } else { 0 };
-            made.layer_mut().style.renderer = rustgis_map::RasterRenderer::UniqueValues {
-                band: 0,
-                ramp: ramp.clone(),
-                values: taken.into_iter().take(n).enumerate().map(|(i, v)| (v, ramp.pick(i, n))).collect(),
-            };
+            if let Some(l) = made.layer_mut() {
+                l.style.renderer = rustgis_map::RasterRenderer::UniqueValues {
+                    band: 0,
+                    ramp: ramp.clone(),
+                    values: taken.into_iter().take(n).enumerate().map(|(i, v)| (v, ramp.pick(i, n))).collect(),
+                };
+            }
             let made = super::workflows::also(made, Box::new(move |s: &mut Session, _: &mut Value| unread.say(s)));
             Ok(made.with_extra(json!({"classes": legend})))
         }));
@@ -2295,8 +2297,12 @@ fn resample_in_blocks(
     let mut made = super::in_blocks::file_layer(out, &dest, staged, overview, &made, notes)?;
     // A byte colour image's resample is drawn on its 0 to 255, as one held is, not stretched as
     // the floats its file holds would be.
-    if source.data_type == "UInt8" && matches!(source.color, ColorHint::Rgb { .. }) && source.band_count() >= 3 {
-        made.layer_mut().style.stretch = rustgis_map::Stretch::Custom { min: 0.0, max: 255.0, bands: None };
+    if source.data_type == "UInt8"
+        && matches!(source.color, ColorHint::Rgb { .. })
+        && source.band_count() >= 3
+        && let Some(l) = made.layer_mut()
+    {
+        l.style.stretch = rustgis_map::Stretch::Custom { min: 0.0, max: 255.0, bands: None };
     }
     Ok(made)
 }

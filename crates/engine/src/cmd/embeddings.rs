@@ -38,7 +38,7 @@ pub fn commands() -> Vec<C> {
         ),
         // Each makes a raster; on another thread from the app (workflows::IN_BACKGROUND).
         C::new("embeddings.similarity", "Satellite Embedding Similarity", "Home › Add › Web Data", similarity).inputs(similarity_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Network)).params(
-            r#"{"dataset": "alphaearth", "point"?: [longitude, latitude] (the reference: the embedding of the cell there), "points"?: [[longitude, latitude], …] | a point layer's name or id (the reference: the mean of their cells' embeddings, at most 1000 points; of a layer, its selected features, or all of them when none is selected, that its definition query keeps, each point of a multipoint; give point or points, inside the area), "year"?: number (2017–2025, default 2024), "bbox"?: [west, south, east, north] | "view" (the area read, default the map's extent; at most about 1000 × 1000 cells), "cellSize"?: metres (an overview with cells at most this size, for a larger area), "name"?: text, "ran"?: (internal: a raster the app has worked out)} → a raster of each cell's cosine similarity to the reference's embedding, from −1 to 1, in the tile's coordinate system (UTM)"#,
+            r#"{"dataset": "alphaearth", "point"?: [longitude, latitude] (the reference: the embedding of the cell there), "points"?: [[longitude, latitude], …] | a point layer's name or id (the reference: the mean of their cells' embeddings, at most 1000 points; of a layer, its selected features, or all of them when none is selected, that its definition query keeps, each point of a multipoint; give point or points, inside the area), "areas"?: a polygon layer's name or id (the reference instead: the mean of the embeddings of the cells whose centres fall in its polygons, its selected features or all of them, that its definition query keeps), "threshold"?: number from −1 to 1 (the answer is then a polygon layer of the connected areas at least this similar, with their area in m² and rai, instead of the raster), "year"?: number (2017–2025, default 2024), "bbox"?: [west, south, east, north] | "view" (the area read, default the map's extent; at most about 1000 × 1000 cells), "cellSize"?: metres (an overview with cells at most this size, for a larger area), "name"?: text, "ran"?: (internal: a raster the app has worked out)} → a raster of each cell's cosine similarity to the reference's embedding, from −1 to 1, in the tile's coordinate system (UTM)"#,
         ),
         C::new("embeddings.change", "Satellite Embedding Change", "Home › Add › Web Data", change).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Network)).params(
             r#"{"dataset": "alphaearth", "from"?: year (default 2017), "to"?: year after from (default 2025), "bbox"?: [west, south, east, north] | "view" (the area read, default the map's extent; at most about 1000 × 1000 cells), "cellSize"?: metres (an overview with cells at most this size, for a larger area), "name"?: text, "ran"?: (internal: a raster the app has worked out)} → a raster of how far each cell's embedding moved between the two years, 1 − their cosine, from 0 (the same) to 2 (opposite), in the tile's coordinate system (UTM)"#,
@@ -495,9 +495,14 @@ fn add_points(s: &mut Session, p: &Value, name: Option<String>) -> CmdResult {
 /// Colours a points layer by its `color` field (its principal components, 64 colours), as small
 /// squares.
 pub(crate) fn style_points(s: &mut Session, id: u32) {
+    style_by_colors(s, id, "color");
+}
+
+/// Colours layer `id` by its field `field`, a colour (`#rrggbb`) a feature: a class a colour.
+pub(crate) fn style_by_colors(s: &mut Session, id: u32, field: &str) {
     use rustgis_map::{Marker, Renderer, Rgba, Symbol};
     let Some(l) = s.map_mut().layer_mut(id) else { return };
-    let Some(fi) = l.dataset.field_index("color") else { return };
+    let Some(fi) = l.dataset.field_index(field) else { return };
     let mut colors: Vec<String> = l.dataset.features.rows().filter_map(|f| f.values().nth(fi)).map(|v| v.to_string()).collect();
     colors.sort();
     colors.dedup();
@@ -505,7 +510,7 @@ pub(crate) fn style_points(s: &mut Session, id: u32) {
     let classes: Vec<(String, Symbol)> =
         colors.into_iter().take(256).filter_map(|c| Rgba::from_hex(&c).map(|rgba| (c, symbol(rgba)))).collect();
     l.renderer = Renderer::Unique {
-        field: "color".into(),
+        field: field.into(),
         classes,
         other: symbol(Rgba::rgb(128, 128, 128)),
         ramp: Default::default(),
@@ -630,6 +635,20 @@ fn analysis(s: &Session, p: &Value) -> Result<Asked, String> {
     Ok((d, bbox(s, p)?, cell, name))
 }
 
+/// AlphaEarth, the dataset `p` names: the one whose vectors are compared.
+pub(crate) fn alphaearth(p: &Value) -> Result<&'static emb::EmbeddingDataset, String> {
+    let d = dataset(p)?;
+    if d.id != "alphaearth" {
+        return Err(format!("{}: areas are worked out from AlphaEarth's tiles only", d.name));
+    }
+    Ok(d)
+}
+
+/// The year `p` gives (`year`), within the dataset's.
+pub(crate) fn year_of(d: &emb::EmbeddingDataset, p: &Value) -> Result<i32, String> {
+    year(d, p)
+}
+
 /// A year a command names (`k`), within the dataset's; `default` when left out (or null). One
 /// given that isn't a year is refused.
 fn year_param(d: &emb::EmbeddingDataset, p: &Value, k: &str, default: i32) -> Result<i32, String> {
@@ -646,7 +665,7 @@ fn year_param(d: &emb::EmbeddingDataset, p: &Value, k: &str, default: i32) -> Re
 /// The layer `embeddings.similarity` takes its reference from, when `points` names one, as the
 /// `layer` parameter [`Session::layer_id`] reads.
 fn points_layer(p: &Value) -> Option<Value> {
-    let layer = p.get("points").filter(|v| v.is_string() || v.is_number())?;
+    let layer = p.get("points").or_else(|| p.get("areas")).filter(|v| v.is_string() || v.is_number())?;
     Some(json!({"layer": layer}))
 }
 
@@ -818,10 +837,25 @@ fn layer_points(mut l: rustgis_map::Layer) -> Result<Taken, String> {
 pub(crate) fn similarity_work(s: &Session, p: &Value) -> Result<super::workflows::Work, String> {
     let (d, area, cell, name) = analysis(s, p)?;
     let year = year(d, p)?;
-    let points = reference_points(s, p)?;
+    let threshold = match p.get("threshold").filter(|v| !v.is_null()) {
+        None => None,
+        Some(_) => Some(f(p, "threshold").filter(|t| (-1.0..=1.0).contains(t)).ok_or("threshold is a number from −1 to 1")?),
+    };
+    // The reference: points, or the areas of a polygon layer.
+    let areas = match p.get("areas").filter(|v| !v.is_null()) {
+        None => None,
+        Some(_) if p.get("point").or_else(|| p.get("points")).is_some_and(|v| !v.is_null()) => {
+            return Err("give areas, or point or points, not both".into());
+        }
+        Some(_) => Some(super::embedding_areas::polygon_layer(s, &json!({"layer": p["areas"]}))?),
+    };
+    let points = match &areas {
+        Some(_) => Box::new(|| Ok((Vec::new(), None, Vec::new()))) as Box<dyn FnOnce() -> Result<Taken, String> + Send>,
+        None => reference_points(s, p)?,
+    };
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (area, cell, name, year, points);
+        let _ = (area, cell, name, year, points, threshold, areas);
         Err(IN_THE_BROWSER.into())
     }
     // Taken now: the files are read later, off the session, without its saved logins when it
@@ -833,23 +867,56 @@ pub(crate) fn similarity_work(s: &Session, p: &Value) -> Result<super::workflows
         rustgis_data::progress::check().map_err(|e| e.to_string())?;
         // Before anything is asked of the network: a layer that can't be the reference is refused.
         let (points, from, taken) = points()?;
+        let polygons = match &areas {
+            Some(l) => {
+                let (rows, taken) = super::embedding_areas::taken_rows(l)?;
+                let (polygons, _) = super::embedding_areas::lonlat_polygons(l, &rows)?;
+                let from = json!({"layer": l.name, "features": rows.len(), "selected": !l.selection.is_empty()});
+                Some((polygons, from, taken))
+            }
+            None => None,
+        };
         let (files, place, searched) = tile_files(area, &[year])?;
         let mut notes: Vec<Note> = searched.into_iter().map(Note::plain).collect();
         let file = files.first().ok_or("AlphaEarth has no file there")?;
         let w = read_window(file, area, cell, anonymous)?;
         notes.extend(w.notes());
         let r = &w.raster;
-        // A reference with no embedding fails with what its layer said.
-        let (reference, missed) = reference(r, &points).map_err(|e| with_notes(e, &taken))?;
-        notes.extend(taken.into_iter().map(Note::plain));
-        notes.extend(missed_points(missed, points.len()));
+        let mut answer = json!({"year": year, "tile": place});
+        let reference = match polygons {
+            Some((polygons, from, taken)) => {
+                let (reference, cells) = area_reference(r, &polygons).map_err(|e| with_notes(e, &taken))?;
+                notes.extend(taken.into_iter().map(Note::plain));
+                answer["cells"] = json!(cells);
+                answer["reference"] = from;
+                reference
+            }
+            None => {
+                // A reference with no embedding fails with what its layer said.
+                let (reference, missed) = self::reference(r, &points).map_err(|e| with_notes(e, &taken))?;
+                notes.extend(taken.into_iter().map(Note::plain));
+                notes.extend(missed_points(missed, points.len()));
+                answer["points"] = json!(points.len() - missed);
+                if let Some(from) = from {
+                    answer["reference"] = from;
+                }
+                reference
+            }
+        };
         let band = similarity_band(r, &reference)?;
+        if let Some(t) = threshold {
+            let name = name.unwrap_or_else(|| format!("AlphaEarth {year} similar ≥ {t}"));
+            let ds = super::embedding_areas::threshold_areas(&name, r, &band, t as f32)?;
+            answer["areas"] = json!(ds.features.len());
+            answer["threshold"] = json!(t);
+            // One colour: the areas found, whatever their mean.
+            return Ok(super::workflows::made_features(ds, notes, answer, |s, id| {
+                let _ = s.run("layer.color", &json!({"layer": id, "color": "#f59e0b"}));
+                let _ = s.run("layer.outline", &json!({"layer": id, "color": "#b45309", "width": 0.6}));
+            }));
+        }
         let name = name.unwrap_or_else(|| format!("AlphaEarth {year} similarity"));
         let raster = rustgis_analysis::rasterops::derive(r, &name, vec![band])?;
-        let mut answer = json!({"year": year, "tile": place, "points": points.len() - missed});
-        if let Some(from) = from {
-            answer["reference"] = from;
-        }
         super::workflows::made_noted(raster, notes, answer, |_| {})
     }))
 }
@@ -890,13 +957,13 @@ pub(crate) fn change_work(s: &Session, p: &Value) -> Result<super::workflows::Wo
 
 /// Similarity and change aren't worked out in the web app yet: nothing there may wait for files.
 #[cfg(target_arch = "wasm32")]
-const IN_THE_BROWSER: &str = "AlphaEarth's similarity and change are worked out on the desktop and the command line for now";
+pub(crate) const IN_THE_BROWSER: &str = "AlphaEarth's similarity and change are worked out on the desktop and the command line for now";
 
 /// AlphaEarth's files of `years` (in their order) for the tile nearest the centre of `area` that
 /// has them all, from one read of the index (a wait that doesn't look at Cancel); the tile's
 /// place, and what to say of the search.
 #[cfg(not(target_arch = "wasm32"))]
-fn tile_files(area: [f64; 4], years: &[i32]) -> Result<(Vec<String>, String, Vec<String>), String> {
+pub(crate) fn tile_files(area: [f64; 4], years: &[i32]) -> Result<(Vec<String>, String, Vec<String>), String> {
     let span = (years.iter().copied().min().unwrap_or(2024), years.iter().copied().max().unwrap_or(2024));
     pick_tile(&emb::search_aef_series_blocking(area, span)?, years)
 }
@@ -992,7 +1059,7 @@ fn missed_points(missed: usize, of: usize) -> Option<Note> {
 /// refuses costs only that: the read runs here, Cancel looked at once it is in.
 #[cfg(not(target_arch = "wasm32"))]
 /// `anonymous`: read without any saved login or implicit credentials (a plugin's command).
-fn read_window(url: &str, area: [f64; 4], cell: Option<f64>, anonymous: bool) -> Result<super::layer::WindowRaster, String> {
+pub(crate) fn read_window(url: &str, area: [f64; 4], cell: Option<f64>, anonymous: bool) -> Result<super::layer::WindowRaster, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     let asked = super::layer::WindowAsked::of(&crate::service_logins::fetch_url(anonymous, url), area, cell, AEF_BANDS);
     let stop = AtomicBool::new(false);
@@ -1020,7 +1087,7 @@ fn read_window(url: &str, area: [f64; 4], cell: Option<f64>, anonymous: bool) ->
 /// (`sign(v)·(v/127.5)²`, as AlphaEarth's files are stored) and scaled to unit length, which
 /// takes up the quantisation's error: `false` when a band has no value there (AlphaEarth's −128,
 /// or the file's no-data) or every value is 0.
-fn unit_at(r: &rustgis_data::raster::Raster, i: usize, out: &mut [f32]) -> bool {
+pub(crate) fn unit_at(r: &rustgis_data::raster::Raster, i: usize, out: &mut [f32]) -> bool {
     if out.len() != r.bands.len() {
         return false;
     }
@@ -1065,6 +1132,36 @@ fn reference(r: &rustgis_data::raster::Raster, points: &[(f64, f64)]) -> Result<
         return Err("the reference points' embeddings cancel out: their mean is zero".into());
     }
     Ok((sum.iter().map(|s| (s / norm) as f32).collect(), missed))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The reference of a similarity taken from areas: the mean of the unit embeddings of the cells
+/// of `r` whose centres fall in `polygons` (longitude/latitude), scaled to unit length, and how
+/// many cells it averaged. An error when none has one.
+fn area_reference(r: &rustgis_data::raster::Raster, polygons: &[Option<Geometry>]) -> Result<(Vec<f32>, usize), String> {
+    let n = r.width as usize * r.height as usize;
+    let mut taken = vec![false; n];
+    let (mut sum, mut v, mut cells) = (vec![0.0f64; r.bands.len()], vec![0.0f32; r.bands.len()], 0usize);
+    for g in polygons.iter().flatten() {
+        rustgis_data::progress::check().map_err(|e| e.to_string())?;
+        for i in super::embedding_areas::cells_in(r, g) {
+            if !std::mem::replace(&mut taken[i], true) && unit_at(r, i, &mut v) {
+                sum.iter_mut().zip(&v).for_each(|(s, x)| *s += f64::from(*x));
+                cells += 1;
+            }
+        }
+    }
+    if cells == 0 {
+        return Err(
+            "no cell's centre with an embedding falls in the reference polygons: give polygons inside the box, larger than its cells"
+                .into(),
+        );
+    }
+    let norm = sum.iter().map(|s| s * s).sum::<f64>().sqrt();
+    if norm <= 0.0 {
+        return Err("the reference areas' embeddings cancel out: their mean is zero".into());
+    }
+    Ok((sum.iter().map(|s| (s / norm) as f32).collect(), cells))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

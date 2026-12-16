@@ -17,6 +17,7 @@ pub mod directions;
 pub mod earthdata;
 pub mod edit;
 pub mod effects;
+pub mod embedding_areas;
 pub mod embeddings;
 pub mod exports;
 pub mod extensions;
@@ -145,6 +146,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(catalogs::commands());
     v.extend(webdata::commands());
     v.extend(embeddings::commands());
+    v.extend(embedding_areas::commands());
     v.extend(earthdata::commands());
     v.extend(copernicus::commands());
     v.extend(arcgis::commands());

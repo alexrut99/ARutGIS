@@ -7218,12 +7218,31 @@ two surfaces share a name	มีพื้นผิวสองรายการ
 Writes a separate two-vertex line for each consecutive vertex pair of a line layer.	เขียนเส้นแยกที่มีสองจุดยอด สำหรับจุดยอดแต่ละคู่ที่ต่อกันของชั้นข้อมูลเส้น
 XYZ tiles	ไทล์ XYZ
 Find similar places	ค้นหาพื้นที่ที่คล้ายกัน
-Every cell of the map's view is scored from −1 to 1 by how alike it is to the example points (the selected ones, or all of them), for the year above	ทุกช่องในขอบเขตแผนที่ได้คะแนน −1 ถึง 1 ตามความคล้ายกับจุดตัวอย่าง (จุดที่เลือกไว้ หรือทุกจุด) ของปีที่เลือกด้านบน
-Example points	จุดตัวอย่าง
-Add or draw a point layer first	เพิ่มหรือวาดชั้นจุดก่อน
+Every cell of the map's view is scored from −1 to 1 by how alike it is to the examples (the selected points or polygons, or all of them), for the year above	ทุกช่องในขอบเขตแผนที่ได้คะแนน −1 ถึง 1 ตามความคล้ายกับตัวอย่าง (จุดหรือรูปหลายเหลี่ยมที่เลือกไว้ หรือทั้งหมด) ของปีที่เลือกด้านบน
+Examples	ตัวอย่าง
+Add or draw a point or polygon layer first	เพิ่มหรือวาดชั้นจุดหรือรูปหลายเหลี่ยมก่อน
 Find similar	หาที่คล้ายกัน
 What changed	การเปลี่ยนแปลงระหว่างปี
 Every cell of the map's view is scored from 0 (the same) to 2 by how far it changed between the two years	ทุกช่องในขอบเขตแผนที่ได้คะแนน 0 (เหมือนเดิม) ถึง 2 ตามว่าเปลี่ยนไปมากแค่ไหนระหว่างสองปี
 Find change	หาการเปลี่ยนแปลง
 The second year comes after the first	ปีที่สองต้องอยู่หลังปีแรก
 Started: its progress and Cancel are in the Workflows pane; the result is added to the map	เริ่มแล้ว: ดูความคืบหน้าและยกเลิกได้ในแผงเวิร์กโฟลว์ ผลลัพธ์จะเพิ่มลงแผนที่เอง
+As polygons	เป็นรูปหลายเหลี่ยม
+The areas at least this similar, as a polygon layer with their area, instead of a raster	พื้นที่ที่คล้ายตั้งแต่ค่านี้ขึ้นไป เป็นชั้นรูปหลายเหลี่ยมพร้อมขนาดพื้นที่ แทนภาพราสเตอร์
+similar at least	คล้ายตั้งแต่
+Embeddings by area	เอ็มเบดดิงรายพื้นที่
+Each polygon (a district, a plot, a hexagon) gets the mean of its cells' 64 values, for the year above: compare them below with Find similar features	ทุกรูปหลายเหลี่ยม (ตำบล แปลง หรือหกเหลี่ยม) ได้ค่าเฉลี่ย 64 ค่าของช่องที่อยู่ข้างใน ของปีที่เลือกด้านบน แล้วนำไปเทียบได้ที่ หาฟีเจอร์ที่คล้ายกัน ด้านล่าง
+Add or draw a polygon layer first	เพิ่มหรือวาดชั้นรูปหลายเหลี่ยมก่อน
+Average by area	เฉลี่ยรายพื้นที่
+Embeddings from fields	เอ็มเบดดิงจากฟิลด์
+A vector for each feature from the fields you tick: numbers standardised, each text value a category. A statistical vector, not a trained AI model	สร้างเวกเตอร์ของแต่ละฟีเจอร์จากฟิลด์ที่ติ๊กเลือก: ตัวเลขปรับเป็นค่ามาตรฐาน ข้อความแยกเป็นหมวด เป็นเวกเตอร์ทางสถิติ ไม่ใช่โมเดล AI ที่ฝึกมา
+Add a layer of features first	เพิ่มชั้นข้อมูลฟีเจอร์ก่อน
+Make vectors	สร้างเวกเตอร์
+Find similar features	หาฟีเจอร์ที่คล้ายกัน
+Select the example features on the map, then score every feature from −1 to 1 by how alike its vector is	เลือกฟีเจอร์ตัวอย่างบนแผนที่ก่อน แล้วทุกฟีเจอร์จะได้คะแนน −1 ถึง 1 ตามความคล้ายของเวกเตอร์
+Make vectors first: by area, or from fields	สร้างเวกเตอร์ก่อน: รายพื้นที่ หรือจากฟิลด์
+Keep only	เก็บเฉพาะ
+Added a layer of {n} features	เพิ่มชั้นข้อมูล {n} ฟีเจอร์แล้ว
+Satellite Embeddings by Area	Satellite Embedding รายพื้นที่
+Embeddings from Fields	เอ็มเบดดิงจากฟิลด์
+Find Similar Features by Embedding	หาฟีเจอร์ที่คล้ายกันด้วยเอ็มเบดดิง

@@ -1872,9 +1872,14 @@ fn search_action(id: &str) -> Option<SearchAction> {
         "osm.download" => Dialog("osm"),
         "overture.add" => Dialog("overture"),
         "boundaries.add" => Dialog("boundaries"),
-        "embeddings.add" | "embeddings.addCube" | "embeddings.search" | "embeddings.similarity" | "embeddings.change" => {
-            Dialog("embeddings")
-        }
+        "embeddings.add"
+        | "embeddings.addCube"
+        | "embeddings.search"
+        | "embeddings.similarity"
+        | "embeddings.change"
+        | "embeddings.zonal"
+        | "embeddings.fromFields"
+        | "embeddings.similarFeatures" => Dialog("embeddings"),
         "cube.catalog" | "cube.open" => Dialog("dataCubes"),
         "nationalMap.add" => Dialog("nationalMap"),
         "fieldsOfTheWorld.add" => Dialog("fieldsOfTheWorld"),

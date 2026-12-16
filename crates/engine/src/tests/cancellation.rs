@@ -101,6 +101,7 @@ pub(super) fn long_commands(boundaries: bool) {
         // Cancelled before the index is read: nothing reaches the network.
         ("embeddings.similarity", json!({"dataset": "alphaearth", "point": [10.01, 45.01], "bbox": [10.0, 45.0, 10.02, 45.02]})),
         ("embeddings.change", json!({"dataset": "alphaearth", "bbox": [10.0, 45.0, 10.02, 45.02]})),
+        ("embeddings.zonal", json!({"dataset": "alphaearth", "layer": "Squares"})),
         // Cancelled before a band's file is read: nothing reaches the network.
         (
             "stac.addBands",
