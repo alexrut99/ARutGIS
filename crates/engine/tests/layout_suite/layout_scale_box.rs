@@ -42,10 +42,34 @@ fn beside(s: &mut Session, boxed: &Element, elements: &[u32]) {
     }
 }
 
-/// The scale box after a longer text and another scale, and what the notices said.
-fn grow(s: &mut Session) -> (Element, Vec<String>) {
+/// A text that grows the narrow box `boxed` by about a centimetre in this system's face: the
+/// shortest whose line, at the scale [`grow`] ends on, is 9 mm wider than the box. No one text does
+/// in every face: SF sets a line a fifth shorter than DejaVu Sans does, so the text that grows the
+/// box 9 mm in one leaves it a hair wider in the other, short of what stands beside it. (In DejaVu
+/// Sans it is "Escala aproximada da folha {scale}".)
+fn growing_text(s: &Session, boxed: &Element) -> String {
+    let widest = (find(s, "Map Frame").w * 0.3).max(25.0);
+    let ElementKind::Text { size, .. } = &find(s, "Scale").kind else { panic!("the scale is a text") };
+    let size = *size as f32;
+    let lined = |text: &str| {
+        let filled = text.replace("{scale}", &rustgis_engine::render::layout::scale_ratio_text(30_000_000.0, false));
+        rustgis_engine::render::report::width_mm(&filled, size, false) + 2.0
+    };
+    let more = " da folha impressa em papel A4";
+    let text = (0..=more.len())
+        .map(|n| format!("Escala aproximada{} {{scale}}", &more[..n]))
+        .find(|text| lined(text) >= boxed.w + 9.0)
+        .expect("a text 9 mm wider than the box");
+    assert!(lined(&text) < widest - 0.5, "{text} stays under the widest box, {widest} mm");
+    text
+}
+
+/// The scale box, narrow as `boxed`, after a longer text and another scale, and what the notices
+/// said.
+fn grow(s: &mut Session, boxed: &Element) -> (Element, Vec<String>) {
+    let text = growing_text(s, boxed);
     let mark = s.notice_mark();
-    s.run("layout.update", &json!({"element": id(s, "Scale"), "text": "Escala aproximada da folha {scale}"})).unwrap();
+    s.run("layout.update", &json!({"element": id(s, "Scale"), "text": text})).unwrap();
     s.run("layout.update", &json!({"element": id(s, "Map Frame"), "scale": 30_000_000.0})).unwrap();
     let said = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
     (find(s, "Scale Box").clone(), said)
@@ -55,7 +79,7 @@ fn grow(s: &mut Session) -> (Element, Vec<String>) {
 /// notices said.
 fn grow_over(s: &mut Session, boxed: &Element, elements: &[u32]) -> Vec<String> {
     beside(s, boxed, elements);
-    let (after, said) = grow(s);
+    let (after, said) = grow(s, boxed);
     assert_eq!((after.id, after.x, after.w), (boxed.id, boxed.x, boxed.w), "the box stays as it was");
     said
 }
@@ -66,7 +90,7 @@ fn said(notices: &[String], what: &str) {
 }
 
 fn grew_over_no_one(s: &mut Session, boxed: &Element) {
-    let (after, said) = grow(s);
+    let (after, said) = grow(s, boxed);
     assert!(after.w > boxed.w, "the box grew from {} mm", boxed.w);
     assert!(!said.iter().any(|t| t.contains("would now cover")), "nothing said: {said:?}");
 }
@@ -102,7 +126,7 @@ fn a_scale_box_measured_again_stays_off_a_turned_box_hugging_its_legend() {
     s.run("layout.update", &json!({"element": key, "name": "Key", "x": 17.5 + tx, "y": 20.5 + ty, "w": 15.0, "h": 12.0, "rotation": 90.0}))
         .unwrap();
     // The box grows into the 4 mm margin only: the legend itself stays above it.
-    let (after, notices) = grow(&mut s);
+    let (after, notices) = grow(&mut s, &boxed);
     assert_eq!((after.x, after.w), (boxed.x, boxed.w), "the box stays as it was");
     said(&notices, "key");
 }
@@ -128,7 +152,7 @@ fn a_scale_box_measured_again_stays_off_a_turned_box_exactly_the_reach_out() {
     for element in [id(&s, "Scale Box"), id(&s, "Scale Bar"), id(&s, "Scale")] {
         s.run("layout.update", &json!({"element": element, "x": 137.0, "y": 63.0})).unwrap();
     }
-    let (after, notices) = grow(&mut s);
+    let (after, notices) = grow(&mut s, &boxed);
     assert_eq!((after.x, after.w), (137.0, boxed.w), "the box stays as it was");
     said(&notices, "frame of mine");
 }

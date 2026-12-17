@@ -9772,7 +9772,8 @@ fn publication_layouts_fit_their_pages() {
     s.run("layout.update", &json!({"layout": li, "element": own, "name": "North Arrow", "x": x, "y": boxed.y, "w": 5.0, "h": 5.0}))
         .unwrap();
     let mark = s.notice_mark();
-    s.run("layout.update", &json!({"layout": li, "element": scale_text, "text": "Escala aproximada da folha {scale}"})).unwrap();
+    // (The text that grows the box in this system's face, as above.)
+    s.run("layout.update", &json!({"layout": li, "element": scale_text, "text": grows})).unwrap();
     s.run("layout.update", &json!({"layout": li, "element": frame, "scale": 30_000_000.0})).unwrap();
     assert!(s.notices_since(mark).iter().any(|n| n.text.contains("would now cover the north arrow")), "said by name");
     s.run("layout.removeElement", &json!({"layout": li, "element": own})).unwrap();
