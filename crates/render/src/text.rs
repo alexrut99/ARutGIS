@@ -980,6 +980,13 @@ fn frame_box(l: &PlacedLabel) -> [f32; 4] {
     [cx - w / 2.0 - pad, l.y - h / 2.0 - pad, cx + w / 2.0 + pad, l.y + h / 2.0 + pad]
 }
 
+/// [`blend`] onto the canvas's map: on its pixels, moved by a padded canvas's pad
+/// ([`Canvas::padded`]).
+fn blend_on(pm: &mut Canvas, x: i32, y: i32, c: Rgba, cov: f32) {
+    let pad = pm.pad();
+    blend(pm.pixels(), x.saturating_add_unsigned(pad.left), y.saturating_add_unsigned(pad.top), c, cov);
+}
+
 fn blend(pm: &mut Pixmap, x: i32, y: i32, c: Rgba, cov: f32) {
     let (w, h) = (pm.width() as i32, pm.height() as i32);
     if x < 0 || y < 0 || x >= w || y >= h || cov <= 0.0 {
@@ -1015,7 +1022,7 @@ fn draw_text(pm: &mut Canvas, text: &str, cx: f32, cy: f32, px_size: f32, color:
         let g = id.with_scale_and_position(em(f, px_size), ab_glyph::point(x0 + x, base + y));
         if let Some(og) = f.outline_glyph(g) {
             let bb = og.px_bounds();
-            og.draw(|gx, gy, cov| blend(pm.pixels(), bb.min.x as i32 + gx as i32, bb.min.y as i32 + gy as i32, color, cov));
+            og.draw(|gx, gy, cov| blend_on(pm, bb.min.x as i32 + gx as i32, bb.min.y as i32 + gy as i32, color, cov));
         }
     }
 }
@@ -1082,7 +1089,7 @@ pub fn styled_at(pm: &mut Canvas, text: &str, left: f32, cy: f32, px: f32, color
         }
         og.draw(|gx, gy, cov| {
             // (Floored, so a row just above or left of the pixmap is clipped, not drawn on row 0.)
-            blend(pm.pixels(), (bb.min.x + gx as f32).floor() as i32, (bb.min.y + gy as f32).floor() as i32, color, cov);
+            blend_on(pm, (bb.min.x + gx as f32).floor() as i32, (bb.min.y + gy as f32).floor() as i32, color, cov);
         });
     }
 }
@@ -1119,7 +1126,7 @@ fn slanted_glyph(pm: &mut Canvas, og: &ab_glyph::OutlinedGlyph, base: f32, color
     for (i, cov) in acc.into_iter().enumerate() {
         if cov > 0.0 {
             let (col, row) = ((i % w) as f32, (i / w) as f32);
-            blend(pm.pixels(), (left + col) as i32, (bb.min.y + row).floor() as i32, color, cov);
+            blend_on(pm, (left + col) as i32, (bb.min.y + row).floor() as i32, color, cov);
         }
     }
 }
@@ -1625,6 +1632,75 @@ pub fn text_at(pm: &mut Canvas, text: &str, x: f32, y: f32, px_size: f32, color:
     draw_text(pm, text, cx, y, px_size, color, bold, (0.0, 0.0));
 }
 
+/// Draws one line of text centred at pixel position (`x`, `y`), `px_size` pixels tall, turned by
+/// `angle` (radians, clockwise) about that place; [`text_at`] when it isn't turned.
+pub fn text_turned_at(pm: &mut Canvas, text: &str, x: f32, y: f32, px_size: f32, color: Rgba, angle: f32) {
+    if angle == 0.0 || !angle.is_finite() {
+        text_at(pm, text, x, y, px_size, color, false, Align::Center, false);
+        return;
+    }
+    if pm.is_recording() {
+        // Kept turned: the upright text's glyphs with the turn as their transform.
+        pm.with_transform(Transform::from_rotate_at(angle.to_degrees(), x, y), |c| {
+            text_at(c, text, x, y, px_size, color, false, Align::Center, false);
+        });
+        return;
+    }
+    // The glyphs' outlines as one path, filled turned: no picture of its own, whatever its size.
+    let Some(f0) = font(false) else { return };
+    let sf0 = f0.as_scaled(em(f0, px_size));
+    let (glyphs, width, missing) = shape(text, px_size, f0, None, false);
+    crate::approximations::missing_glyphs(missing);
+    let (x0, base) = (x - width / 2.0, y + (sf0.ascent() + sf0.descent()) / 2.0);
+    let mut pb = tiny_skia::PathBuilder::new();
+    for Placed { f, id, x: gx, y: gy, .. } in glyphs {
+        let sf = f.as_scaled(em(f, px_size));
+        let (hs, vs) = (sf.h_scale_factor(), sf.v_scale_factor());
+        let Some(o) = f.outline(id) else { continue };
+        let at = |p: ab_glyph::Point| (x0 + gx + p.x * hs, base + gy - p.y * vs);
+        let mut last: Option<ab_glyph::Point> = None;
+        for c in o.curves.iter().take(MAX_TURNED_CURVES) {
+            use ab_glyph::OutlineCurve;
+            let (start, end) = match c {
+                OutlineCurve::Line(a, b) | OutlineCurve::Quad(a, _, b) | OutlineCurve::Cubic(a, _, _, b) => (*a, *b),
+            };
+            if last != Some(start) {
+                if last.is_some() {
+                    pb.close();
+                }
+                let (sx, sy) = at(start);
+                pb.move_to(sx, sy);
+            }
+            match c {
+                OutlineCurve::Line(_, b) => {
+                    let (bx, by) = at(*b);
+                    pb.line_to(bx, by);
+                }
+                OutlineCurve::Quad(_, k, b) => {
+                    let ((kx, ky), (bx, by)) = (at(*k), at(*b));
+                    pb.quad_to(kx, ky, bx, by);
+                }
+                OutlineCurve::Cubic(_, k1, k2, b) => {
+                    let ((ax, ay), (cx, cy), (bx, by)) = (at(*k1), at(*k2), at(*b));
+                    pb.cubic_to(ax, ay, cx, cy, bx, by);
+                }
+            }
+            last = Some(end);
+        }
+        if last.is_some() {
+            pb.close();
+        }
+    }
+    let Some(path) = pb.finish() else { return };
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(color.r(), color.g(), color.b(), color.a());
+    paint.anti_alias = true;
+    pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::from_rotate_at(angle.to_degrees(), x, y), None);
+}
+
+/// The most curves of one glyph [`text_turned_at`] draws: a damaged font's glyph can't hold it up.
+const MAX_TURNED_CURVES: usize = 4096;
+
 /// Keeps `glyphs` on a recording canvas as runs of glyphs, from `origin` (the pen's start on the
 /// baseline) with `spacing` more between letters: a run for each stretch in one face and lean,
 /// `lean` saying which faces' glyphs lean (a slant where the family has no italic).
@@ -1637,12 +1713,28 @@ fn keep_glyphs(
     color: Rgba,
     lean: impl Fn(&FontRef<'static>) -> bool,
 ) {
+    for run in glyph_runs(glyphs, origin, px, spacing, color, lean) {
+        pm.glyphs(run);
+    }
+}
+
+/// `glyphs` as runs of one face each, from `origin` (the pen's start on the baseline), `spacing`
+/// pixels between letters, those in a face `lean` says slanted.
+fn glyph_runs(
+    glyphs: &[Placed],
+    origin: (f32, f32),
+    px: f32,
+    spacing: f32,
+    color: Rgba,
+    lean: impl Fn(&FontRef<'static>) -> bool,
+) -> Vec<crate::vector::GlyphRun> {
+    let mut runs = Vec::new();
     // A run for each stretch in one face: a Thai mark moved up or down by the shaper stays in
     // its run, moved in it, so the text is read in the order it was written.
     for run in glyphs.chunk_by(|a, b| std::ptr::eq(a.f, b.f)) {
         let Some(first) = run.first() else { continue };
         let kx = if lean(first.f) { -SLANT } else { 0.0 };
-        pm.glyphs(crate::vector::GlyphRun {
+        runs.push(crate::vector::GlyphRun {
             font: first.f,
             size: px,
             color: tiny_skia::Color::from_rgba8(color.r(), color.g(), color.b(), color.a()),
@@ -1650,7 +1742,110 @@ fn keep_glyphs(
             glyphs: run.iter().map(|g| crate::vector::Glyph { id: g.id, x: g.x + spacing * g.letter as f32, y: g.y, ch: g.ch }).collect(),
             halo: None,
             decorative: false,
+            outline: None,
+            hatch: None,
         });
+    }
+    runs
+}
+
+/// How a text's letters are filled (#3459): in its colour, not at all, or with lines in its
+/// colour (their angle, spacing and width in pixels; the slant the glyphs' own).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LetterFill {
+    Solid,
+    None,
+    Hatch(crate::vector::GlyphHatch),
+}
+
+/// Draws `text` as [`styled_at`] does, its letters filled in `color` as `fill` says (#3459): in
+/// it, not at all, or hatched with lines in it inside them; with `outline` (its colour, and its
+/// width in pixels) along their edges, centred on them and round-joined. On a recording it is kept
+/// as the text's one run, the outline its stroke and the hatch its lines. An outline of no width,
+/// or one that isn't a number, is none, as is a hatch that isn't drawn
+/// ([`crate::vector::GlyphRun::drawn_hatch`]): the text is then drawn filled.
+///
+/// Without an outline the letters are filled even when `fill` is none, so they never vanish
+/// unsaid. No layout reaches that: the commands refuse `"fill": "none"` without an outline, and
+/// [`rustgis_map::layout::Layout::clamp`] fills such letters again as a file is read.
+#[expect(clippy::too_many_arguments, reason = "the text's place, size, face and spacing, and its paint")]
+pub fn styled_outlined_at(
+    pm: &mut Canvas,
+    text: &str,
+    left: f32,
+    cy: f32,
+    px: f32,
+    (color, fill): (Rgba, LetterFill),
+    face: Face,
+    spacing: f32,
+    outline: Option<(Rgba, f32)>,
+) {
+    let outline = outline.filter(|(_, w)| w.is_finite() && *w > 0.0);
+    let hatch = match fill {
+        LetterFill::Hatch(h) if [h.angle, h.spacing, h.width].iter().all(|v| v.is_finite()) && h.spacing > 0.0 && h.width > 0.0 => Some(h),
+        _ => None,
+    };
+    if outline.is_none() && hatch.is_none() {
+        styled_at(pm, text, left, cy, px, color, face, spacing);
+        return;
+    }
+    // Filled unless hatched, or without a fill round an outline.
+    let solid = hatch.is_none() && (fill != LetterFill::None || outline.is_none());
+    if pm.is_recording() {
+        let draw = |c: &mut Canvas| styled_at(c, text, left, cy, px, color, face, spacing);
+        let hatched = |c: &mut Canvas| match hatch {
+            Some(h) => c.hatched(h, draw),
+            None => draw(c),
+        };
+        match outline {
+            Some((ink, width)) => {
+                let line = tiny_skia::Color::from_rgba8(ink.r(), ink.g(), ink.b(), ink.a());
+                pm.outlined(crate::vector::GlyphOutline { color: line, width, fill: solid }, hatched);
+            }
+            None => hatched(pm),
+        }
+        return;
+    }
+    if solid {
+        styled_at(pm, text, left, cy, px, color, face, spacing);
+    }
+    if !(left.is_finite() && cy.is_finite() && px.is_finite() && spacing.is_finite()) || px <= 0.0 {
+        return;
+    }
+    let Some((f, slanted)) = face_font(face) else { return };
+    let sf = f.as_scaled(em(f, px));
+    let base = cy + (sf.ascent() + sf.descent()) / 2.0;
+    let (glyphs, _, missing) = shape(text, px, f, sans_beside(f, face), face.bold);
+    if !solid {
+        // Said once: `styled_at` says it for filled letters.
+        crate::approximations::missing_glyphs(missing);
+    }
+    let paint_of = |c: Rgba| {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
+        paint.anti_alias = true;
+        paint
+    };
+    for run in glyph_runs(&glyphs, (left, base), px, spacing, color, |gf| leans(face, f, slanted, gf)) {
+        let Some(path) = run.outline() else { continue };
+        // The lines level however the run leans, as a recording keeps them.
+        let size = (pm.width(), pm.height());
+        let lean = |h| crate::vector::GlyphHatch { slant: run.transform.kx, ..h };
+        match hatch.map(|h| crate::vector::hatch_pixels(&path, lean(h), &paint_of(color), run.transform, size)) {
+            Some(Some((x, y, pic))) => pm.draw_pixmap(x, y, pic.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None),
+            // Lines that can't be drawn: the letters filled, never left blank.
+            Some(None) => pm.fill_path(&path, &paint_of(color), tiny_skia::FillRule::Winding, run.transform, None),
+            None => {}
+        }
+        if let Some((ink, width)) = outline {
+            let stroke = tiny_skia::Stroke {
+                width,
+                line_join: tiny_skia::LineJoin::Round,
+                line_cap: tiny_skia::LineCap::Round,
+                ..tiny_skia::Stroke::default()
+            };
+            pm.stroke_path(&path, &paint_of(ink), &stroke, run.transform, None);
+        }
     }
 }
 
@@ -1670,7 +1865,7 @@ fn spread_halo(pm: &mut Canvas, bounds: [f32; 4], px: f32, r: f32, color: Rgba, 
         draw(&mut mask, (-x0, -y0));
         let (w, cover) = (mask.width() as usize, spread(mask.pixmap(), r));
         for (i, c) in cover.into_iter().enumerate() {
-            blend(pm.pixels(), x0 as i32 + (i % w) as i32, y0 as i32 + (i / w) as i32, color, c);
+            blend_on(pm, x0 as i32 + (i % w) as i32, y0 as i32 + (i / w) as i32, color, c);
         }
     }
 }
@@ -2413,7 +2608,7 @@ mod coverage_tests {
         let fam = Family {
             name: "Hack".into(),
             listed: true,
-            faces: vec![InstalledFace { path, index: 0, weight: 400, italic: false }],
+            faces: vec![InstalledFace { path, index: 0, weight: 400, italic: false, width: crate::families::NORMAL_WIDTH }],
             serif: false,
         };
         let (f, slanted) = family_font(&fam, Face::default()).unwrap();

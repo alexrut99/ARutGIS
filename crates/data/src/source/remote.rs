@@ -78,6 +78,28 @@ pub fn is_too_large(e: &DataError) -> bool {
 /// covering, a server without ranges): it is downloaded whole instead.
 pub const READ_WHOLE: &str = "can't be read in place";
 
+/// Whether `error` says its file is read whole instead ([`READ_WHOLE`]), by its own words, not by
+/// what a refusing server answered ([`own_words`], #3938).
+pub fn reads_whole(error: &str) -> bool {
+    own_words(error).contains(READ_WHOLE)
+}
+
+/// An error's own words, without what a refusing server answered after its status
+/// (`… http status: 400: <answer>` gives `… http status: 400`): what tells errors apart reads
+/// these, so a server's words can't pass for the app's (#3938).
+pub fn own_words(error: &str) -> &str {
+    const STATUS: &str = "http status: ";
+    match error.find(STATUS).map(|i| i + STATUS.len() + 3) {
+        Some(end)
+            if error.get(end - 3..end).is_some_and(|c| c.bytes().all(|b| b.is_ascii_digit()))
+                && error.get(end..).is_some_and(|r| r.starts_with(": ")) =>
+        {
+            &error[..end]
+        }
+        _ => error,
+    }
+}
+
 /// An owned, principal-free predicate for a claimed deferred request.
 pub type Still = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 thread_local! { static STILL: std::cell::RefCell<Option<Still>> = const { std::cell::RefCell::new(None) }; }
@@ -126,9 +148,11 @@ pub fn with_captured_still<T>(still: Option<Still>, f: impl FnOnce() -> T) -> T 
 }
 
 /// The marks a request context may carry: its requests reach only the internet ([`held_still`]),
-/// or are never signed with the session's implicit S3 connections ([`unsigned_still`]).
+/// are never signed with the session's implicit S3 connections ([`unsigned_still`]), or are each
+/// held to an overall time limit ([`time_limited_still`]).
 const HELD: u8 = 1;
 const UNSIGNED: u8 = 2;
+const TIME_LIMITED: u8 = 4;
 
 /// The request contexts that carry marks, with the marks ([`HELD`], [`UNSIGNED`]).
 static MARKED: std::sync::Mutex<Vec<(std::sync::Weak<dyn Fn() -> bool + Send + Sync>, u8)>> = std::sync::Mutex::new(Vec::new());
@@ -177,6 +201,19 @@ pub fn unsigned_still(still: Still) -> Still {
 /// its request context was marked by [`unsigned_still`].
 pub fn requests_unsigned() -> bool {
     current_still().is_some_and(|still| marks_of(&still) & UNSIGNED != 0)
+}
+
+/// Marks `still` as holding each of its requests to an overall time limit, from when it is sent
+/// to the last byte of its answer (a data cube summary's reads in the browser, #3883): where the
+/// fetcher keeps it, a read past it fails. The mark goes wherever the context does, as
+/// [`held_still`]'s does.
+pub fn time_limited_still(still: Still) -> Still {
+    mark(still, TIME_LIMITED)
+}
+
+/// Whether the requests of `still` are each held to an overall time limit ([`time_limited_still`]).
+pub fn is_time_limited(still: &Option<Still>) -> bool {
+    still.as_ref().is_some_and(|still| marks_of(still) & TIME_LIMITED != 0)
 }
 
 /// Checked immediately before a request-producing stage, without suspension before sending.
@@ -1043,6 +1080,17 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    /// A refusing server's words that read like the fallback to a download aren't taken for it (#3938).
+    #[test]
+    fn reads_whole_by_its_own_words() {
+        assert!(reads_whole(&format!("a FlatGeobuf without a spatial index {READ_WHOLE}")));
+        assert!(!reads_whole(&format!("https://x.org/a.fgb: http status: 400: this file {READ_WHOLE}")));
+        assert_eq!(own_words("https://x.org/a: http status: 400: larger than 3 bytes"), "https://x.org/a: http status: 400");
+        // The other markers read so too: a refusal saying them isn't taken for them.
+        assert!(!own_words(&format!("https://x.org/a.parquet: http status: 403: {NEED}")).contains(NEED));
+        assert!(own_words(&format!("https://x.org/a.parquet: {NEED}")).contains(NEED));
+    }
+
     use super::*;
 
     /// The marks a request context carries are independent, and combine with the context they enter.

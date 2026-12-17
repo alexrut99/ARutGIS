@@ -324,7 +324,7 @@ impl Agent {
             && let Some(folder) = folder.to_str()
         {
             context.push_str(&format!(
-                "\nProject folder access: adding data from files in {} and exporting to new files there need no approval; give full paths. Overwriting a file, hidden files and files elsewhere ask.",
+                "\nProject folder access: adding data from files in {} and exporting to new files there need no approval; give full paths, or paths relative to that folder. Overwriting a file, hidden files and files elsewhere ask.",
                 serde_json::json!(folder)
             ));
         }
@@ -1139,8 +1139,8 @@ impl Agent {
             match tools::policy_call(&call) {
                 Ok(Some(engine)) => match s.review(&self.scope(), &engine) {
                     Outcome::Allowed => {}
-                    Outcome::NeedsApproval(pending) => {
-                        let covered = self.always.iter().any(|r| pending.covered_by(r));
+                    Outcome::NeedsApproval(mut pending) => {
+                        let covered = self.always.iter().any(|r| pending.adopt_remembered(r));
                         self.pending_policy = Some(pending);
                         if !covered {
                             return Step::Confirm;
@@ -1162,7 +1162,7 @@ impl Agent {
         let State::Calls(_, results) = std::mem::replace(&mut self.state, State::Idle) else { return Step::Done };
         self.turns.push(Turn::Results(results));
         self.steps += 1;
-        if let Some(((name, args), n)) = self.failures.iter().find(|(_, n)| **n >= SAME_FAILURES) {
+        if let Some(((name, args), n)) = self.repeated_failure() {
             let note = Note::with(
                 "Paused: the same action failed {n} times ({action}).",
                 [("n", n.to_string()), ("action", tools::clip(&format!("{name} {args}"), 80))],
@@ -1478,10 +1478,16 @@ impl Agent {
         self.child_shown = child.transcript.len();
     }
 
+    /// The call that failed [`SAME_FAILURES`] times or more: the one that failed most, the first
+    /// by name and arguments on a tie, so the note names the same call on every run.
+    fn repeated_failure(&self) -> Option<(&(String, String), &u32)> {
+        self.failures.iter().filter(|(_, n)| **n >= SAME_FAILURES).max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+    }
+
     /// A subagent's report: its last reply, or what stopped it.
     fn report(&self) -> (String, bool) {
         if self.paused {
-            let why = match self.failures.iter().find(|(_, n)| **n >= SAME_FAILURES) {
+            let why = match self.repeated_failure() {
                 Some(((name, args), n)) => format!("the same call failed {n} times: {}", tools::clip(&format!("{name} {args}"), 200)),
                 None => "this message's steps ran out".to_string(),
             };
@@ -1855,7 +1861,10 @@ mod tests {
             let mut full = raster.as_ref().clone();
             full.bands[0].data[0] = 19.25;
             std::fs::write(source.path(), rustgis_engine::data::raster::cogwrite::write(&full, 0).unwrap()).unwrap();
-            s.map_mut().layer_mut(layer).unwrap().raster.as_mut().unwrap().path = Some(source.path().display().to_string());
+            let layer = s.map_mut().layer_mut(layer).unwrap().raster.as_mut().unwrap();
+            layer.path = Some(source.path().display().to_string());
+            let revision = rustgis_engine::data::raster::FileRevision::of(source.path()).unwrap();
+            std::sync::Arc::make_mut(layer.data.as_mut().unwrap()).set_embedded_source_revision(revision);
             let mut polygon = rustgis_engine::data::Dataset::new("zone", rustgis_engine::data::GeometryType::Polygon, vec![]);
             let ring = [(10., 45.), (11., 45.), (11., 46.), (10., 46.), (10., 45.)]
                 .into_iter()
@@ -2073,6 +2082,22 @@ mod tests {
         s
     }
 
+    /// Two calls past the count in one reply: the pause names the one that failed most, then the
+    /// first by name and arguments, whatever order the map holds them in.
+    #[test]
+    fn the_repeated_failure_named_is_the_same_on_every_run() {
+        let s = identify_session();
+        let mut a = Agent::new(test_cfg(), &s);
+        let key = |name: &str| (name.to_string(), "{}".to_string());
+        a.failures.extend([(key("b"), SAME_FAILURES), (key("a"), SAME_FAILURES), (key("c"), SAME_FAILURES - 1)]);
+        assert_eq!(a.repeated_failure().map(|(k, _)| k.0.as_str()), Some("a"));
+        a.failures.insert(key("b"), SAME_FAILURES + 1);
+        assert_eq!(a.repeated_failure().map(|(k, n)| (k.0.as_str(), *n)), Some(("b", SAME_FAILURES + 1)));
+        a.failures.clear();
+        a.failures.insert(key("c"), SAME_FAILURES - 1);
+        assert!(a.repeated_failure().is_none());
+    }
+
     #[test]
     fn encoded_table_params_do_not_start_a_surface_read() {
         for encoded in [false, true] {
@@ -2214,7 +2239,11 @@ mod tests {
 
         // Approve one action with always=true, then delegate to a subagent three times.
         assert!(matches!(a.ask("add data", &s), Step::Send(_)));
-        let add = call_msg("e0", "run_command", json!({"command": "layer.addData", "params": {"path": "nonexistent-always.geojson"}}));
+        let add = call_msg(
+            "e0",
+            "run_command",
+            json!({"command": "layer.addData", "params": {"path": std::env::temp_dir().join("nonexistent-always.geojson")}}),
+        );
         assert_eq!(a.receive(a.generation(), add, &mut s), Step::Confirm);
         let asked = a.asking().unwrap_or_else(|| panic!("no approval waiting"));
         assert!(matches!(a.decide(&asked, true, true, &mut s), Some(Step::Send(_))));
@@ -2235,7 +2264,7 @@ mod tests {
             let c = call_msg(
                 &format!("k{i}"),
                 "run_command",
-                json!({"command": "layer.addData", "params": {"path": format!("nonexistent-{i}.geojson")}}),
+                json!({"command": "layer.addData", "params": {"path": std::env::temp_dir().join(format!("nonexistent-{i}.geojson"))}}),
             );
             assert_eq!(parent.receive(parent.generation(), c, &mut s), Step::Confirm);
             let asked = parent.asking().unwrap_or_else(|| panic!("no approval waiting"));
@@ -2253,8 +2282,11 @@ mod tests {
         assert!(matches!(parent.receive(parent.generation(), say_msg("done"), &mut s), Step::Send(_)));
         assert_eq!(parent.always.len(), 64);
         // Re-running the oldest approved call must still be covered without prompting again.
-        let repeat_first =
-            call_msg("k0-again", "run_command", json!({"command": "layer.addData", "params": {"path": "nonexistent-0.geojson"}}));
+        let repeat_first = call_msg(
+            "k0-again",
+            "run_command",
+            json!({"command": "layer.addData", "params": {"path": std::env::temp_dir().join("nonexistent-0.geojson")}}),
+        );
         assert!(
             matches!(parent.receive(parent.generation(), repeat_first, &mut s), Step::Send(_)),
             "duplicate key from child evicted oldest approval"

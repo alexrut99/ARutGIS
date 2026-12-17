@@ -136,6 +136,7 @@ pub(super) fn draw(
     let room = EDGE * ppp;
     let widest = block.iter().map(|(_, ink)| ink.side * ppp).fold(0.0, f32::max) + 2.0 * room;
     let markers = |c: &mut Canvas, (left, top): (f32, f32)| {
+        let mut missed = false;
         for (en, ink_box) in block {
             // A marker sized zero has no ink to edge or to draw.
             if ink_box.side <= 0.0 {
@@ -146,13 +147,16 @@ pub(super) fn draw(
             // Its point as far above the base as its ink reaches below it.
             let cy = base - ink_box.down * ppp;
             let cell = (cx - across / 2.0 - left, cy - across / 2.0 - top, across, across);
-            point_swatch(c, cell, (&symbol, &strokes), 1.0, ppp * k);
+            missed |= !point_swatch(c, cell, (&symbol, &strokes), 1.0, ppp * k);
+        }
+        if missed {
+            crate::approximations::legend_swatch_left_out(&l.name);
         }
     };
     if opacity >= 0.999 {
         markers(pm, (0.0, 0.0));
-    } else {
-        composited(pm, (cx - widest / 2.0, y, widest, height * ppp), opacity, markers);
+    } else if opacity > 0.0 && !composited(pm, (cx - widest / 2.0, y, widest, height * ppp), opacity, markers) {
+        crate::approximations::legend_swatch_left_out(&l.name);
     }
     let stroke = Stroke { width: EDGE * size * ppp, ..Stroke::default() };
     for ((en, ink_box), middle) in block.iter().zip(middles) {

@@ -708,6 +708,24 @@ fn read_features_orders_by_exact_expression_name_with_sort_suffix() {
     assert_eq!(read["rows"][0]["_row"], 2);
 }
 
+/// An expression named like a field sorts by the expression, as the schema says.
+#[test]
+fn read_features_order_by_prefers_an_expression_over_a_field_of_its_name() {
+    let mut s = sample();
+    let call = ToolCall {
+        id: "shadow-sort".into(),
+        name: "read_features".into(),
+        args: json!({
+            "layer": "Cities", "where": "@row_number <= 3", "limit": 1, "fields": ["name"],
+            "expressions": [{"name": "name", "expression": "-@row_number"}],
+            "order_by": "name"
+        }),
+    };
+    let read: Value = serde_json::from_str(&run_tool_call(&mut s, &call).unwrap()).unwrap();
+    assert_eq!(read["rows"][0]["_computed"]["name"], -3);
+    assert_eq!(read["rows"][0]["_row"], 2);
+}
+
 #[test]
 fn read_features_clips_stored_and_computed_text() {
     let mut s = Session::new(Project::default());
@@ -929,18 +947,28 @@ fn hostile_arguments_never_panic() {
         json!({"query": "∑≈ç√ 🙂 a b c d e f g h i j k l m n o p", "limit": 100000}),
         json!({"tool": "buffer", "params": {"input": "Cities", "distance": "far"}}),
     ];
+    // A panic the session caught names its incident in the result, the error or a notice: listed, all of them.
+    let mut panics = Vec::new();
     for def in tools::defs() {
         for args in &junk {
             let c = ToolCall { id: "x".into(), name: def.name.into(), args: args.clone() };
             let _ = tools::gate(&s, &c);
             let _ = tools::summary(&c);
-            if let Ok(r) = run_tool_call(&mut s, &c) {
+            let mark = s.notice_mark();
+            let r = run_tool_call(&mut s, &c);
+            let notices = s.notices_since(mark).iter().map(|n| n.text.as_str());
+            let answer = std::iter::once(r.as_deref().unwrap_or_else(|e| e));
+            for caught in answer.chain(notices).filter_map(rustgis_engine::data::incident::caught_in) {
+                panics.push(format!("{} with {args}: {caught}", def.name));
+            }
+            if let Ok(r) = r {
                 assert!(r.len() <= tools::MAX_RESULT);
                 assert!(serde_json::from_str::<Value>(&r).is_ok());
             }
         }
     }
     let _ = run_tool_call(&mut s, &ToolCall { id: "x".into(), name: "rm_rf".into(), args: Value::Null });
+    assert!(panics.is_empty(), "{} panic(s) caught:\n{}", panics.len(), panics.join("\n"));
 }
 
 #[test]
@@ -1126,7 +1154,7 @@ fn an_sql_approval_says_when_its_text_has_secrets_taken_out() {
         assert_eq!(a.receive(a.generation(), ok(query), &mut s), Step::Confirm, "{sql}");
         let review = a.pending_review()?;
         shown.push(format!("{}\n{}", review.what, review.steps.join("\n")));
-        Some(review.sql_hidden)
+        Some(review.secrets_hidden)
     };
     assert_eq!(hidden("SET s3_secret_access_key = 'hunter2-secret'"), Some(true));
     assert_eq!(hidden("SET s3_secret_access_key TO 'hunter2-secret'"), Some(true));
@@ -1145,16 +1173,19 @@ fn an_sql_approval_says_when_its_text_has_secrets_taken_out() {
             let script = format!("# a query\nsql.query {}", json!({"sql": query}));
             assert_eq!(a.receive(a.generation(), ok(call("r", "run", json!({"script": script}))), &mut s), Step::Confirm, "{query}");
             let review = a.pending_review().unwrap();
-            assert!(review.sql_hidden && !review.what.contains("hunter2") && !review.steps.join(" ").contains("hunter2"), "{query}");
+            assert!(review.secrets_hidden && !review.what.contains("hunter2") && !review.steps.join(" ").contains("hunter2"), "{query}");
             assert!(matches!(answer(&mut a, false, false, &mut s), Step::Send(_)));
         }
     }
     // A clean script ending in a newline, or in Windows' line endings, says nothing.
-    for script in ["# look\nmap.zoomIn {}\n", "# look\r\nsql.query {\"sql\": \"SELECT 1\"}\r\n"] {
+    // The first runs without asking; the query asks, and its review hides nothing.
+    for (script, asks) in [("# look\nmap.zoomIn {}\n", false), ("# look\r\nsql.query {\"sql\": \"SELECT 1\"}\r\n", true)] {
         let mut a = Agent::new(cfg("openai"), &s);
         a.ask("script", &s);
-        if a.receive(a.generation(), ok(call("c", "run", json!({"script": script}))), &mut s) == Step::Confirm {
-            assert!(!a.pending_review().unwrap().sql_hidden, "{script:?}");
+        let step = a.receive(a.generation(), ok(call("c", "run", json!({"script": script}))), &mut s);
+        assert_eq!(step == Step::Confirm, asks, "{script:?}: {step:?}");
+        if asks {
+            assert!(!a.pending_review().unwrap().secrets_hidden, "{script:?}");
         }
     }
 }
@@ -1264,7 +1295,13 @@ fn a_run_without_a_limit_pauses_when_the_same_call_keeps_failing() {
     assert!(matches!(next(&mut a, bad("again", "none"), &mut s), Step::Send(_)));
     // Declining isn't failing.
     a.ask("export it", &s);
-    let export = || ok(call("x", "run_command", json!({"command": "share.exportMap", "params": {"path": "no-dir/declined.png"}})));
+    let export = || {
+        ok(call(
+            "x",
+            "run_command",
+            json!({"command": "share.exportMap", "params": {"path": std::env::temp_dir().join("no-dir").join("declined.png")}}),
+        ))
+    };
     for _ in 0..SAME_FAILURES {
         assert_eq!(next(&mut a, export(), &mut s), Step::Confirm);
         assert!(matches!(answer(&mut a, false, false, &mut s), Step::Send(_)), "declined calls don't pause the run");
@@ -1697,14 +1734,15 @@ fn mcp_instructions_teach_the_help_and_discover_skills() {
         "A successful call ran without those keys",
         "apply only the remaining work",
         "After a failed call, check the project state",
-        "~ is not expanded",
+        "~ (the home folder)",
+        "relative to the saved project's folder",
         "Discover enabled guides with resources/list",
         "with prompts/get",
     ] {
         assert!(text.contains(rule), "{rule}: {text}");
     }
     for skill in crate::skills::built_in() {
-        assert!(!text.contains(&skill.name), "disabled skill {} is advertised: {text}", skill.name);
+        assert!(!text.contains(&skill.name), "built-in skill name {} appears in the instructions: {text}", skill.name);
     }
 }
 
@@ -1775,7 +1813,10 @@ fn the_assistant_runs_several_commands_in_one_call() {
     assert!(matches!(a.receive(a.generation(), ok(call("1", "run", json!({"script": script}))), &mut s), Step::Send(_)));
     assert!(matches!(a.transcript.last(), Some(Entry::Tool { error: false, .. })), "{:?}", a.transcript.last());
     assert_eq!((s.map().layers.len(), s.undo_depth()), (layers + 2, undo + 1));
-    let script = "layer.addSample {\"name\": \"rivers\"}\nlayer.addData {\"path\": \"no-such.geojson\"}";
+    let script = format!(
+        "layer.addSample {{\"name\": \"rivers\"}}\nlayer.addData {}",
+        json!({"path": std::env::temp_dir().join("no-such.geojson")})
+    );
     assert_eq!(a.receive(a.generation(), ok(call("2", "run", json!({"script": script}))), &mut s), Step::Confirm);
     assert_eq!(s.map().layers.len(), layers + 2);
     assert!(matches!(answer(&mut a, false, false, &mut s), Step::Send(_)));
@@ -2041,7 +2082,10 @@ fn mcp_limits_what_the_agent_may_do() {
         assert!(err);
     }
     // Opening a project or template reads a file.
-    for (cmd, params) in [("project.open", json!({"path": "a.rgis"})), ("project.fromTemplate", json!({"path": "a.rgistemplate"}))] {
+    let temp = std::env::temp_dir();
+    for (cmd, params) in
+        [("project.open", json!({"path": temp.join("a.rgis")})), ("project.fromTemplate", json!({"path": temp.join("a.rgistemplate")}))]
+    {
         let (err, text) = call_tool(&server, &mut s, "run_command", json!({"command": cmd, "params": params}));
         assert!(err && text.contains("--yes"), "{cmd}: {text}");
     }
@@ -2073,6 +2117,40 @@ fn mcp_access_levels_allow_replacing_a_private_project() {
         let attached = mcp::Server { users_project: true, ..server };
         let (err, text) = call_tool(&attached, &mut s, "run_command", json!({"command": "project.new"}));
         assert!(err && text.contains("approval"), "{level:?}: {text}");
+    }
+}
+
+/// The standalone server can't ask for approval, so at Full access (and with the legacy --yes) a
+/// local GeoTIFF and a new project file go through, as in `rustgis-cli run`; what still asks says
+/// which file held it back and what lets it run (#3985).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mcp_full_access_opens_local_rasters_and_saves_projects() {
+    use rustgis_engine::policy::AssistantAccess;
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../map/testdata/qgis/generated/data");
+    let dir = tempfile::tempdir().unwrap();
+    let (dem, gpkg) = (dir.path().join("dem.tif"), dir.path().join("sample.gpkg"));
+    std::fs::copy(data.join("dem.tif"), &dem).unwrap();
+    std::fs::copy(data.join("sample.gpkg"), &gpkg).unwrap();
+    // A sidecar of the raster's base name, in another case, is one of its files.
+    std::fs::write(dir.path().join("DEM.TIF.AUX.XML"), "<PAMDataset/>").unwrap();
+    let full = mcp::Server { access_level: Some(AssistantAccess::Full), ..mcp::Server::default() };
+    for server in [full, mcp::Server::new(true)] {
+        let mut s = sample();
+        let mut run =
+            |command: &str, params: Value| call_tool(&server, &mut s, "run_command", json!({"command": command, "params": params}));
+        let (err, text) = run("layer.addData", json!({"path": dem, "qgisStyle": false}));
+        assert!(!err, "{text}");
+        let saved = dir.path().join(format!("new-{}.rgis", server.allow_access));
+        let (err, text) = run("project.saveAs", json!({"path": saved}));
+        assert!(!err && saved.is_file(), "{text}");
+        let (err, text) = run("project.save", Value::Null);
+        assert!(!err, "{text}");
+        // A style beside the file may name pictures anywhere: refused, naming the file and the way out.
+        let (err, text) = run("layer.addData", json!({"path": gpkg}));
+        assert!(err && text.contains("sample.gpkg") && text.contains("\"qgisStyle\": false"), "{text}");
+        let (err, text) = run("layer.addData", json!({"path": gpkg, "qgisStyle": false}));
+        assert!(!err, "{text}");
     }
 }
 
@@ -2172,18 +2250,27 @@ fn mcp_hostile_messages_never_panic() {
         "prompts/list",
         "x",
     ];
+    // A panic the session caught names its incident in the answer: listed, all of them.
+    let mut panics = Vec::new();
     for allow in [false, true] {
         let (server, mut s) = (mcp::Server::new(allow), sample());
         for m in methods {
             for p in &junk {
                 let msg = json!({"jsonrpc": "2.0", "id": "a", "method": m, "params": p}).to_string();
-                assert!(server.handle(&mut s, &msg).is_some(), "{m} {p}");
+                let mark = s.notice_mark();
+                let answer = server.handle(&mut s, &msg);
+                assert!(answer.is_some(), "{m} {p}");
+                let notices = s.notices_since(mark).iter().map(|n| n.text.as_str());
+                for caught in answer.as_deref().into_iter().chain(notices).filter_map(rustgis_engine::data::incident::caught_in) {
+                    panics.push(format!("{m} with {p}: {caught}"));
+                }
             }
         }
         for raw in ["", "[]", "[{}]", "null", "\"x\"", r#"{"id":{},"method":"ping"}"#, r#"{"id":1,"method":7}"#, "\u{0}"] {
             let _ = server.handle(&mut s, raw);
         }
     }
+    assert!(panics.is_empty(), "{} panic(s) caught:\n{}", panics.len(), panics.join("\n"));
 }
 
 /// Cut replies keep calls paired with not-run results across provider wire formats.
@@ -2950,7 +3037,18 @@ fn every_api_says_its_tokens_streamed_or_not() {
 
     let gemini = json!({"candidates": [{"content": {"parts": [{"text": "hi"}]}, "finishReason": "STOP"}],
         "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 10, "thoughtsTokenCount": 20}});
-    assert_eq!(usage(Api::Gemini, stream(&[gemini])), want);
+    assert_eq!(usage(Api::Gemini, stream(std::slice::from_ref(&gemini))), want);
+    // A trailing chunk with no counts doesn't hide an earlier chunk's.
+    assert_eq!(usage(Api::Gemini, stream(&[gemini.clone(), json!({"usageMetadata": null})])), want);
+    assert_eq!(usage(Api::Gemini, stream(&[gemini.clone(), json!({"usageMetadata": {}})])), want);
+    assert_eq!(usage(Api::Gemini, stream(&[gemini.clone(), json!({"usageMetadata": {"promptTokenCount": null}})])), want);
+    // A later count given but unreadable makes the total short.
+    let got = usage(Api::Gemini, stream(&[gemini.clone(), json!({"usageMetadata": {"promptTokenCount": "many"}})]));
+    assert_eq!(got, Some(Usage { input: 120, output: 30, partial: true }));
+    // Output after the last counts isn't in them: the total is short.
+    let after = json!({"candidates": [{"content": {"parts": [{"text": " there"}]}, "finishReason": "STOP"}], "usageMetadata": null});
+    let got = usage(Api::Gemini, stream(&[gemini, after]));
+    assert_eq!(got, Some(Usage { input: 120, output: 30, partial: true }));
 
     let done = json!({"type": "response.completed", "response": {"status": "completed", "output": [], "usage": {"input_tokens": 120, "output_tokens": 30}}});
     assert_eq!(usage(Api::Responses, stream(&[done])), want);
@@ -3785,7 +3883,10 @@ fn skills_load_on_demand() {
     use crate::skills;
     let built = skills::built_in();
     let names: Vec<&str> = built.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["thematic-map", "explore-data", "print-layout", "geoprocessing", "add-data", "share-web-map"]);
+    assert_eq!(
+        names,
+        ["thematic-map", "explore-data", "print-layout", "poster-map", "geoprocessing", "raster-analysis", "add-data", "share-web-map"]
+    );
     assert!(built.iter().all(|s| !s.description.is_empty() && s.body.starts_with('#')));
     // Front matter: name and description, then the body.
     let s = skills::parse("---\nname: flood-map\ndescription: \"Map a flood: depth, extent.\"\n---\n\n# Flood map\nDo this.").unwrap();
@@ -4074,7 +4175,7 @@ fn a_subagents_approvals_and_stops_reach_the_user() {
         Step::Send(_)
     ));
     // The subagent's export asks the user, through the main assistant.
-    let export = calls("run_command", json!({"command": "share.exportMap", "params": {"path": "map.png"}}));
+    let export = calls("run_command", json!({"command": "share.exportMap", "params": {"path": std::env::temp_dir().join("map.png")}}));
     assert_eq!(a.receive(a.generation(), ok(export), &mut s), Step::Confirm);
     let (what, _, _) = a.pending(&s).expect("an approval");
     assert!(what.starts_with("Subagent: share.exportMap"), "{what}");
@@ -4603,7 +4704,7 @@ fn a_subagents_declined_approval_returns_to_the_main_assistant() {
         a.receive(a.generation(), ok(calls("delegate", json!({"task": "Export the map to map.png"}))), &mut s),
         Step::Send(_)
     ));
-    let export = calls("run_command", json!({"command": "share.exportMap", "params": {"path": "map.png"}}));
+    let export = calls("run_command", json!({"command": "share.exportMap", "params": {"path": std::env::temp_dir().join("map.png")}}));
     assert_eq!(a.receive(a.generation(), ok(export), &mut s), Step::Confirm);
     assert!(matches!(answer(&mut a, false, false, &mut s), Step::Send(_)));
     assert!(matches!(a.receive(a.generation(), ok(say("Couldn't export.")), &mut s), Step::Send(_)));
@@ -4683,6 +4784,43 @@ fn built_in_skills_name_only_real_commands_tools_and_parameters() {
         ["no command \"map.zoomEverywhere\"", "has no parameter \"colour\"", "no doc", "unknown tool or parameter \"rainbowBreaks\""]
     {
         assert!(problems.iter().any(|p| p.contains(expected)), "{expected} not caught: {problems:?}");
+    }
+}
+
+/// The raster-analysis skill names the raster commands in the order of the work, and says what they do
+/// today: only `ci` and `gemi` count the cells they leave without a value (#4461).
+#[test]
+fn raster_analysis_skill_teaches_the_commands_in_order() {
+    let built = crate::skills::built_in();
+    let skill = built.iter().find(|s| s.name == "raster-analysis").expect("the raster-analysis skill is built in");
+    assert!(!skill.description.is_empty() && skill.description.len() < 400, "{}", skill.description.len());
+    assert!(skill.body.starts_with("# Raster analysis"));
+    let mut at = 0;
+    for command in [
+        "stac.search",
+        "stac.addIndex",
+        "raster.mosaic",
+        "raster.project",
+        "raster.index",
+        "raster.change",
+        "raster.function",
+        "gp.zonalStats",
+        "raster.info",
+    ] {
+        let found = skill.body.get(at..).and_then(|rest| rest.find(command));
+        assert!(found.is_some(), "{command} is missing or out of order");
+        at += found.unwrap_or(0);
+    }
+    assert!(skill.body.contains("Only `ci` and `gemi` say how many cells"));
+    assert_eq!(skill_problems(&sample(), skill), Vec::<String>::new());
+}
+
+/// Each built-in skill has its row in the user guide's table.
+#[test]
+fn the_user_guide_lists_every_built_in_skill() {
+    let page = crate::docs::page("user-guide/assistant.md").expect("the assistant page is built in");
+    for skill in crate::skills::built_in() {
+        assert!(page.text.contains(&format!("| `{}` |", skill.name)), "{} has no row in the skills table", skill.name);
     }
 }
 
@@ -5518,8 +5656,11 @@ fn peer_replacement_cancels_approvals_and_stale_replies() {
     let mut s = sample();
     let mut agent = Agent::new(cfg("openai"), &s);
     assert!(matches!(agent.ask("export the map", &s), Step::Send(_)));
-    let pending =
-        call("peer-old", "run_command", json!({"command":"share.exportMap", "params":{"path":"RGSYNTH_never_written_20261103.png"}}));
+    let pending = call(
+        "peer-old",
+        "run_command",
+        json!({"command":"share.exportMap", "params":{"path": std::env::temp_dir().join("RGSYNTH_never_written_20261103.png")}}),
+    );
     assert_eq!(agent.receive(agent.generation(), ok(pending), &mut s), Step::Confirm);
     let generation = agent.generation();
     let transcript = agent.transcript.len();
@@ -6585,3 +6726,5 @@ fn layer_mentions_bound_the_field_list_for_wide_layers() {
     assert_eq!(fields[99], "field_99 (Text)");
     assert_eq!(layers[0]["more_fields"], "1900 more fields. Use layer.fields to list them.");
 }
+
+mod open_guard;

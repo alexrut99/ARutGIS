@@ -95,3 +95,32 @@ Your settings couldn't be read ({error}), so RustGIS is using its defaults.	Your
 Your settings couldn't be read, so RustGIS started new ones. The old settings file was kept as {path}.	Your settings couldn't be read, so ARutGIS started new ones. The old settings file was kept as {path}.
 The desktop interface is on until RustGIS is started again.	The desktop interface is on until ARutGIS is started again.
 Projects and JSON data (RustGIS, GeoLibre)	Projects and JSON data (ARutGIS, GeoLibre)
+An agent connects when it starts, once RustGIS is added to it. One that uses HTTP doesn't stay connected: only its calls show here.	An agent connects when it starts, once ARutGIS is added to it. One that uses HTTP doesn't stay connected: only its calls show here.
+Ask about the map, or tell the Assistant what to do with it. It runs RustGIS's commands for you. Changes to the project can be undone; files it writes can't.	Ask about the map, or tell the Assistant what to do with it. It runs ARutGIS's commands for you. Changes to the project can be undone; files it writes can't.
+Connected agents and scripts sent through the file bridge can work on the open map. The choice is remembered across launches; Full access lasts until RustGIS closes.	Connected agents and scripts sent through the file bridge can work on the open map. The choice is remembered across launches; Full access lasts until ARutGIS closes.
+Keep using Claude Code, Codex, Cursor or another agent in its own terminal or app, with its own sign-in. It works on the map open here with RustGIS's tools.	Keep using Claude Code, Codex, Cursor or another agent in its own terminal or app, with its own sign-in. It works on the map open here with ARutGIS's tools.
+Made with RustGIS · {date}	Made with ARutGIS · {date}
+Memory cap for reading all features from a source that can be read in chunks, given up to three-quarters of the memory less what RustGIS holds.	Memory cap for reading all features from a source that can be read in chunks, given up to three-quarters of the memory less what ARutGIS holds.
+More unsaved changes will be offered next time RustGIS starts.	More unsaved changes will be offered next time ARutGIS starts.
+One set of unsaved changes needs a newer version of RustGIS.	One set of unsaved changes needs a newer version of ARutGIS.
+One set of unsaved changes needs a newer version of RustGIS. One set of unsaved changes is damaged.	One set of unsaved changes needs a newer version of ARutGIS. One set of unsaved changes is damaged.
+One set of unsaved changes needs a newer version of RustGIS. {damaged} sets of unsaved changes are damaged.	One set of unsaved changes needs a newer version of ARutGIS. {damaged} sets of unsaved changes are damaged.
+RustGIS actions: {access} The agent's own shell, files and web access follow its permissions.	ARutGIS actions: {access} The agent's own shell, files and web access follow its permissions.
+RustGIS couldn't keep the GeoLibre tool list; it will be listed again next visit	ARutGIS couldn't keep the GeoLibre tool list; it will be listed again next visit
+RustGIS couldn't open {file}, so your changes up to the last autosave will open as a separate copy.	ARutGIS couldn't open {file}, so your changes up to the last autosave will open as a separate copy.
+RustGIS couldn't record some changes, so it's keeping a new recovery copy.	ARutGIS couldn't record some changes, so it's keeping a new recovery copy.
+RustGIS couldn't record which changes are missing. {error}	ARutGIS couldn't record which changes are missing. {error}
+RustGIS couldn't set aside the original record of your changes.	ARutGIS couldn't set aside the original record of your changes.
+RustGIS fell behind recording changes, so it's keeping a new recovery copy.	ARutGIS fell behind recording changes, so it's keeping a new recovery copy.
+RustGIS items	ARutGIS items
+Settings are busy. The whole-read memory cap changed for this run. RustGIS will retry saving it.	Settings are busy. The whole-read memory cap changed for this run. ARutGIS will retry saving it.
+The agent's own shell, files and web access follow that agent's permissions. RustGIS controls only what it does through RustGIS.	The agent's own shell, files and web access follow that agent's permissions. ARutGIS controls only what it does through ARutGIS.
+The device is low on memory: RustGIS dropped the map tiles and drawings it kept to draw faster. They are made or downloaded again when needed.	The device is low on memory: ARutGIS dropped the map tiles and drawings it kept to draw faster. They are made or downloaded again when needed.
+The saved changes were modified while RustGIS was restoring them.	The saved changes were modified while ARutGIS was restoring them.
+The saved formulas can't be read (damaged, or from a newer RustGIS), so they are kept as they are	The saved formulas can't be read (damaged, or from a newer ARutGIS), so they are kept as they are
+These changes need a newer version of RustGIS.	These changes need a newer version of ARutGIS.
+This version of RustGIS can't check {file} to restore these changes.	This version of ARutGIS can't check {file} to restore these changes.
+This version of RustGIS can't check {file}, so your changes up to the last autosave will open as a separate copy.	This version of ARutGIS can't check {file}, so your changes up to the last autosave will open as a separate copy.
+{count} sets of unsaved changes need a newer version of RustGIS.	{count} sets of unsaved changes need a newer version of ARutGIS.
+{newer} sets of unsaved changes need a newer version of RustGIS. One set of unsaved changes is damaged.	{newer} sets of unsaved changes need a newer version of ARutGIS. One set of unsaved changes is damaged.
+{newer} sets of unsaved changes need a newer version of RustGIS. {damaged} sets of unsaved changes are damaged.	{newer} sets of unsaved changes need a newer version of ARutGIS. {damaged} sets of unsaved changes are damaged.

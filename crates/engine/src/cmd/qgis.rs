@@ -11,12 +11,24 @@ use serde_json::{Value, json};
 use super::{need_layer, ps};
 use crate::{CmdResult, CommandSpec as C, Session};
 
+#[cfg(target_arch = "wasm32")]
+use super::reads::no_read as prepare_import;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_import(s: &mut Session, p: &Value, ctx: super::reads::ReadContext) -> Result<super::reads::Preparation, String> {
+    Ok(import_ahead(s, p, ctx.native).into())
+}
+
 pub fn commands() -> Vec<C> {
     vec![
-        C::new("project.importQgis", "Import QGIS Project", "Project › Import", import_project).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Reserved).with(crate::policy::Effect::Files).with(crate::policy::Effect::Network)).params(
+        C::new("project.importQgis", "Import QGIS Project", "Project › Import", import_project).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Reserved).with(crate::policy::Effect::Files).with(crate::policy::Effect::Network))
+            .read_ahead("Import QGIS Project", true, prepare_import)
+            .params(
             r#"{"path"?: "*.qgs|*.qgz", "text"?: "a .qgs file's text", "data"?: "a .qgs or .qgz file, base64", "dir"?: "the folder its relative paths start from (default: the file's)"} → the map, the layers added, the print layouts added (`layouts`, when any) and notes on what wasn't carried over"#,
         ),
-        C::new("style.importQgis", "Import QGIS Style", "Style › Styles", import_style).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).when(need_layer).params(
+        C::new("style.importQgis", "Import QGIS Style", "Style › Styles", import_style).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).when(need_layer)
+            .read_ahead("Import QGIS Style", false, |s, p, _| Ok(style_ahead(s, p).into()))
+            .params(
             r#"{"layer"?, "path"?: "*.qml", "text"?: "a .qml file's text", "data"?: "a .qml file, base64"} → notes on what wasn't carried over"#,
         ),
     ]
@@ -513,7 +525,35 @@ fn add_layer(
         let features = this && feature_layer(s, s.active_layer);
         layer.style.left_flat(&layer.name, features, report);
     }
+    // A heat map's notes likewise stand only for a layer drawn as one.
+    if !(this && heated(s, s.active_layer)) {
+        layer.style.not_heated(&layer.name, report);
+        // A layer drawn as tiles takes no heat map: said, as its notes on one are taken back.
+        if tile.is_some() && layer.style.heat.is_some() {
+            report.skipped(&layer.name, "its heat map renderer: the layer is drawn as tiles, which take none");
+        }
+    } else {
+        heat_hides_diagram(s, s.active_layer, &layer.name, report);
+    }
+    // Clusters' and displacement's likewise, for a layer drawn so.
+    if !(this && grouped(s, s.active_layer)) {
+        layer.style.not_grouped(&layer.name, report);
+        if let Some(what) = layer.style.grouping_renderer().filter(|_| tile.is_some()) {
+            report.skipped(&layer.name, format!("its {what} renderer: the layer is drawn as tiles, which take none"));
+        }
+    }
     added
+}
+
+/// Whether `id` is drawn as clusters or displaced (no heat map over them).
+fn grouped(s: &Session, id: Option<u32>) -> bool {
+    id.and_then(|id| s.map().layer(id))
+        .is_some_and(|l| l.aggregation.as_ref().is_some_and(|a| a.heat.is_none() && (a.cluster.is_some() || a.displacement.is_some())))
+}
+
+/// Whether `id` is drawn as a heat map.
+fn heated(s: &Session, id: Option<u32>) -> bool {
+    id.and_then(|id| s.map().layer(id)).is_some_and(|l| l.aggregation.as_ref().is_some_and(|a| a.heat.is_some()))
 }
 
 /// Whether `id` is a feature layer (not a raster).
@@ -590,11 +630,44 @@ fn add_styled_layer(
             if let Some(z) = zmin {
                 q["minZoom"] = json!(z);
             }
-            if let Some(z) = zmax {
-                q["maxZoom"] = json!(z);
+            // Said once the layer is added, and only when it took the level (at most MAX_ZOOM, so
+            // map.addTiles fits nothing more): a source with a zoom range of its own, such as a
+            // TileJSON, ignores the given one, and map.addTiles says so itself.
+            let mut fitted = None;
+            match (zmin, zmax) {
+                // A zmin above its zmax: map.addTiles refuses a range that draws nothing, so the layer
+                // would be lost. Kept at its zmax, as before #4336, and said.
+                (Some(min), Some(z)) if *min > *z => {
+                    let level = (*z).min(rustgis_map::tiles::MAX_ZOOM);
+                    q["minZoom"] = json!(level);
+                    q["maxZoom"] = json!(level);
+                    fitted = Some((level, format!("its zmin {min} above its zmax {z}: drawn at level {level} only")));
+                }
+                (_, Some(z)) => q["maxZoom"] = json!(z),
+                // A zmin above the default top level (14 for vector tiles, 19 for pictures), with no
+                // zmax: map.addTiles would refuse the range, so the layer would be lost. Taken as
+                // its only level, and said.
+                (Some(min), None) => {
+                    let top: u8 = if *vector { 14 } else { 19 };
+                    if *min > top {
+                        let level = (*min).min(rustgis_map::tiles::MAX_ZOOM);
+                        q["minZoom"] = json!(level);
+                        q["maxZoom"] = json!(level);
+                        let text = format!("its zmin {min} with no zmax, above the default top level {top}: drawn at level {level} only");
+                        fitted = Some((level, text));
+                    }
+                }
+                (None, None) => {}
             }
             let before = s.active_layer;
             let added = s.run_part("map.addTiles", &q)?;
+            if let Some((level, text)) = fitted {
+                let index = added.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
+                let took = index.and_then(|i| s.map().tiles.get(i)).is_some_and(|t| (t.min_zoom, t.max_zoom) == (level, level));
+                if took {
+                    report.lost(name, NoteKind::Approximated, LossCode::ChangedRepaired, text);
+                }
+            }
             *tile = landed(s, &added);
             web_settings(s, &added, before, layer, report);
             if *vector {
@@ -862,6 +935,12 @@ fn add_styled_layer(
         if let Some(why) = l.raster.as_ref().and_then(|r| layer.style.raster_misfit(r)) {
             report.skipped(name, why);
         }
+        if layer.style.heat.is_some() {
+            report.skipped(name, "its heat map renderer, which draws only points");
+        }
+        if let Some(what) = layer.style.grouping_renderer() {
+            report.skipped(name, format!("its {what} renderer, which groups only points"));
+        }
         layer.style.apply(l);
         return Ok(Some(added_name));
     }
@@ -885,6 +964,8 @@ fn add_styled_layer(
         layer.style.check_diagram_fields(l, name, report);
     }
     layer.style.check_extrusion(l, name, report);
+    layer.style.check_heat(l, name, report);
+    layer.style.check_grouping(l, name, report);
     bind_time(l, name, layer.style.time.as_deref(), report);
     Ok(Some(added_name))
 }
@@ -902,7 +983,8 @@ fn tiles_not_features(name: &str, layer: &qgis::ProjectLayer, service_filter: Op
     for q in layer.definition_query.iter().map(String::as_str).chain(service_filter) {
         report.skipped(name, format!("its filter `{q}`: the service gives the layer as tiles, which take none"));
     }
-    // A style of its own (a renderer QGIS saved), not drawn: said; none, nothing to say.
+    // A style of its own (a renderer QGIS saved), not drawn: said; none, nothing to say (a heat
+    // map is said where the layer is added, as on any tile layer).
     if layer.style.renderer.is_some() {
         report.approximated(name, "its style: the service gives the layer as tiles, drawn in RustGIS's colours");
     }
@@ -1673,6 +1755,8 @@ struct Series {
     /// left out.
     unlayered: usize,
     in_place: usize,
+    /// Whose coverage layer's source failed to read: left out.
+    unread: usize,
     empty: usize,
     /// Pages named by what isn't a field of the layer: by their numbers.
     names: usize,
@@ -1697,6 +1781,7 @@ impl Series {
         let skipped = [
             (self.unlayered, "atlases whose coverage layer didn't come in as a feature layer"),
             (self.in_place, "atlases whose coverage layer is read in place, which a map series can't step through"),
+            (self.unread, "atlases whose coverage layer couldn't be read in full"),
             (self.empty, "atlases whose coverage layer has no features"),
         ];
         for (n, what) in skipped {
@@ -1750,8 +1835,12 @@ fn land_series(
         left(series, layout);
         return false;
     };
-    if rustgis_map::layout::require_series_index(shown).is_err() {
-        series.in_place += once;
+    if let Err(incomplete) = rustgis_map::layout::require_series_index(shown) {
+        if incomplete.source_error.is_some() {
+            series.unread += once;
+        } else {
+            series.in_place += once;
+        }
         left(series, layout);
         return false;
     }
@@ -2908,6 +2997,7 @@ pub(crate) fn with_style_text(s: &mut Session, p: &Value, add: impl FnOnce(&mut 
     if let Some(answer) = result.as_object_mut() {
         answer.insert("qgisStyle".into(), style);
     }
+    super::raster::refresh_file_rgb(s, &mut result);
     Ok(result)
 }
 
@@ -2919,6 +3009,17 @@ pub(crate) fn read_style_beside(path: &str) -> Option<StyleBeside> {
     let file = qml.display().to_string();
     let read = read_style_file(&json!({"path": &file}), &stem);
     Some(StyleBeside { file, stem, read })
+}
+
+/// The refusal of a style beside a file that the run's guard refused to open
+/// ([`rustgis_data::open_guard::check`]): it stops Add Data, saying why, rather than adding the
+/// file without its style (#4005). `Ok` for a style read, or one that can't be read otherwise.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn style_refused(beside: &StyleBeside) -> Result<(), String> {
+    if beside.read.is_ok() {
+        return Ok(());
+    }
+    rustgis_data::open_guard::check(std::path::Path::new(&beside.file)).map_err(|e| rustgis_data::io_text(&e))
 }
 
 /// Applies a style read beside a file ([`read_style_beside`]) to each of `layers`, the layers Add
@@ -3364,7 +3465,23 @@ fn apply_style(s: &mut Session, id: u32, name: &str, style: &qgis::Style, report
     if !raised(s, Some(id)) {
         style.left_flat(name, feature_layer(s, Some(id)), report);
     }
+    if !heated(s, Some(id)) {
+        style.not_heated(name, report);
+    } else {
+        heat_hides_diagram(s, Some(id), name, report);
+    }
+    if !grouped(s, Some(id)) {
+        style.not_grouped(name, report);
+    }
     applied
+}
+
+/// A layer drawn as a heat map shows no diagram, where QGIS draws its diagrams over the heat map:
+/// noted.
+fn heat_hides_diagram(s: &Session, id: Option<u32>, name: &str, report: &mut Report) {
+    if id.and_then(|id| s.map().layer(id)).is_some_and(|l| super::diagram::hidden_text(l).is_some()) {
+        report.approximated(name, "its diagrams, which RustGIS doesn't draw over a heat map");
+    }
 }
 
 /// [`apply_style`], before the 2.5D notes are settled.
@@ -3378,13 +3495,17 @@ fn apply_style_to(s: &mut Session, id: u32, name: &str, style: &qgis::Style, rep
         } else {
             // Pixels still on their way (a remote raster) can't be checked: the style is applied,
             // and a band it reads that the file hasn't is drawn from the file's last band.
-            if style.raster.is_some() && l.raster.as_ref().is_some_and(|r| r.data.is_none()) {
+            if style.raster.is_some() && l.raster.as_ref().is_some_and(|r| r.drawing_grid().is_none()) {
                 report.approximated(
                     name,
                     "its raster colouring, applied before the raster's bands could be checked (a band the file hasn't is drawn from its last)",
                 );
             }
-            if style.raster.is_none() && style.renderer.is_some() {
+            if style.heat.is_some() {
+                report.skipped(name, "its heat map renderer, which draws only points");
+            } else if let Some(what) = style.grouping_renderer() {
+                report.skipped(name, format!("its {what} renderer, which groups only points"));
+            } else if style.raster.is_none() && style.renderer.is_some() {
                 report.skipped(
                     name,
                     "a feature layer's symbols and labels, which a raster hasn't (only its opacity and scale range are taken)",
@@ -3399,20 +3520,33 @@ fn apply_style_to(s: &mut Session, id: u32, name: &str, style: &qgis::Style, rep
         // Its symbols' own fills are drawn, as with Apply Style; a style without symbols leaves
         // No Fill on.
         let no_fill_dropped = style.renderer.as_ref().and_then(|_| super::layer::end_no_fill_for_new_renderer(l));
+        // How the layer drew its points, which the style's own of the same kind may replace
+        // (said after `check_heat`).
+        let before = l.aggregation.clone();
+        // Its renderer, or its own heat map, clusters or displacement, takes the place of the
+        // layer's, as in QGIS: said.
+        if let Some(text) = style.replaced_effect(l) {
+            report.approximated(name, text);
+        }
         style.apply(l);
         check_fields(l, name, &style.rules, style.categories_by.as_ref(), &style.bool_classes, report);
         if style.diagram.is_some() {
             style.check_diagram_fields(l, name, report);
         }
         style.check_extrusion(l, name, report);
+        style.check_heat(l, name, report);
+        style.check_grouping(l, name, report);
+        // The layer's own settings of the same kind, replaced by the style's where they differ:
+        // said.
+        if let Some(text) = style.own_effect_replaced(before.as_ref(), l) {
+            report.approximated(name, text);
+        }
         // Bound: the layer shows the slider's window at once (nothing changes while it is off).
         if bind_time(l, name, style.time.as_deref(), report) {
             s.map_mut().apply_time();
         }
         // Last: `l` borrows `s`, so the notice waits until the layer's last use.
-        if let Some(notice) = no_fill_dropped {
-            s.notify(notice, false);
-        }
+        super::layer::notify_no_fill_dropped(s, no_fill_dropped);
     }
     Ok(true)
 }
@@ -3433,8 +3567,89 @@ mod tests {
         assert_eq!(first_names(&names), "t1, t2, t3, t4, t5 and 2 more");
     }
 
-    /// A layout picture read is held by its element, not kept again for the import: each use
-    /// reads and counts its own; a failure is kept, not read again.
+    /// An XYZ layer whose zmin is above its zmax, or above the default top level with no zmax, is
+    /// kept at one level and said with a loss code, not lost to map.addTiles's refusal of a range
+    /// that draws nothing.
+    #[test]
+    fn an_xyz_zmin_above_its_zmax_or_the_default_top_level_keeps_the_layer() {
+        let url = "https://e.org/{z}/{x}/{y}.pbf";
+        // Placeholders written %7Bz%7D, read as {z} as map.addTiles reads them.
+        let encoded = "https://e.org/%7Bz%7D/%7Bx%7D/%7By%7D.pbf";
+        for (url, vector, zmin, zmax, kept, said) in [
+            (url, true, 16, None, (16, 16), Some("with no zmax")),
+            (url, false, 20, None, (20, 20), Some("with no zmax")),
+            (url, false, 15, Some(10), (10, 10), Some("above its zmax 10")),
+            (encoded, true, 16, Some(15), (15, 15), Some("above its zmax 15")),
+            // Past the deepest level: kept at it, said once with the level drawn.
+            (url, false, 30, None, (24, 24), Some("drawn at level 24 only")),
+            (url, false, 40, Some(30), (24, 24), Some("drawn at level 24 only")),
+            (url, true, 12, None, (12, 14), None),
+            // Not a web address: its placeholders aren't decoded, so map.addTiles ignores the
+            // range (and says so itself); nothing said here of a level it didn't take.
+            ("s3://b/%7Bz%7D/%7Bx%7D/%7By%7D.pbf", true, 16, Some(15), (0, 14), None),
+        ] {
+            let layer = qgis::ProjectLayer {
+                id: "l".into(),
+                name: "deep".into(),
+                provider: "wms".into(),
+                source: qgis::Source::Xyz { url: url.into(), zmin: Some(zmin), zmax, vector, style: None },
+                crs: None,
+                kind: if vector { "vector" } else { "raster" }.into(),
+                vector: false,
+                visible: true,
+                group: None,
+                checked: true,
+                definition_query: None,
+                style: qgis::Style::default(),
+                annotations: Vec::new(),
+            };
+            let mut s = Session::new(crate::Project::default());
+            let (mut tile, mut connections, mut report) = (None, 0, Report::default());
+            add_layer(&mut s, &layer, false, None, &mut tile, &mut connections, &mut report).unwrap();
+            let t = s.map().tiles.first().unwrap();
+            assert_eq!((t.min_zoom, t.max_zoom), kept, "{vector} {zmin}");
+            // A loss with its code, so --strict sees it; nothing said for a range kept as given.
+            let notes: Vec<_> = report.notes.iter().filter(|n| n.text.contains("zmin")).collect();
+            match said {
+                Some(words) => assert!(
+                    notes.len() == 1 && notes[0].text.contains(words) && notes[0].loss == Some(LossCode::ChangedRepaired),
+                    "{vector} {zmin}: {:?}",
+                    report.notes
+                ),
+                None => assert!(notes.is_empty(), "{vector} {zmin}: {:?}", report.notes),
+            }
+        }
+    }
+
+    /// A heat map style on a layer drawn as tiles isn't drawn: said where the layer is added.
+    #[test]
+    fn a_heat_map_on_a_tile_layer_is_said() {
+        let layer = qgis::ProjectLayer {
+            id: "l".into(),
+            name: "spots".into(),
+            provider: "wms".into(),
+            source: qgis::Source::Xyz { url: "https://e.org/{z}/{x}/{y}.png".into(), zmin: None, zmax: None, vector: false, style: None },
+            crs: None,
+            kind: "raster".into(),
+            vector: false,
+            visible: true,
+            group: None,
+            checked: true,
+            definition_query: None,
+            style: qgis::Style { heat: Some(rustgis_map::effects::HeatMap::default()), ..Default::default() },
+            annotations: Vec::new(),
+        };
+        let mut s = Session::new(crate::Project::default());
+        let (mut tile, mut connections, mut report) = (None, 0, Report::default());
+        add_layer(&mut s, &layer, false, None, &mut tile, &mut connections, &mut report).unwrap();
+        assert!(tile.is_some());
+        assert!(
+            report.notes.iter().any(|n| n.text == "its heat map renderer: the layer is drawn as tiles, which take none"),
+            "{:?}",
+            report.notes
+        );
+    }
+
     #[test]
     fn a_numbered_layout_name_stays_within_a_name() {
         // A page's number too long to keep: the name numbered as any, within a name's characters.
@@ -3446,6 +3661,8 @@ mod tests {
         assert_eq!((named.as_str(), cut), ("Plan (page 2) 2", false));
     }
 
+    /// A layout picture read is held by its element, not kept again for the import: each use
+    /// reads and counts its own; a failure is kept, not read again.
     #[test]
     fn layout_pictures_keep_no_second_copy() {
         let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../map/testdata/qgis/generated/data/picture.png");

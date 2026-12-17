@@ -40,6 +40,12 @@ pub const MAX_CHUNK_FILE: u64 = MAX_CHUNK_BYTES;
 /// Most bytes of chunk files one read takes from a folder.
 pub const MAX_READ: u64 = 4 << 30;
 
+/// `path` and a colon to begin a message about the array there; nothing for the root array,
+/// whose path is empty.
+fn path_said(path: &str) -> String {
+    if path.is_empty() { String::new() } else { format!("{path}: ") }
+}
+
 fn bad(m: impl Into<String>) -> DataError {
     DataError::Format(m.into())
 }
@@ -48,8 +54,8 @@ fn bad(m: impl Into<String>) -> DataError {
 fn read_error(path: &str, error: DataError) -> DataError {
     match error {
         DataError::Cancelled => DataError::Cancelled,
-        DataError::Format(message) => bad(format!("{path}: {message}")),
-        error => bad(format!("{path}: {error}")),
+        DataError::Format(message) => bad(format!("{}{message}", path_said(path))),
+        error => bad(format!("{}{error}", path_said(path))),
     }
 }
 
@@ -804,7 +810,11 @@ fn array_v2(path: &str, z: &Value, attrs: Option<&Value>) -> Option<Array> {
     let dtype = match dtype {
         Some(d) => d,
         None => {
-            codecs.push(Codec::Unsupported(format!("{path}: its data type {} isn't read", z.get("dtype").unwrap_or(&Value::Null))));
+            codecs.push(Codec::Unsupported(format!(
+                "{}its data type {} isn't read",
+                path_said(path),
+                z.get("dtype").unwrap_or(&Value::Null)
+            )));
             DType { kind: Kind::UInt, size: 1, little: true }
         }
     };
@@ -840,15 +850,15 @@ fn codecs_v3(path: &str, list: Option<&Value>, chunks: &[u64], outer: bool) -> V
             "blosc" => Codec::Blosc,
             "crc32c" => Codec::Crc32c,
             "sharding_indexed" if outer => sharding(path, c, chunks),
-            "sharding_indexed" => Codec::Unsupported(format!("{path}: shards inside shards aren't read")),
-            "transpose" => Codec::Unsupported(format!("{path}: transposed chunks aren't read")),
-            other => Codec::Unsupported(format!("{path}: the {other} codec isn't read")),
+            "sharding_indexed" => Codec::Unsupported(format!("{}shards inside shards aren't read", path_said(path))),
+            "transpose" => Codec::Unsupported(format!("{}transposed chunks aren't read", path_said(path))),
+            other => Codec::Unsupported(format!("{}the {other} codec isn't read", path_said(path))),
         });
     }
     // Sharding turns the values into bytes, so only it can come first; anything after it would
     // encode the whole shard, which isn't read.
     if codecs.len() > 1 && codecs.iter().any(|c| matches!(c, Codec::Sharding { .. })) {
-        codecs.push(Codec::Unsupported(format!("{path}: only shards with nothing encoded after them are read")));
+        codecs.push(Codec::Unsupported(format!("{}only shards with nothing encoded after them are read", path_said(path))));
     }
     codecs
 }
@@ -859,13 +869,13 @@ fn sharding(path: &str, c: &Value, shard: &[u64]) -> Codec {
     let inner = u64s(cfg.and_then(|c| c.get("chunk_shape"))).unwrap_or_default();
     // The inner chunks tile the shard exactly.
     if inner.len() != shard.len() || inner.iter().zip(shard).any(|(&i, &s)| i == 0 || !s.is_multiple_of(i)) {
-        return Codec::Unsupported(format!("{path}: its shards' chunks don't tile its shards"));
+        return Codec::Unsupported(format!("{}its shards' chunks don't tile its shards", path_said(path)));
     }
     let codecs = codecs_v3(path, cfg.and_then(|c| c.get("codecs")), &inner, false);
     let index = codecs_v3(path, cfg.and_then(|c| c.get("index_codecs")), &[], false);
     // The index's size is known only when it is stored as it is (with a checksum, or not).
     if !index.iter().all(|c| matches!(c, Codec::Bytes { .. } | Codec::Crc32c)) {
-        return Codec::Unsupported(format!("{path}: its shards' index is encoded in a way that isn't read"));
+        return Codec::Unsupported(format!("{}its shards' index is encoded in a way that isn't read", path_said(path)));
     }
     let index_at_end = cfg.and_then(|c| c.get("index_location")).and_then(Value::as_str) != Some("start");
     Codec::Sharding { inner, codecs, index, index_at_end }
@@ -884,7 +894,7 @@ fn numcodec(path: &str, c: &Value, dtype: Option<DType>, first: bool) -> Codec {
             Codec::Shuffle(c.get("elementsize").and_then(Value::as_u64).and_then(|e| usize::try_from(e).ok()).unwrap_or(4).clamp(1, 16))
         }
         "fixedscaleoffset" => fixed_scale_offset(path, c, dtype, first),
-        other => Codec::Unsupported(format!("{path}: the {other} codec isn't read")),
+        other => Codec::Unsupported(format!("{}the {other} codec isn't read", path_said(path))),
     }
 }
 
@@ -894,7 +904,7 @@ fn numcodec(path: &str, c: &Value, dtype: Option<DType>, first: bool) -> Codec {
 /// a later one decodes to the bytes the one before it stored, whatever its `dtype` says. `astype`
 /// defaults to `dtype`, as in numcodecs. Booleans aren't scaled.
 fn fixed_scale_offset(path: &str, c: &Value, dtype: Option<DType>, first: bool) -> Codec {
-    let why = |m: String| Codec::Unsupported(format!("{path}: its fixedscaleoffset filter {m}"));
+    let why = |m: String| Codec::Unsupported(format!("{}its fixedscaleoffset filter {m}", path_said(path)));
     let text = |k: &str| c.get(k).unwrap_or(&Value::Null).to_string();
     let Some(scale) = c.get("scale").and_then(Value::as_f64).filter(|s| s.is_finite() && *s != 0.0) else {
         return why(format!("has a scale of {}, not a finite number other than 0", text("scale")));
@@ -910,7 +920,7 @@ fn fixed_scale_offset(path: &str, c: &Value, dtype: Option<DType>, first: bool) 
             Some(d) if d.kind != Kind::Bool => d,
             // The array's own type unread is said apart (`array_v2`).
             Some(_) => return why("decodes to booleans, which aren't read".to_string()),
-            None => return Codec::Unsupported(format!("{path}: its data type isn't read")),
+            None => return Codec::Unsupported(format!("{}its data type isn't read", path_said(path))),
         },
         (None, false) => return why("doesn't say the data type it decodes to".to_string()),
     };
@@ -1050,12 +1060,16 @@ fn array_v3(path: &str, z: &Value) -> Option<Array> {
     let dtype = match z.get("data_type").and_then(Value::as_str).and_then(DType::parse_v3) {
         Some(d) => d,
         None => {
-            codecs.push(Codec::Unsupported(format!("{path}: its data type {} isn't read", z.get("data_type").unwrap_or(&Value::Null))));
+            codecs.push(Codec::Unsupported(format!(
+                "{}its data type {} isn't read",
+                path_said(path),
+                z.get("data_type").unwrap_or(&Value::Null)
+            )));
             DType { kind: Kind::UInt, size: 1, little: true }
         }
     };
     if z.pointer("/chunk_grid/name").and_then(Value::as_str) != Some("regular") {
-        codecs.push(Codec::Unsupported(format!("{path}: only regular chunk grids are read")));
+        codecs.push(Codec::Unsupported(format!("{}only regular chunk grids are read", path_said(path))));
     }
     codecs.extend(codecs_v3(path, z.get("codecs"), &chunks, true));
     let encoding = z.pointer("/chunk_key_encoding/name").and_then(Value::as_str).unwrap_or("default");
@@ -1972,15 +1986,16 @@ fn crs_code(v: &Value) -> Option<Crs> {
 }
 
 /// A coordinate system given as text (WKT, a code, PROJ), and what reading its WKT said.
-fn crs_text(t: &str) -> Option<(Crs, Option<String>)> {
+fn crs_text(t: &str) -> Option<(Crs, Option<crate::loss::Note>)> {
     let t = t.trim();
     if t.contains('[') {
         super::wkt::read_wkt(t).ok()
     } else {
         Crs::parse(t).ok().map(|c| {
-            let note = super::wkt::typed_crs_note(t, c)
-                .or_else(|| super::planetary::note_of(c))
-                .or_else(|| c.lacks_datum_shift().then(|| NO_DATUM_SHIFT.to_string()));
+            let note =
+                super::wkt::typed_crs_note(t, c).or_else(|| super::planetary::note_of(c).map(crate::loss::Note::plain)).or_else(|| {
+                    c.lacks_datum_shift().then(|| crate::loss::Note::loss(crate::loss::LossCode::ApproximatedDatum, NO_DATUM_SHIFT))
+                });
             (c, note)
         })
     }
@@ -2015,7 +2030,7 @@ fn unread_proj(a: &Array) -> Option<String> {
 
 /// The coordinate system a variable's attributes (or its grid mapping's, else its groups' `proj:`)
 /// say, and what reading its WKT said, as for a `.prj` ([`super::wkt::read_wkt`]).
-fn crs_of(store: &Store, a: &Array) -> Option<(Crs, Option<String>)> {
+fn crs_of(store: &Store, a: &Array) -> Option<(Crs, Option<crate::loss::Note>)> {
     let (epsg, read) = (crs_code, crs_text);
     // `proj:wkt2`, `proj:code` (`EPSG:4326`) and `proj:epsg` are the zarr-conventions `proj:`
     // ones, which a group may also set for its arrays (`inherit_georeferencing`).
@@ -2038,15 +2053,12 @@ fn crs_of(store: &Store, a: &Array) -> Option<(Crs, Option<String>)> {
         // A store that doesn't name its grid mapping may still hold rioxarray's `spatial_ref` (or a
         // `crs`) array beside its variables.
         .or_else(|| ["spatial_ref", "crs"].iter().filter_map(|n| store.array(n)).find_map(|x| from(&x.attrs)));
-    crs.map(|(c, note)| match (note, said) {
-        (Some(n), Some(s)) => (c, Some(format!("{n}; {s}"))),
-        (n, s) => (c, n.or(s)),
-    })
+    crs.map(|(c, note)| (c, super::wkt::joined(note, said.map(crate::loss::Note::plain))))
 }
 
 /// What a coordinate system given as a PROJ definition says when it names an ellipsoid and no shift
 /// to WGS 84 ([`Crs::lacks_datum_shift`]), as a WKT's datum without one does.
-const NO_DATUM_SHIFT: &str =
+pub(super) const NO_DATUM_SHIFT: &str =
     "its datum has no conversion to WGS 84 in the definition, so positions may be off by up to a few hundred metres";
 
 /// One axis from its coordinates: the first cell's outer edge and the cell size, if the
@@ -2269,13 +2281,10 @@ pub fn assemble(store: &Store, plan: &Plan, chunks: &HashMap<String, Vec<u8>>, n
         crs_assumed = assumed.is_some();
         let (actual, note) = found.unwrap_or((Crs::LonLat, None));
         let assumed = assumed.map(|a| crate::loss::Note::loss(crate::loss::LossCode::AssumedCrs, a));
-        (
-            Some(if actual.is_geographic() { actual } else { Crs::LonLat }),
-            note.into_iter().map(super::wkt::approximated_note).chain(assumed).collect(),
-        )
+        (Some(if actual.is_geographic() { actual } else { Crs::LonLat }), note.into_iter().chain(assumed).collect())
     } else {
         match found {
-            Some((crs, note)) => (Some(crs), note.into_iter().map(super::wkt::approximated_note).collect()),
+            Some((crs, note)) => (Some(crs), note.into_iter().collect()),
             None => (crs, crs.and_then(super::planetary::note_of).into_iter().map(crate::loss::Note::plain).collect()),
         }
     };
@@ -2464,7 +2473,7 @@ fn lonlat_by_coordinates(store: &Store, a: &Array) -> bool {
 
 /// The coordinate system `variable`'s attributes (or its grid mapping's) say, for a projected grid,
 /// with the note [`crs_of`] gives (a shift the WKT gives that isn't applied).
-pub fn grid_crs(store: &Store, variable: &str) -> Option<(Crs, Option<String>)> {
+pub fn grid_crs(store: &Store, variable: &str) -> Option<(Crs, Option<crate::loss::Note>)> {
     store.array(variable).and_then(|a| crs_of(store, a))
 }
 
@@ -2472,7 +2481,7 @@ pub fn grid_crs(store: &Store, variable: &str) -> Option<(Crs, Option<String>)> 
 /// gives that isn't applied, its projection method's formula), when `r`, read from `variable`, is
 /// in it. It is only the fallback: a store that gives its own system ([`grid_crs`]), or a
 /// longitude/latitude grid, doesn't use it, so what it says isn't the raster's (#1678).
-pub fn typed_crs_note(store: &Store, variable: &str, r: &Raster, typed: &str) -> Option<String> {
+pub fn typed_crs_note(store: &Store, variable: &str, r: &Raster, typed: &str) -> Option<crate::loss::Note> {
     if grid_crs(store, variable).is_some() {
         return None;
     }
@@ -3637,6 +3646,15 @@ mod tests {
         assert_eq!(a.decode(&chunks["v/0.0"]).unwrap(), [f16(0x34cd), 0.5, 0.0, -f16(0x34cd)]);
     }
 
+    /// A message about the root array, whose path is empty, doesn't begin with an empty name.
+    #[test]
+    fn a_root_arrays_messages_begin_with_no_empty_name() {
+        for (path, said) in [("", "chunk damaged"), ("v", "v: chunk damaged")] {
+            let DataError::Format(e) = read_error(path, DataError::Format("chunk damaged".into())) else { panic!("{path}") };
+            assert_eq!(e, said);
+        }
+    }
+
     /// A filter that can't be undone, or isn't read, says why and names its array.
     #[test]
     fn unread_numcodecs_filters_name_their_array() {
@@ -3801,6 +3819,8 @@ mod tests {
     fn a_stores_wkt_says_a_grid_it_doesnt_apply() {
         use crate::raster::wkt::tests::{BOUND_BY_A_GRID, NAD27_UTM17};
         let said = "the file's NTv2 transformation to WGS 84 (conus) isn't applied, so positions may be off by as much as that shift";
+        // Coded, so `--strict`, Python and MCP see it.
+        let said = crate::loss::Note::loss(crate::loss::LossCode::ApproximatedTransformation, said);
         // The system alone says its datum has no shift, as from a `.prj`; WGS 84's says nothing.
         let utm17 = crate::raster::wkt::to_wkt(Crs::Epsg(32617)).unwrap();
         let coords = |dim: &str, n: usize| serde_json::json!({"zarr_format": 3, "node_type": "array", "shape": [n], "data_type": "float64", "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [n]}}, "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}], "fill_value": 0, "dimension_names": [dim]});
@@ -3811,8 +3831,8 @@ mod tests {
             ("x/c/0".to_string(), bytes(&[500_000.0, 500_100.0])),
         ]);
         for (attrs, crs, lost) in [
-            (serde_json::json!({"crs_wkt": BOUND_BY_A_GRID}), Crs::parse(NAD27_UTM17).unwrap(), vec![said]),
-            (serde_json::json!({"spatial_ref": BOUND_BY_A_GRID}), Crs::parse(NAD27_UTM17).unwrap(), vec![said]),
+            (serde_json::json!({"crs_wkt": BOUND_BY_A_GRID}), Crs::parse(NAD27_UTM17).unwrap(), vec![said.clone()]),
+            (serde_json::json!({"spatial_ref": BOUND_BY_A_GRID}), Crs::parse(NAD27_UTM17).unwrap(), vec![said.clone()]),
             // NAD 27 alone is transformed as PROJ 9.8.1 transforms it: nothing to say.
             (serde_json::json!({"crs_wkt": NAD27_UTM17}), Crs::parse(NAD27_UTM17).unwrap(), vec![]),
             (serde_json::json!({"crs_wkt": utm17}), Crs::Epsg(32617), vec![]),
@@ -3842,7 +3862,7 @@ mod tests {
             // The point series reads the same system, and the same note.
             let (series, note) = grid_crs(&store, "elev").unwrap();
             assert!(alike(series), "{attrs}: {series:?}");
-            assert_eq!(note, lost.first().map(|n| n.to_string()), "{attrs}");
+            assert_eq!(note.as_ref(), lost.first(), "{attrs}");
         }
     }
 
@@ -4001,29 +4021,24 @@ mod tests {
         let (want, note) = wkt::read_wkt(ed50).unwrap();
         let r = read(serde_json::json!({"crs_wkt": ed50}), &lons);
         assert!(want != Crs::LonLat && want.is_geographic());
-        assert_eq!(
-            (r.crs, r.lost.texts().map(String::from).collect::<Vec<_>>()),
-            (want, note.into_iter().collect::<Vec<_>>()),
-            "{:?}",
-            r.lost
-        );
+        assert_eq!((r.crs, r.lost.iter().cloned().collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()), "{:?}", r.lost);
         let moved = r.crs.transformer().unwrap().to_lonlat(rustgis_geom::Coord::new(10.0, 50.0)).unwrap();
         assert!((moved.x - 10.0).abs() > 1e-4 || (moved.y - 50.0).abs() > 1e-4, "{moved:?}");
         let osgb36 = wkt::to_wkt(Crs::Epsg(4277)).unwrap();
         let (want, note) = wkt::read_wkt(&osgb36).unwrap();
         let r = read(serde_json::json!({"crs_wkt": osgb36}), &lons);
         assert!(want != Crs::LonLat && want.is_geographic());
-        assert_eq!((r.crs, r.lost.texts().map(String::from).collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()));
+        assert_eq!((r.crs, r.lost.iter().cloned().collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()));
         let (want, note) = wkt::read_wkt(local).unwrap();
         let r = read(serde_json::json!({"crs_wkt": local}), &lons);
         assert!(want != Crs::LonLat && want.is_geographic());
-        assert!(note.as_deref().is_some_and(|n| n.contains("has no conversion to WGS 84")), "{note:?}");
-        assert_eq!((r.crs, r.lost.texts().map(String::from).collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()));
+        assert!(note.as_ref().is_some_and(|n| n.contains("has no conversion to WGS 84")), "{note:?}");
+        assert_eq!((r.crs, r.lost.iter().cloned().collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()));
         // Another body's: kept, and said once, by its body.
         let (want, note) = wkt::read_wkt(mars).unwrap();
         assert!(want.is_planetary());
         let r = read(serde_json::json!({"crs_wkt": mars}), &lons);
-        assert_eq!((r.crs, r.lost.texts().map(String::from).collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()));
+        assert_eq!((r.crs, r.lost.iter().cloned().collect::<Vec<_>>()), (want, note.into_iter().collect::<Vec<_>>()));
         let proj = "+proj=longlat +a=3396190 +b=3396190 +no_defs";
         let want = Crs::parse(proj).unwrap();
         assert!(want.is_planetary());

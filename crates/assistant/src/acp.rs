@@ -133,7 +133,7 @@ const BRIEF: &str = "You are working for RustGIS's AI assistant, on the map the 
 server `rustgis` acts on that map: list_layers, read_features, view_map, search_commands, run_command, search_tools, \
 describe_tool, run_tool, search_docs, read_doc. Use your own tools for what RustGIS can't do (calling a web API, running a \
 script). Save what you make in your working folder as files RustGIS reads (GeoJSON, CSV with coordinates, GeoPackage, \
-GeoTIFF) and add them to the map with run_command layer.addData {\"path\": …}, so the user sees them. The user approves \
+GeoTIFF) and add them to the map with run_command layer.addData {\"path\": …} and the file's full path, so the user sees them. The user approves \
 your actions in RustGIS. End with a short report of what you did and found (layer names, numbers, files): your last \
 message is all the assistant sees.\n\nTask: ";
 
@@ -454,9 +454,12 @@ impl Session {
                         match Models::parse(update) {
                             Some(models) => self.models = Some(models),
                             None if removed => {
-                                // A change to an option that no longer exists can't be confirmed.
+                                // A change to an option that no longer exists can't be confirmed,
+                                // which the chat says as it does for any other unconfirmed change.
                                 self.models = None;
-                                self.asked_model = None;
+                                if self.asked_model.take().is_some() {
+                                    events.push(Event::ModelChangeFailed);
+                                }
                             }
                             None => {}
                         }
@@ -1168,7 +1171,7 @@ mod mode_tests {
         // A snapshot without a model option means the agent no longer offers one, and a change
         // still waiting for its reply ends with it.
         s.set_model("b").unwrap();
-        s.line(&update(json!([])));
+        assert_eq!(s.line(&update(json!([]))).1, [Event::ModelChangeFailed]);
         assert!(s.models().is_none());
         assert!(!s.changing_model());
     }

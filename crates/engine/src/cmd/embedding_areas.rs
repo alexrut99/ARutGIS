@@ -14,10 +14,11 @@ use crate::{CmdResult, CommandSpec as C, Session};
 
 pub fn commands() -> Vec<C> {
     vec![
-        // On another thread from the app (workflows::IN_BACKGROUND): it reads AlphaEarth's files.
+        // On another thread from the app: it reads AlphaEarth's files.
         C::new("embeddings.zonal", "Satellite Embeddings by Area", "Home › Add › Web Data", zonal)
             .inputs(super::Inputs::single_layer)
             .roles(&[])
+            .raster("Satellite Embeddings by Area", zonal_work)
             .effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Network))
             .params(
                 r#"{"dataset": "alphaearth", "layer": polygon layer (its selected features, or all of them when none is selected, that its definition query keeps), "year"?: number (2017–2025, default 2024), "cellSize"?: metres (the cells averaged; default the finest that keeps the layer's extent within about 900,000 cells), "name"?: text, "ran"?: (internal: a layer the app has worked out)} → a copy of the features with aef_cells (the cells averaged), aef_color (three of the values as a colour, which draws them) and aef_01 … aef_64: the mean of the embeddings of the cells whose centres fall in each, at unit length, from the AlphaEarth tile nearest the layer's centre"#,

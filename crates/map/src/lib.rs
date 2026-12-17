@@ -51,7 +51,7 @@ pub use camera::Camera;
 pub use color::{Ramp, RampGroup, Rgba};
 pub use diagram::{DiagramCategory, DiagramKind, DiagramLabel, DiagramSettings, DiagramSize};
 pub use globe::{Globe, Projection};
-pub use raster::{RasterDefaults, RasterLayer, RasterRenderer, RasterStyle, Resampling, RowsOf, Stretch};
+pub use raster::{RasterClassRow, RasterDefaults, RasterLayer, RasterRenderer, RasterStyle, Resampling, RowsOf, Stretch};
 pub use shapes::Shapes;
 pub use symbology::{
     ClassMethod, Classer, FontName, Glyph, LabelBackground, LabelClass, LabelGuide, LabelKey, LabelMatcher, LabelPlacement, Labeling,
@@ -198,11 +198,13 @@ impl LegendCount {
 
 /// A layer: a dataset drawn with a renderer and labels.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct Layer {
     pub id: u32,
     pub name: String,
     pub visible: bool,
     pub dataset: Dataset,
+    #[serde(deserialize_with = "de_renderer_counted")]
     pub renderer: Renderer,
     pub labels: Labeling,
     /// 0 = opaque, 100 = invisible.
@@ -240,6 +242,12 @@ pub struct Layer {
     /// `mask`, never both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raster_mask: Option<effects::ValueMask>,
+    /// A soft shadow drawn under the layer (#3734); vector layers only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<effects::DropShadow>,
+    /// A soft glow drawn round the layer (#3734); vector layers only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<effects::OuterGlow>,
     /// Scale-dependent feature filters.
     #[serde(default)]
     pub display_filters: Vec<effects::DisplayFilter>,
@@ -267,11 +275,17 @@ pub struct Layer {
     /// What No Fill hid, while it is on: Restore Fill puts back what wasn't changed since.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_hidden_fills")]
     pub hidden_fills: Option<HiddenFills>,
-    /// Draws the stacked strokes in levels (symbol levels): every feature's strokes of one
-    /// [`LineStroke::level`] before any of the next, so road casings join under the cores
+    /// Draws the layer in levels (symbol levels): every feature's strokes, or every point's marks,
+    /// of one [`LineStroke::level`] before any of the next, so road casings join under the cores
     /// instead of cutting across them where lines meet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stroke_levels: bool,
+    /// When a polygon layer draws in levels, the level its outlines draw at: every feature's
+    /// outline goes down with that level's fills, over them (QGIS's outline layer at a pass of its
+    /// own, so outlines lie over every neighbour's fill). `None` draws each outline with its
+    /// feature's top fill, over it, as with levels off.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "fills::de_level")]
+    pub fill_outline_level: Option<u8>,
     /// Turns each point's marker (and its marks, their offsets with them) by the angle in a
     /// field, as QGIS's data-defined symbol angle does.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "symbology::de_marker_rotation")]
@@ -355,6 +369,8 @@ pub struct Layer {
     /// with why each made no level.
     #[serde(skip)]
     display_rejected: Vec<(lod::Rejected, lod::Refused)>,
+    #[serde(skip)]
+    display_shapes: Option<(std::sync::Weak<()>, Crs, lod::Rows)>,
     /// Recent display levels, shared by snapshots and bounded together with `thinned`.
     #[serde(skip)]
     display_levels: Vec<std::sync::Arc<lod::Display>>,
@@ -370,6 +386,9 @@ pub struct Layer {
     thinned: std::sync::Arc<Vec<(i32, Option<std::sync::Arc<Vec<Option<Geometry>>>>)>>,
     #[serde(skip)]
     projected_rev: u64,
+    /// Which rows the projected geometry came from, independent of their attribute values.
+    #[serde(skip)]
+    projected_shapes: std::sync::Weak<()>,
     /// The projection the cache is in.
     #[serde(skip)]
     projected_for: String,
@@ -395,6 +414,10 @@ pub struct Layer {
     /// place of a layer held in another system takes long enough not to do it each frame.
     #[serde(skip)]
     extent_cache: ExtentCache,
+    /// Its rings whose area is ambiguous, as last counted ([`Layer::ambiguous_areas`]), so a
+    /// symbology reading `$area` applied again doesn't read every feature again.
+    #[serde(skip)]
+    areas_cache: AreasCache,
     /// A grid of its rows' boxes in its own coordinates, as last made ([`Layer::rows_touching`]).
     #[serde(skip)]
     row_boxes: row_boxes::Cache,
@@ -413,6 +436,48 @@ pub struct Layer {
     /// Bumped whenever geometry changes so caches rebuild.
     #[serde(default)]
     pub geometry_rev: u64,
+    /// Its fill and outline levels read with other than saved, to be said where it was read
+    /// ([`fills::de_level`]); none for a layer not read from a file.
+    #[serde(skip)]
+    pub levels_unread: LevelsUnread,
+}
+
+/// How many of a layer's fill and outline levels were read as other than saved
+/// ([`fills::de_level`]): all of them, and those in its renderer, which a style taken from it keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LevelsUnread {
+    pub all: u32,
+    pub in_renderer: u32,
+}
+
+thread_local! {
+    /// [`LevelsUnread::in_renderer`] of the layer being read, from [`de_renderer_counted`].
+    static RENDERER_LEVELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A layer's renderer, its levels read as other than saved counted apart too.
+fn de_renderer_counted<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Renderer, D::Error> {
+    let (read, n) = fills::counted_within(|| Renderer::deserialize(d));
+    RENDERER_LEVELS.set(n);
+    read
+}
+
+impl Serialize for Layer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Layer::serialize(self, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Layer {
+    /// Read as saved, keeping the count of its own levels read as other than saved.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (read, all) = fills::counted(|| Layer::deserialize(d));
+        let in_renderer = RENDERER_LEVELS.take();
+        let mut layer = read?;
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        layer.levels_unread = LevelsUnread { all: count(all), in_renderer: count(in_renderer) };
+        Ok(layer)
+    }
 }
 
 fn yes() -> bool {
@@ -448,6 +513,8 @@ impl Layer {
             blend: _,
             mask: _,
             raster_mask: _,
+            shadow: _,
+            glow: _,
             display_filters: _,
             aggregation: _,
             extrusion: _,
@@ -456,6 +523,7 @@ impl Layer {
             no_fill: _,
             hidden_fills: _,
             stroke_levels: _,
+            fill_outline_level: _,
             marker_rotation: _,
             diagram: _,
             symbol_by: _,
@@ -477,22 +545,26 @@ impl Layer {
             projected_own: _,
             display: _,
             display_rejected: _,
+            display_shapes: _,
             display_levels: _,
             projected_extents: _,
             projected_vertices: _,
             thinned: _,
             projected_rev: _,
+            projected_shapes: _,
             projected_for: _,
             projected_crs: _,
             lonlat: _,
             unplaced: _,
             flat_unplaced: _,
             extent_cache: _,
+            areas_cache: _,
             row_boxes: _,
             drawn: _,
             view_memory: _,
             geometry_kinds: _,
             geometry_rev: _,
+            levels_unread: _,
         } = self;
         dataset.needs_wkt() || source.as_ref().is_some_and(source::SourceLayer::needs_wkt)
     }
@@ -598,7 +670,9 @@ impl Layer {
 
     /// Installs a fresh source, retaining styling except an untouched no-geometry default.
     /// Clears feature-specific state whose ids may identify different features, returning the
-    /// number of saved label moves reset for a notice.
+    /// number of saved label moves reset for a notice. For every vector format, a field of the
+    /// fresh source keeps the alias of the saved field of the same name
+    /// (`replacement_fields`).
     pub fn replace_source(&mut self, mut src: source::SourceLayer) -> usize {
         self.selection.clear();
         let moved = self.labels.in_order().map(|class| class.moved.len()).sum();
@@ -735,6 +809,8 @@ impl Layer {
             blend: effects::Blend::Normal,
             mask: None,
             raster_mask: None,
+            shadow: None,
+            glow: None,
             display_filters: Vec::new(),
             aggregation: None,
             extrusion: None,
@@ -743,6 +819,7 @@ impl Layer {
             no_fill: None,
             hidden_fills: None,
             stroke_levels: false,
+            fill_outline_level: None,
             marker_rotation: None,
             diagram: None,
             symbol_by: Default::default(),
@@ -762,20 +839,24 @@ impl Layer {
             projected_own: false,
             display: None,
             display_rejected: Vec::new(),
+            display_shapes: None,
             display_levels: Vec::new(),
             projected_extents: Default::default(),
             projected_vertices: 0,
             thinned: Default::default(),
             projected_rev: u64::MAX,
+            projected_shapes: Default::default(),
             projected_for: String::new(),
             projected_crs: None,
             lonlat: LonLatCopy::default(),
             unplaced: Unplaced::default(),
             flat_unplaced: Unplaced::default(),
             extent_cache: ExtentCache::default(),
+            areas_cache: AreasCache::default(),
             row_boxes: Default::default(),
             drawn: DrawnBy::default(),
             geometry_rev: 0,
+            levels_unread: LevelsUnread::default(),
             view_memory: Default::default(),
             geometry_kinds: Default::default(),
         }
@@ -854,7 +935,7 @@ impl Layer {
     /// A refusal also closes the direct chunk paths until the schema is reconciled.
     pub fn open_saved_source(&mut self) -> Result<Option<rustgis_data::loss::Note>, String> {
         let Some(source) = &mut self.source else { return Ok(None) };
-        source.open_for_fields(&self.dataset.fields)?;
+        source.open_saved(&self.dataset.fields)?;
         let Some(info) = self.source.as_ref().and_then(source::SourceLayer::info).filter(|info| info.format == "GeoJSON") else {
             return Ok(None);
         };
@@ -898,8 +979,8 @@ impl Layer {
                 return false;
             }
             // A source by its web address opens off the frame: an export waits for it.
-            if block {
-                src.wait_open(std::time::Duration::from_secs(60));
+            if block && src.wait_open(std::time::Duration::from_secs(60)).is_err() {
+                return false;
             }
             if !src.is_open() {
                 return src.is_pending();
@@ -947,8 +1028,17 @@ impl Layer {
         }
         let Some(src) = &mut self.source else { return false };
         src.window_fields = Some(self.dataset.fields.len());
-        // The view keeps up to its limit of the features the query keeps (#1456).
-        src.set_query(self.definition_query.as_deref(), &self.dataset.fields, env);
+        // The view keeps up to its limit of the features the query keeps (#1456). A table without a
+        // key whose rows the new query numbers anew gives its features other ids: the selection,
+        // by id, would land on other features, so it is let go, with a notice.
+        let selected = !self.selection.is_empty() || !src.saved_selection.is_empty();
+        if src.set_query(self.definition_query.as_deref(), &self.dataset.fields, env) && selected {
+            self.selection.clear();
+            // Said on each clearing, not once for the opening: each is a new action of the user's.
+            src.say(rustgis_data::loss::Note::plain(
+                "the selection was cleared: the layer's source has no key, so its features are numbered as read, and the new definition query numbers them anew",
+            ));
+        }
         // A failed read leaves nothing drawn for it (its error shows in Layers), not the
         // previous view's features.
         match src.poll(block) {
@@ -1029,6 +1119,7 @@ impl Layer {
             // Projected from the system the source gives its window in.
             self.projected_crs = Some(cache.crs);
             self.projected_rev = self.geometry_rev;
+            self.projected_shapes = self.dataset.features.geometry_key();
             // Measured as held: the columns the rows became, not the rows the source gave.
             let feature_bytes = self.dataset.features.held_bytes();
             self.view_memory.seed(&self.dataset.features, &self.projected, feature_bytes, cache.projected_bytes);
@@ -1088,7 +1179,7 @@ impl Layer {
 
     /// Names the first few appended columns once; a project with no saved schema has no change
     /// to compare, and a repeated view has already adopted the columns.
-    fn added_source_fields_note(&self, fields: &[rustgis_data::Field]) -> Option<rustgis_data::loss::Note> {
+    pub fn added_source_fields_note(&self, fields: &[rustgis_data::Field]) -> Option<rustgis_data::loss::Note> {
         let saved = self.dataset.fields.len();
         if saved == 0 || fields.len() <= saved {
             return None;
@@ -1188,7 +1279,23 @@ impl Layer {
 
     /// The whole read behind [`Layer::load_all_counted`], within `limit` when given.
     fn counted(&self, limit: Option<(u64, &str)>) -> Result<(Dataset, Unreadable), String> {
-        let (ds, report) = self.load_all_with_notices(limit)?;
+        self.load_all_with_notices(limit).map(Self::counted_report)
+    }
+
+    /// Reads a complete subset when the source can provide it and the caller can bound the
+    /// request in the source's coordinates. Returns `None` when a whole read is needed.
+    pub fn load_extent_counted(
+        &self,
+        request: impl FnOnce(rustgis_data::raster::Crs, Extent) -> Result<Option<rustgis_data::source::Request>, String>,
+    ) -> Result<Option<(Dataset, Unreadable)>, String> {
+        let Some(copy) = self.open_source()? else { return Ok(None) };
+        let Some((src, bounds)) = copy.extent_source() else { return Ok(None) };
+        let Some(req) = request(src.coord_crs(), bounds)? else { return Ok(None) };
+        self.read_source_reported(&copy, || rustgis_data::source::materialize_extent(src, &req).map_err(|e| e.to_string()))
+            .map(|(ds, report)| Some(Self::counted_report((ds, report))))
+    }
+
+    fn counted_report((ds, report): (Dataset, rustgis_data::ReadReport)) -> (Dataset, Unreadable) {
         // materialize also puts the typed date diagnostics in messages. Existing consumers
         // give them their own export wording, so preserve only the other messages here.
         let date_notes: Vec<_> = report.unread_dates.iter().chain(&report.rounded_dates).map(|n| format!(": {}", n.as_str())).collect();
@@ -1201,7 +1308,7 @@ impl Layer {
             .collect();
         // A Z/M note found by this read too, not only one the source said when it opened.
         let zm_noted = messages.iter().any(|m| m.loss == Some(rustgis_data::loss::LossCode::DroppedZm));
-        Ok((ds, Unreadable { rows: report.skipped, dates: report.unread_dates, rounded: report.rounded_dates, messages, zm_noted }))
+        (ds, Unreadable { rows: report.skipped, dates: report.unread_dates, rounded: report.rounded_dates, messages, zm_noted })
     }
 
     /// A whole read with its complete reader report, including messages beyond rows and dates.
@@ -1214,9 +1321,17 @@ impl Layer {
     /// given, and names and types what is read as the layer does.
     fn load_all_with_notices(&self, limit: Option<(u64, &str)>) -> Result<(Dataset, rustgis_data::ReadReport), String> {
         let Some(copy) = self.open_source()? else { return Ok((self.dataset.clone(), rustgis_data::ReadReport::default())) };
+        self.read_source_reported(&copy, || copy.read_all_within(limit))
+    }
+
+    fn read_source_reported(
+        &self,
+        copy: &source::SourceLayer,
+        read: impl FnOnce() -> Result<(Dataset, rustgis_data::ReadReport), String>,
+    ) -> Result<(Dataset, rustgis_data::ReadReport), String> {
         // Refuse an incompatible header before reading an arbitrarily large source's rows.
         let fields = copy.info().map(|info| self.fields_from_source(&info.fields, info.format)).transpose()?;
-        let (mut ds, mut report) = copy.read_all_within(limit)?;
+        let (mut ds, mut report) = read()?;
         if let Some(info) = copy.info() {
             ds.zm_dropped |= info.zm_dropped;
             for note in &info.notes {
@@ -1295,12 +1410,9 @@ impl Layer {
             copy.open_for_fields(&self.dataset.fields)?;
             // A source by its web address may still be opening in the background (the view or the
             // project started it): wait for it, as an export does, rather than read nothing.
-            copy.wait_open(std::time::Duration::from_secs(30));
+            copy.wait_open(std::time::Duration::from_secs(30))?;
             if !copy.is_open() {
-                return Err(copy
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "the layer's source is still opening: try again once it has opened".into()));
+                return Err("the layer's source is still opening: try again once it has opened".into());
             }
         }
         Ok(Some(copy))
@@ -1404,6 +1516,23 @@ impl Layer {
         (symbol, strokes.unwrap_or(&self.line_strokes), fills.unwrap_or(&self.fill_layers))
     }
 
+    /// Whether its polygons draw in levels: symbol levels on, with stacked fills (each at its level)
+    /// or an outline level; a polygon of one fill and its outline is otherwise drawn whole at level 0.
+    pub fn draws_fill_levels(&self) -> bool {
+        self.stroke_levels && (self.has_fills() || self.fill_outline_level.is_some())
+    }
+
+    /// Whether it keeps a level for its fills of its own: a fill's ([`fills::FillLayer::level`],
+    /// the layer's or a class's, or one No Fill hid) or its outlines' ([`Layer::fill_outline_level`]).
+    pub fn keeps_fill_levels(&self) -> bool {
+        let set = |fl: &[fills::FillLayer]| fl.iter().any(|f| f.level.is_some());
+        self.fill_outline_level.is_some()
+            || set(&self.fill_layers)
+            || self.renderer.any_class_fills(set)
+            // What No Fill hid is saved too.
+            || self.hidden_fills.as_ref().is_some_and(|h| set(&h.fills) || h.class_fills.iter().any(|(_, fl)| set(fl)))
+    }
+
     /// Whether some feature may be drawn with stacked fills ([`Layer::fills`]).
     pub fn has_fills(&self) -> bool {
         !self.graphics && (!self.fill_layers.is_empty() || self.renderer.has_class_fills())
@@ -1442,15 +1571,30 @@ impl Layer {
         kind != GeometryType::None && (self.geometry_type() == kind || self.geometry_kinds.contains(&self.dataset.features, kind))
     }
 
-    /// Whether the layer is drawn as clusters or a heat map in place of its points: only a point
-    /// layer is, whatever else carries the setting.
+    /// Whether the layer is drawn as bins or a heat map in place of its points: only a point
+    /// layer is, whatever else carries the setting. Clusters ([`Self::clusters`]) aren't: they
+    /// draw a point with no other near it.
     pub fn bins_points(&self) -> bool {
-        self.aggregation.is_some() && self.geometry_type() == GeometryType::Point
+        self.aggregation.as_ref().is_some_and(effects::Aggregation::hides_points) && self.geometry_type() == GeometryType::Point
+    }
+
+    /// The layer's clusters, if its points are drawn as clusters (#882 piece 8c): only a point
+    /// layer's, and not under a heat map.
+    pub fn clusters(&self) -> Option<&effects::Cluster> {
+        let a = self.aggregation.as_ref().filter(|a| a.heat.is_none())?;
+        a.cluster.as_ref().filter(|_| self.geometry_type() == GeometryType::Point)
+    }
+
+    /// The layer's displacement, if its points near one another are drawn apart around their
+    /// middle (#882 piece 8c): only a point layer's, and not under a heat map or clusters.
+    pub fn displacement(&self) -> Option<&effects::Displacement> {
+        let a = self.aggregation.as_ref().filter(|a| a.heat.is_none() && a.cluster.is_none())?;
+        a.displacement.as_ref().filter(|_| self.geometry_type() == GeometryType::Point)
     }
 
     /// Whether the layer's points, lines or polygons can be obstacles for labels (#3526, #3613,
     /// #3675): it has some and draws them (not a graphics layer, nor a point layer drawn as
-    /// clusters or a heat map, [`Self::bins_points`]), so an obstacle weight above 0 means something.
+    /// bins or a heat map, [`Self::bins_points`]), so an obstacle weight above 0 means something.
     /// The one rule for `labels.placement`'s `obstacleWeight` and the Labeling pane's row.
     pub fn takes_obstacle_weight(&self) -> bool {
         !self.graphics
@@ -1490,7 +1634,13 @@ impl Layer {
         if !self.lonlat.fits(self) {
             let geoms = self.convert_counting_unplaced(|g| g);
             let bytes = lod::cache_bytes(&geoms);
-            self.lonlat = LonLatCopy { geoms: std::sync::Arc::new(geoms), bytes, rev: self.geometry_rev, crs: Some(crs) };
+            self.lonlat = LonLatCopy {
+                geoms: std::sync::Arc::new(geoms),
+                bytes,
+                rev: self.geometry_rev,
+                crs: Some(crs),
+                shapes: self.dataset.features.geometry_key(),
+            };
         }
         self.drawn.lonlat = true;
         &self.lonlat.geoms
@@ -1535,7 +1685,7 @@ impl Layer {
             }
             Err(e) => ((0..self.dataset.features.len()).map(|_| None).collect(), Err(e)),
         };
-        self.unplaced = Unplaced { rev: self.geometry_rev, crs: Some(crs), count };
+        self.unplaced = Unplaced::new(self, count);
         geoms
     }
 
@@ -1603,7 +1753,7 @@ impl Layer {
                 // conversion leaves none out (a place a reader kept missing is said by the reader).
                 // Its own rows, read in place: no copy (#2032 C2f).
                 Ok(held) if held.is_identity() => {
-                    self.flat_unplaced = Unplaced { rev: self.geometry_rev, crs: Some(crs), count: Ok(0) };
+                    self.flat_unplaced = Unplaced::new(self, Ok(0));
                     self.projected_own = true;
                     Vec::new()
                 }
@@ -1619,11 +1769,11 @@ impl Layer {
                             Some(g)
                         })
                         .collect();
-                    self.flat_unplaced = Unplaced { rev: self.geometry_rev, crs: Some(crs), count: Ok(lost) };
+                    self.flat_unplaced = Unplaced::new(self, Ok(lost));
                     geoms
                 }
                 Err(e) => {
-                    self.flat_unplaced = Unplaced { rev: self.geometry_rev, crs: Some(crs), count: Err(e) };
+                    self.flat_unplaced = Unplaced::new(self, Err(e));
                     (0..self.dataset.features.len()).map(|_| None).collect()
                 }
             }
@@ -1635,6 +1785,7 @@ impl Layer {
         (self.projected_extents, self.projected_vertices) = (extents, vertices);
         self.thinned = Default::default();
         self.projected_rev = self.geometry_rev;
+        self.projected_shapes = self.dataset.features.geometry_key();
         self.projected_for = key.to_string();
         self.projected_crs = Some(crs);
         self.trim_display_levels(self.lod_budget());
@@ -1646,7 +1797,8 @@ impl Layer {
     }
 
     /// Prepares a bounded Mercator display copy without filling the exact projection cache.
-    /// Callers needing labels, selection or other exact positions must use `thinned_in` instead.
+    /// Callers needing selection or other exact positions must use `thinned_in` instead; labels may
+    /// use this copy when they project each feature's exact geometry as they place it.
     /// `whole_layer_eligible` applies the complete source's LOD decision to each streamed chunk.
     /// Returns false for unsupported projections, small layers, weak savings or a full budget.
     /// Every failure clears the active display; recent reusable levels may remain cached.
@@ -1656,31 +1808,51 @@ impl Layer {
         // held in the map's own system on that map, as they are ([`lod::display`]): no other is
         // made, as converting a whole layer each level would cost what the copy saves.
         let Some(rows) = self.display_rows(flat) else { return false };
+        let crs = self.dataset.coord_crs();
+        if !self.display_geometry_fits() || self.display_shapes.as_ref().is_some_and(|(_, _, old)| *old != rows) {
+            self.display_levels.clear();
+            self.display_rejected.clear();
+            self.display_shapes = Some((self.dataset.features.geometry_key(), crs, rows));
+        }
         let Some(level) = lod::level(tol) else { return false };
         self.trim_thinned_levels(self.lod_budget());
         let used: usize = self.thinned.iter().filter_map(|(_, c)| c.as_ref()).map(|c| lod::cache_bytes(c)).sum();
         let budget = self.lod_budget().saturating_sub(used);
         self.trim_display_levels(budget);
+        // Room for the label points only where a frame may keep them: the labels of a polygon layer
+        // held in memory in longitude/latitude, each projected as it is placed (#4387).
+        let reads_label_points = self.keeps_label_points() && !whole_layer_eligible;
         if let Some(i) = self.display_levels.iter().position(|d| d.level == level && d.whole_layer_eligible == whole_layer_eligible) {
             let hit = self.display_levels.remove(i);
-            self.display = Some(hit.clone());
-            self.display_levels.insert(0, hit);
-            return true;
+            // A level made before its labels were on has no room counted for their points: made anew.
+            if !reads_label_points || hit.label_room {
+                self.display = Some(hit.clone());
+                self.display_levels.insert(0, hit);
+                return true;
+            }
         }
-        let attempt = lod::Rejected { revision: self.geometry_rev, level, rows: self.dataset.features.len(), budget, whole_layer_eligible };
+        let attempt = lod::Rejected {
+            revision: self.geometry_rev,
+            level,
+            rows: self.dataset.features.len(),
+            budget,
+            whole_layer_eligible,
+            label_room: reads_label_points,
+        };
         if let Some(i) = self.display_rejected.iter().position(|(a, _)| *a == attempt) {
             let hit = self.display_rejected.remove(i);
             self.display_rejected.insert(0, hit);
             return false;
         }
-        let display = match lod::display(&self.dataset.features, rows, self.geometry_rev, level, budget, whole_layer_eligible) {
-            Ok(display) => display,
-            Err(why) => {
-                self.display_rejected.insert(0, (attempt, why));
-                self.display_rejected.truncate(lod::LEVELS_KEPT);
-                return false;
-            }
-        };
+        let display =
+            match lod::display(&self.dataset.features, rows, self.geometry_rev, level, budget, whole_layer_eligible, reads_label_points) {
+                Ok(display) => display,
+                Err(why) => {
+                    self.display_rejected.insert(0, (attempt, why));
+                    self.display_rejected.truncate(lod::LEVELS_KEPT);
+                    return false;
+                }
+            };
         let display = std::sync::Arc::new(display);
         self.display_levels.insert(0, display.clone());
         self.display_levels.truncate(lod::LEVELS_KEPT);
@@ -1743,12 +1915,42 @@ impl Layer {
         });
     }
 
+    fn display_geometry_fits(&self) -> bool {
+        self.display_shapes
+            .as_ref()
+            .is_some_and(|(shapes, crs, _)| shapes.ptr_eq(&self.dataset.features.geometry_key()) && *crs == self.dataset.coord_crs())
+    }
+
     /// The copy and original extents from a successful `prepare_display`, row for row.
     pub fn display_cache(&self) -> Option<(&[Option<Geometry>], &[Extent])> {
-        self.display
-            .as_ref()
-            .filter(|d| d.revision == self.geometry_rev && d.geometries.len() == self.dataset.features.len())
-            .map(|d| (d.geometries.as_slice(), d.extents.as_slice()))
+        self.live_display().map(|d| (d.geometries.as_slice(), d.extents.as_slice()))
+    }
+
+    fn live_display(&self) -> Option<&lod::Display> {
+        self.display.as_deref().filter(|d| {
+            self.display_geometry_fits() && d.revision == self.geometry_rev && d.geometries.len() == self.dataset.features.len()
+        })
+    }
+
+    /// Whether the labels of this layer may be placed projecting each polygon as it is placed, and keep
+    /// its label point with the display copy (#4387): a polygon layer held in memory in
+    /// longitude/latitude, labelled, with no obstacle weight. The frame's own conditions (a globe,
+    /// a paused frame, a streamed chunk) come with it where it is used.
+    pub fn keeps_label_points(&self) -> bool {
+        self.geometry_type() == GeometryType::Polygon
+            && self.labels.enabled
+            && self.labels.obstacle_weight == 0
+            && self.dataset.coord_crs() == Crs::LonLat
+            && self.source.is_none()
+    }
+
+    /// Where `row`'s label point, from its exact geometry on the map, is kept with the display copy
+    /// ([`Layer::display_cache`]): empty until a frame fills it (#4387). Shared by every copy of
+    /// the layer that shares the display copy, and gone with it when the geometry changes. `None`
+    /// without a display copy, or one made without room counted for them.
+    pub fn display_label_point(&self, row: usize) -> Option<&lod::LabelPoint> {
+        let d = self.live_display().filter(|d| d.label_room)?;
+        d.label_points.get_or_init(|| (0..d.geometries.len()).map(|_| lod::LabelPoint::new()).collect()).get(row)
     }
 
     /// The projected geometry (see [`Layer::projected_in`]) as drawn at a tolerance in projection
@@ -1763,6 +1965,7 @@ impl Layer {
         self.trim_thinned_levels(budget);
         let Some(level) = lod::level(tol).filter(|_| self.projected_vertices > lod::THIN_ABOVE) else { return self.projected_cache() };
         let shapes = shapes_of(self.projected_own, &self.dataset.features, &self.projected);
+        let display_geometry_fits = self.display_geometry_fits();
         let levels = std::sync::Arc::make_mut(&mut self.thinned);
         match levels.iter().position(|(l, _)| *l == level) {
             Some(i) => {
@@ -1777,6 +1980,7 @@ impl Layer {
                 // way, its saving counted against the same vertices (Web Mercator moves none), so
                 // it would be dropped too.
                 let saves_too_little = lonlat_rows
+                    && display_geometry_fits
                     && self.display_rejected.iter().any(|(a, why)| {
                         *why == lod::Refused::SavesTooLittle(lod::Rows::LonLat)
                             && a.revision == self.geometry_rev
@@ -1836,12 +2040,14 @@ impl Layer {
         self.display = None;
         self.display_levels.clear();
         self.display_rejected.clear();
+        self.display_shapes = None;
         self.projected = Default::default();
         self.projected_own = false;
         self.projected_extents = Default::default();
         self.projected_vertices = 0;
         self.thinned = Default::default();
         self.projected_rev = u64::MAX;
+        self.projected_shapes = Default::default();
         self.projected_for.clear();
         self.projected_crs = None;
         self.lonlat = LonLatCopy::default();
@@ -1854,7 +2060,10 @@ impl Layer {
     pub fn adopt_cache(&mut self, other: &Layer) -> bool {
         // The globe's copy goes with the rows and geometry alone: a frame drawn only on the globe
         // has no flat projection to share.
-        if other.dataset.features.shares(&self.dataset.features) && other.geometry_rev == self.geometry_rev {
+        let same_geometry = other.dataset.features.shares_geometry(&self.dataset.features)
+            && other.geometry_rev == self.geometry_rev
+            && other.dataset.coord_crs() == self.dataset.coord_crs();
+        if same_geometry {
             if other.lonlat.fits(other) {
                 self.lonlat = other.lonlat.clone();
             }
@@ -1868,8 +2077,7 @@ impl Layer {
             self.drawn.flat |= other.drawn.flat;
             self.drawn.lonlat |= other.drawn.lonlat;
         }
-        let fits = other.dataset.features.shares(&self.dataset.features)
-            && other.geometry_rev == self.geometry_rev
+        let fits = same_geometry
             && (other.is_cached(&other.projected_for) || other.display_cache().is_some())
             && self.source.as_ref().is_none_or(|source| {
                 !source.is_pending()
@@ -1880,6 +2088,7 @@ impl Layer {
         if fits {
             self.display = other.display.clone();
             self.display_rejected = other.display_rejected.clone();
+            self.display_shapes = other.display_shapes.clone();
             self.display_levels = other.display_levels.clone();
             if other.is_cached(&other.projected_for) {
                 self.projected = other.projected.clone();
@@ -1888,6 +2097,7 @@ impl Layer {
                 self.projected_vertices = other.projected_vertices;
                 self.thinned = other.thinned.clone();
                 self.projected_rev = other.projected_rev;
+                self.projected_shapes = other.projected_shapes.clone();
                 self.projected_for.clone_from(&other.projected_for);
                 self.projected_crs = other.projected_crs;
             }
@@ -1911,6 +2121,7 @@ impl Layer {
             self.projected_vertices = 0;
             self.thinned = Default::default();
             self.projected_rev = u64::MAX;
+            self.projected_shapes = Default::default();
             self.projected_for.clear();
             self.projected_crs = None;
         }
@@ -1933,6 +2144,7 @@ impl Layer {
     pub fn is_cached(&self, key: &str) -> bool {
         self.projected_for == key
             && self.projected_rev == self.geometry_rev
+            && self.projected_shapes.ptr_eq(&self.dataset.features.geometry_key())
             // Its own rows read in place: their extents still made for as many rows.
             && (if self.projected_own { self.projected_extents.len() } else { self.projected.len() }) == self.dataset.features.len()
             && self.projected_crs == Some(self.dataset.coord_crs())
@@ -1942,6 +2154,96 @@ impl Layer {
     /// version of the geometry is keyed by.
     pub fn geometry_rev(&self) -> u64 {
         self.geometry_rev
+    }
+
+    /// Whether features are selected that no row read holds, parked by their ids for the next read
+    /// of a layer read in place.
+    fn parks_selection(&self) -> bool {
+        self.source.as_ref().is_some_and(|src| !src.saved_selection.is_empty())
+    }
+
+    /// Empties the rows a layer read in place read for the view, as an Undo step holds it: its
+    /// source keeps its settings and opening but no window, and nothing is selected. Does nothing
+    /// to a layer not read in place.
+    pub fn empty_read_rows(&mut self) {
+        let Some(src) = &mut self.source else { return };
+        src.reset();
+        src.hold_read_notes();
+        self.dataset.features = Vec::new().into();
+        self.selection = Vec::new();
+        self.touch_geometry();
+    }
+
+    /// After Undo or Redo puts this layer, read in place, back in place of `live` (the same layer
+    /// as it was until then): takes the rows `live` read for the view, its source's view and what
+    /// drawing made of the rows, when its source reads what `live`'s does
+    /// ([`source::SourceLayer::reads_as`]), with no replacement of its data between the two
+    /// ([`Layer::touch_replacement`]), the same fields and coordinate system, no features
+    /// selected and no failed read on either side. A layer with a selection is read again, as before Undo kept rows:
+    /// what it selects after Undo is left to the read. `live` is left emptied
+    /// ([`Layer::empty_read_rows`]), as an Undo step holds it. Returns whether the rows were taken;
+    /// otherwise the view is read again. A different definition query, projection or datum grid
+    /// is taken from here as when it is changed, by reading again where that needs it.
+    pub fn take_read_rows(&mut self, live: &mut Layer) -> bool {
+        let reads_as = match (&self.source, &live.source) {
+            (Some(restored), Some(read)) => restored.reads_as(read),
+            _ => false,
+        };
+        // The fields' names and types: what the rows' values are read as (an alias isn't).
+        let (fields, live_fields) = (&self.dataset.fields, &live.dataset.fields);
+        let same_schema =
+            fields.len() == live_fields.len() && fields.iter().zip(live_fields).all(|(a, b)| a.name == b.name && a.ty == b.ty);
+        let selects = |l: &Layer| !l.selection.is_empty() || l.parks_selection();
+        // A failed read keeps a window over its view with no rows, not read again until the view
+        // moves: the restored layer reads again instead.
+        let failed = |l: &Layer| l.source.as_ref().is_some_and(|src| src.error.is_some());
+        // A replacement of its data between the two (`replace_source`) makes the rows another's.
+        if !reads_as
+            || self.replacement_rev != live.replacement_rev
+            || !same_schema
+            || self.dataset.crs != live.dataset.crs
+            || self.dataset.geometry_type != live.dataset.geometry_type
+            || selects(self)
+            || selects(live)
+            || failed(self)
+            || failed(live)
+        {
+            return false;
+        }
+        std::mem::swap(&mut self.source, &mut live.source);
+        std::mem::swap(&mut self.dataset.features, &mut live.dataset.features);
+        std::mem::swap(&mut self.dataset.held_in, &mut live.dataset.held_in);
+        std::mem::swap(&mut self.dataset.windowed, &mut live.dataset.windowed);
+        // What drawing made of the rows, keyed by them and by their revision, which go together.
+        self.geometry_rev = live.geometry_rev;
+        std::mem::swap(&mut self.projected, &mut live.projected);
+        std::mem::swap(&mut self.projected_own, &mut live.projected_own);
+        std::mem::swap(&mut self.display, &mut live.display);
+        std::mem::swap(&mut self.display_rejected, &mut live.display_rejected);
+        std::mem::swap(&mut self.display_shapes, &mut live.display_shapes);
+        std::mem::swap(&mut self.display_levels, &mut live.display_levels);
+        std::mem::swap(&mut self.projected_extents, &mut live.projected_extents);
+        std::mem::swap(&mut self.projected_vertices, &mut live.projected_vertices);
+        std::mem::swap(&mut self.thinned, &mut live.thinned);
+        std::mem::swap(&mut self.projected_rev, &mut live.projected_rev);
+        std::mem::swap(&mut self.projected_shapes, &mut live.projected_shapes);
+        std::mem::swap(&mut self.projected_for, &mut live.projected_for);
+        std::mem::swap(&mut self.projected_crs, &mut live.projected_crs);
+        std::mem::swap(&mut self.lonlat, &mut live.lonlat);
+        std::mem::swap(&mut self.unplaced, &mut live.unplaced);
+        std::mem::swap(&mut self.flat_unplaced, &mut live.flat_unplaced);
+        std::mem::swap(&mut self.extent_cache, &mut live.extent_cache);
+        std::mem::swap(&mut self.areas_cache, &mut live.areas_cache);
+        std::mem::swap(&mut self.row_boxes, &mut live.row_boxes);
+        std::mem::swap(&mut self.drawn, &mut live.drawn);
+        std::mem::swap(&mut self.view_memory, &mut live.view_memory);
+        std::mem::swap(&mut self.geometry_kinds, &mut live.geometry_kinds);
+        // `live` holds this layer's source and rows now, emptied as an Undo step's layer: rows and
+        // a window the restored layer held (an earlier step's, which couldn't take the rows then)
+        // go too.
+        live.empty_read_rows();
+        live.clear_cache();
+        true
     }
 
     /// Marks geometry as changed.
@@ -1961,6 +2263,23 @@ impl Layer {
         self.selection.retain(|r| *r < n);
         self.selection.sort_unstable();
         self.selection.dedup();
+    }
+
+    /// Whether each row is selected, one entry per row, for a loop over the rows to look up in
+    /// constant time: searching the selection for each row costs rows × selected, seconds on a
+    /// large layer with much of it selected. Empty when nothing is selected, so
+    /// `mask.get(row) == Some(&true)` holds for the selected rows alone either way.
+    pub fn selection_mask(&self) -> Vec<bool> {
+        if self.selection.is_empty() {
+            return Vec::new();
+        }
+        let mut mask = vec![false; self.dataset.features.len()];
+        for r in &self.selection {
+            if let Some(m) = mask.get_mut(*r) {
+                *m = true;
+            }
+        }
+        mask
     }
 
     /// Whether the layer draws at a scale denominator.
@@ -2078,7 +2397,7 @@ impl Layer {
         let sized = self.size_by.as_ref().filter(|s| {
             symbol_by::SizeBy::applies_to(self)
                 // Only points are binned: lines keep their widths under an aggregation setting.
-                && !(self.aggregation.is_some() && self.geometry_type() == GeometryType::Point)
+                && !self.bins_points()
                 && self.dataset.field_index(&s.field).is_some()
                 // Only one that draws: an expression that doesn't parse is ignored on the map.
                 && if widths { !self.symbol_by.draws_stroke_width(&self.dataset) } else { !self.symbol_by.draws_size(&self.dataset) }
@@ -2118,14 +2437,24 @@ impl Layer {
     }
 
     /// Which rows of `dataset` (this layer's features, or the whole source it streams) its
-    /// definition query keeps. `None` when it has no query, or one that doesn't read: every feature
-    /// is drawn then.
+    /// definition query keeps. `None` when it has no query, one that doesn't read, or a view whose
+    /// source applied all of it exactly ([`source::SourceLayer::read_exactly`]): every feature is
+    /// drawn then.
     pub fn query_rows(&self, dataset: &Dataset) -> Option<Vec<bool>> {
         self.query_rows_with(dataset, &rustgis_data::query::Env::default())
     }
 
     /// Applies the definition query in the supplied drawing context.
     pub fn query_rows_with(&self, dataset: &Dataset, env: &rustgis_data::query::Env) -> Option<Vec<bool>> {
+        // The view of a source that applied the whole query exactly holds only its matches: not
+        // evaluated again on each row, nor compiled again on each frame (a series page's query is,
+        // as the page drawn may not be the one read).
+        if let Some(source) = self.source.as_ref().filter(|_| std::ptr::eq(dataset, &self.dataset))
+            && let Some(text) = self.definition_query.as_deref().filter(|q| !rustgis_data::query::reads_series_page(q))
+            && source.read_exactly(&dataset.features, text, &dataset.fields)
+        {
+            return None;
+        }
         let query = rustgis_data::rows::Query::compile(self.definition_query.as_deref(), dataset).ok()?;
         if !query.is_filtered() {
             return None;
@@ -2162,22 +2491,105 @@ impl Layer {
     /// Extent in longitude/latitude.
     pub fn extent(&self) -> Extent {
         match (&self.raster, &self.source) {
-            (Some(r), _) => r.data.as_ref().map(|d| d.extent()).unwrap_or(Extent::EMPTY),
+            (Some(r), _) => r.drawing_grid().map(|d| d.extent()).unwrap_or(Extent::EMPTY),
             // A streamed layer's whole extent, not just the part read.
             (None, Some(s)) => s.info().map(|i| i.extent).filter(|e| !e.is_empty()).unwrap_or_else(|| self.dataset.lonlat_extent()),
             (None, None) => self.extent_cache.get(&self.dataset, self.geometry_rev),
         }
     }
 
+    /// Its polygon rings whose area is ambiguous ([`source::AmbiguousAreas::from_features_in`]),
+    /// kept until its rows, revision or system change. A ring is ambiguous only through both
+    /// poles, so a layer whose box in longitude/latitude ([`Layer::extent`], kept for a layer in
+    /// another system) doesn't reach both has none, found without reading its rings. Its own rows:
+    /// a streamed layer's counts come from its source. Any layer's: one of mixed shapes can hold
+    /// polygons whatever kind it is declared.
+    pub fn ambiguous_areas(&self) -> source::AmbiguousAreas {
+        let (rev, shapes, len, crs) =
+            (self.geometry_rev, self.dataset.features.geometry_key(), self.dataset.features.len(), self.dataset.coord_crs());
+        let mut kept = self.areas_cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = kept.as_ref()
+            && k.shapes.ptr_eq(&shapes)
+            && (k.rev, k.len, k.crs) == (rev, len, crs)
+        {
+            return k.areas;
+        }
+        let extent = match self.source {
+            // Not the source's whole extent: the rows held here are what is counted.
+            Some(_) => self.dataset.lonlat_extent(),
+            None => self.extent_cache.get(&self.dataset, rev),
+        };
+        let areas = if rustgis_geom::extent_reaches_both_poles(&extent) {
+            source::AmbiguousAreas::from_features_in(&self.dataset.features, crs)
+        } else {
+            source::AmbiguousAreas::default()
+        };
+        *kept = Some(AreasKept { rev, shapes, len, crs, areas });
+        areas
+    }
+
     /// Extent in longitude/latitude of the features the definition query lets through (the whole
-    /// extent without a query, for rasters and for streamed layers, whose rows are only those read).
+    /// extent without a query and for rasters). For a layer read in place, whose rows are only
+    /// those read, the extent measured for its query ([`Layer::shown_measure`]), else its whole
+    /// extent ([`Layer::shown_unmeasured`] says why).
     pub fn shown_extent(&self) -> Extent {
-        let query = self.definition_query.as_deref().is_some_and(|q| !q.trim().is_empty());
-        if !query || self.raster.is_some() || self.source.is_some() {
-            return self.extent();
+        let Some(query) = self.shown_query() else { return self.extent() };
+        if let Some(source) = &self.source {
+            return match source.measured_shown(query, &self.dataset.fields) {
+                Some(source::Measured::Extent(e)) => e,
+                _ => self.extent(),
+            };
         }
         let shown = self.visible_rows();
         self.rows_extent(shown.iter().enumerate().filter_map(|(r, v)| v.then_some(r)))
+    }
+
+    /// Its definition query, where it narrows what the layer shows: not blank, on a vector layer.
+    fn shown_query(&self) -> Option<&str> {
+        self.definition_query.as_deref().filter(|q| !q.trim().is_empty() && self.raster.is_none())
+    }
+
+    /// For a layer read in place with a definition query, the measure of its features' extent
+    /// that [`Layer::shown_extent`] needs, to run on another thread and keep with
+    /// [`Layer::keep_shown`]: `None` when it needs none (measured already, nothing read in place,
+    /// no query) or its source isn't open.
+    pub fn shown_measure(&self) -> Option<source::ShownMeasure> {
+        self.source.as_ref()?.shown_measure(self.shown_query()?, &self.dataset.fields)
+    }
+
+    /// Keeps what `m`, from [`Layer::shown_measure`], measured, when it measures the layer's
+    /// current query and source: whether it did.
+    pub fn keep_shown(&mut self, m: &source::ShownMeasure, measured: source::Measured) -> bool {
+        let Some(query) = self.shown_query().map(str::to_string) else { return false };
+        let fields = &self.dataset.fields;
+        self.source.as_mut().is_some_and(|source| source.keep_shown(m, measured, &query, fields))
+    }
+
+    /// Forgets what was measured, when `m`, which failed, measures the layer's current query and
+    /// source: whether it did.
+    pub fn forget_shown(&mut self, m: &source::ShownMeasure) -> bool {
+        let Some(query) = self.shown_query().map(str::to_string) else { return false };
+        let fields = &self.dataset.fields;
+        self.source.as_mut().is_some_and(|source| source.forget_shown(m, &query, fields))
+    }
+
+    /// Why [`Layer::shown_extent`] gives the whole extent of a layer read in place, not that of
+    /// the features its definition query shows: not measured (its source not open), or
+    /// measured and refused. `None` when it gives theirs, or has no query.
+    pub fn shown_unmeasured(&self) -> Option<String> {
+        let query = self.shown_query()?;
+        match self.source.as_ref()?.measured_shown(query, &self.dataset.fields) {
+            Some(source::Measured::Extent(_) | source::Measured::Whole) => None,
+            Some(source::Measured::Refused(why)) => Some(why),
+            None => {
+                let source = self.source.as_ref()?;
+                Some(match source.shown_refusal(query, &self.dataset.fields) {
+                    Some(why) => why.into(),
+                    None if source.is_open() => "it wasn't measured".into(),
+                    None => "its source isn't open".into(),
+                })
+            }
+        }
     }
 
     /// Extent in longitude/latitude of its selected features.
@@ -3789,6 +4201,14 @@ impl Map {
         self.layers.iter().position(|l| l.id == id)
     }
 
+    /// Installs the raster reads that have landed. A copy of this map shares each read under way,
+    /// so one it installed while drawing is there to take.
+    pub fn take_landed_rasters(&mut self) {
+        for raster in self.layers.iter_mut().filter_map(|l| l.raster.as_mut()) {
+            raster.poll_reload();
+        }
+    }
+
     /// Takes the projected geometry caches a copy of this map filled (see
     /// [`Layer::adopt_cache`]), layer by layer.
     pub fn adopt_caches(&mut self, other: &Map) {
@@ -3939,7 +4359,7 @@ impl Map {
             return true;
         }
         let min_pad = if e.width() > 0.0 || e.height() > 0.0 { 1e-6 } else { 0.02 };
-        let m = flat.extent(&e.padded(0.06, min_pad));
+        let m = flat.unnoted().extent(&e.padded(0.06, min_pad));
         if m.is_empty() {
             return false;
         }
@@ -3961,12 +4381,12 @@ impl Map {
     /// Switches projection, keeping the centre and the ground scale.
     /// Bookmarks move with it, so they still show the same place.
     pub fn set_projection(&mut self, p: Projection) {
-        let old = self.flat();
+        let old = self.flat().unnoted();
         let ground_of = |c: &Camera| (old.inverse(c.center).unwrap_or(Coord::new(0.0, 0.0)), c.res * old.ground_per_unit(c.center));
         let camera = ground_of(&self.camera);
         let marks: Vec<_> = self.bookmarks.iter().map(|b| ground_of(&b.camera)).collect();
         self.projection = p;
-        let flat = self.flat();
+        let flat = self.flat().unnoted();
         let place = |cam: &mut Camera, (center, ground): (Coord, f64)| {
             // A centre the new projection can't show moves to its origin.
             cam.center = flat.forward_checked(center).or_else(|| flat.forward(Coord::new(0.0, 0.0))).unwrap_or(Coord::new(0.0, 0.0));
@@ -4014,6 +4434,15 @@ impl Map {
         self.hits_at(p, tol, scale, keep, true, 1).into_iter().next()
     }
 
+    /// As [`Map::hit`], with the rows a click selects: those of the cluster hit, all of them, when
+    /// it is a cluster's circle (#882 piece 8c), else the row hit; from the one grouping the hit
+    /// test makes.
+    pub fn hit_rows(&mut self, p: Coord, tol: f64, scale: f64, keep: impl Fn(&Layer) -> bool) -> Option<(u32, usize, Vec<usize>)> {
+        let mut cluster = None;
+        let (id, row) = self.hits_at_noting(p, tol, scale, keep, true, 1, &mut cluster).into_iter().next()?;
+        Some((id, row, cluster.unwrap_or_else(|| vec![row])))
+    }
+
     /// Every feature under a point in the visible layers `keep` accepts: top layer first and, in
     /// a layer, the one drawn on top first. At most `limit` of them; with `first_layer`, only
     /// those of the top layer with any. A shape whose kept box ([`Layer::projected_extents`]) is
@@ -4029,7 +4458,24 @@ impl Map {
         first_layer: bool,
         limit: usize,
     ) -> Vec<(u32, usize)> {
-        let (flat, key) = (self.flat(), self.projection.code());
+        self.hits_at_noting(p, tol, scale, keep, first_layer, limit, &mut None)
+    }
+
+    /// [`Map::hits_at`], noting in `first_cluster` the rows of the cluster the first hit is drawn
+    /// in, when it is a cluster's.
+    #[expect(clippy::too_many_arguments, reason = "hits_at's, and where to note the first hit's cluster")]
+    fn hits_at_noting(
+        &mut self,
+        p: Coord,
+        tol: f64,
+        scale: f64,
+        keep: impl Fn(&Layer) -> bool,
+        first_layer: bool,
+        limit: usize,
+        first_cluster: &mut Option<Vec<usize>>,
+    ) -> Vec<(u32, usize)> {
+        let (flat, key, camera, clip) = (self.flat(), self.projection.code(), self.camera, self.view_clip());
+        let on_globe = self.projection.is_globe();
         let mut out = Vec::new();
         // Top first, as drawn: a higher depth priority is above whatever the order.
         let mut order: Vec<usize> = (0..self.layers.len()).collect();
@@ -4047,6 +4493,29 @@ impl Map {
             let rows = l.drawn_rows(scale);
             let id = l.id;
             l.projected_in(&flat, &key);
+            // Clusters are drawn over the layer's points alone: a click on one reaches all its
+            // points, which aren't drawn themselves. A displaced point is reached where its
+            // symbol is drawn, not at its own place.
+            let groups = drawn_groups(l, &rows, &camera, scale, clip, on_globe.then_some(&flat), Near::Point(p, tol));
+            for (row, place, radius) in groups.displaced.iter().rev() {
+                if out.len() >= limit {
+                    break;
+                }
+                if seam_dx(place.x - p.x, on_globe).hypot(place.y - p.y) <= radius + tol {
+                    out.push((id, *row));
+                }
+            }
+            for (middle, radius, members) in groups.clusters.iter().rev() {
+                if out.len() >= limit {
+                    break;
+                }
+                if (middle.0 - p.x).hypot(middle.1 - p.y) <= radius + tol {
+                    if out.is_empty() {
+                        *first_cluster = Some(members.clone());
+                    }
+                    out.extend(members.iter().map(|&row| (id, row)).take(limit - out.len()));
+                }
+            }
             let boxes = l.projected_extents();
             let hits = l
                 .projected_cache()
@@ -4056,12 +4525,35 @@ impl Map {
                 .filter(|(row, g)| {
                     // A point is measured sooner than its box.
                     let near = |g: &Geometry| matches!(g, Geometry::Point(_)) || boxes.get(*row).is_none_or(|e| box_may_hit(e, p, tol));
-                    rows.get(*row) == Some(&true) && g.as_ref().is_some_and(|g| near(g) && g.hit(p, tol))
+                    rows.get(*row) == Some(&true)
+                        && groups.moved.binary_search(row).is_err()
+                        && g.as_ref().is_some_and(|g| near(g) && g.hit(p, tol))
                 })
                 .map(|(row, _)| (id, row));
-            out.extend(hits.take(limit - out.len()));
+            out.extend(hits.take(limit.saturating_sub(out.len())));
         }
         out
+    }
+
+    /// The rows of layer `id` not drawn at their own place at this view and `scale` (#882 piece
+    /// 8c): those in its clusters of more than one point, or displaced around their group's
+    /// middle, which [`Map::hits_at`] and [`Map::hits_in`] reach where they are drawn; none for a
+    /// layer drawn with neither.
+    pub fn clustered_rows(&mut self, id: u32, scale: f64) -> Vec<usize> {
+        let (flat, key, camera, clip) = (self.flat(), self.projection.code(), self.camera, self.view_clip());
+        let on_globe = self.projection.is_globe();
+        let Some(l) = self.layer_mut(id).filter(|l| l.clusters().is_some() || l.displacement().is_some()) else {
+            return Default::default();
+        };
+        let rows = l.drawn_rows(scale);
+        l.projected_in(&flat, &key);
+        drawn_groups(l, &rows, &camera, scale, clip, on_globe.then_some(&flat), Near::None).moved
+    }
+
+    /// View Clipping's centre (longitude/latitude) and distance in metres, when it is on: the
+    /// renderer draws nothing entirely beyond it ([`within_view_distance`]).
+    fn view_clip(&self) -> Option<(Coord, f64)> {
+        self.view.clip_distance.and_then(|d| Some((self.to_lonlat(self.camera.center)?, d)))
     }
 
     /// Layers eligible for map selection, including the visibility and scale of their groups.
@@ -4073,30 +4565,274 @@ impl Map {
     /// Rows of each selectable, visible layer inside a rectangle in the camera's coordinates. A
     /// shape whose kept box ([`Layer::projected_extents`]) misses it isn't read.
     pub fn hits_in(&mut self, e: &Extent, scale: f64) -> Vec<(u32, Vec<usize>)> {
-        let (flat, key) = (self.flat(), self.projection.code());
+        let (flat, key, camera, clip) = (self.flat(), self.projection.code(), self.camera, self.view_clip());
+        let on_globe = self.projection.is_globe();
         let mut out = Vec::new();
         for l in self.selectable_layers(scale) {
             // Only features drawn: the definition query and the display filters let them through.
             let rows = l.drawn_rows(scale);
             let id = l.id;
             l.projected_in(&flat, &key);
+            // A cluster the rectangle reaches brings all its points, a displaced point's symbol
+            // its point (#882 piece 8c).
+            let groups = drawn_groups(l, &rows, &camera, scale, clip, on_globe.then_some(&flat), Near::Rect(*e));
+            // The rectangle's place nearest a circle's middle lies within its radius. (An empty
+            // rectangle, one the projection can't show, reaches none.)
+            let reaches =
+                |m: (f64, f64), r: f64| !e.is_empty() && (m.0.clamp(e.min_x, e.max_x) - m.0).hypot(m.1.clamp(e.min_y, e.max_y) - m.1) <= r;
+            let mut hits: Vec<usize> =
+                groups.clusters.iter().filter(|(m, r, _)| reaches(*m, *r)).flat_map(|(_, _, members)| members.iter().copied()).collect();
+            // On the globe a symbol by the antimeridian is measured from the rectangle's side of it.
+            let middle = (e.min_x + e.max_x) / 2.0;
+            let near = |x: f64| middle + seam_dx(x - middle, on_globe);
+            hits.extend(groups.displaced.iter().filter(|(_, at, r)| reaches((near(at.x), at.y), *r)).map(|(row, ..)| *row));
             let boxes = l.projected_extents();
-            let hits: Vec<usize> = l
-                .projected_cache()
-                .iter()
-                .enumerate()
-                .filter(|(r, g)| {
-                    rows.get(*r) == Some(&true)
-                        && g.as_ref().is_some_and(|g| boxes.get(*r).is_none_or(|b| b.intersects(e)) && g.intersects_extent(e))
-                })
-                .map(|(r, _)| r)
-                .collect();
+            hits.extend(
+                l.projected_cache()
+                    .iter()
+                    .enumerate()
+                    .filter(|(r, g)| {
+                        rows.get(*r) == Some(&true)
+                            && groups.moved.binary_search(r).is_err()
+                            && g.as_ref().is_some_and(|g| boxes.get(*r).is_none_or(|b| b.intersects(e)) && g.intersects_extent(e))
+                    })
+                    .map(|(r, _)| r),
+            );
+            hits.sort_unstable();
             if !hits.is_empty() {
                 out.push((id, hits));
             }
         }
         out
     }
+}
+
+/// Leaves out of `rows` the features of `dataset` entirely beyond `d` metres of `centre` (the
+/// map's view distance, lon/lat): one reaching into it (its box's nearest point within the
+/// distance) is kept, one with no geometry isn't.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "View Clipping's draw distance, tested for each feature every frame: a cut-off, not a measurement, within 0.6% of the ellipsoid's at its edge; the renderer, the map's hit tests and the map view test it alike"
+)]
+pub fn within_view_distance(rows: &mut [bool], dataset: &rustgis_data::Dataset, centre: Coord, d: f64) {
+    // Each box in longitude/latitude, from the dataset's own coordinates: none is drawn when they
+    // can't be converted, as `Layer::projected_in` draws none.
+    let to = dataset.lonlat_conversion().ok();
+    for (r, keep) in rows.iter_mut().enumerate() {
+        if *keep {
+            let e = dataset.features.geometry(r).and_then(|g| to.as_ref().map(|t| t.feature_extent(&g.extent()))).filter(|e| !e.is_empty());
+            *keep = e.is_some_and(|e| {
+                let near = Coord::new(centre.x.clamp(e.min_x, e.max_x), centre.y.clamp(e.min_y, e.max_y));
+                rustgis_geom::haversine_m(centre, near) <= d
+            });
+        }
+    }
+}
+
+/// What a layer's clusters or displacement draw at a view (#882 piece 8c), grouped as the
+/// renderer groups them: in the map's coordinates at `camera`'s map units a pixel, after View
+/// Clipping.
+#[derive(Default)]
+struct DrawnGroups {
+    /// Clusters of more than one point: the circle's middle, its radius and its points.
+    clusters: Vec<((f64, f64), f64, Vec<usize>)>,
+    /// The points of displaced groups of more than one: each row, where its symbol is drawn and
+    /// the symbol's radius.
+    displaced: Vec<(usize, Coord, f64)>,
+    /// The rows not drawn at their own place: those of either, ascending.
+    moved: Vec<usize>,
+}
+
+/// What a hit test asks [`drawn_groups`] about, in the map's coordinates: only the displaced
+/// groups whose symbols may reach it are laid out, so a click on a layer of many groups lays out
+/// one or two.
+#[derive(Clone, Copy)]
+enum Near {
+    /// A click, and how far from it a symbol is still hit.
+    Point(Coord, f64),
+    /// A selection rectangle.
+    Rect(Extent),
+    /// No displaced group: only which rows are moved.
+    None,
+}
+
+/// `globe`: the flat projection of a map shown on the globe, whose renderer places a displaced
+/// point's symbol on the screen around where the globe shows its group's middle. `near`: where the
+/// displaced points' symbols are looked for.
+fn drawn_groups(
+    l: &Layer,
+    rows: &[bool],
+    camera: &camera::Camera,
+    scale: f64,
+    clip: Option<(Coord, f64)>,
+    globe: Option<&projection::Flat>,
+    near: Near,
+) -> DrawnGroups {
+    let (distance, cluster_size) = match (l.clusters(), l.displacement()) {
+        (Some(c), _) => {
+            let (distance, size) = c.drawn();
+            (distance, Some(size))
+        }
+        (None, Some(d)) => (d.drawn().0, None),
+        (None, None) => return DrawnGroups::default(),
+    };
+    let res = camera.res;
+    // View Clipping leaves out what the renderer leaves out before grouping.
+    let clipped;
+    let rows = match clip {
+        Some((centre, d)) => {
+            let mut r = rows.to_vec();
+            within_view_distance(&mut r, &l.dataset, centre, d);
+            clipped = r;
+            &clipped[..]
+        }
+        None => rows,
+    };
+    let mut grouping = effects::ClusterGrouping::new(distance * res);
+    let mut went: Vec<(usize, usize)> = Vec::new();
+    // A point whose class is switched off isn't grouped, as the renderer leaves it.
+    let styler = l.styler(Some(scale));
+    for (row, g) in l.projected_cache().iter().enumerate() {
+        if rows.get(row) != Some(&true) {
+            continue;
+        }
+        let Some(c) = g.as_ref().and_then(|g| effects::cluster_point(g)) else { continue };
+        if styler.switched_off(row) {
+            continue;
+        }
+        if let Some(k) = grouping.add(c.x, c.y) {
+            went.push((row, k));
+        }
+    }
+    let groups = grouping.groups();
+    let mut out = DrawnGroups::default();
+    // The rows of groups of more than one, by group and in row order (a stable sort): none kept
+    // for a point alone.
+    went.retain(|(_, k)| groups.get(*k).is_some_and(|g| g.count > 1));
+    // (In row order: ascending.)
+    out.moved = went.iter().map(|(row, _)| *row).collect();
+    went.sort_by_key(|(_, k)| *k);
+    let grouped = went.chunk_by(|a, b| a.1 == b.1).filter_map(|run| {
+        let g = groups.get(run.first()?.1)?;
+        Some((g, run.iter().map(|(row, _)| *row).collect::<Vec<usize>>()))
+    });
+    let factor = f64::from(l.size_factor(scale));
+    match (cluster_size, l.displacement()) {
+        (Some(size), _) => {
+            let radius = size / 2.0 * res * factor;
+            out.clusters = grouped.map(|(g, m)| (g.middle(), radius, m)).collect();
+        }
+        (None, Some(d)) => {
+            // Each point's symbol placed around the middle on the page, as the renderer places it.
+            let (_, _, gap, _) = d.drawn();
+            // The globe's sizes are relative to its centre of view: any view size does.
+            let sphere = globe.map(|f| (f, globe::Globe::new(camera, 1000.0, 1000.0)));
+            // Where the query is, in page pixels: on the globe on its screen, else on the camera's
+            // ground. None: anywhere (a place the globe doesn't show).
+            let page = |c: Coord| match &sphere {
+                Some((f, gl)) => f.inverse(c).and_then(|c| gl.forward(c)),
+                None => Some(camera.ground_px(c)),
+            };
+            let asked: Option<Option<Extent>> = match near {
+                Near::None => None,
+                Near::Point(p, tol) => Some(page(p).map(|(u, v)| Extent::new(u, v, u, v).padded(0.0, tol / res))),
+                Near::Rect(e) if e.is_empty() => None,
+                // On the globe a rectangle's sides curve past the box of its corners: bounded by
+                // places along them, with room for the curve between two; every group where the
+                // globe doesn't show one of them.
+                Near::Rect(e) if sphere.is_some() => Some(globe_rect_bound(&e, page)),
+                Near::Rect(e) => Some(
+                    [(e.min_x, e.min_y), (e.max_x, e.min_y), (e.min_x, e.max_y), (e.max_x, e.max_y)]
+                        .into_iter()
+                        .map(|(x, y)| page(Coord::new(x, y)))
+                        .collect::<Option<Vec<_>>>()
+                        .map(|c| c.into_iter().fold(Extent::EMPTY, |b, (u, v)| b.union(&Extent::new(u, v, u, v)))),
+                ),
+            };
+            let Some(asked) = asked else { return out };
+            for (g, m) in grouped {
+                let sizes: Vec<f64> = m.iter().map(|&r| f64::from(styler.symbol(r).size).max(0.0)).collect();
+                let side = sizes.iter().copied().fold(0.0, f64::max);
+                let (mx, my) = g.middle();
+                let middle = Coord::new(mx, my);
+                // A group whose symbols can't reach the query isn't laid out.
+                let reach = effects::displaced_reach(m.len(), side, d.drawn_centre(), gap, d.placement) * factor;
+                if let (Some(q), Some((u, v))) = (asked, page(middle))
+                    && (u.clamp(q.min_x, q.max_x) - u).hypot(v.clamp(q.min_y, q.max_y) - v) > reach + 1.0
+                {
+                    continue;
+                }
+                let layout = effects::displaced_layout(m.len(), side, d.drawn_centre(), gap, d.placement);
+                // Where a place `(dx, dy)` page pixels from the middle is on the map: on the globe
+                // through its screen, as drawn there, else through the camera's ground.
+                let shown = sphere.as_ref().and_then(|(f, gl)| Some((*f, gl, gl.forward(f.inverse(middle)?)?)));
+                let (u, v) = camera.ground_px(middle);
+                let place = |dx: f64, dy: f64| match &shown {
+                    Some((f, gl, (sx, sy))) => gl.inverse(sx + dx * factor, sy + dy * factor).and_then(|c| f.forward_checked(c)),
+                    None if sphere.is_some() => None,
+                    None => Some(camera.ground_to_map(u + dx * factor, v + dy * factor)),
+                };
+                for ((row, size), (dx, dy)) in m.iter().zip(sizes).zip(layout.offsets) {
+                    let Some(at) = place(dx, dy) else { continue };
+                    let flat_radius = size / 2.0 * res * factor;
+                    let radius = match &shown {
+                        Some(_) => {
+                            let h = size / 2.0;
+                            let sides = [(h, 0.0), (-h, 0.0), (0.0, h), (0.0, -h)].map(|(sx, sy)| place(dx + sx, dy + sy));
+                            globe_symbol_radius(at, sides, flat_radius)
+                        }
+                        None => flat_radius,
+                    };
+                    out.displaced.push((*row, at, radius));
+                }
+            }
+        }
+        (None, None) => {}
+    }
+    out
+}
+
+/// The box on the page of a rectangle `e` of the map shown on the globe, `page` placing a map
+/// coordinate on the globe's screen: of [`GLOBE_RECT_SAMPLES`] places along each side, grown by a
+/// 50th of its size for the curve between two (far more than a side 1/64 of a turn bows away from
+/// its chord). None where the globe doesn't show one of them: the part of the rectangle shown
+/// then ends at the globe's edge, which no place along its sides bounds, so every group is laid
+/// out, on purpose (a place a grouped point, about 32 bytes, beside the grouping's 108 the hit
+/// test holds anyway, as the PR's memory section says).
+fn globe_rect_bound(e: &Extent, page: impl Fn(Coord) -> Option<(f64, f64)>) -> Option<Extent> {
+    let n = GLOBE_RECT_SAMPLES;
+    let along = |t: f64| {
+        let (x, y) = (e.min_x + e.width() * t, e.min_y + e.height() * t);
+        [Coord::new(x, e.min_y), Coord::new(x, e.max_y), Coord::new(e.min_x, y), Coord::new(e.max_x, y)]
+    };
+    let mut b = Extent::EMPTY;
+    for i in 0..=n {
+        for c in along(i as f64 / n as f64) {
+            let (u, v) = page(c)?;
+            b = b.union(&Extent::new(u, v, u, v));
+        }
+    }
+    Some(b.padded(0.02, 1.0))
+}
+
+/// How many places along each side of a rectangle bound it on the globe ([`globe_rect_bound`]).
+const GLOBE_RECT_SAMPLES: usize = 64;
+
+/// How far a displaced point's symbol drawn on the globe reaches on the map from `at`, its place:
+/// as far as the farthest of its four `sides` the globe shows (across the antimeridian the short
+/// way round); `flat`, as on a flat map, where it shows none of them.
+fn globe_symbol_radius(at: Coord, sides: [Option<Coord>; 4], flat: f64) -> f64 {
+    sides.into_iter().flatten().map(|r| seam_dx(r.x - at.x, true).hypot(r.y - at.y)).reduce(f64::max).unwrap_or(flat)
+}
+
+/// An east-west distance on the map, on the globe the short way round the antimeridian (where its
+/// Web Mercator world wraps), else as it is.
+fn seam_dx(dx: f64, on_globe: bool) -> f64 {
+    if !on_globe {
+        return dx;
+    }
+    let world = 2.0 * std::f64::consts::PI * rustgis_geom::MERCATOR_R;
+    (dx + world / 2.0).rem_euclid(world) - world / 2.0
 }
 
 /// Whether a shape with the box `e` can be within `tol` of `p` ([`Geometry::hit`]): false only
@@ -4133,9 +4869,10 @@ fn de_no_fill<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<NoFill>, 
 }
 
 /// [`Layer::hidden_fills`] that don't read as this version keeps them read as none kept, rather
-/// than failing the whole project; Restore Fill then says what it couldn't put back.
+/// than failing the whole project; Restore Fill then says what it couldn't put back. Fills left
+/// out so count none of their levels.
 fn de_hidden_fills<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<HiddenFills>, D::Error> {
-    Ok(Option::<serde_json::Value>::deserialize(d)?.and_then(|v| serde_json::from_value(v).ok()))
+    Ok(Option::<serde_json::Value>::deserialize(d)?.and_then(|v| fills::counted_if_read(|| serde_json::from_value(v)).ok()))
 }
 
 /// [`HiddenFills::class_fills`] read as a layer's own fill stacks are: each stack at most
@@ -4276,6 +5013,8 @@ impl Layer {
             blend: _,
             mask: _,
             raster_mask: _,
+            shadow: _,
+            glow: _,
             display_filters: _,
             aggregation: _,
             extrusion: _,
@@ -4284,6 +5023,7 @@ impl Layer {
             no_fill: _,
             hidden_fills: _,
             stroke_levels: _,
+            fill_outline_level: _,
             marker_rotation: _,
             symbol_by: _,
             size_by: _,
@@ -4303,22 +5043,26 @@ impl Layer {
             projected_own: _,
             display: _,
             display_rejected: _,
+            display_shapes: _,
             display_levels: _,
             projected_extents: _,
             projected_vertices: _,
             thinned: _,
             projected_rev: _,
+            projected_shapes: _,
             projected_for: _,
             projected_crs: _,
             lonlat: _,
             unplaced: _,
             flat_unplaced: _,
             extent_cache: _,
+            areas_cache: _,
             row_boxes: _,
             drawn: _,
             view_memory: _,
             geometry_kinds: _,
             geometry_rev: _,
+            levels_unread: _,
             replacement_rev: _,
             diagram: _,
         } = self;
@@ -4381,10 +5125,8 @@ struct ExtentCache(std::sync::Mutex<Option<ExtentKept>>);
 #[derive(Clone, Debug)]
 struct ExtentKept {
     rev: u64,
-    /// The rows it was worked out from, without keeping them: a change through a copy, or in
-    /// place (which moves the rows out from under a weak reference), makes them other rows, and
-    /// an allocation freed and reused is never taken for them.
-    rows: std::sync::Weak<rustgis_data::Table>,
+    /// Which geometry the extent describes, without keeping the rows alive.
+    shapes: std::sync::Weak<()>,
     len: usize,
     crs: Crs,
     extent: Extent,
@@ -4404,17 +5146,38 @@ impl ExtentCache {
         if crs == Crs::LonLat {
             return ds.extent();
         }
-        let (rows, len) = (ds.features.allocation_key(), ds.features.len());
+        let (shapes, len) = (ds.features.geometry_key(), ds.features.len());
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(k) = kept.as_ref()
-            && k.rows.ptr_eq(&rows)
+            && k.shapes.ptr_eq(&shapes)
             && (k.rev, k.len, k.crs) == (rev, len, crs)
         {
             return k.extent;
         }
         let extent = ds.lonlat_extent();
-        *kept = Some(ExtentKept { rev, rows, len, crs, extent });
+        *kept = Some(ExtentKept { rev, shapes, len, crs, extent });
         extent
+    }
+}
+
+/// A layer's ambiguous polygon areas for its rows at a geometry revision in a coordinate system
+/// ([`Layer::ambiguous_areas`]), behind a lock, as they are counted through `&self`.
+#[derive(Debug, Default)]
+struct AreasCache(std::sync::Mutex<Option<AreasKept>>);
+
+#[derive(Clone, Debug)]
+struct AreasKept {
+    rev: u64,
+    /// Which geometry was counted, without keeping the rows alive.
+    shapes: std::sync::Weak<()>,
+    len: usize,
+    crs: Crs,
+    areas: source::AmbiguousAreas,
+}
+
+impl Clone for AreasCache {
+    fn clone(&self) -> Self {
+        AreasCache(std::sync::Mutex::new(self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()))
     }
 }
 
@@ -4425,18 +5188,25 @@ struct Unplaced {
     rev: u64,
     crs: Option<Crs>,
     count: Result<usize, String>,
+    shapes: std::sync::Weak<()>,
 }
 
 impl Default for Unplaced {
     fn default() -> Self {
-        Unplaced { rev: u64::MAX, crs: None, count: Ok(0) }
+        Unplaced { rev: u64::MAX, crs: None, count: Ok(0), shapes: Default::default() }
     }
 }
 
 impl Unplaced {
+    fn new(layer: &Layer, count: Result<usize, String>) -> Self {
+        Self { rev: layer.geometry_rev, crs: Some(layer.dataset.coord_crs()), count, shapes: layer.dataset.features.geometry_key() }
+    }
+
     /// Whether it is of `layer`'s geometry as it is now.
     fn fits(&self, layer: &Layer) -> bool {
-        self.crs == Some(layer.dataset.coord_crs()) && self.rev == layer.geometry_rev
+        self.crs == Some(layer.dataset.coord_crs())
+            && self.rev == layer.geometry_rev
+            && self.shapes.ptr_eq(&layer.dataset.features.geometry_key())
     }
 }
 
@@ -4457,12 +5227,16 @@ struct LonLatCopy {
     bytes: usize,
     rev: u64,
     crs: Option<Crs>,
+    shapes: std::sync::Weak<()>,
 }
 
 impl LonLatCopy {
     /// Whether it is of `layer`'s rows as they are now.
     fn fits(&self, layer: &Layer) -> bool {
-        self.crs == Some(layer.dataset.coord_crs()) && self.rev == layer.geometry_rev && self.geoms.len() == layer.dataset.features.len()
+        self.crs == Some(layer.dataset.coord_crs())
+            && self.rev == layer.geometry_rev
+            && self.shapes.ptr_eq(&layer.dataset.features.geometry_key())
+            && self.geoms.len() == layer.dataset.features.len()
     }
 }
 
@@ -4482,9 +5256,78 @@ fn shapes_of<'a>(own: bool, rows: &'a rustgis_data::Features, copies: &'a [Optio
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_globe_symbols_radius_is_its_farthest_side_shown() {
+        let at = Coord::new(1000.0, 0.0);
+        let world = 2.0 * std::f64::consts::PI * rustgis_geom::MERCATOR_R;
+        // Two sides past the limb: the farthest of the others.
+        let sides = [Some(Coord::new(1030.0, 0.0)), None, Some(Coord::new(1000.0, 40.0)), None];
+        assert_eq!(super::globe_symbol_radius(at, sides, 5.0), 40.0);
+        // None shown: as on a flat map, not nothing.
+        assert_eq!(super::globe_symbol_radius(at, [None; 4], 5.0), 5.0);
+        // One across the antimeridian: the short way round.
+        let edge = Coord::new(world / 2.0 - 10.0, 0.0);
+        let r = super::globe_symbol_radius(edge, [Some(Coord::new(-world / 2.0 + 20.0, 0.0)), None, None, None], 5.0);
+        assert!((r - 30.0).abs() < 1e-6, "{r}");
+    }
+
     use super::*;
+    use rustgis_data::source::Applied;
     use rustgis_data::{Field, FieldType, Value};
     use rustgis_geom::lonlat_to_merc;
+
+    #[test]
+    fn a_click_lays_out_only_the_displaced_groups_near_it() {
+        // 100 pairs a degree apart: a click lays out the pair it is on, and none of the others,
+        // though all their points are moved.
+        let mut m = Map::new("Map");
+        let mut ds = rustgis_data::Dataset::new("towns", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
+        for i in 0..200 {
+            ds.push(Some(Geometry::Point(Coord::new(f64::from(i / 2) - 50.0, 0.0))), vec![Value::Int(i64::from(i))]);
+        }
+        let id = m.add_dataset(ds);
+        if let Some(l) = m.layer_mut(id) {
+            let d = effects::Displacement { distance: 20.0, ..effects::Displacement::default() };
+            l.aggregation = Some(effects::Aggregation { displacement: Some(d), ..effects::Aggregation::bins(true, 24.0) });
+        }
+        m.camera = camera::Camera::new(Coord::new(0.0, 0.0), 1000.0);
+        let (flat, key, camera) = (m.flat(), m.projection.code(), m.camera);
+        let l = m.layer_mut(id).unwrap();
+        l.projected_in(&flat, &key);
+        let rows = l.drawn_rows(1e6);
+        let groups = drawn_groups(l, &rows, &camera, 1e6, None, None, Near::Point(lonlat_to_merc(Coord::new(0.0, 0.0)), 1.0));
+        assert_eq!(groups.moved.len(), 200);
+        assert_eq!(groups.displaced.iter().map(|(row, ..)| *row).collect::<Vec<_>>(), vec![100, 101]);
+        let all = Extent::new(-6e6, -1e6, 6e6, 1e6);
+        assert_eq!(drawn_groups(l, &rows, &camera, 1e6, None, None, Near::Rect(all)).displaced.len(), 200);
+        assert!(drawn_groups(l, &rows, &camera, 1e6, None, None, Near::None).displaced.is_empty());
+    }
+
+    #[test]
+    fn a_globe_rectangle_lays_out_only_the_groups_its_curved_sides_reach() {
+        // A pair at 39°N inside a rectangle from 60°W to 60°E and 20°N to 40°N, its north side
+        // bowing past the box of its corners on the globe, and a pair at 30°S outside it.
+        let mut m = Map::new("Map");
+        m.projection = Projection::Globe;
+        let mut ds = rustgis_data::Dataset::new("towns", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
+        for (i, lat) in [39.0, 39.0, -30.0, -30.0].into_iter().enumerate() {
+            ds.push(Some(Geometry::Point(Coord::new(0.0, lat))), vec![Value::Int(i as i64)]);
+        }
+        let id = m.add_dataset(ds);
+        if let Some(l) = m.layer_mut(id) {
+            let d = effects::Displacement { distance: 20.0, gap: 0.0, ..effects::Displacement::default() };
+            l.aggregation = Some(effects::Aggregation { displacement: Some(d), ..effects::Aggregation::bins(true, 24.0) });
+        }
+        m.camera = camera::Camera::new(Coord::new(0.0, 0.0), rustgis_geom::MERCATOR_R / 400.0);
+        let (flat, key, camera) = (m.flat(), m.projection.code(), m.camera);
+        let l = m.layer_mut(id).unwrap();
+        l.projected_in(&flat, &key);
+        let rows = l.drawn_rows(1e5);
+        let e = Extent::from_points(lonlat_to_merc(Coord::new(-60.0, 20.0)), lonlat_to_merc(Coord::new(60.0, 40.0)));
+        let groups = drawn_groups(l, &rows, &camera, 1e5, None, Some(&flat), Near::Rect(e));
+        assert_eq!(groups.moved, vec![0, 1, 2, 3]);
+        assert_eq!(groups.displaced.iter().map(|(row, ..)| *row).collect::<Vec<_>>(), vec![0, 1]);
+    }
 
     /// An actual in-memory file reader with a saved schema that differs from its fresh header.
     fn linked_schema_layer(saved: &[&str], fresh: &[&str]) -> Layer {
@@ -5097,6 +5940,7 @@ mod tests {
     fn an_image_no_fill_hid_is_one_the_layer_keeps() {
         let mut l = Layer::new(1, Dataset::new("parcels", GeometryType::Polygon, vec![]));
         let dots = fills::FillLayer {
+            level: None,
             color: None,
             pattern: fills::FillPattern::Dots {
                 marker: symbology::Marker::Picture(symbology::Picture::new("aGlkZGVu")),
@@ -5150,6 +5994,8 @@ mod tests {
             other_fills: Vec::new(),
             expression: None,
             keep_order: false,
+            off: Default::default(),
+            other_off: false,
         };
         let back: Layer = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         let Renderer::Unique { class_strokes, other_strokes, .. } = &back.renderer else { panic!("unique renderer expected") };
@@ -5165,6 +6011,7 @@ mod tests {
             class_labels: Default::default(),
             class_strokes: [(0, wild)].into_iter().collect(),
             class_fills: Default::default(),
+            off: Default::default(),
         };
         let back: Layer = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         let Renderer::Graduated { class_strokes, .. } = &back.renderer else { panic!("graduated renderer expected") };
@@ -5269,6 +6116,44 @@ mod tests {
         assert!(!l.projected.is_empty());
     }
 
+    /// A display copy takes the room for a label point a row only where a frame may keep them: the
+    /// labels of a polygon layer held in longitude/latitude, so any other layer near its budget keeps
+    /// its copy (#4387).
+    #[test]
+    fn a_display_copy_reserves_label_point_room_only_where_labels_may_keep_them() {
+        let n = lod::THIN_ABOVE + 1000;
+        let ring: Vec<Coord> = (0..=n)
+            .map(|k| {
+                let a = (k % n) as f64 / n as f64 * std::f64::consts::TAU;
+                Coord::new(2.0 + 0.1 * a.cos(), 3.0 + 0.1 * a.sin())
+            })
+            .collect();
+        let bytes = |labels: bool, weight: u8| {
+            let mut d = Dataset::new("g", GeometryType::Polygon, vec![]);
+            d.push(Some(Geometry::Polygon(vec![vec![ring.clone()]])), vec![]);
+            let mut l = Layer::new(1, d);
+            l.labels.enabled = labels;
+            l.labels.obstacle_weight = weight;
+            assert!(l.prepare_display(&projection::Flat::Mercator, 1_000.0, false));
+            l.display.as_ref().unwrap().bytes
+        };
+        let with = bytes(true, 0);
+        let room = std::mem::size_of::<lod::LabelPoint>();
+        assert_eq!(with - bytes(false, 0), room, "labels off");
+        assert_eq!(with - bytes(true, 1), room, "labels keeping off the obstacles");
+        // Labels switched on after the copy was made: made anew, with the room counted.
+        let mut d = Dataset::new("g", GeometryType::Polygon, vec![]);
+        d.push(Some(Geometry::Polygon(vec![vec![ring.clone()]])), vec![]);
+        let mut l = Layer::new(1, d);
+        assert!(l.prepare_display(&projection::Flat::Mercator, 1_000.0, false));
+        assert!(l.display_label_point(0).is_none(), "no room counted, none made");
+        l.labels.enabled = true;
+        assert!(l.prepare_display(&projection::Flat::Mercator, 1_000.0, false));
+        assert!(l.display_label_point(0).is_some());
+        assert_eq!(l.display.as_ref().unwrap().bytes, with);
+        assert_eq!(l.display_levels.len(), 1);
+    }
+
     /// A layer held in the system its map is drawn in gets display copies made from its own rows,
     /// simplified as they are, with nothing converted and no full copy of it on the map; a map in
     /// another system makes none (it draws the projected copy, as before), and a projection made
@@ -5329,15 +6214,38 @@ mod tests {
         assert_eq!(copy.projected().len(), 1);
         assert!(copy.display_cache().is_none());
         assert_eq!(lod::vertices(copy.projected_cache().get(0).unwrap()), lod::THIN_ABOVE + 1000);
+        l.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(11.5, 48.7))));
+        assert!(l.display_cache().is_none());
+        assert!(!l.prepare_display(&flat, 24_000.0, false));
+        l.dataset.features = original.clone();
         l.touch_geometry();
         assert!(l.display_cache().is_none());
         assert!(l.prepare_display(&flat, 24_000.0, false));
         l.clear_cache();
         assert!(l.display_cache().is_none());
         assert_eq!(l.view_cache_bytes(), original.held_bytes());
-        assert!(lod::display(&original, lod::Rows::LonLat, 0, 12, 1, false).is_err());
+        assert!(lod::display(&original, lod::Rows::LonLat, 0, 12, 1, false, false).is_err());
         assert!(!long_line(100).prepare_display(&flat, 12_000.0, false));
         assert_eq!(l.dataset.features, original);
+    }
+
+    #[test]
+    fn a_worker_projection_survives_an_attribute_edit() {
+        let mut dataset =
+            Dataset::new("points", GeometryType::Point, vec![rustgis_data::Field::new("n", rustgis_data::FieldType::Integer)]);
+        dataset.push(Some(Geometry::Point(Coord::new(11.5, 48.7))), vec![rustgis_data::Value::Int(1)]);
+        let mut live = Layer::new(1, dataset);
+        let mut worker = live.clone();
+        worker.projected();
+        live.dataset.features.set_value(0, 0, rustgis_data::Value::Int(2));
+
+        assert!(live.adopt_cache(&worker));
+        assert!(std::sync::Arc::ptr_eq(&live.projected, &worker.projected));
+        assert_eq!(live.dataset.features.value(0, 0), &rustgis_data::Value::Int(2));
+
+        live.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(12.0, 48.7))));
+        assert!(!live.is_cached("mercator"));
+        assert!(!live.adopt_cache(&worker));
     }
 
     /// A worker's display-only snapshot must preserve exact positions filled later by the UI.
@@ -5434,6 +6342,193 @@ mod tests {
         assert_eq!(held.feature_count(), Some(1));
         held.definition_query = Some("n > 5".into());
         assert_eq!(held.feature_count(), Some(1), "a definition query doesn't change the size");
+    }
+
+    /// A source that applies the definition query as it reads (a database), and can't be walked:
+    /// its narrowed copy holds the rows of `whole` the query keeps. The flag says how much of the
+    /// query it applies (`None`: none).
+    struct Applies(Box<dyn rustgis_data::source::FeatureSource>, Option<Applied>);
+    impl rustgis_data::source::FeatureSource for Applies {
+        fn info(&self) -> &rustgis_data::source::SourceInfo {
+            self.0.info()
+        }
+        fn read(&self, req: &rustgis_data::source::Request) -> rustgis_data::Result<rustgis_data::source::Batch> {
+            self.0.read(req)
+        }
+        fn measured_extent(&self) -> Option<rustgis_data::Result<Extent>> {
+            Some(Ok(self.0.info().extent))
+        }
+        fn narrowed(&self, query: &rustgis_data::query::Expr, fields: &[Field]) -> Option<rustgis_data::source::Narrowed> {
+            let applied = self.1?;
+            let mut ds = Dataset::new("weeks", GeometryType::Point, fields.to_vec());
+            ds.features = self.0.read(&rustgis_data::source::Request::all()).ok()?.features.into();
+            let mut kept = Dataset::new("weeks", GeometryType::Point, fields.to_vec());
+            for r in (0..ds.features.len()).filter(|&r| rustgis_data::query::eval(query, &ds, r)) {
+                let f = ds.features.row(r)?;
+                kept.push(f.geometry().cloned(), vec![f.value(0).clone()]);
+            }
+            let bytes = rustgis_data::source::fgb::write(&kept).ok()?;
+            let source = Applies(rustgis_data::source::open_bytes("kept.fgb", bytes, None).ok()?, self.1);
+            Some(rustgis_data::source::Narrowed { source: Box::new(source), applied })
+        }
+    }
+
+    /// A view of a layer whose source applies its definition query is a sample of the matches,
+    /// counted as such, and another query reads the view again.
+    #[test]
+    fn a_source_that_applies_the_query_reads_its_matches_again_for_another_query() {
+        let mut ds = Dataset::new("weeks", GeometryType::Point, vec![Field::new("week", FieldType::Integer)]);
+        for i in 0..400 {
+            ds.push(Some(Geometry::Point(Coord::new(f64::from(i) * 0.01, 0.0))), vec![Value::Int(i64::from(i % 4))]);
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let handle = rustgis_data::source::open_shared("weeks.fgb", bytes.clone(), None).unwrap();
+        let mut src = source::SourceLayer::from_bytes("weeks.fgb", bytes, None, Box::new(Applies(handle, Some(Applied::Exactly))));
+        src.limit = 50;
+        let mut l = Layer::new_streamed(1, src);
+        let view = Extent::new(-1.0, -1.0, 5.0, 1.0);
+        let weeks = |l: &Layer| -> Vec<Value> {
+            l.visible_rows()
+                .iter()
+                .zip(l.dataset.features.iter())
+                .filter(|(v, _)| **v)
+                .filter_map(|(_, f)| f.attrs.first().cloned())
+                .collect()
+        };
+        for week in [1, 2] {
+            l.definition_query = Some(format!("week = {week}"));
+            l.sync_source(&view, true);
+            let shown = weeks(&l);
+            assert_eq!(shown.len(), 50, "week {week}");
+            assert!(shown.iter().all(|w| *w == Value::Int(week)), "week {week}: {shown:?}");
+            let src = l.source.as_ref().unwrap();
+            assert_eq!((src.sampled(), src.sampled_matches()), (Some((50, 100)), true));
+        }
+    }
+
+    /// The view of a source that applied the whole query exactly isn't filtered again on the frame
+    /// (each of its rows matches), one that applied it in part or rechecks it is, and so is one
+    /// read with another query. The source here keeps every row, whatever it says it applied, so
+    /// which rows show tells whether the layer applied the query again.
+    #[test]
+    fn only_a_view_its_source_applied_the_query_to_exactly_is_not_filtered_again() {
+        struct Keeps(Box<dyn rustgis_data::source::FeatureSource>, Applied);
+        impl rustgis_data::source::FeatureSource for Keeps {
+            fn info(&self) -> &rustgis_data::source::SourceInfo {
+                self.0.info()
+            }
+            fn read(&self, req: &rustgis_data::source::Request) -> rustgis_data::Result<rustgis_data::source::Batch> {
+                self.0.read(req)
+            }
+            fn narrowed(&self, _: &rustgis_data::query::Expr, _: &[Field]) -> Option<rustgis_data::source::Narrowed> {
+                let bytes = self.0.read(&rustgis_data::source::Request::all()).ok()?;
+                let mut ds = Dataset::new("weeks", GeometryType::Point, vec![Field::new("week", FieldType::Integer)]);
+                ds.features = bytes.features.into();
+                let source = rustgis_data::source::open_bytes("kept.fgb", rustgis_data::source::fgb::write(&ds).ok()?, None).ok()?;
+                Some(rustgis_data::source::Narrowed { source, applied: self.1 })
+            }
+        }
+        let mut ds = Dataset::new("weeks", GeometryType::Point, vec![Field::new("week", FieldType::Integer)]);
+        for i in 0..8 {
+            ds.push(Some(Geometry::Point(Coord::new(f64::from(i) * 0.01, 0.0))), vec![Value::Int(i64::from(i % 4))]);
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let view = Extent::new(-1.0, -1.0, 5.0, 1.0);
+        for (applied, shown) in [(Applied::Exactly, 8), (Applied::Rechecked, 2), (Applied::Part, 2)] {
+            let handle = rustgis_data::source::open_shared("weeks.fgb", bytes.clone(), None).unwrap();
+            let src = source::SourceLayer::from_bytes("weeks.fgb", bytes.clone(), None, Box::new(Keeps(handle, applied)));
+            let mut l = Layer::new_streamed(1, src);
+            l.definition_query = Some("week = 1".into());
+            l.sync_source(&view, true);
+            let visible = l.visible_rows();
+            assert_eq!((l.dataset.features.len(), visible.iter().filter(|v| **v).count()), (8, shown), "{applied:?}");
+            assert_eq!(l.drawn_rows(1.0).iter().filter(|v| **v).count(), shown, "{applied:?}");
+            // Other rows in their place (a whole-source read, as a web share makes): filtered.
+            let mut copy = l.clone();
+            copy.dataset.features = ds.features.clone();
+            assert_eq!(copy.visible_rows().iter().filter(|v| **v).count(), 2, "{applied:?}: replaced rows");
+            // Another query, not yet read: the rows read for the last one are filtered by it.
+            l.definition_query = Some("week = 2".into());
+            assert_eq!(l.visible_rows().iter().filter(|v| **v).count(), 2, "{applied:?}");
+        }
+    }
+
+    /// What `layer.definitionQuery` says of a crowded view follows how much of the query its source
+    /// applies: all of it (a view a sample of the matches), every term but rechecked, part, or none
+    /// (the query filters a sample of every row). Each can leave matches out of a view.
+    #[test]
+    fn a_crowded_views_query_notice_follows_what_its_source_applies() {
+        let mut ds = Dataset::new("weeks", GeometryType::Point, vec![Field::new("week", FieldType::Integer)]);
+        for i in 0..400 {
+            ds.push(Some(Geometry::Point(Coord::new(f64::from(i) * 0.01, 0.0))), vec![Value::Int(i64::from(i % 4))]);
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        for applies in [Some(Applied::Exactly), Some(Applied::Rechecked), Some(Applied::Part), None] {
+            let handle = rustgis_data::source::open_shared("weeks.fgb", bytes.clone(), None).unwrap();
+            let mut src = source::SourceLayer::from_bytes("weeks.fgb", bytes.clone(), None, Box::new(Applies(handle, applies)));
+            src.limit = 50;
+            assert_eq!(src.query_sample("week = 1", &ds.fields), Some((Some(400), 50, applies)), "{applies:?}");
+        }
+    }
+
+    /// #4301: a layer read in place gives the extent of the features its definition query shows
+    /// once a database that applies the query measured it, for that query and that opening of its
+    /// source only. A file isn't measured: it gives its whole extent, and says why.
+    #[test]
+    fn a_layer_read_in_place_keeps_its_querys_measured_extent() {
+        let mut ds = Dataset::new("weeks", GeometryType::Point, vec![Field::new("week", FieldType::Integer)]);
+        for i in 0..400 {
+            ds.push(Some(Geometry::Point(Coord::new(f64::from(i) * 0.01, 0.0))), vec![Value::Int(i64::from(i % 4))]);
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let open = |applied| {
+            let handle = rustgis_data::source::open_shared("weeks.fgb", bytes.clone(), None).unwrap();
+            Layer::new_streamed(1, source::SourceLayer::from_bytes("weeks.fgb", bytes.clone(), None, Box::new(Applies(handle, applied))))
+        };
+        let mut l = open(Some(Applied::Exactly));
+        let whole = l.extent();
+        assert!(l.shown_measure().is_none(), "no query, nothing to measure");
+        l.definition_query = Some("week = 1".into());
+        assert_eq!((l.shown_extent(), l.shown_unmeasured().as_deref()), (whole, Some("it wasn't measured")));
+        let m = l.shown_measure().unwrap();
+        assert!(l.keep_shown(&m, m.run().unwrap()));
+        assert_eq!(l.shown_extent(), Extent::new(1.0 * 0.01, 0.0, 397.0 * 0.01, 0.0));
+        // A database, whose rows can change, is asked each time.
+        assert!(l.shown_measure().is_some() && l.shown_unmeasured().is_none());
+        // Another query: the whole extent until measured.
+        l.definition_query = Some("week = 2".into());
+        assert_eq!(l.shown_extent(), whole);
+        let week2 = l.shown_measure().unwrap();
+        // A measure of a query the layer no longer has isn't kept.
+        l.definition_query = Some("week = 3".into());
+        assert!(!l.keep_shown(&week2, week2.run().unwrap()));
+        // What another opening of the source measured isn't kept.
+        let mut other = open(Some(Applied::Exactly));
+        other.definition_query = l.definition_query.clone();
+        let m = other.shown_measure().unwrap();
+        assert!(!l.keep_shown(&m, m.run().unwrap()));
+        assert_eq!(l.shown_extent(), whole);
+        // A failed measure of another query leaves the current one; one of it forgets the last.
+        let m = l.shown_measure().unwrap();
+        assert!(l.keep_shown(&m, m.run().unwrap()));
+        assert!(!l.forget_shown(&week2));
+        assert!(l.shown_unmeasured().is_none());
+        assert!(l.forget_shown(&m));
+        assert_eq!(l.shown_unmeasured().as_deref(), Some("it wasn't measured"));
+        // Saved edits reset the source: measured again.
+        assert!(l.keep_shown(&m, m.run().unwrap()));
+        l.source.as_mut().unwrap().reset();
+        assert_eq!((l.shown_extent(), l.shown_unmeasured().as_deref()), (whole, Some("it wasn't measured")));
+        // A database applying part of the query, and a file, aren't measured, and say why.
+        for (applied, why) in [
+            (Some(Applied::Part), "the database applies only part of the query"),
+            (None, "only a database that applies the whole query measures the features it shows"),
+        ] {
+            let mut l = open(applied);
+            l.definition_query = Some("week = 1".into());
+            assert!(l.shown_measure().is_none(), "{applied:?}");
+            assert_eq!((l.shown_extent(), l.shown_unmeasured().as_deref()), (whole, Some(why)));
+        }
     }
 
     /// #1456: a view holding more features than it reads keeps its limit of the definition
@@ -5601,7 +6696,7 @@ mod tests {
         let copy = lod::project_budgeted(&l.dataset.features, lod::Rows::LonLat, 20, usize::MAX).unwrap();
         let budget = lod::cache_bytes(&copy);
         assert_eq!(lod::project_budgeted(&l.dataset.features, lod::Rows::LonLat, 20, budget).unwrap(), copy);
-        assert!(lod::display(&l.dataset.features, lod::Rows::LonLat, 0, 20, budget, true).is_err());
+        assert!(lod::display(&l.dataset.features, lod::Rows::LonLat, 0, 20, budget, true, false).is_err());
     }
 
     /// Tilted bands and zoom reversals reuse bounded display levels shared by snapshots.
@@ -5941,6 +7036,69 @@ mod tests {
         assert_eq!(l.thinned_in(&flat, "mercator", 1e6), full[..]);
     }
 
+    /// A click on a cluster's circle reaches all its points, which aren't drawn themselves, and a
+    /// rectangle reaching it selects them all (#882 piece 8c).
+    #[test]
+    fn a_cluster_is_hit_as_its_points() {
+        let mut m = Map::new("Map");
+        m.camera.res = 10.0;
+        let mut d = Dataset::new("towns", GeometryType::Point, vec![]);
+        // Two points 300 m apart (30 px), within 40 points of each other, and one 800 m off.
+        for x in [-150.0, 150.0, 800.0] {
+            d.push(Some(Geometry::Point(rustgis_geom::merc_to_lonlat(Coord::new(x, 0.0)))), vec![]);
+        }
+        let id = m.add_dataset(d);
+        let cluster = effects::Cluster { distance: 40.0, size: 10.0, ..effects::Cluster::default() };
+        m.layer_mut(id).unwrap().aggregation =
+            Some(effects::Aggregation { cluster: Some(cluster), ..effects::Aggregation::bins(true, 24.0) });
+        // Its circle, 50 m across the middle: both points.
+        let mut at = m.hits_at(Coord::new(20.0, 0.0), 5.0, 1e5, |_| true, false, 10);
+        at.sort_unstable();
+        assert_eq!(at, vec![(id, 0), (id, 1)]);
+        // Where a point in it lies, outside the circle: nothing, as nothing is drawn there.
+        assert_eq!(m.hit(Coord::new(150.0, 0.0), 5.0, 1e5, |_| true), None);
+        // The point alone is hit as before.
+        assert_eq!(m.hit(Coord::new(800.0, 0.0), 5.0, 1e5, |_| true), Some((id, 2)));
+        // A rectangle over the circle's edge selects both; one over a hidden point's place alone, none.
+        assert_eq!(m.hits_in(&Extent::new(40.0, -10.0, 100.0, 10.0), 1e5), vec![(id, vec![0, 1])]);
+        assert_eq!(m.hits_in(&Extent::new(100.0, -10.0, 200.0, 10.0), 1e5), vec![]);
+        // One by the circle's corner, inside its square but not the circle: none.
+        assert_eq!(m.hits_in(&Extent::new(40.0, 40.0, 45.0, 45.0), 1e5), vec![]);
+        // Its points' clicked members together, by any one of them.
+        assert_eq!(m.hit_rows(Coord::new(20.0, 0.0), 5.0, 1e5, |_| true).map(|(_, _, r)| r), Some(vec![0, 1]));
+        assert_eq!(m.hit_rows(Coord::new(800.0, 0.0), 5.0, 1e5, |_| true), Some((id, 2, vec![2])));
+        // An empty rectangle (one the projection can't show) reaches no cluster.
+        assert_eq!(m.hits_in(&Extent::EMPTY, 1e5), vec![]);
+        // Under a reference scale twice the map's, the circle is drawn twice as large: hit as drawn.
+        assert_eq!(m.hit(Coord::new(80.0, 0.0), 5.0, 1e5, |_| true), None);
+        m.layer_mut(id).unwrap().reference_scale = Some(2e5);
+        assert!(m.hit(Coord::new(80.0, 0.0), 5.0, 1e5, |_| true).is_some());
+        m.layer_mut(id).unwrap().reference_scale = None;
+        // Zoomed in until they part, each is its own again.
+        m.camera.res = 1.0;
+        assert_eq!(m.hit(Coord::new(150.0, 0.0), 5.0, 1e4, |_| true), Some((id, 1)));
+    }
+
+    /// View Clipping leaves out of the clusters what the renderer leaves out: a point drawn
+    /// alone, its neighbour beyond the distance, is hit alone.
+    #[test]
+    fn a_clipped_point_joins_no_cluster() {
+        let mut m = Map::new("Map");
+        m.camera.res = 10.0;
+        let mut d = Dataset::new("towns", GeometryType::Point, vec![]);
+        for x in [900.0, 1100.0] {
+            d.push(Some(Geometry::Point(rustgis_geom::merc_to_lonlat(Coord::new(x, 0.0)))), vec![]);
+        }
+        let id = m.add_dataset(d);
+        let cluster = effects::Cluster { distance: 40.0, size: 10.0, ..effects::Cluster::default() };
+        m.layer_mut(id).unwrap().aggregation =
+            Some(effects::Aggregation { cluster: Some(cluster), ..effects::Aggregation::bins(true, 24.0) });
+        assert_eq!(m.hit_rows(Coord::new(1000.0, 0.0), 5.0, 1e5, |_| true).map(|(_, _, r)| r), Some(vec![0, 1]));
+        m.view.clip_distance = Some(1000.0);
+        assert_eq!(m.hit_rows(Coord::new(900.0, 0.0), 5.0, 1e5, |_| true), Some((id, 0, vec![0])));
+        assert_eq!(m.hit(Coord::new(1000.0, 0.0), 5.0, 1e5, |_| true), None);
+    }
+
     #[test]
     fn layer_order_and_hit() {
         let mut m = Map::new("Map");
@@ -6273,6 +7431,8 @@ mod tests {
             other_fills: Vec::new(),
             expression: None,
             keep_order: false,
+            off: Default::default(),
+            other_off: false,
         };
         let labels = |l: &Layer, scale| l.shown_legend(scale).map(|v| v.into_iter().map(|e| e.label).collect::<Vec<_>>());
         assert_eq!(labels(l, 1e6), Some(vec!["1".to_string(), "2".to_string()]), "no 9, no <all other values>");
@@ -6310,5 +7470,38 @@ mod tests {
         assert_eq!(m.camera.res, view.res);
         assert!(m.fit_lonlat(&Extent::new(-10.0, 80.0, 10.0, 89.0), 800.0, 600.0));
         assert_ne!(m.camera.center, view.center);
+    }
+
+    /// A layer's ambiguous areas are counted once for its rows as they are, kept until they
+    /// change, and none away from a pole (#4381): Apply Style and Paste Symbology don't read
+    /// every feature each time.
+    #[test]
+    fn ambiguous_areas_are_counted_once_for_the_rows_as_they_are() {
+        let ring = |c: &[(f64, f64)]| Geometry::Polygon(vec![vec![c.iter().map(|&(x, y)| Coord::new(x, y)).collect()]]);
+        let polar = ring(&[(-180.0, 90.0), (180.0, 90.0), (-90.0, -90.0), (90.0, -80.0), (-180.0, 90.0)]);
+        let mut ds = Dataset::new("World", GeometryType::Polygon, vec![]);
+        ds.push(Some(polar.clone()), vec![]);
+        let mut l = Layer::new(0, ds);
+        let one = source::AmbiguousAreas { rings: 1, features: 1 };
+        assert_eq!(l.ambiguous_areas(), one);
+        // Asked again, the kept count answers: the rows aren't read.
+        let marked = source::AmbiguousAreas { rings: 7, features: 7 };
+        l.areas_cache.0.lock().unwrap().as_mut().unwrap().areas = marked;
+        assert_eq!(l.ambiguous_areas(), marked);
+        // Rows that change are counted again.
+        l.dataset.push(Some(polar), vec![]);
+        l.touch_geometry();
+        assert_eq!(l.ambiguous_areas(), source::AmbiguousAreas { rings: 2, features: 2 });
+        // A layer that doesn't reach both poles has none, and keeps that.
+        let mut ds = Dataset::new("Land", GeometryType::Polygon, vec![]);
+        ds.push(Some(ring(&[(0.0, -89.0), (10.0, -89.0), (10.0, 90.0), (0.0, -89.0)])), vec![]);
+        let l = Layer::new(0, ds);
+        assert_eq!(l.ambiguous_areas(), source::AmbiguousAreas::default());
+        assert!(l.areas_cache.0.lock().unwrap().is_some());
+        // A layer of mixed shapes declared points still counts its polygons.
+        let mut ds = Dataset::new("Mixed", GeometryType::Point, vec![]);
+        ds.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![]);
+        ds.push(Some(ring(&[(-180.0, 90.0), (180.0, 90.0), (-90.0, -90.0), (90.0, -80.0), (-180.0, 90.0)])), vec![]);
+        assert_eq!(Layer::new(0, ds).ambiguous_areas(), one);
     }
 }

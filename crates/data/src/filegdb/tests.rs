@@ -36,6 +36,10 @@ enum F {
     Oid,
     Text(&'static str),
     Int(&'static str),
+    /// A 64-bit floating point field.
+    Double(&'static str),
+    /// A 32-bit floating point field.
+    Single(&'static str),
     Date(&'static str, u8),
     Shape {
         z: bool,
@@ -45,12 +49,16 @@ enum F {
     Blob(&'static str),
     /// A second geometry field, under its own name.
     Shape2(&'static str),
+    /// A raster field (code 9); `Table::parse` refuses it.
+    Raster(&'static str),
 }
 
 /// One row's stored values (the object ID stores nothing): `None` is null.
 enum V {
     Text(Option<&'static str>),
     Int(Option<i32>),
+    Double(Option<f64>),
+    Single(Option<f32>),
     Blob(Vec<u8>),
     Date(Option<(f64, Option<i16>)>),
 }
@@ -110,6 +118,14 @@ fn table(layer_flags: u32, fields: &[F], rows: &[Vec<V>]) -> (Vec<u8>, Vec<u8>) 
                 name(&mut f, n);
                 f.extend([1, 4, 5, 0]);
             }
+            F::Double(n) => {
+                name(&mut f, n);
+                f.extend([3, 8, 5, 0]);
+            }
+            F::Single(n) => {
+                name(&mut f, n);
+                f.extend([2, 4, 5, 0]);
+            }
             F::Date(n, kind) => {
                 name(&mut f, n);
                 f.extend([*kind, 8, 5, 0]);
@@ -119,6 +135,10 @@ fn table(layer_flags: u32, fields: &[F], rows: &[Vec<V>]) -> (Vec<u8>, Vec<u8>) 
             F::Blob(n) => {
                 name(&mut f, n);
                 f.extend([8, 0, 5]);
+            }
+            F::Raster(n) => {
+                name(&mut f, n);
+                f.push(9);
             }
         }
     }
@@ -134,7 +154,7 @@ fn table(layer_flags: u32, fields: &[F], rows: &[Vec<V>]) -> (Vec<u8>, Vec<u8>) 
         let mut body = Vec::new();
         for (bit, v) in row.iter().enumerate() {
             match v {
-                V::Text(None) | V::Int(None) | V::Date(None) => {
+                V::Text(None) | V::Int(None) | V::Double(None) | V::Single(None) | V::Date(None) => {
                     if let Some(b) = nulls.get_mut(bit / 8) {
                         *b |= 1 << (bit % 8);
                     }
@@ -144,6 +164,8 @@ fn table(layer_flags: u32, fields: &[F], rows: &[Vec<V>]) -> (Vec<u8>, Vec<u8>) 
                     body.extend(s.as_bytes());
                 }
                 V::Int(Some(i)) => body.extend(i.to_le_bytes()),
+                V::Double(Some(d)) => body.extend(d.to_le_bytes()),
+                V::Single(Some(d)) => body.extend(d.to_le_bytes()),
                 V::Date(Some((days, offset))) => {
                     body.extend(days.to_le_bytes());
                     if let Some(o) = offset {
@@ -316,6 +338,177 @@ fn reads_a_feature_class_with_fields_nulls_and_holes() {
 }
 
 #[test]
+fn a_field_name_that_isnt_utf16_is_said() {
+    let fields = [F::Oid, F::Text("Qname")];
+    let rows = vec![vec![V::Text(Some("a"))]];
+    let notice = "of its field names or aliases couldn't be read";
+    // A clean name: nothing said.
+    let files = geodatabase(vec![("Clean", table(0, &fields, &rows))]);
+    let layers = read_files(&files).unwrap();
+    assert!(!layers[0].1.messages.iter().any(|m| m.contains(notice)), "{:?}", layers[0].1.messages);
+    // Its first character made a lone surrogate (D800): replaced, and said with the count.
+    let (mut t, x) = table(0, &fields, &rows);
+    let at = t.windows(10).position(|w| w == utf16_bytes("Qname").as_slice()).unwrap();
+    t[at..at + 2].copy_from_slice(&[0x00, 0xD8]);
+    let layers = read_files(&geodatabase(vec![("Broken", (t, x))])).unwrap();
+    let (ds, report) = &layers[0];
+    assert_eq!(ds.fields[1].name, "\u{FFFD}name");
+    let said = format!("Broken: 1 character {notice}: replaced or left out");
+    let note = report.messages.iter().find(|m| m.as_str() == said);
+    assert_eq!(note.map(|n| n.loss), Some(Some(crate::loss::LossCode::ChangedEncoding)), "{:?}", report.messages);
+}
+
+/// Two tables with the same loss each say it, by their own names: notes several tables share are
+/// said once, so a note without the table's name would be said only for the first.
+#[test]
+fn two_tables_with_the_same_unreadable_name_each_say_it() {
+    let fields = [F::Oid, F::Text("Qname")];
+    let rows = vec![vec![V::Text(Some("a"))]];
+    let broken = || {
+        let (mut t, x) = table(0, &fields, &rows);
+        let at = t.windows(10).position(|w| w == utf16_bytes("Qname").as_slice()).unwrap();
+        t[at..at + 2].copy_from_slice(&[0x00, 0xD8]);
+        (t, x)
+    };
+    let layers = read_files(&geodatabase(vec![("First", broken()), ("Second", broken())])).unwrap();
+    for (table, (_, report)) in ["First", "Second"].iter().zip(&layers) {
+        let said = format!("{table}: 1 character of its field names or aliases couldn't be read: replaced or left out");
+        assert!(report.messages.iter().any(|m| m.as_str() == said), "{:?}", report.messages);
+    }
+    // Clean tables: neither says it.
+    let clean = || table(0, &fields, &rows);
+    let layers = read_files(&geodatabase(vec![("First", clean()), ("Second", clean())])).unwrap();
+    assert!(layers.iter().all(|(_, r)| !r.messages.iter().any(|m| m.contains("couldn't be read"))), "{layers:?}");
+}
+
+/// Two tables whose names read the same once replaced each say what their name lost: notes that
+/// tables share are said once, but not these.
+#[test]
+fn two_tables_whose_names_read_the_same_once_replaced_each_say_it() {
+    let fields = [F::Oid, F::Text("name")];
+    let rows = vec![vec![V::Text(Some("a"))]];
+    let mut files = geodatabase(vec![("Qtab", table(0, &fields, &rows)), ("Rtab", table(0, &fields, &rows))]);
+    for (name, bad) in [(b"Qtab", 0xFF), (b"Rtab", 0xFE)] {
+        let catalog = &mut files[0].1;
+        let at = catalog.windows(4).position(|w| w == name).unwrap();
+        catalog[at] = bad;
+    }
+    let layers = read_files(&files).unwrap();
+    let said = "\u{FFFD}tab: 1 character of its name couldn't be read: replaced or left out";
+    assert_eq!(layers.len(), 2);
+    for (_, report) in &layers {
+        assert!(report.messages.iter().any(|m| m.as_str() == said), "{:?}", report.messages);
+    }
+}
+
+/// A table's name in the system catalog that isn't its encoding is read with it replaced and
+/// said in that table's report; a clean name says nothing.
+#[test]
+fn a_table_name_that_cant_be_read_is_said() {
+    let fields = [F::Oid, F::Text("name")];
+    let rows = vec![vec![V::Text(Some("a"))]];
+    let mut files = geodatabase(vec![("Qtab", table(0, &fields, &rows)), ("Other", table(0, &fields, &rows))]);
+    let clean = read_files(&files).unwrap();
+    assert!(clean.iter().all(|(_, r)| !r.messages.iter().any(|m| m.contains("couldn't be read"))), "{clean:?}");
+    let catalog = &mut files[0].1;
+    let at = catalog.windows(4).position(|w| w == b"Qtab").unwrap();
+    catalog[at] = 0xFF;
+    let layers = read_files(&files).unwrap();
+    let (ds, report) = &layers[0];
+    assert_eq!(ds.name, "\u{FFFD}tab");
+    let said = "\u{FFFD}tab: 1 character of its name couldn't be read: replaced or left out";
+    let note = report.messages.iter().find(|m| m.as_str() == said);
+    assert_eq!(note.map(|n| n.loss), Some(Some(crate::loss::LossCode::ChangedEncoding)), "{:?}", report.messages);
+    assert!(!layers[1].1.messages.iter().any(|m| m.contains("couldn't be read")), "{:?}", layers[1].1.messages);
+    // A control character in the name: kept in the layer's name, escaped in the notice.
+    let catalog = &mut files[0].1;
+    catalog[at] = 0x1B;
+    catalog[at + 1] = 0xFF;
+    let layers = read_files(&files).unwrap();
+    let (ds, report) = &layers[0];
+    assert_eq!(ds.name, "\u{1B}\u{FFFD}ab");
+    let said = "\\u{1b}\u{FFFD}ab: 1 character of its name couldn't be read: replaced or left out";
+    assert!(report.messages.iter().any(|m| m.as_str() == said), "{:?}", report.messages);
+    assert!(!report.messages.iter().any(|m| m.contains("\u{1B}")), "{:?}", report.messages);
+}
+
+/// With no WKT left, nothing says a WKT might have placed the layer.
+#[test]
+fn no_wkt_left_places_nothing_otherwise() {
+    assert_eq!(placed_beside(Some(4326), None), "");
+}
+
+/// A text value with bytes that aren't its encoding (UTF-8 in this table) is read with them
+/// replaced and said, once for the layer with the count; clean values say nothing.
+#[test]
+fn text_values_that_cant_be_read_are_said() {
+    let fields = [F::Oid, F::Text("name")];
+    let rows = vec![vec![V::Text(Some("Qval"))], vec![V::Text(Some("Qval"))]];
+    let notice = "of its text values couldn't be read: replaced or left out";
+    let (clean, x) = table(0, &fields, &rows);
+    let said = |t: &[u8]| read_table("places", t, &x, None, None).unwrap().unwrap().1.messages;
+    assert!(said(&clean).iter().all(|m| !m.contains(notice)), "{:?}", said(&clean));
+    let mut t = clean.clone();
+    let mut from = 0;
+    for _ in 0..2 {
+        let at = from + t[from..].windows(4).position(|w| w == b"Qval").unwrap();
+        t[at] = 0xFF;
+        from = at + 4;
+    }
+    let note = said(&t).into_vec().into_iter().find(|m| m.as_str() == format!("places: 2 characters {notice}"));
+    assert_eq!(note.map(|n| n.loss), Some(Some(crate::loss::LossCode::ChangedEncoding)), "{:?}", said(&t));
+}
+
+/// The geometry field's name isn't kept as a field, so a character of it that can't be read isn't
+/// said; one of a field kept is.
+#[test]
+fn only_kept_field_names_that_arent_utf16_are_said() {
+    let fields = [F::Oid, F::Shape { z: false, wkt: LONLAT }, F::Text("name")];
+    let rows = vec![vec![V::Blob(polygon(&square(20.0, 20.0, 5.0))), V::Text(Some("a"))]];
+    let notice = "of its field names or aliases couldn't be read";
+    let said = |what: &str| {
+        let (mut t, x) = table(4, &fields, &rows);
+        let at = t.windows(what.len() * 2).position(|w| w == utf16_bytes(what).as_slice()).unwrap();
+        t[at..at + 2].copy_from_slice(&[0x00, 0xD8]);
+        read_table("places", &t, &x, None, None).unwrap().unwrap().1.messages
+    };
+    assert!(said("SHAPE").iter().all(|m| !m.contains(notice)), "{:?}", said("SHAPE"));
+    assert!(said("name").iter().any(|m| m.as_str() == format!("places: 1 character {notice}: replaced or left out")), "{:?}", said("name"));
+}
+
+/// A coordinate system's WKT that isn't all UTF-16 is said, with what placed the layer: the WKT,
+/// or a code (WKID 4326), beside which the WKT is still read for what the code doesn't apply.
+#[test]
+fn a_coordinate_systems_unreadable_wkt_is_said_with_what_placed_the_layer() {
+    let fields = [F::Oid, F::Shape { z: false, wkt: LONLAT }];
+    let rows = vec![vec![V::Blob(polygon(&square(20.0, 20.0, 5.0)))]];
+    let notice = "places: 1 character of its coordinate system (WKT) couldn't be read: replaced or left out";
+    let (clean, x) = table(4, &fields, &rows);
+    // The first letter of its name, GCS_WGS_1984, made a lone surrogate (D800).
+    let mut t = clean.clone();
+    let at = t.windows(8).position(|w| w == utf16_bytes("GCS_").as_slice()).unwrap();
+    t[at..at + 2].copy_from_slice(&[0x00, 0xD8]);
+    let said = |wkid: Option<u32>, t: &[u8]| read_table("places", t, &x, wkid, None).unwrap().unwrap().1.messages;
+    assert!(said(None, &t).iter().any(|m| m.as_str() == notice), "{:?}", said(None, &t));
+    let by_code = format!("{notice}; the layer is placed by its code, and the WKT read only for what the code doesn't apply");
+    let note = said(Some(4326), &t).into_vec().into_iter().find(|m| m.as_str() == by_code);
+    assert_eq!(note.map(|n| n.loss), Some(Some(crate::loss::LossCode::ChangedEncoding)), "{:?}", said(Some(4326), &t));
+    // Its opening bracket made one instead: the WKT can't be read at all, so under the code it's
+    // said that the WKT might have placed the layer otherwise.
+    let mut broken = clean.clone();
+    let at = broken.windows(14).position(|w| w == utf16_bytes("GEOGCS[").as_slice()).unwrap() + 12;
+    broken[at..at + 2].copy_from_slice(&[0x00, 0xD8]);
+    let unread = format!(
+        "{notice}; with them the WKT can't be read, so the layer is placed by its code, and the WKT might have placed it otherwise"
+    );
+    assert!(said(Some(4326), &broken).iter().any(|m| m.as_str() == unread), "{:?}", said(Some(4326), &broken));
+    // A clean WKT: nothing said either way.
+    for wkid in [None, Some(4326)] {
+        assert!(said(wkid, &clean).iter().all(|m| !m.contains("couldn't be read")), "{:?}", said(wkid, &clean));
+    }
+}
+
+#[test]
 fn a_multipatch_is_its_footprint_with_its_heights() {
     // A 10 m box from z 400 to 410: its roof as two triangles (a strip), a floor ring, and walls,
     // which show nothing from above.
@@ -350,6 +543,18 @@ fn a_multipatch_is_its_footprint_with_its_heights() {
     assert!(report.messages.iter().any(|m| m.contains("footprints")), "{report:?}");
     assert!(report.messages.iter().any(|m| m.contains("1 multipatches with no faces")), "{report:?}");
     assert!(!report.messages.iter().any(|m| m.contains("no footprint")), "every multipatch has one: {report:?}");
+    let how = report.messages.iter().find(|m| m.contains("footprints")).map(|m| m.loss);
+    assert_eq!(how, Some(Some(crate::loss::LossCode::ApproximatedMultipatch)), "{report:?}");
+    // A multipatch table with no rows approximates nothing: how they are drawn is said without a code.
+    let files = geodatabase(vec![("Buildings", table(9 | 0x8000_0000, &fields, &[]))]);
+    let layers = read_files(&files).unwrap();
+    let how = layers[0].1.messages.iter().find(|m| m.contains("footprints")).map(|m| m.loss);
+    assert_eq!(how, Some(None), "{:?}", layers[0].1);
+    // Nor does one whose only multipatch has no points.
+    let files = geodatabase(vec![("Buildings", table(9 | 0x8000_0000, &fields, &[vec![V::Blob(multipatch(&[])), V::Text(Some("none"))]]))]);
+    let layers = read_files(&files).unwrap();
+    let how = layers[0].1.messages.iter().find(|m| m.contains("footprints")).map(|m| m.loss);
+    assert_eq!(how, Some(None), "{:?}", layers[0].1);
 }
 
 /// A multipatch whose points outline no area (too few, or a wall standing in a straight line) is
@@ -574,19 +779,23 @@ fn coordinates_that_cant_be_converted_are_said() {
         report
             .messages
             .iter()
-            .any(|m| m.starts_with("one of the features has a place in EPSG:3035 that can't be given in longitude/latitude")),
+            .any(|m| m.starts_with("T: one of the features has a place in EPSG:3035 that can't be given in longitude/latitude")
+                && m.loss == Some(crate::loss::LossCode::DroppedGeometry)),
         "{report:?}"
     );
+    // Clean input: every feature places, so there is no such notice.
+    let placed = vec![vec![V::Blob(polygon(&square(4_321_000.0, 3_210_000.0, 10.0))), V::Text(Some("in"))]];
+    let files = geodatabase(vec![("T", table(4, &fields, &placed))]);
+    let layers = read_files(&files).unwrap();
+    assert!(layers[0].1.messages.iter().all(|m| m.loss != Some(crate::loss::LossCode::DroppedGeometry)), "{:?}", layers[0].1);
     // None of them placed: the system doesn't seem to be theirs, which Define Projection can set.
     let all_out = vec![vec![V::Blob(polygon(&square(9e8, 9e8, 10.0))), V::Text(Some("out"))]];
     let files = geodatabase(vec![("T", table(4, &fields, &all_out))]);
     let layers = read_files(&files).unwrap();
     assert!(
-        layers[0]
-            .1
-            .messages
-            .iter()
-            .any(|m| m.starts_with("none of the features has a place") && m.contains("Define Projection can set the right one")),
+        layers[0].1.messages.iter().any(|m| m.starts_with("T: none of the features has a place")
+            && m.contains("Define Projection can set the right one")
+            && m.loss == Some(crate::loss::LossCode::DroppedGeometry)),
         "{:?}",
         layers[0].1
     );
@@ -778,9 +987,10 @@ fn a_code_gives_way_to_its_wkts_shift_or_body() {
     assert!(t.is_some());
     assert_eq!(
         report.messages,
-        [
+        [crate::loss::Note::loss(
+            crate::loss::LossCode::ApproximatedTransformation,
             "coordinate system: the file's own shift to WGS 84 is set aside for EPSG:27700's, because the shift from NAD27 to WGS 84 isn't known"
-        ]
+        )]
     );
     // An Esri code (South America Albers) with a WKT giving another shift: the code, and the
     // WKT's shift is said to be set aside. With no shift, or the code's own, nothing is said.
@@ -797,7 +1007,11 @@ fn a_code_gives_way_to_its_wkts_shift_or_body() {
     ] {
         let mut report = ReadReport::default();
         assert_eq!(esri_crs(Some(102033), Some(&wkt), &mut report).unwrap().0, Some(albers), "{wkt}");
-        assert_eq!(report.messages, Vec::from_iter(said), "{wkt}");
+        assert_eq!(
+            report.messages,
+            Vec::from_iter(said.map(|s| crate::loss::Note::loss(crate::loss::LossCode::ApproximatedTransformation, s))),
+            "{wkt}"
+        );
     }
     // A code whose datum is taken for WGS 84 (USA Contiguous Albers, on NAD 83) has no shift: the
     // WKT's is said to be left out, and a shift of zero is the code's own.
@@ -813,7 +1027,11 @@ fn a_code_gives_way_to_its_wkts_shift_or_body() {
     ] {
         let mut report = ReadReport::default();
         assert_eq!(esri_crs(Some(102003), Some(&wkt), &mut report).unwrap().0, crs_of_code(102003), "{wkt}");
-        assert_eq!(report.messages, Vec::from_iter(said), "{wkt}");
+        assert_eq!(
+            report.messages,
+            Vec::from_iter(said.map(|s| crate::loss::Note::loss(crate::loss::LossCode::ApproximatedTransformation, s))),
+            "{wkt}"
+        );
     }
     // On a sphere, a code without a shift changes no datum, not even the ellipsoid, which any shift
     // would: the notice says the ellipsoid, and the shift when it isn't zero, also one that can't be
@@ -823,9 +1041,10 @@ fn a_code_gives_way_to_its_wkts_shift_or_body() {
     assert_eq!(esri_crs(Some(53009), Some(mollweide), &mut report).unwrap().0, crs_of_code(53009));
     assert_eq!(
         report.messages,
-        [
+        [crate::loss::Note::loss(
+            crate::loss::LossCode::ApproximatedTransformation,
             "coordinate system: the file's shift of zero to WGS 84 is set aside, because ArcGIS keeps transformations apart from the system, and ESRI:53009 is read on its own ellipsoid without it, so positions may be off by the difference between that ellipsoid and WGS 84's"
-        ]
+        )]
     );
     let unshifted_mollweide = mollweide.replace(",TOWGS84[0,0,0]", "");
     for wkt in [
@@ -836,9 +1055,10 @@ fn a_code_gives_way_to_its_wkts_shift_or_body() {
         assert_eq!(esri_crs(Some(53009), Some(&wkt), &mut report).unwrap().0, crs_of_code(53009), "{wkt}");
         assert_eq!(
             report.messages,
-            [
+            [crate::loss::Note::loss(
+                crate::loss::LossCode::ApproximatedTransformation,
                 "coordinate system: the file's own shift to WGS 84 is set aside, because ArcGIS keeps transformations apart from the system, and ESRI:53009 is read on its own ellipsoid without it, so positions may be off by as much as that shift and the difference between that ellipsoid and WGS 84's"
-            ],
+            )],
             "{wkt}"
         );
     }
@@ -913,7 +1133,12 @@ fn a_code_says_a_grid_its_wkt_gives() {
         // Longitude/latitude is `None`.
         let read = crs_of_code(code).filter(|c| *c != Crs::LonLat);
         assert_eq!(esri_crs(Some(code), Some(wkt), &mut report).unwrap().0, read, "{code} {wkt}");
-        assert_eq!(report.messages, Vec::from_iter(said), "{code} {wkt}");
+        // Coded, so `--strict`, Python and MCP see it.
+        assert_eq!(
+            report.messages,
+            Vec::from_iter(said.map(|s| crate::loss::Note::loss(crate::loss::LossCode::ApproximatedTransformation, s))),
+            "{code} {wkt}"
+        );
     }
 }
 
@@ -959,7 +1184,7 @@ fn filegdb_temporal_fields_keep_days_offsets_and_null_notices() {
             vec![V::Date(Some((f64::NAN, None))), V::Date(None), V::Date(None), V::Date(None)],
         ],
     );
-    let (ds, report) = read_table("dates", &t, &x, None).unwrap().unwrap();
+    let (ds, report) = read_table("dates", &t, &x, None, None).unwrap().unwrap();
     assert_eq!(
         ds.fields.iter().map(|f| f.ty).collect::<Vec<_>>(),
         [FieldType::Date, FieldType::DateTime, FieldType::DateTime, FieldType::Text]
@@ -977,7 +1202,7 @@ fn filegdb_temporal_fields_keep_days_offsets_and_null_notices() {
     let midnight = 20_001.0_f64;
     for (serial, valid) in [(midnight, true), (midnight.next_down(), false), (45_000.0 + 0.123_456_789 / 86_400.0, false)] {
         let (t, x) = table(0, &[F::Date("day", 14)], &[vec![V::Date(Some((serial, None)))]]);
-        let (ds, report) = read_table("dates", &t, &x, None).unwrap().unwrap();
+        let (ds, report) = read_table("dates", &t, &x, None, None).unwrap().unwrap();
         assert_eq!(ds.value(0, 0).is_null(), !valid, "{serial}: {:?}", ds.value(0, 0));
         assert_eq!(report.messages.iter().any(|n| n.loss == Some(crate::loss::LossCode::DroppedValue)), !valid, "{report:?}");
         assert!(report.rounded_dates.is_none(), "{report:?}");
@@ -995,14 +1220,14 @@ fn filegdb_temporal_fields_keep_days_offsets_and_null_notices() {
         (45_000.0 + 0.123_456_789 / 86_400.0, true),
     ] {
         let (t, x) = table(0, &[F::Date("moment", 5)], &[vec![V::Date(Some((serial, None)))]]);
-        let (_, report) = read_table("dates", &t, &x, None).unwrap().unwrap();
+        let (_, report) = read_table("dates", &t, &x, None, None).unwrap().unwrap();
         let notices: Vec<_> = report.messages.iter().filter(|n| n.contains("rounded to the microsecond")).collect();
         assert_eq!(notices.len(), usize::from(rounded), "{serial}: {report:?}");
         assert_eq!(report.rounded_dates.is_some(), rounded, "{serial}");
         if rounded {
             assert_eq!(
                 notices[0].as_str(),
-                "1 date-time was rounded to the microsecond, as more digits than that aren't kept, in 'moment'"
+                "dates: 1 date-time was rounded to the microsecond, as more digits than that aren't kept, in 'moment'"
             );
             assert_eq!(notices[0].loss, Some(crate::loss::LossCode::ChangedRounded));
         }
@@ -1017,12 +1242,12 @@ fn duplicate_row_offsets_are_refused() {
     x[20..24].copy_from_slice(&first_offset);
     let err = row_offsets(&x).unwrap_err().to_string();
     assert!(err.contains("duplicate row offset"), "{err}");
-    assert!(read_table("dup", &t, &x, None).is_err());
+    assert!(read_table("dup", &t, &x, None, None).is_err());
 }
 
 #[test]
 fn non_finite_coordinates_are_rejected() {
-    let tiny_scale = GeomDef { wkt: String::new(), x0: 0.0, y0: 0.0, xy_scale: 1e-308, z0: 0.0, z_scale: 1.0 };
+    let tiny_scale = GeomDef { wkt: String::new(), x0: 0.0, y0: 0.0, xy_scale: 1e-308, z0: 0.0, z_scale: 1.0, wkt_unreadable: 0 };
     // Point (code 1): vx = 2, vy = 2 -> (1.0 / 1e-308) is finite; vx = 1000 -> 999 / 1e-308 = inf.
     let mut pt = varuint(1);
     pt.extend(varuint(1000));
@@ -1047,24 +1272,48 @@ fn non_finite_coordinates_are_rejected() {
     let scale_bytes = 1000.0f64.to_le_bytes();
     let pos = t.windows(8).position(|w| w == scale_bytes).expect("xy_scale in shape field header");
     t[pos..pos + 8].copy_from_slice(&1e-308f64.to_le_bytes());
-    let (lossy_ds, lossy_report) = read_table("nonfinite", &t, &x, None).unwrap().unwrap();
+    let (lossy_ds, lossy_report) = read_table("nonfinite", &t, &x, None, None).unwrap().unwrap();
     assert_eq!(lossy_ds.features.len(), 1);
     assert!(lossy_ds.features[0].geometry.is_none());
     assert_eq!(lossy_report.skipped, 1);
     assert!(
         lossy_report.messages.iter().any(|m| {
             m.loss == Some(crate::loss::LossCode::DroppedGeometry)
-                && m.as_str() == "1 feature had an unreadable or non-finite geometry and is kept without geometry"
+                && m.as_str() == "nonfinite: 1 feature had an unreadable or non-finite geometry and is kept without geometry"
         }),
         "{lossy_report:?}"
     );
 
     let (clean_t, clean_x) = table(1, &[F::Oid, F::Shape { z: false, wkt: "" }], &[vec![V::Blob(pt)]]);
-    let (clean_ds, clean_report) = read_table("clean", &clean_t, &clean_x, None).unwrap().unwrap();
+    let (clean_ds, clean_report) = read_table("clean", &clean_t, &clean_x, None, None).unwrap().unwrap();
     assert_eq!(clean_ds.features.len(), 1);
     assert!(clean_ds.features[0].geometry.is_some());
     assert_eq!(clean_report.skipped, 0);
     assert!(!clean_report.messages.iter().any(|m| m.loss == Some(crate::loss::LossCode::DroppedGeometry)), "{clean_report:?}");
+}
+
+#[test]
+fn two_tables_that_lose_as_much_each_say_it() {
+    // A point whose coordinates overflow at a scale of 1e-308: kept without geometry, in each of
+    // two tables. Each says it by its own name; notes the tables share are said once.
+    let mut pt = varuint(1);
+    pt.extend(varuint(1000));
+    pt.extend(varuint(2));
+    let lossy = || {
+        let (mut t, x) = table(1, &[F::Oid, F::Shape { z: false, wkt: "" }], &[vec![V::Blob(pt.clone())]]);
+        let pos = t.windows(8).position(|w| w == 1000.0f64.to_le_bytes()).unwrap();
+        t[pos..pos + 8].copy_from_slice(&1e-308f64.to_le_bytes());
+        (t, x)
+    };
+    let layers = read_files(&geodatabase(vec![("First", lossy()), ("Second", lossy())])).unwrap();
+    for (table, (_, report)) in ["First", "Second"].iter().zip(&layers) {
+        let said = format!("{table}: 1 feature had an unreadable or non-finite geometry and is kept without geometry");
+        assert!(report.messages.iter().any(|m| m.as_str() == said), "{:?}", report.messages);
+    }
+    // Clean points: neither says it.
+    let clean = || table(1, &[F::Oid, F::Shape { z: false, wkt: "" }], &[vec![V::Blob(pt.clone())]]);
+    let layers = read_files(&geodatabase(vec![("First", clean()), ("Second", clean())])).unwrap();
+    assert!(layers.iter().all(|(_, r)| !r.messages.iter().any(|m| m.contains("unreadable"))), "{layers:?}");
 }
 
 #[test]
@@ -1133,4 +1382,279 @@ fn binary_and_extra_geometry_fields_are_said_and_left_out() {
             "south: 1 column of a type RustGIS has no field for was left out: scan (binary)"
         ]
     );
+}
+
+/// A feature class's area and length fields, which the geodatabase keeps for each shape as stored
+/// (#4170), are left out with one coded notice per layer: the ones its `GDB_Items` definition
+/// names, else a 64-bit Double `Shape_Area` or `Shape_Length` on a polygon or line class with no
+/// feature class definition. A point class's, and a field of that name a definition doesn't name, are kept.
+#[test]
+fn shape_area_and_length_are_left_out_and_said() {
+    let shape = || F::Shape { z: false, wkt: LONLAT };
+    let defined = |area: &str, length: &str| {
+        format!("<DEFeatureClassInfo><AreaFieldName>{area}</AreaFieldName><LengthFieldName>{length}</LengthFieldName></DEFeatureClassInfo>")
+    };
+    // Lakes' definition names neither field: a polygon class written without them.
+    // Its root is written as GDAL writes it.
+    let lakes = r#"<typens:DEFeatureClassInfo xsi:type="typens:DEFeatureClassInfo"><ShapeType>esriGeometryPolygon</ShapeType></typens:DEFeatureClassInfo>"#.to_string();
+    // A domain of Zones' or Roads' name isn't their definition: it neither hides Zones' fields
+    // nor stands for Roads' missing definition.
+    let domain = |name: &str| format!("<GPCodedValueDomain2><DomainName>{name}</DomainName></GPCodedValueDomain2>");
+    let items: Vec<Vec<V>> = [
+        ("zones", domain("zones")),
+        // One whose text names a feature class definition is still a domain: only the root counts.
+        ("Roads", domain("Roads").replace("</DomainName>", "</DomainName><Description>not a DEFeatureClassInfo</Description>")),
+        ("Zones", defined("Shape_Area", "Shape_Length")),
+        ("Parcels", defined("Area_Geo", "")),
+        ("Lakes", lakes),
+    ]
+    .into_iter()
+    .map(|(name, definition)| vec![V::Text(Some(name)), V::Text(Some(definition.leak()))])
+    .collect();
+    let mut line = polygon(&[(0.0, 0.0), (1.0, 1.0)]);
+    line[0] = 3;
+    let files = geodatabase(vec![
+        ("GDB_Items", table(0, &[F::Oid, F::Text("Name"), F::Text("Definition")], &items)),
+        (
+            "Zones",
+            table(
+                4,
+                &[F::Oid, shape(), F::Text("name"), F::Double("Shape_Area"), F::Double("Shape_Length")],
+                &[vec![V::Blob(polygon(&square(0.0, 0.0, 1.0))), V::Text(Some("west")), V::Double(Some(4.0e6)), V::Double(Some(8000.0))]],
+            ),
+        ),
+        (
+            "Parcels",
+            table(
+                4,
+                &[F::Oid, shape(), F::Double("Shape_Area"), F::Double("Area_Geo")],
+                &[vec![V::Blob(polygon(&square(0.0, 0.0, 1.0))), V::Double(Some(12.5)), V::Double(Some(4.0e6))]],
+            ),
+        ),
+        (
+            "Lakes",
+            table(4, &[F::Oid, shape(), F::Double("Shape_Area")], &[vec![V::Blob(polygon(&square(0.0, 0.0, 1.0))), V::Double(Some(7.0))]]),
+        ),
+        (
+            "Wells",
+            table(
+                1,
+                &[F::Oid, shape(), F::Double("Shape_Area"), F::Double("Shape_Length")],
+                &[vec![V::Text(None), V::Double(Some(1.0)), V::Double(Some(2.0))]],
+            ),
+        ),
+        (
+            "Roads",
+            table(
+                3,
+                &[F::Oid, shape(), F::Single("Shape_Area"), F::Double("Shape_Length")],
+                &[vec![V::Blob(line), V::Single(Some(3.5)), V::Double(Some(1.4))]],
+            ),
+        ),
+    ]);
+    let layers = read_files(&files).unwrap();
+    let layer = |name: &str| layers.iter().find(|(ds, _)| ds.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let fields = |name: &str| layer(name).0.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let said = |name: &str| {
+        let notes: Vec<_> = layer(name).1.messages.iter().filter(|n| n.loss == Some(crate::loss::LossCode::DroppedShapeMeasure)).collect();
+        assert!(notes.len() <= 1, "{name}: {notes:?}");
+        notes.first().map(|n| n.text.clone())
+    };
+    assert_eq!(fields("Zones"), ["OBJECTID", "name"]);
+    assert_eq!(layer("Zones").0.features.iter().next().unwrap().attrs, [Value::Int(1), Value::Text("west".into())]);
+    let zones = said("Zones").expect("Zones: the fields left out are said");
+    assert!(zones.starts_with("Zones: Shape_Area and Shape_Length were left out"), "{zones}");
+    assert!(zones.contains("describe the source geometry") && zones.contains("Calculate Geometry"), "{zones}");
+    // Its definition names another area field: a field the user named `Shape_Area` is theirs.
+    assert_eq!(fields("Parcels"), ["OBJECTID", "Shape_Area"]);
+    assert_eq!(layer("Parcels").0.features.iter().next().unwrap().attrs, [Value::Int(1), Value::Float(12.5)]);
+    assert!(said("Parcels").is_some_and(|n| n.starts_with("Parcels: Area_Geo was left out: it describes")), "{:?}", said("Parcels"));
+    // A definition that names neither field answers too: the default names are only for a class
+    // with no definition, so the user's `Shape_Area` is kept.
+    assert_eq!(fields("Lakes"), ["OBJECTID", "Shape_Area"]);
+    assert_eq!(said("Lakes"), None);
+    // A point class has no area or length to keep in step.
+    assert_eq!(fields("Wells"), ["OBJECTID", "Shape_Area", "Shape_Length"]);
+    assert_eq!(said("Wells"), None);
+    // Without a definition, only a 64-bit Double of the default names is taken for one: a 32-bit
+    // `Shape_Area` is the user's, and a domain of Roads' name isn't its definition.
+    assert_eq!(fields("Roads"), ["OBJECTID", "Shape_Area"]);
+    assert_eq!(layer("Roads").0.features.iter().next().unwrap().attrs, [Value::Int(1), Value::Float(3.5)]);
+    assert!(said("Roads").is_some_and(|n| n.starts_with("Roads: Shape_Length was left out")), "{:?}", said("Roads"));
+}
+
+/// A definition is a feature class's by its root element's name, past a prolog and comments, and
+/// whatever its prefix; a mention of the name below another root doesn't count.
+#[test]
+fn a_definition_is_known_by_its_root_element() {
+    for (def, root) in [
+        ("<DEFeatureClassInfo><A/></DEFeatureClassInfo>", "DEFeatureClassInfo"),
+        ("<?xml version=\"1.0\"?>\n<!-- c --><typens:DEFeatureClassInfo xmlns:typens=\"x\">", "DEFeatureClassInfo"),
+        ("<GPCodedValueDomain2><Description>DEFeatureClassInfo</Description></GPCodedValueDomain2>", "GPCodedValueDomain2"),
+        ("<DEFeatureClassInfo/>", "DEFeatureClassInfo"),
+        ("", ""),
+        ("<?xml", ""),
+        ("text", ""),
+    ] {
+        assert_eq!(super::root_name(def), root, "{def}");
+    }
+}
+
+/// A File Geodatabase raster dataset (`X` with `fras_ras_X`/`fras_bnd_X`/`fras_blk_X`) is
+/// reported in `Read::rasters`, not `unread`, and its four `fras_*` storage tables are left out
+/// of both `layers` and `read` (#4251). A user table starting with `fras_` with no matching
+/// dataset stays a table, and a standalone table with a raster field stays in `unread`.
+#[test]
+fn raster_dataset_hides_fras_tables_and_reports_rasters() {
+    struct Dir(std::path::PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let write_gdb = |dir: &std::path::Path, files: &[(String, Vec<u8>)]| {
+        std::fs::create_dir_all(dir).unwrap();
+        for (name, bytes) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+    };
+    let root = Dir(std::env::temp_dir().join(format!("rustgis-filegdb-raster-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&root.0);
+    let raster_tbl = || table(0, &[F::Oid, F::Raster("RASTER")], &[]);
+    let blob_tbl = |col: &'static str| table(0, &[F::Oid, F::Blob(col)], &[vec![V::Blob(vec![1, 2, 3])]]);
+    let int_tbl = || table(0, &[F::Oid, F::Int("band_id")], &[vec![V::Int(Some(1))]]);
+
+    // 1. Raster-only geodatabase (`int8` + its four `fras_*` storage tables).
+    let raster_only = root.0.join("int8.gdb");
+    let files = geodatabase(vec![
+        ("int8", raster_tbl()),
+        ("fras_ras_int8", blob_tbl("storage_def")),
+        ("fras_aux_int8", blob_tbl("object")),
+        ("fras_blk_int8", blob_tbl("block_data")),
+        ("fras_bnd_int8", int_tbl()),
+    ]);
+    write_gdb(&raster_only, &files);
+    assert_eq!(layers(&raster_only).unwrap(), ["int8"]);
+    let r = read_dir(&raster_only, None).unwrap();
+    assert!(r.layers.is_empty(), "{:?}", r.layers);
+    assert!(r.unread.is_empty(), "{:?}", r.unread);
+    assert_eq!(r.rasters, ["int8"]);
+    // Asking by raster name or any of its `fras_*` companions does not fail with "no such layer".
+    for picked in ["int8", "INT8", "fras_ras_int8", "FRAS_BLK_INT8", "fras_aux_int8", "fras_bnd_int8"] {
+        let r = read_dir(&raster_only, Some(picked)).unwrap();
+        assert!(r.layers.is_empty() && r.unread.is_empty(), "{picked}: {r:?}");
+        assert_eq!(r.rasters, ["int8"], "{picked}");
+    }
+    assert!(matches!(read_dir(&raster_only, Some("missing")), Err(DataError::Format(m)) if m.contains("no layer 'missing'")));
+
+    // 2. Mixed geodatabase: feature class, two rasters (mixed-case companions and `fras_bnd_` only),
+    //    ordinary `fras_*` user tables with no matching dataset, and a standalone raster-field table.
+    let mixed = root.0.join("mixed.gdb");
+    let files = geodatabase(vec![
+        (
+            "Roads",
+            table(
+                4,
+                &[F::Oid, F::Shape { z: false, wkt: LONLAT }, F::Text("name")],
+                &[vec![V::Blob(polygon(&square(0.0, 0.0, 1.0))), V::Text(Some("Main"))]],
+            ),
+        ),
+        ("int8", raster_tbl()),
+        ("FRAS_RAS_INT8", blob_tbl("storage_def")),
+        ("Fras_Aux_int8", blob_tbl("object")),
+        ("fras_blk_Int8", blob_tbl("block_data")),
+        ("fras_bnd_int8", int_tbl()),
+        ("dem", raster_tbl()),
+        ("fras_bnd_dem", int_tbl()),
+        ("fras_notes", table(0, &[F::Oid, F::Text("note")], &[vec![V::Text(Some("keep"))]])),
+        ("fras_ras_orphan", table(0, &[F::Oid, F::Text("note")], &[vec![V::Text(Some("keep"))]])),
+        ("solo_raster_field", raster_tbl()),
+    ]);
+    write_gdb(&mixed, &files);
+    assert_eq!(layers(&mixed).unwrap(), ["Roads", "int8", "dem", "fras_notes", "fras_ras_orphan", "solo_raster_field"]);
+    let r = read_dir(&mixed, None).unwrap();
+    let names: Vec<&str> = r.layers.iter().map(|(ds, _)| ds.name.as_str()).collect();
+    assert_eq!(names, ["Roads", "fras_notes", "fras_ras_orphan"]);
+    assert_eq!(r.rasters, ["int8", "dem"]);
+    assert_eq!(r.unread.len(), 1, "{:?}", r.unread);
+    assert_eq!(r.unread[0].0, "solo_raster_field");
+    assert!(r.unread[0].1.contains("raster field"), "{:?}", r.unread);
+    // Picking the feature class skips the rasters cleanly.
+    let picked = read_dir(&mixed, Some("Roads")).unwrap();
+    assert_eq!(picked.layers.len(), 1);
+    assert!(picked.rasters.is_empty() && picked.unread.is_empty());
+
+    // `list` marks raster datasets explicitly while keeping `fras_*` storage tables hidden.
+    assert_eq!(
+        list(&mixed).unwrap(),
+        vec![
+            LayerEntry { name: "Roads".into(), raster: false },
+            LayerEntry { name: "int8".into(), raster: true },
+            LayerEntry { name: "dem".into(), raster: true },
+            LayerEntry { name: "fras_notes".into(), raster: false },
+            LayerEntry { name: "fras_ras_orphan".into(), raster: false },
+            LayerEntry { name: "solo_raster_field".into(), raster: false },
+        ]
+    );
+    // `raster_files` resolves canonical names (case-insensitively and via `fras_*` companions),
+    // returns only the raster's own table and its `fras_*` storage files (never unrelated tables),
+    // and lists the other raster datasets in catalog order.
+    assert!(raster_files(&raster_only, None).unwrap().others.is_empty());
+    let int8_files = raster_files(&mixed, Some("INT8")).unwrap();
+    assert_eq!(int8_files.name, "int8");
+    assert_eq!(int8_files.others, vec!["dem"]);
+    // Catalog rows: 2=Roads, 3=int8, 4=FRAS_RAS_INT8, 5=Fras_Aux_int8, 6=fras_blk_Int8, 7=fras_bnd_int8.
+    assert_eq!(
+        int8_files.files,
+        vec![
+            "a00000003.gdbtable",
+            "a00000003.gdbtablx",
+            "a00000004.gdbtable",
+            "a00000004.gdbtablx",
+            "a00000005.gdbtable",
+            "a00000005.gdbtablx",
+            "a00000006.gdbtable",
+            "a00000006.gdbtablx",
+            "a00000007.gdbtable",
+            "a00000007.gdbtablx",
+        ]
+    );
+    assert_eq!(raster_files(&mixed, Some("fras_blk_int8")).unwrap(), int8_files);
+    assert_eq!(raster_files(&mixed, None).unwrap(), int8_files);
+    let dem_files = raster_files(&mixed, Some("dem")).unwrap();
+    assert_eq!(dem_files.name, "dem");
+    assert_eq!(dem_files.others, vec!["int8"]);
+    assert_eq!(dem_files.files, vec!["a00000008.gdbtable", "a00000008.gdbtablx", "a00000009.gdbtable", "a00000009.gdbtablx"]);
+    assert!(raster_files(&mixed, Some("Roads")).is_err());
+}
+
+/// Writes a mixed File Geodatabase fixture at `dir` with `Roads` (row 2), `int8` (row 3) +
+/// its four `fras_*_int8` storage tables (rows 4–7), `dem` (row 8) + `fras_bnd_dem` (row 9),
+/// and an unrelated `fras_notes` table (row 10).
+pub(crate) fn write_mixed_raster_fixture(dir: &std::path::Path) {
+    let raster_tbl = || table(0, &[F::Oid, F::Raster("RASTER")], &[]);
+    let blob_tbl = |col: &'static str| table(0, &[F::Oid, F::Blob(col)], &[vec![V::Blob(vec![1, 2, 3])]]);
+    let int_tbl = || table(0, &[F::Oid, F::Int("band_id")], &[vec![V::Int(Some(1))]]);
+    let files = geodatabase(vec![
+        (
+            "Roads",
+            table(
+                4,
+                &[F::Oid, F::Shape { z: false, wkt: LONLAT }, F::Text("name")],
+                &[vec![V::Blob(polygon(&square(0.0, 0.0, 1.0))), V::Text(Some("Main"))]],
+            ),
+        ),
+        ("int8", raster_tbl()),
+        ("fras_ras_int8", blob_tbl("storage_def")),
+        ("fras_aux_int8", blob_tbl("object")),
+        ("fras_blk_int8", blob_tbl("block_data")),
+        ("fras_bnd_int8", int_tbl()),
+        ("dem", raster_tbl()),
+        ("fras_bnd_dem", int_tbl()),
+        ("fras_notes", table(0, &[F::Oid, F::Text("note")], &[vec![V::Text(Some("keep"))]])),
+    ]);
+    std::fs::create_dir_all(dir).unwrap();
+    for (name, bytes) in files {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
 }

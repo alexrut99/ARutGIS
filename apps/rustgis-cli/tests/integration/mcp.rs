@@ -88,6 +88,8 @@ fn mcp_saves_on_sigterm_while_the_client_stops_reading() {
     seen.extend(err.iter());
     assert!(status.success(), "{seen:?}");
     assert!(seen.iter().any(|l| l.contains("Saved out.rgis")), "{seen:?}");
+    // The stop came while replies waited behind the full pipe, not after they were all written.
+    assert!(seen.iter().any(|l| l.contains("replies were not delivered")), "{seen:?}");
     let project = rustgis_engine::Project::load(&dir.0.join("out.rgis")).unwrap();
     assert_eq!(project.map().layers[0].name, "Renamed records");
 }
@@ -119,14 +121,17 @@ fn mcp_save_delivers_queued_replies_when_the_save_fails() {
     for id in 1..21 {
         writeln!(stdin, "{}", json!({"jsonrpc":"2.0","id":id,"method":"tools/list"})).unwrap();
     }
-    // The save's folder disappears before the end of input, so the save fails.
+    // The save's folder disappears once the session has started (its first reply is out; --save
+    // checks the folder before then), before the end of input, so the save fails.
+    let mut replies = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+    let first = replies.next().expect("a first reply").unwrap();
     std::fs::remove_dir(&folder).unwrap();
     drop(stdin);
+    let rest: Vec<String> = replies.map(Result::unwrap).collect();
     let out = child.wait_with_output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    let ids: Vec<Value> =
-        String::from_utf8_lossy(&out.stdout).lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].clone()).collect();
+    let ids: Vec<Value> = std::iter::once(first).chain(rest).map(|l| serde_json::from_str::<Value>(&l).unwrap()["id"].clone()).collect();
     assert_eq!(ids, (1..21).map(Value::from).collect::<Vec<_>>(), "{err}");
 }
 
@@ -149,7 +154,7 @@ fn mcp_save_stops_waiting_for_a_client_that_never_reads() {
 #[test]
 fn mcp_save_stops_a_session_whose_client_stalls() {
     let dir = TempDir::new("mcp-save-stall");
-    let mut child = start_server(&dir);
+    let mut child = start_server_with_env(&dir, "out.rgis", &[("RUSTGIS_MCP_STALL_MS", "1000")]);
     // More replies than the pipe and the queue hold, stdin closed behind them, stdout never read:
     // the server can't see the end of input, so it takes the client as stalled, saves and stops.
     let _unread = child.stdout.take();
@@ -194,17 +199,21 @@ fn start_server(dir: &TempDir) -> Child {
 }
 
 fn start_server_saving(dir: &TempDir, save: &str) -> Child {
+    start_server_with_env(dir, save, &[])
+}
+
+fn start_server_with_env(dir: &TempDir, save: &str, envs: &[(&str, &str)]) -> Child {
     std::fs::write(
         dir.0.join("records.geojson"),
         r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#,
     )
     .unwrap();
-    command(dir, &["mcp", "--data", "records.geojson", "--save", save])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+    let mut cmd = command(dir, &["mcp", "--data", "records.geojson", "--save", save]);
+    cmd.env_remove("RUSTGIS_MCP_STALL_MS");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
 }
 
 fn rename_request() -> Value {
@@ -276,6 +285,27 @@ fn mcp_save_refuses_an_existing_file_the_session_did_not_open() {
         assert!(err.contains("that file exists"), "{args:?}: {err}");
         assert_eq!(std::fs::read(&path).unwrap(), original);
     }
+    // `~` is the home folder, so `~/existing.rgis` names that same file (#3390).
+    std::fs::create_dir_all(dir.0.join("elsewhere")).unwrap();
+    let out = command(&dir, &["mcp", "--sample", "--save", "~/existing.rgis"])
+        .env("HOME", &dir.0)
+        .env("USERPROFILE", &dir.0)
+        .current_dir(dir.0.join("elsewhere"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("mcp --save ~/existing.rgis: that file exists"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    // A folder names no file: refused before serving, not after the session (#4045).
+    for folder in [".", "..", "elsewhere/", "elsewhere/.", "~", "elsewhere/ ", "   "] {
+        // Home is the test's folder, so a `~` that slipped through couldn't save into the real one.
+        let out = command(&dir, &["mcp", "--sample", "--save", folder]).env("HOME", &dir.0).env("USERPROFILE", &dir.0).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{folder}: {err}");
+        assert!(err.contains(&format!("mcp --save {}: name the project file", folder.trim())), "{folder}: {err}");
+        assert!(!err.contains("MCP server ready"), "{folder}: {err}");
+    }
     // The project the session opened may be saved over.
     let out = command(&dir, &["mcp", "--project", "existing.rgis", "--save", "existing.rgis"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -307,7 +337,10 @@ fn mcp_save_without_requests_reports_success_or_failure() {
     let out = command(&dir, &["mcp", "--project", "source.rgis", "--save", "idle.rgis"]).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    assert!(err.contains("Saved idle.rgis"), "{err}");
+    // With a project open, a relative path is read from its folder, and said in full (#3390).
+    let idle = dir.0.join("idle.rgis").canonicalize().unwrap();
+    let said = err.lines().find_map(|l| l.strip_prefix("rustgis-cli: Saved ")).unwrap_or_else(|| panic!("{err}"));
+    assert_eq!(std::path::Path::new(said.trim()).canonicalize().unwrap(), idle, "{err}");
     assert!(out.stdout.is_empty());
     assert!(dir.0.join("idle.rgis").is_file());
 
@@ -318,6 +351,20 @@ fn mcp_save_without_requests_reports_success_or_failure() {
     assert!(err.contains("mcp --save out.csv: a project saves to a .rgis file"), "{err}");
     assert!(!err.contains("MCP server ready"), "{err}");
     assert!(out.stdout.is_empty());
+}
+
+/// A save into a folder that doesn't exist is refused before the session starts, not once the
+/// agent's work is done and the save fails.
+#[test]
+fn mcp_save_refuses_a_missing_folder_before_the_session() {
+    let dir = TempDir::new("mcp-save-missing-folder");
+    let out = command(&dir, &["mcp", "--save", "missing/out.rgis"]).stdin(Stdio::null()).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("mcp --save missing/out.rgis: the folder ") && err.contains("missing doesn't exist"), "{err}");
+    assert!(!err.contains("MCP server ready"), "{err}");
+    assert!(out.stdout.is_empty());
+    assert!(!dir.0.join("missing").exists());
 }
 
 #[test]

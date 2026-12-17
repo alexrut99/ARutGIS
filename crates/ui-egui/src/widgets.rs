@@ -178,6 +178,18 @@ pub(crate) fn one_step_per_press(app: &mut RustGisApp, r: &Response) {
     }
 }
 
+/// Whether a drag begun in window `viewport` is still held: the pointer down in that window and
+/// the window focused (a release outside a window that lost focus may never arrive). Read with that
+/// window's own input, so the main window's pass doesn't end a drag held in a pane's system window
+/// (#4084). A drag in a pane's window that went back (closed mid-drag) counts as let go, so the
+/// main window still ends it.
+pub(crate) fn drag_held(app: &RustGisApp, ctx: &egui::Context, viewport: egui::ViewportId) -> bool {
+    if viewport != egui::ViewportId::ROOT && !crate::panewindow::drawn(app, viewport) {
+        return false;
+    }
+    ctx.input_for(viewport, |i| i.pointer.primary_down() && i.focused)
+}
+
 /// Makes a field being typed into let go of its focus, and so set what was typed, when the pointer
 /// is pressed on a panel outside it, not when it is let go: the Layers pane is drawn before the
 /// panes, so a click there would pick another layer before the field set a number typed for the
@@ -787,6 +799,10 @@ pub(crate) fn show_menu<R>(opener: &Response, close: egui::PopupCloseBehavior, a
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             let scroll = egui::ScrollArea::vertical().max_height(room).show(ui, add);
             ctx.data_mut(|d| d.insert_temp(tall, scroll.content_size.y));
+            // Shrunk to fit: drawn without the scroll area next frame, not at the next input.
+            if scroll.content_size.y <= room {
+                ctx.request_repaint();
+            }
             // egui closes a menu on a click pressed while it was open, one on its scroll bar
             // included; it reads that the press was so after drawing the menu. A press on the bar is
             // forgotten as it is let go, so it only scrolls. Any other click closes the menu, and its
@@ -812,6 +828,10 @@ pub(crate) fn show_menu<R>(opener: &Response, close: egui::PopupCloseBehavior, a
         let inner = add(ui);
         let height = ui.min_rect().max.y - top;
         ctx.data_mut(|d| d.insert_temp(tall, height));
+        // Grown past the room: scrolls from the next frame, not the next input.
+        if height > room {
+            ctx.request_repaint();
+        }
         inner
     });
     if shown.is_none() {

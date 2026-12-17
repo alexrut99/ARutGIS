@@ -257,7 +257,8 @@ pub(crate) fn hidden_text(l: &rustgis_map::Layer) -> Option<String> {
     // A name read from a file may be any length.
     let name = crate::project::short_name(&l.name);
     match l.geometry_type() {
-        GeometryType::Point if l.aggregation.is_some() => Some(format!(
+        // Clusters draw the diagrams of the points alone.
+        GeometryType::Point if l.bins_points() => Some(format!(
             "Layer '{}': its diagram doesn't show while its points are {}; turn Aggregation off to see it",
             name,
             aggregated_as(l)
@@ -554,7 +555,7 @@ mod tests {
             "1 diagram(s) that could not be read or named no field removed",
             "1 diagram category(ies) with a blank field name",
             "1 diagram category(ies) repeating an earlier field kept",
-            "1 layout element(s) with a value out of range, a repeated id, an over-long name, a missing map frame reference, a repeated extent indicator, a background on a map frame or columns beside a legend's one row repaired while opening the project (in \"Poster\")",
+            "1 layout element(s) with a value out of range, a repeated id, an over-long name, a missing map frame reference, a repeated extent indicator, a background on a map frame, a shadow on an element that casts none, a text outline or fill that couldn't be read, letters with neither a fill nor an outline (filled again) or columns beside a legend's one row repaired while opening the project (in \"Poster\")",
         ] {
             assert!(said.iter().any(|t| t.contains(text)), "{text}: {said:?}");
         }

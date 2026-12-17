@@ -52,9 +52,11 @@ pub fn commands() -> Vec<C> {
             r##"{"world"?: true (the world's elevation, Terrain Tiles on AWS: no data needed) | "layer"?: a DEM raster layer name|id (heights in metres; without world, layer or tiles, and no terrain yet, the active layer when it is a raster) | "tiles"?: elevation tile URL with {z}/{x}/{y}, "encoding"?: "terrarium"|"mapbox" (tiles; default terrarium), "exaggeration"?: 0 to 20 (default 1, or the terrain's), "block"?: a block diagram {"extent"?: "layer" (the DEM's extent, default) | [xmin, ymin, xmax, ymax] in map units (needed over tiles), "depth"?: metres from the lowest ground to the base (default half the relief, at least 100), "walls"?: "#RRGGBB" (default #C8B89A) | {"color"?: "#RRGGBB" (default #C8B89A), "layer"?: a polygon layer that holds all its features (not one read a view at a time; it may be hidden): its symbology colours the walls where its polygons meet the block's edge, and the walls are color off its polygons, "top"?: a band along the walls' top, soil over rock {"layer": a polygon layer as the walls' layer: its solid fill where its polygons meet the block's edge (no band off them), "thickness": metres down from the ground before exaggeration (schematic) | {"field": a numeric field of the layer holding each polygon's metres (no band under one without a value over 0)}}, or false}, "shape"?: "box" (default) | "circle" (the largest circle in the box, its walls round it) | {"layer": a polygon layer, "where"?: sql (picks its polygons, as a definition query)} (the ground inside the polygons, each hole a well with its own walls and its floor at the base, the box round them: no extent), "radius"?: a circle's radius in map units (default: the largest in the box), "water"?: the terrain's water shown in the walls' section {"depth"?: metres from the level to the floor, "field"?: a numeric field of the water layer holding each one's depth, "bed"?: a raster layer of the bed's heights in metres on the DEM's datum (the floor where it has data, never above the level; elsewhere the field's depth or the depth)} (one of them needed), or false}, keys left out stay as the block had them and null puts one back to its default (a new block takes the defaults), and the block's "water" is given whole each time, replacing the old, or false to take it off (default: as it was), "water"?: water bodies drawn flat at their level {"layer": a polygon layer, "level"?: a numeric field of levels in metres (default: each polygon's lowest height along its shore), "glint"?: 0 to 1, how brightly a tilted view's water shines where it reflects the sun toward the eye (default 0.3; 0: none), "shore"?: 0 to 1, how dark the band along the water's shore is at the outline, fading a few pixels inside it (default 0.35; 0: none)}, or false to take it off (default: as it was), "off"?: true}"##,
         ),
         C::new("map.exportOrbit", "Export Orbit", "View › Scene", |s, p| super::exports::write_here(s, p, "map.exportOrbit")).inputs(orbit_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+            .export("Export Orbit", orbit_work)
             .view()
             .params(r#"{"path": "*.gif" | "*.zip" (PNG frames), "frames"?: 1 to 2000 (default 60), "turn"?: degrees the bearing turns by over the frames (default 360, once round; negative turns the other way), "width"?, "height"?: points, 64 to 4096 (default 640 × 400), "dpi"?: 48 to 600 (default 96), "speed"?: milliseconds a GIF frame shows for (default 50; a GIF keeps it to the hundredth of a second)}"#),
         C::new("map.exportBlock", "Export Block", "View › Scene", |s, p| super::exports::write_here(s, p, "map.exportBlock")).inputs(orbit_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+            .export("Export Block", super::block_model::export_work)
             .view()
             .params(r#"{"path": "*.glb" | "*.gltf" (a 3D model of the map's block diagram: the ground with the map as its texture, the walls (in their colour, or each side with a picture of the classes and patterns a walls layer gives it) and the base), "texture"?: pixels on the block's longer side, 256 to 8192 (default 4096)}"#),
         C::new("map.displayType", "Display Type", "View › Options", |s, p| {
@@ -250,7 +252,7 @@ fn orbit_params(p: &Value) -> Result<Orbit, String> {
 /// Turns the view about its centre, keeping its scale and pitch, and draws a frame a step as an
 /// animated GIF or a zip of PNGs (the writer `time.export` uses). The frames are drawn from a
 /// copy of the map, so the view never moves: the app draws them on a thread of its own, with a
-/// frame a step of progress and Cancel between frames (`exports::IN_BACKGROUND`), and a script
+/// frame a step of progress and Cancel between frames, and a script
 /// where it is called (`exports::write_here`). As with Export Map's copy, what a raster read on
 /// the copy left out is said by the session's own landing check (`notice_landed_rasters`, after
 /// each command and on each frame of the app), not frame by frame here.
@@ -541,30 +543,9 @@ fn block_polygons(s: &Session, o: &serde_json::Map<String, Value>) -> Result<rus
 /// What simplifying a polygon block's outline lost: rings narrower than the spacing, and corners
 /// past a third of the finest mesh cell or its smallest rings, to stay under 65 535 sides (said
 /// when it is set and when a project opens), and holes left out as they lay outside their own
-/// polygon.
-pub(crate) fn outline_simplified(layer: &str, o: &rustgis_render::terrain::Outline) -> Option<String> {
-    let (spacing, coarsened) = o.spacing();
-    // Rings narrower than the spacing, with no area left once thinned (#2318), and the holes of
-    // those outer rings, which go with them: counted together.
-    let narrow = (o.narrow() > 0).then(|| {
-        format!(
-            "{} ring(s) of '{layer}' were left out of the block: those narrower than {spacing:.0} m and the holes of outer rings left out",
-            o.narrow()
-        )
-    });
-    let stray = (o.stray() > 0)
-        .then(|| format!("{} hole(s) of '{layer}' lying outside their own polygon's outer ring were left out (not cut)", o.stray()));
-    let merged = match o.dropped() {
-        0 if !coarsened => None,
-        n => {
-            let left = if n == 0 { String::new() } else { format!(", and its {n} smallest ring(s) were left out") };
-            Some(format!(
-                "the outline of '{layer}' the block is cut to has too many corners: corners up to {spacing:.0} m apart were merged (less in smaller rings){left}, to stay under 65535 sides"
-            ))
-        }
-    };
-    let said: Vec<String> = [merged, narrow, stray].into_iter().flatten().collect();
-    (!said.is_empty()).then(|| said.join("; "))
+/// polygon. `cut` is what the outline cuts: a block, or a map frame shaped by it (#3457).
+pub(crate) fn outline_simplified(layer: &str, o: &rustgis_render::terrain::Outline, cut: &str) -> Option<String> {
+    o.simplified(layer, cut)
 }
 
 /// The name of the polygon layer `name` for `what` (water, a block's walls), checked: a polygon
@@ -976,7 +957,7 @@ fn terrain(s: &mut Session, p: &Value) -> CmdResult {
     m.view.terrain = Some(t);
     // A polygon block's outline simplified past a third of the finest mesh cell, or short of its
     // smallest rings, to stay under 65 535 sides: said, with how far.
-    for said in outline.iter().flat_map(|(layer, o)| outline_simplified(layer, o)) {
+    for said in outline.iter().flat_map(|(layer, o)| outline_simplified(layer, o, "block")) {
         s.notify(format!("Terrain: {said}"), false);
     }
     if block_cut {

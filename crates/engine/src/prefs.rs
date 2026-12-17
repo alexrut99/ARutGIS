@@ -2,11 +2,21 @@
 //! string values. The desktop reads and writes it; the command line and Python read it for
 //! `--use-saved-secrets` / `use_saved_secrets`.
 
+use crate::{READ_BUDGET_KEY, READ_BUDGET_VERSION};
 use rustgis_data::secrets::{Reporting, SecretStore};
 use serde_json::{Map, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+/// Settings › Zoom › Point Scale: `v1:auto` or `v1:` and a scale's denominator.
+pub const POINT_SCALE_KEY: &str = "point_zoom_scale";
+/// The form of [`POINT_SCALE_KEY`] this version writes; another is a newer RustGIS's.
+pub const POINT_SCALE_VERSION: &str = "v1:";
+
+/// Keys whose text starts with their version: a write finding another version's stored, with the
+/// file locked, leaves it as it is.
+const VERSIONED: &[(&str, &str)] = &[(READ_BUDGET_KEY, READ_BUDGET_VERSION), (POINT_SCALE_KEY, POINT_SCALE_VERSION)];
 
 pub const FILE: &str = "prefs.json";
 
@@ -67,19 +77,34 @@ fn write_in(path: &Path, key: &str, value: &str) -> Result<Updated, String> {
     // Take the retry's baseline before trying the lock. If its holder saves and releases
     // just after a Busy result, reading afterward would mistake that save for the baseline.
     let base = if DROPPED_WHEN_OVERTAKEN.contains(&key) { stored_value(path, key) } else { None };
-    let done = update_file(path, key, |_| Some(value.to_string()));
+    let replaced = std::cell::Cell::new(false);
+    let done = update_file_with(
+        path,
+        key,
+        |_| Some(value.to_string()),
+        |path| {
+            replaced.set(true);
+            sync_directory(path)
+        },
+    );
     let id = (path.to_path_buf(), key.to_string());
     let mut pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut refused = REFUSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    pending.remove(&id);
+    let superseded = pending.remove(&id).is_some();
     refused.remove(&id);
     let mut bases = BASES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // A value left to save that this one replaces, failing before the file was replaced: this
+    // one is left to save in its place (with the earlier one's baseline), so neither is lost.
+    let keep_left = superseded && done.is_err() && !replaced.get();
     // Written, refused or failing here, it is no longer a retry that failed.
-    if done != Ok(Updated::Busy) {
+    if done != Ok(Updated::Busy) && !keep_left {
         FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
         bases.remove(&id);
     }
     match done {
+        Err(_) if keep_left => {
+            pending.insert(id, value.to_string());
+        }
         // The pre-lock baseline is used only on Busy. An unreadable baseline leaves the
         // retry without a comparison, as before.
         Ok(Updated::Busy) => {
@@ -89,8 +114,8 @@ fn write_in(path: &Path, key: &str, value: &str) -> Result<Updated, String> {
             };
             pending.insert(id, value.to_string());
         }
-        // Saved: a refusal of the key said before is over, and is said again if one comes back.
-        Ok(Updated::Saved(_)) => {
+        // The file holds the requested value: say a future refusal of this key again.
+        Ok(Updated::Saved(_) | Updated::Unchanged) => {
             SAID_NEWER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
         }
         // What is stored is a newer RustGIS's: never written over, and not tried again this
@@ -162,6 +187,8 @@ pub const DROPPED_WHEN_OVERTAKEN: &[&str] = &[
     "ask_file_layers",
     "download_datum_grids",
     "sharp_tiles",
+    POINT_SCALE_KEY,
+    READ_BUDGET_KEY,
 ];
 
 /// Settings of [`DROPPED_WHEN_OVERTAKEN`] the window saves together: the theme's name, whether
@@ -247,8 +274,14 @@ fn newer_notice_once_in(path: &Path, key: &str) -> Option<String> {
 /// to let go of the lock: zero on the UI thread (it never waits there), a second or two at exit.
 /// Returns what each write tried came to (to report), and whether any is still left.
 pub fn retry_pending(wait: std::time::Duration) -> (Vec<Retried>, Option<Left>) {
-    let (said, left) = retry_pending_in(None, wait);
-    (said, left.then(left_why))
+    retry_pending_why_in(None, wait)
+}
+
+/// [`retry_pending`] of the file at `only` alone when given: busy when the last pass found the
+/// lock held, whatever error an earlier pass gave.
+fn retry_pending_why_in(only: Option<&Path>, wait: std::time::Duration) -> (Vec<Retried>, Option<Left>) {
+    let (said, left, busy) = retry_passes_in(only, wait);
+    (said, left.then(|| if busy { Left::Busy } else { left_why(only) }))
 }
 
 /// What a write [`retry_pending`] tried came to.
@@ -280,11 +313,13 @@ pub enum Left {
     Failed,
 }
 
-/// Why what is left to save is left: busy unless every value left failed its last retry.
-fn left_why() -> Left {
+/// Why what is left to save (of the file at `only` alone when given) is left: busy unless every
+/// value left failed its last retry.
+fn left_why(only: Option<&Path>) -> Left {
     let pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let failed = FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !pending.is_empty() && pending.keys().all(|id| failed.contains_key(id)) { Left::Failed } else { Left::Busy }
+    let mut left = pending.keys().filter(|(path, _)| only.is_none_or(|o| o == path)).peekable();
+    if left.peek().is_some() && left.all(|id| failed.contains_key(id)) { Left::Failed } else { Left::Busy }
 }
 
 #[cfg(test)]
@@ -294,8 +329,16 @@ thread_local! {
     static AFTER_KEY: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// [`retry_pending`], of the file at `only` alone when given (a test folder in tests).
+/// [`retry_pending`], of the file at `only` alone when given (a test folder in tests): what each
+/// write tried came to, and whether any is still left.
+#[cfg(test)]
 fn retry_pending_in(only: Option<&Path>, wait: std::time::Duration) -> (Vec<Retried>, bool) {
+    let (said, left, _) = retry_passes_in(only, wait);
+    (said, left)
+}
+
+/// [`retry_pending_in`], with whether its last pass found the lock held.
+fn retry_passes_in(only: Option<&Path>, wait: std::time::Duration) -> (Vec<Retried>, bool, bool) {
     let todo = || -> Vec<((PathBuf, String), String)> {
         let pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         pending.iter().filter(|((path, _), _)| only.is_none_or(|o| o == path)).map(|(k, v)| (k.clone(), v.clone())).collect()
@@ -303,7 +346,7 @@ fn retry_pending_in(only: Option<&Path>, wait: std::time::Duration) -> (Vec<Retr
     let mut said = Vec::new();
     // Nothing left (the usual case): no lock taken, no file read.
     if todo().is_empty() {
-        return (said, false);
+        return (said, false, false);
     }
     let start = web_time::Instant::now();
     loop {
@@ -414,9 +457,8 @@ fn retry_pending_in(only: Option<&Path>, wait: std::time::Duration) -> (Vec<Retr
                     }
                     Ok(done) => {
                         FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
-                        if matches!(done, Updated::Saved(_)) {
-                            SAID_NEWER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
-                        }
+                        // Either saved here or already held; overtaken retries were handled above.
+                        SAID_NEWER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
                         said.push(Retried::Saved(match done {
                             Updated::Saved(set_aside) => set_aside,
                             _ => None,
@@ -431,16 +473,18 @@ fn retry_pending_in(only: Option<&Path>, wait: std::time::Duration) -> (Vec<Retr
                 });
             }
         }
-        if busy && start.elapsed() < wait {
+        // What is left of `wait`: a pause never runs past it, so no pass starts after it.
+        let rest = wait.saturating_sub(start.elapsed());
+        if busy && !rest.is_zero() {
             // The browser keeps no preferences file, so nothing is ever left there to wait for
             // (nor a thread to wait on).
             #[cfg(not(target_arch = "wasm32"))]
             {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(rest.min(std::time::Duration::from_millis(50)));
                 continue;
             }
         }
-        return (said, busy || !todo().is_empty());
+        return (said, busy || !todo().is_empty(), busy);
     }
 }
 
@@ -510,10 +554,28 @@ fn update_file_raw(
     // The sync runs only once the file was replaced, so it tells a replaced file apart from a
     // write that didn't happen, whatever the sync itself comes to.
     let mut replaced = false;
-    let done = write_raw(path, key, value, std::fs::read(path), |p| {
-        replaced = true;
-        sync(p)
-    });
+    let done = write_raw(
+        path,
+        key,
+        |held| {
+            // Every desktop write checks a versioned key's version with the file still locked.
+            let stored = held.flatten().and_then(Value::as_str);
+            let version = VERSIONED.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+            if let (Some(version), Some(text)) = (version, stored)
+                // The point scale's reader takes its value with spaces around it, so this does too.
+                && !(if key == POINT_SCALE_KEY { text.trim_start() } else { text }).starts_with(version)
+            {
+                return Err(Updated::Newer);
+            }
+            let next = value(held);
+            Ok(next.filter(|text| key != READ_BUDGET_KEY || Some(text.as_str()) != stored))
+        },
+        std::fs::read(path),
+        |p| {
+            replaced = true;
+            sync(p)
+        },
+    );
     // Replaced without the lock (some network folders, a lock file that isn't a regular file of
     // this user's or can't be opened), as before the lock: logged once a session for each
     // settings file, as every save would log it again, and kept for the app to say once
@@ -629,17 +691,18 @@ fn write_with(
     bytes: std::io::Result<Vec<u8>>,
     sync: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<Updated, String> {
-    write_raw(path, key, |held| value(held.flatten().and_then(Value::as_str)), bytes, sync)
+    write_raw(path, key, |held| Ok(value(held.flatten().and_then(Value::as_str))), bytes, sync)
 }
 
 /// [`write_with`], `value` given what `bytes` hold under `key` as it is stored: `Some(None)`
 /// when the key isn't there (or there is no file), none when the file doesn't parse (it is set
 /// aside and a new one started). An object or a list is a newer RustGIS's setting, refused before
-/// `value` is asked. Text, numbers, flags and null can be replaced.
+/// `value` is asked. The callback may also refuse a value, as the locked writer does for
+/// unsupported versions of the whole-read budget. Numbers, flags and null can be replaced.
 fn write_raw(
     path: &Path,
     key: &str,
-    value: impl FnOnce(Option<Option<&Value>>) -> Option<String>,
+    value: impl FnOnce(Option<Option<&Value>>) -> Result<Option<String>, Updated>,
     bytes: std::io::Result<Vec<u8>>,
     sync: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<Updated, String> {
@@ -657,7 +720,11 @@ fn write_raw(
         return Ok(Updated::Newer);
     }
     let held = malformed.is_none().then(|| map.get(key));
-    let Some(value) = value(held) else { return Ok(Updated::Unchanged) };
+    let value = match value(held) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(Updated::Unchanged),
+        Err(refusal) => return Ok(refusal),
+    };
     let set_aside = match malformed {
         Some(bytes) => Some(set_aside(path, &bytes)?),
         None => None,
@@ -1301,6 +1368,67 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A value that replaces one left to save, and fails before the file is replaced, is left to
+    /// save in its place: neither the earlier value nor nothing is saved once the file is back.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_value_replacing_one_left_to_save_stays_left_when_it_fails() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-superseded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        forget_values(&path);
+        std::fs::write(&path, "{}").unwrap();
+        let held = lock(&path).unwrap();
+        assert_eq!(write_in(&path, "theme", "Light").unwrap(), Updated::Busy);
+        drop(held);
+        // A folder in the file's place: the read fails before anything is replaced.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(write_in(&path, "theme", "Dark").is_err());
+        assert_eq!(pending_in(&path, "theme").as_deref(), Some("Dark"));
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        let (said, left) = retry_pending_in(Some(&path), std::time::Duration::ZERO);
+        assert_eq!((said.len(), left), (1, false), "{said:?}");
+        assert_eq!(read_at(&path).unwrap().get("theme").and_then(Value::as_str), Some("Dark"));
+        // With nothing left to save, a failing write leaves nothing behind, as before.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(write_in(&path, "theme", "Blue").is_err());
+        assert_eq!(pending_in(&path, "theme"), None);
+        std::fs::remove_dir(&path).unwrap();
+        forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Values left after a pass that found the lock held are said as busy, even when an earlier
+    /// pass's error is still recorded for them; with the lock free, the error is the reason.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn values_left_while_another_copy_holds_the_lock_are_busy_despite_an_earlier_error() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-left-why-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        forget_values(&path);
+        std::fs::write(&path, "{}").unwrap();
+        let held = lock(&path).unwrap();
+        assert_eq!(write_in(&path, "theme", "dark").unwrap(), Updated::Busy);
+        FAILED.lock().unwrap().insert((path.clone(), "theme".to_string()), "an earlier error".into());
+        let (_, left) = retry_pending_why_in(Some(&path), std::time::Duration::ZERO);
+        assert_eq!(left, Some(Left::Busy));
+        drop(held);
+        // A folder in the file's place: the retry fails with the lock free.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let (_, left) = retry_pending_why_in(Some(&path), std::time::Duration::ZERO);
+        assert_eq!(left, Some(Left::Failed));
+        std::fs::remove_dir(&path).unwrap();
+        forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// What this process logged at warning level or worse since the first call.
     fn logged() -> Vec<String> {
         struct Capture;
@@ -1362,6 +1490,109 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_millis(1000), "no more passes once refused");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn busy_read_budget_saves_retry_and_respect_the_stored_version() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-read-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, r#"{"whole_read_budget":"v1:256"}"#).unwrap();
+
+        let held = lock(&path).unwrap();
+        assert!(matches!(held, Locked::Held(_)));
+        assert_eq!(write_in(&path, READ_BUDGET_KEY, "v1:512").unwrap(), Updated::Busy);
+        drop(held);
+        let (results, left) = retry_pending_in(Some(&path), std::time::Duration::ZERO);
+        assert!(!left && matches!(results.as_slice(), [Retried::Saved(_)]), "{results:?}");
+        assert_eq!(read_at(&path).unwrap()[READ_BUDGET_KEY], "v1:512");
+
+        let held = lock(&path).unwrap();
+        assert!(matches!(held, Locked::Held(_)));
+        assert_eq!(write_in(&path, READ_BUDGET_KEY, "v1:1024").unwrap(), Updated::Busy);
+        std::fs::write(&path, r#"{"whole_read_budget":"v2:adaptive"}"#).unwrap();
+        drop(held);
+        let (results, left) = retry_pending_in(Some(&path), std::time::Duration::ZERO);
+        assert!(!left && matches!(results.as_slice(), [Retried::Failed(e)] if e.contains("newer RustGIS")), "{results:?}");
+        assert_eq!(read_at(&path).unwrap()[READ_BUDGET_KEY], "v2:adaptive");
+        forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A point scale a newer RustGIS saved is never written over, checked with the file locked;
+    /// this version's is replaced.
+    #[test]
+    fn a_newer_point_scale_is_kept() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-point-scale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, r#"{"point_zoom_scale":"v1:1000"}"#).unwrap();
+        assert_eq!(write_in(&path, POINT_SCALE_KEY, "v1:500").unwrap(), Updated::Saved(None));
+        assert_eq!(read_at(&path).unwrap()[POINT_SCALE_KEY], "v1:500");
+        // Spaces around this version's value (edited by hand), which the setting reads: replaced.
+        std::fs::write(&path, r#"{"point_zoom_scale":" v1:2500 "}"#).unwrap();
+        assert_eq!(write_in(&path, POINT_SCALE_KEY, "v1:500").unwrap(), Updated::Saved(None));
+        assert_eq!(read_at(&path).unwrap()[POINT_SCALE_KEY], "v1:500");
+        let newer = r#"{"point_zoom_scale":"v2:1000;snap"}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert_eq!(write_in(&path, POINT_SCALE_KEY, "v1:500").unwrap(), Updated::Newer);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_numeric_read_budget_preference_can_be_replaced() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-numeric-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, r#"{"whole_read_budget": 256}"#).unwrap();
+        assert_eq!(write_in(&path, READ_BUDGET_KEY, "v1:512").unwrap(), Updated::Saved(None));
+        assert_eq!(read_at(&path).unwrap()[READ_BUDGET_KEY], "v1:512");
+        forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_already_saved_read_budget_rearms_the_newer_notice() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-already-saved-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let newer = r#"{"whole_read_budget":"v2:adaptive"}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert_eq!(write_in(&path, READ_BUDGET_KEY, "v1:512").unwrap(), Updated::Newer);
+        assert!(newer_notice_once_in(&path, READ_BUDGET_KEY).is_some());
+        assert!(newer_notice_once_in(&path, READ_BUDGET_KEY).is_none());
+
+        let already_saved = r#"{"whole_read_budget":"v1:512"}"#;
+        std::fs::write(&path, already_saved).unwrap();
+        assert_eq!(write_in(&path, READ_BUDGET_KEY, "v1:512").unwrap(), Updated::Unchanged);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), already_saved);
+
+        std::fs::write(&path, newer).unwrap();
+        assert_eq!(write_in(&path, READ_BUDGET_KEY, "v1:512").unwrap(), Updated::Newer);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        assert!(newer_notice_once_in(&path, READ_BUDGET_KEY).is_some());
+        forget_values(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn updating_a_read_budget_protects_newer_versions_and_recovers_scalars() {
+        let dir = std::env::temp_dir().join(format!("rustgis-preferences-update-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let newer = r#"{"whole_read_budget":"v2:adaptive"}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert_eq!(update_file(&path, READ_BUDGET_KEY, |_| Some("v1:512".into())).unwrap(), Updated::Newer);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        for scalar in ["null", "256", "true"] {
+            std::fs::write(&path, format!(r#"{{"whole_read_budget":{scalar}}}"#)).unwrap();
+            assert_eq!(update_file(&path, READ_BUDGET_KEY, |_| Some("v1:512".into())).unwrap(), Updated::Saved(None));
+            assert_eq!(read_at(&path).unwrap()[READ_BUDGET_KEY], "v1:512");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
