@@ -2687,6 +2687,11 @@ fn viewshed(s: &mut Session, p: &Value) -> CmdResult {
     made_or_ran(s, p, "analysis.viewshed")
 }
 
+/// How a viewshed draws the cells the observer sees and those hidden from it: a warm light and a
+/// dark veil, both partly see-through, so the map under them reads through either.
+const VIEWSHED_SEEN: rustgis_map::Rgba = rustgis_map::Rgba::new(250, 204, 21, 165);
+const VIEWSHED_HIDDEN: rustgis_map::Rgba = rustgis_map::Rgba::new(15, 23, 42, 115);
+
 /// What a viewshed reads of the session, and the work that makes it.
 fn viewshed_work(s: &Session, p: &Value) -> Result<Work, String> {
     let dem = raster_of(s, super::imagery::raster_name(s.map(), p)?)?;
@@ -2755,7 +2760,18 @@ fn viewshed_work(s: &Session, p: &Value) -> Result<Work, String> {
         let seen = vs.cells.iter().filter(|v| **v == 1.0).count();
         let (through_gaps, read_nearest) = (vs.through_gaps, vs.read_nearest);
         let answer = json!({"visibleCells": seen, "acrossNoData": through_gaps, "readNearest": read_nearest});
-        let m = made(rasterops::derive(&dem, &name, vec![vs.cells])?, Some(answer))?;
+        let mut m = made(rasterops::derive(&dem, &name, vec![vs.cells])?, Some(answer))?;
+        // Drawn so the ground shows through: what is seen lit, what is hidden dimmed, each partly
+        // see-through. A band of 0 and 1 stretched from black to white covers the map it is read
+        // against. (No class labels: a project with them needs a reader that knows them.)
+        if let Output::Raster(l) = &mut m.layer {
+            l.style.renderer = rustgis_map::RasterRenderer::UniqueValues {
+                band: 0,
+                ramp: rustgis_map::Ramp::Harbour,
+                values: vec![(0.0, VIEWSHED_HIDDEN), (1.0, VIEWSHED_SEEN)],
+                class_labels: Default::default(),
+            };
+        }
         if through_gaps == 0 && read_nearest == 0 && !seam {
             return Ok(m);
         }

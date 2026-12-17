@@ -48430,3 +48430,26 @@ fn layout_colours_are_refused_for_elements_without_them() {
     let e = s.run("layout.update", &json!({"element": text, "fill": red})).unwrap_err();
     assert!(e.contains("a text's fill is \"solid\", \"none\", \"hatch\""), "{e}");
 }
+
+/// A viewshed is drawn so the map under it shows: the cells seen and the cells hidden each in a
+/// colour that is partly see-through, and nothing is saved that a reader of plain projects lacks.
+#[test]
+fn a_viewshed_is_drawn_see_through() {
+    use rustgis_map::RasterRenderer;
+    let mut s = world();
+    s.run("layer.addDataBytes", &json!({"fileName": "dem.tif", "data": dem_b64()})).unwrap();
+    let dem = s.map().layers.iter().find(|l| l.is_raster()).unwrap().name.clone();
+    let required = |s: &Session| serde_json::to_value(&s.project).unwrap().get("requires").cloned();
+    let before = required(&s);
+    let v = s.run("analysis.viewshed", &json!({"layer": dem, "lon": 10.0055, "lat": 45.0395, "height": 2})).unwrap();
+    let made = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap();
+    let renderer = &made.raster.as_ref().unwrap().style.renderer;
+    let RasterRenderer::UniqueValues { band, values, class_labels, .. } = renderer else { panic!("{renderer:?}") };
+    assert_eq!(*band, 0);
+    // Hidden then seen, in the order the renderer looks a value up.
+    assert_eq!(values.iter().map(|(value, _)| *value).collect::<Vec<_>>(), [0.0, 1.0]);
+    assert!(values.iter().all(|(_, colour)| (1..255).contains(&colour.a())), "{values:?}");
+    assert_ne!(values.first().map(|(_, colour)| *colour), values.last().map(|(_, colour)| *colour));
+    assert!(class_labels.is_empty());
+    assert_eq!(required(&s), before);
+}
