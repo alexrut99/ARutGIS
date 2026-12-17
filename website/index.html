@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ARutGIS · โปรแกรม GIS ฟรี เมนูภาษาไทย</title>
+<meta name="description" content="ARutGIS โปรแกรม GIS ฟรีและโอเพนซอร์ส เมนูภาษาไทยทั้งโปรแกรม ทำแผนที่ วิเคราะห์ และแบ่งปันข้อมูลเชิงพื้นที่ บน Windows, macOS, Linux และในเว็บเบราว์เซอร์">
+<meta name="theme-color" content="#060b16">
+<link rel="canonical" href="https://alexrut99.github.io/ARutGIS/home/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338BDF8'/%3E%3Cstop offset='1' stop-color='%231D4ED8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='16' y='16' width='480' height='480' rx='110' fill='url(%23g)'/%3E%3Cg stroke='%23fff' stroke-width='42' stroke-linecap='round'%3E%3Cpath d='M232 210 L136 418'/%3E%3Cpath d='M280 210 L376 418'/%3E%3C/g%3E%3Cpath d='M176 336 L336 336' stroke='%230B1220' stroke-width='20' stroke-linecap='round' stroke-dasharray='2 30'/%3E%3Cpath d='M256 262 C230 228 186 204 186 160 A70 70 0 1 1 326 160 C326 204 282 228 256 262 Z' fill='%23fff'/%3E%3Ccircle cx='256' cy='160' r='26' fill='%230B1220'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="th_TH">
+<meta property="og:site_name" content="ARutGIS">
+<meta property="og:title" content="ARutGIS · ทำแผนที่เป็นภาษาไทย ฟรี ทุกเครื่อง">
+<meta property="og:description" content="ARutGIS โปรแกรม GIS ฟรีและโอเพนซอร์ส เมนูภาษาไทยทั้งโปรแกรม ทำแผนที่ วิเคราะห์ และแบ่งปันข้อมูลเชิงพื้นที่ บน Windows, macOS, Linux และในเว็บเบราว์เซอร์">
+<meta property="og:url" content="https://alexrut99.github.io/ARutGIS/home/">
+<meta property="og:image" content="https://alexrut99.github.io/ARutGIS/home/img/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+:root{--bg:#060b16;--bg2:#0b1324;--card:#0f192e;--line:#1d2b47;--ink:#eef4ff;--mute:#9db0cc;--sky:#38bdf8;--blue:#3b82f6;--deep:#1d4ed8}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 "IBM Plex Sans Thai","Leelawadee UI",Tahoma,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Anuphan,"IBM Plex Sans Thai",sans-serif;line-height:1.12;margin:0 0 .45em;font-weight:700}
+h2{font-size:clamp(30px,4vw,46px)}
+h3{font-size:20px;font-weight:600}
+p{margin:0 0 1em}
+a{color:var(--sky)}
+.band{padding-block:clamp(48px,7vw,110px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:0 auto}
+.lead{color:var(--mute);font-size:clamp(17px,1.5vw,19px);max-width:60ch}
+.kick{display:inline-block;color:var(--sky);font-weight:500;font-size:15px;margin-bottom:12px}
+
+/* sticky glass header */
+body::before{content:"";position:fixed;inset:0 0 auto 0;height:env(safe-area-inset-top,0px);background:rgba(6,11,22,.9);z-index:11}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:10;background:rgba(6,11,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.06);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+nav{display:flex;align-items:center;gap:22px;max-width:1240px;margin:0 auto;min-height:64px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font:700 20px Anuphan,sans-serif;margin-right:auto}
+.brand svg{width:34px;height:34px}
+nav a.l{color:var(--mute);text-decoration:none;font-size:15px;padding:10px 0}
+nav a.l:hover{color:var(--ink)}
+nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999px;font-weight:500;text-decoration:none;font-size:15px}
+@media(max-width:720px){nav a.l{display:none}}
+
+/* hero */
+.hero{position:relative;overflow:hidden;text-align:center;padding-top:clamp(56px,8vw,120px);padding-bottom:0}
+.hero::before{content:"";position:absolute;left:50%;top:-30%;width:min(1100px,140vw);aspect-ratio:1;transform:translateX(-50%);background:radial-gradient(closest-side,rgba(56,189,248,.28),rgba(29,78,216,.18) 45%,transparent 72%);pointer-events:none}
+.hero::after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:56px 56px;mask-image:radial-gradient(ellipse at 50% 30%,#000 20%,transparent 70%);-webkit-mask-image:radial-gradient(ellipse at 50% 30%,#000 20%,transparent 70%);pointer-events:none}
+.hero .in{position:relative;z-index:1}
+.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(56,189,248,.35);background:rgba(56,189,248,.08);color:#cdeefe;border-radius:999px;padding:6px 14px;font-size:14px;text-decoration:none}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--sky);box-shadow:0 0 12px var(--sky)}
+.hero h1{font-size:clamp(40px,6.4vw,76px);margin:22px auto 18px;max-width:16ch;letter-spacing:-.01em}
+.hero h1 span{background:linear-gradient(90deg,#7dd3fc,#3b82f6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .lead{margin:0 auto}
+.btns{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:30px 0 14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:10px 26px;border-radius:14px;font-weight:500;text-decoration:none;font-size:17px;transition:transform .15s,box-shadow .15s}
+.btn.p{background:linear-gradient(180deg,#4f9bff,#1d4ed8);color:#fff;box-shadow:0 10px 30px -8px rgba(59,130,246,.7),inset 0 1px 0 rgba(255,255,255,.25)}
+.btn.s{background:rgba(255,255,255,.06);color:var(--ink);border:1px solid rgba(255,255,255,.14)}
+.btn:hover{transform:translateY(-2px)}
+.btn:focus-visible,nav a:focus-visible{outline:3px solid var(--sky);outline-offset:3px}
+.meta{color:#7f93b2;font-size:14px}
+.stage{perspective:1600px;margin-top:clamp(36px,5vw,64px)}
+.frame{margin:0 auto;max-width:1120px;border-radius:16px;padding:8px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.03));box-shadow:0 -10px 80px -10px rgba(56,189,248,.35),0 40px 80px -30px #000;transform:rotateX(14deg);transform-origin:50% 100%}
+.frame .bar{display:flex;gap:6px;padding:6px 8px 10px}
+.frame .bar b{width:10px;height:10px;border-radius:50%;background:#2a3a5c}
+.frame img{display:block;width:100%;height:auto;border-radius:10px}
+.chip{position:absolute;z-index:2;background:rgba(11,19,36,.85);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:10px 14px;font-size:14px;color:var(--ink);text-align:left;box-shadow:0 12px 30px -10px #000}
+.chip small{display:block;color:var(--mute);font-size:13px}
+.c1{left:2%;top:30%}.c2{right:2%;top:16%}.c3{right:6%;bottom:10%}
+@media(max-width:900px){.chip{display:none}.frame{transform:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn,.tile{transition:none}}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin-top:clamp(40px,6vw,80px)}
+.stats div{background:var(--bg2);padding:22px 20px;text-align:center}
+.stats b{display:block;font:700 clamp(28px,3.4vw,40px)/1.1 Anuphan,sans-serif;background:linear-gradient(90deg,#e0f2fe,#7dd3fc);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stats span{color:var(--mute);font-size:15px}
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Thai strengths */
+.thai{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:34px}
+.thai div{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:18px;padding:22px}
+.thai svg{width:36px;height:36px;margin-bottom:12px}
+.thai p{color:var(--mute);font-size:16px;margin:0}
+@media(max-width:900px){.thai{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.thai{grid-template-columns:minmax(0,1fr)}}
+
+/* bento */
+.alt{background:var(--bg2)}
+.bento{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin-top:34px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;display:grid;grid-template-rows:minmax(0,1fr) auto;transition:transform .2s,border-color .2s}
+.tile:hover{transform:translateY(-4px);border-color:#2f4a7a}
+.tile img{display:block;width:100%;height:100%;min-height:190px;object-fit:cover;object-position:62% 55%;border-bottom:1px solid var(--line)}
+.tile .t{padding:16px 18px 18px}
+.tile h3{font-size:18px;margin-bottom:4px}
+.tile p{color:var(--mute);font-size:15px;margin:0}
+.w4{grid-column:span 4}.w2{grid-column:span 2}.w3{grid-column:span 3}
+@media(max-width:900px){.w4,.w2,.w3{grid-column:span 3}}
+@media(max-width:600px){.bento{grid-template-columns:minmax(0,1fr)}.w4,.w2,.w3{grid-column:auto}}
+
+/* features */
+.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 36px;margin-top:34px}
+.feat div{border-left:2px solid var(--deep);padding-left:18px}
+.feat p{color:var(--mute);font-size:16px;margin:0}
+@media(max-width:900px){.feat{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.feat{grid-template-columns:minmax(0,1fr)}}
+
+/* download */
+.dl .box{position:relative;border-radius:28px;padding:clamp(28px,4vw,56px);background:radial-gradient(120% 140% at 0% 0%,rgba(56,189,248,.22),transparent 55%),linear-gradient(135deg,#0f1f3f,#0b1324);border:1px solid #23406e;overflow:hidden}
+.plat{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:28px}
+.plat div{background:rgba(6,11,22,.55);border:1px solid var(--line);border-radius:16px;padding:18px}
+.plat h3{margin-bottom:8px}
+.plat a{display:flex;align-items:center;justify-content:space-between;min-height:44px;color:var(--ink);text-decoration:none;font-size:15px;border-top:1px solid var(--line)}
+.plat a::after{content:"↓";color:var(--sky)}
+.plat a.web::after{content:"→"}
+.plat a:hover{color:var(--sky)}
+.plat small{display:block;color:var(--mute);font-size:13px;margin-top:8px}
+.dl .all{margin:22px 0 0;color:var(--mute);font-size:15px}
+@media(max-width:1000px){.plat{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.plat{grid-template-columns:minmax(0,1fr)}}
+
+/* lessons */
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin:26px 0 0;padding:0;list-style:none}
+.note{color:#7f93b2;font-size:13px;margin:18px 0 0;max-width:none}
+.chips li{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 15px;font-size:15px;color:#d6e2f5}
+
+/* credits + footer */
+.cred{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px}
+.cred p{color:var(--mute);font-size:16px}
+@media(max-width:760px){.cred{grid-template-columns:minmax(0,1fr)}}
+footer{border-top:1px solid var(--line);color:#7f93b2;font-size:14px}
+footer .in{display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between;align-items:center}
+footer a{color:var(--mute)}
+</style>
+</head>
+<body>
+
+<header>
+  <nav aria-label="เมนูหลัก">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="bl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient></defs><rect x="16" y="16" width="480" height="480" rx="110" fill="url(#bl)"/><g stroke="#fff" stroke-width="42" stroke-linecap="round"><path d="M232 210 L136 418"/><path d="M280 210 L376 418"/></g><path d="M176 336 L336 336" stroke="#0B1220" stroke-width="20" stroke-linecap="round" stroke-dasharray="2 30"/><path d="M256 262 C230 228 186 204 186 160 A70 70 0 1 1 326 160 C326 204 282 228 256 262 Z" fill="#fff"/><circle cx="256" cy="160" r="26" fill="#0B1220"/></svg>
+      ARutGIS
+    </a>
+    <a class="l" href="#thai">ภาษาไทย</a>
+    <a class="l" href="#gallery">ผลงาน</a>
+    <a class="l" href="#features">ความสามารถ</a>
+    <a class="l" href="#learn">คลิปสอน</a>
+    <a class="l" href="https://github.com/alexrut99/ARutGIS">GitHub</a>
+    <a class="cta" href="#download">ดาวน์โหลด</a>
+  </nav>
+</header>
+
+<main>
+<section class="band hero">
+  <div class="in">
+    <a class="pill" href="#download"><i></i><span data-version="รุ่น {v} พร้อมให้ดาวน์โหลด">รุ่นล่าสุดพร้อมให้ดาวน์โหลด</span></a>
+    <h1>ทำแผนที่เป็นภาษาไทย ฟรี ทุกเครื่อง</h1>
+    <p class="lead">ARutGIS โปรแกรม GIS โอเพนซอร์ส เมนูภาษาไทยทั้งโปรแกรม ทำแผนที่ วิเคราะห์ และแบ่งปันข้อมูลเชิงพื้นที่ บน Windows, macOS, Linux และในเว็บเบราว์เซอร์</p>
+    <div class="btns">
+      <a class="btn p" href="../?lang=th">เปิดใช้บนเว็บ ไม่ต้องติดตั้ง</a>
+      <a class="btn s" href="#download">ดาวน์โหลดลงเครื่อง</a>
+    </div>
+    <p class="meta">ฟรีและโอเพนซอร์ส (Apache-2.0) · ไม่ต้องสมัครสมาชิก</p>
+    <div class="stage" style="position:relative">
+      <div class="chip c1">น้ำท่วม +3 ม.<small>101 ตร.กม. · 63,285 ไร่</small></div>
+      <div class="chip c2">ระบบพิกัด<small>UTM 47N · 48N · Indian 1975</small></div>
+      <div class="chip c3">ภูมิประเทศ 3 มิติ<small>จากไฟล์ DEM ของคุณ</small></div>
+      <figure class="frame"><div class="bar"><b></b><b></b><b></b></div><img src="img/hero.webp" width="1400" height="787" alt="หน้าจอ ARutGIS ภาษาไทย แสดงผลจำลองน้ำท่วมสีฟ้าตามหุบเขาแม่น้ำน่านบนภูมิประเทศ 3 มิติ"></figure>
+    </div>
+    <div class="stats">
+      <div><b>100%</b><span>เมนูภาษาไทย</span></div>
+      <div><b>4</b><span>Windows · Mac · Linux · เว็บ</span></div>
+      <div><b>1,000+</b><span>เครื่องมือเสริมวิเคราะห์</span></div>
+      <div><b>45+</b><span>คลิปสอนภาษาไทย</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="thai">
+  <div class="in">
+    <span class="kick">ทำมาเพื่อคนไทย</span>
+    <h2>สิ่งที่งานแผนที่ในไทยต้องใช้ มีครบในตัว</h2>
+    <p class="lead">ARutGIS พัฒนาต่อจาก RustGIS แล้วเพิ่มเรื่องที่คนทำแผนที่ในไทยเจอทุกวัน</p>
+    <div class="thai">
+      <div><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="3" y="6" width="30" height="22" rx="5" fill="none" stroke="#38bdf8" stroke-width="2.4"/><path d="M9 14h18M9 20h11" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round"/></svg><h3>เมนูไทยทั้งหมด</h3><p>ทุกปุ่ม หน้าต่าง และข้อความแจ้งเตือนเป็นภาษาไทย เปลี่ยนได้ที่ การตั้งค่า › ภาษา</p></div>
+      <div><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M8 28V10l10 12 10-12v18" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round"/><circle cx="18" cy="6" r="2.4" fill="#7dd3fc"/></svg><h3>ตัวอักษรไทยถูกต้อง</h3><p>วรรณยุกต์วางถูกที่ ทั้งบนจอ ในตาราง ป้ายชื่อ และตอนส่งออกเป็น PDF หรือรูปภาพ</p></div>
+      <div><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="13" fill="none" stroke="#38bdf8" stroke-width="2.4"/><path d="M5 18h26M18 5c-6 7-6 19 0 26M18 5c6 7 6 19 0 26" fill="none" stroke="#7dd3fc" stroke-width="2"/></svg><h3>ระบบพิกัดไทย</h3><p>WGS 84 / UTM โซน 47N, 48N และ Indian 1975 / UTM โซน 47N, 48N พร้อมใช้</p></div>
+      <div><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M5 5h26v26H5z M5 18h26M18 5v26" fill="none" stroke="#38bdf8" stroke-width="2.2"/><circle cx="24.5" cy="11.5" r="3" fill="#7dd3fc"/></svg><h3>ระวางแผนที่</h3><p>เลขระวาง 1:50,000 ชุด L7018 / L7017 และระวาง UTM ของกรมที่ดิน ไปที่ระวาง หรือเพิ่มกริดระวางเป็นชั้นข้อมูล</p></div>
+      <div><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="15" cy="15" r="9" fill="none" stroke="#38bdf8" stroke-width="2.4"/><path d="M22 22l8 8" stroke="#7dd3fc" stroke-width="2.8" stroke-linecap="round"/></svg><h3>ค้นหาตำบล อำเภอ จังหวัด</h3><p>พิมพ์ ต.สุเทพ อ.เมือง จ.เชียงใหม่ หรือรหัสไปรษณีย์ 50200 ในช่องค้นหา</p></div>
+      <div><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="4" y="7" width="28" height="20" rx="4" fill="none" stroke="#38bdf8" stroke-width="2.4"/><path d="M4 12h28" stroke="#38bdf8" stroke-width="2.4"/><path d="M14 31h8" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round"/></svg><h3>ใช้บนเว็บได้ทันที</h3><p>เปิดในเบราว์เซอร์ได้เลย ไฟล์ของคุณประมวลผลในเครื่องของคุณเอง ไม่ถูกอัปโหลดไปไหน</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="gallery">
+  <div class="in">
+    <span class="kick">ภาพจากโปรแกรมจริง</span>
+    <h2>ทำอะไรได้บ้าง ดูจากหน้าจอจริง</h2>
+    <p class="lead">ทุกภาพเป็นหน้าจอของ ARutGIS ที่ถ่ายระหว่างทำคลิปสอน</p>
+    <div class="bento">
+      <article class="tile w4"><img src="img/terrain.webp" width="1100" height="618" loading="lazy" decoding="async" alt="ภูมิประเทศ 3 มิติของดอยอินทนนท์ ระบายสีตามความสูงพร้อมเงาภูเขา"><div class="t"><h3>ภูมิประเทศ 3 มิติ</h3><p>ยกแผนที่เป็นภูเขาจากไฟล์ความสูง แล้วส่งออกภาพหมุนรอบ 360°</p></div></article>
+      <article class="tile w2"><img src="img/viewshed.webp" width="1100" height="618" loading="lazy" decoding="async" alt="ผลการวิเคราะห์พื้นที่มองเห็นจากยอดดอยอินทนนท์"><div class="t"><h3>พื้นที่มองเห็น</h3><p>หอสูง 30 ม. บนยอดดอยมองเห็นที่ไหนบ้าง</p></div></article>
+      <article class="tile w2"><img src="img/heat.webp" width="1100" height="618" loading="lazy" decoding="async" alt="แผนที่ความร้อนซ้อนบนภาพความสูง"><div class="t"><h3>แผนที่ความร้อน</h3><p>จุดไหนเกิดเหตุถี่ที่สุดในคลิกเดียว</p></div></article>
+      <article class="tile w4"><img src="img/time.webp" width="1100" height="618" loading="lazy" decoding="async" alt="แถบเวลาใต้แผนที่ภาคเหนือ แสดงจุดความร้อนสะสมทั้งเดือน"><div class="t"><h3>แถบเวลา</h3><p>เล่นข้อมูลรายวันหรือแบบสะสม พร้อมกราฟจำนวนรายวัน (ข้อมูลสมมติ)</p></div></article>
+      <article class="tile w3"><img src="img/swipe.webp" width="1100" height="618" loading="lazy" decoding="async" alt="แผนที่เทียบสองชั้นแบบเลื่อนแบ่งจอ"><div class="t"><h3>เทียบก่อน-หลัง</h3><p>เลื่อนแบ่งจอเทียบสองชั้นข้อมูล</p></div></article>
+      <article class="tile w3"><img src="img/labels.webp" width="1100" height="618" loading="lazy" decoding="async" alt="แผนที่จังหวัดพร้อมป้ายชื่อภาษาไทยที่ไม่ทับกัน"><div class="t"><h3>ป้ายชื่อภาษาไทย</h3><p>ป้ายยาวขึ้นสองบรรทัด หลบกันเอง อ่านง่าย</p></div></article>
+      <article class="tile w2"><img src="img/mosaic.webp" width="1100" height="618" loading="lazy" decoding="async" alt="หน้ากระดาษแผนที่แบบโมเสก"><div class="t"><h3>หน้าแผนที่สำหรับพิมพ์</h3><p>แผนที่หลักกับแผนที่ขยายหลายแผง ส่งออก PDF</p></div></article>
+      <article class="tile w2"><img src="img/extrude.webp" width="1100" height="618" loading="lazy" decoding="async" alt="แผนที่สถิติ 3 มิติ"><div class="t"><h3>แผนที่สถิติ 3 มิติ</h3><p>ยกแต่ละพื้นที่ขึ้นตามค่าในตาราง</p></div></article>
+      <article class="tile w2"><img src="img/emb.webp" width="1100" height="618" loading="lazy" decoding="async" alt="ภาพดาวเทียมพร้อมแผงเครื่องมือเอ็มเบดดิง"><div class="t"><h3>หาพื้นที่คล้ายกันด้วย AI</h3><p>เอ็มเบดดิงจากภาพดาวเทียม AlphaEarth</p></div></article>
+    </div>
+    <p class="note">ข้อมูลในภาพ: แผนที่ฐาน Natural Earth · ความสูงจาก <a href="https://registry.opendata.aws/terrain-tiles">Terrain Tiles</a> (Mapzen บน AWS Open Data, SRTM) · ขอบเขตจังหวัดจากกรมการปกครอง ผ่าน <a href="https://github.com/chingchai/OpenGISData-Thailand">OpenGISData-Thailand</a> (CC BY 4.0) · Satellite Embedding ของ AlphaEarth Foundations โดย Google และ Google DeepMind (CC BY 4.0) · จุดความร้อนและแปลงเป็นข้อมูลสมมติ</p>
+  </div>
+</section>
+
+<section class="band" id="features">
+  <div class="in">
+    <span class="kick">ความสามารถหลัก</span>
+    <h2>ครบตั้งแต่เปิดข้อมูลจนพิมพ์แผนที่</h2>
+    <div class="feat">
+      <div><h3>เปิดข้อมูลได้แทบทุกแบบ</h3><p>GeoJSON, Shapefile, GeoPackage, GeoParquet, KML/KMZ, GPX, CSV, Excel, GeoTIFF, LiDAR และบริการเว็บ WMS, WMTS, WFS, ArcGIS REST</p></div>
+      <div><h3>ทำแผนที่สวย</h3><p>สีไล่ระดับ ค่าเฉพาะ สัญลักษณ์ตามขนาด ภาพนูนต่ำแบบสำเร็จรูป ป้ายชื่อตามเงื่อนไข และหน้าแผนที่เป็น PDF</p></div>
+      <div><h3>วิเคราะห์เชิงพื้นที่</h3><p>บัฟเฟอร์ ตัด รวม ซ้อนทับ สถิติตามโซน ความหนาแน่น เส้นทางบนโครงข่าย จำลองน้ำท่วม และเครื่องมือเสริมกว่า 1,000 รายการ</p></div>
+      <div><h3>แก้ไขข้อมูล</h3><p>สร้างและแก้รูปร่างพร้อมสแนป แบ่ง รวม หมุน คำนวณฟิลด์ด้วยนิพจน์ และย้อนกลับได้ทุกขั้น</p></div>
+      <div><h3>ภาพดาวเทียมและ AI</h3><p>ค้นภาพจาก STAC เอ็มเบดดิง AlphaEarth และผู้ช่วย AI สั่งงานเป็นภาษาไทย (ใช้คีย์ของคุณเอง)</p></div>
+      <div><h3>อัตโนมัติด้วยคำสั่ง</h3><p>ทุกปุ่มเรียกได้จากหน้าต่างสคริปต์ บรรทัดคำสั่ง rustgis-cli หรือ Python เหมาะกับงานที่ทำซ้ำ</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band dl" id="download">
+  <div class="in box">
+    <span class="kick">ดาวน์โหลด</span>
+    <h2 data-version="ARutGIS {v}">ARutGIS รุ่นล่าสุด</h2>
+    <p class="lead">เลือกไฟล์ให้ตรงกับเครื่องของคุณ หรือใช้บนเว็บโดยไม่ต้องติดตั้ง</p>
+    <div class="plat">
+      <div><h3>Windows</h3>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="-windows-x86_64-setup.exe">ตัวติดตั้ง x64</a>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="-windows-x86_64-portable.zip">แบบพกพา x64</a>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="-windows-aarch64-setup.exe">ตัวติดตั้ง ARM</a>
+        <small>เครื่องทั่วไปใช้ x64</small></div>
+      <div><h3>macOS</h3>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="-macos-aarch64.dmg">ชิป Apple (M1 ขึ้นไป)</a>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="-macos-x86_64.dmg">ชิป Intel</a>
+        <small>ดูชิปได้ที่ เมนู Apple › เกี่ยวกับ Mac เครื่องนี้</small></div>
+      <div><h3>Linux</h3>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="-linux-x86_64.AppImage">AppImage x86_64</a>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset="_amd64.deb">.deb Ubuntu / Debian</a>
+        <a href="https://github.com/alexrut99/ARutGIS/releases/latest" data-asset=".x86_64.rpm">.rpm Fedora</a>
+        <small>รุ่น ARM อยู่ในหน้ารวมไฟล์</small></div>
+      <div><h3>บนเว็บ</h3>
+        <a class="web" href="../?lang=th">เปิดในเบราว์เซอร์</a>
+        <small>บางอย่างทำได้เฉพาะโปรแกรมบนเครื่อง เช่น ส่งออกภาพเคลื่อนไหว และเชื่อมฐานข้อมูล</small></div>
+    </div>
+    <p class="all">บรรทัดคำสั่ง แพ็กเกจ Python และไฟล์ทั้งหมดอยู่ที่ <a href="https://github.com/alexrut99/ARutGIS/releases/latest">หน้ารวมไฟล์ของรุ่นล่าสุด</a></p>
+  </div>
+</section>
+
+<section class="band alt" id="learn">
+  <div class="in">
+    <span class="kick">เรียนรู้</span>
+    <h2>คลิปสอนภาษาไทย ตอนละ 1–2 นาที</h2>
+    <p class="lead">กว่า 45 ตอน ตัวอย่างหัวข้อ</p>
+    <ul class="chips">
+      <li>ทำให้แผนที่สแกนมีพิกัด</li><li>ความลาดชันและภาพเงา</li><li>ภาพตัดขวางความสูง</li><li>เปิดเส้นทาง GPX</li>
+      <li>แผนที่สถิติ 3 มิติ</li><li>แผนที่เทียบก่อน-หลัง</li><li>ภาพนูนต่ำแบบสำเร็จรูป</li><li>แผนที่ความร้อน</li>
+      <li>หน้าแผนที่แบบโมเสก</li><li>แผนภูมิ treemap</li><li>ป้ายชื่อไม่ทับกัน</li><li>ความหนาเส้นตามค่า</li>
+      <li>หน้าต่างเขียนสคริปต์</li><li>ตั้งค่าผู้ช่วย AI</li><li>จำลองน้ำท่วม</li><li>พื้นที่มองเห็น</li>
+      <li>แผนที่ตามเวลา</li><li>วิดีโอบินรอบ 3 มิติ</li><li>หาพื้นที่คล้ายกันด้วย AI</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="about">
+  <div class="in cred">
+    <div>
+      <h2>ผู้พัฒนา</h2>
+      <p>ARutGIS พัฒนาโดย อนิรุทธ์ ลดาวดี (Anirut Ladawadee) ต่อยอดจาก <a href="https://github.com/opengeos/RustGIS">RustGIS</a> ของ Qiusheng Wu ภายใต้สัญญาอนุญาต Apache-2.0 เช่นเดียวกับต้นฉบับ</p>
+      <p>ARutGIS ไม่ได้มีส่วนเกี่ยวข้องและไม่ได้รับการรับรองจากโครงการ RustGIS</p>
+    </div>
+    <div>
+      <h2>ใช้ในงานวิจัย</h2>
+      <p>โปรดอ้างอิงทั้ง ARutGIS และ RustGIS ข้อมูลการอ้างอิงอยู่ในไฟล์ <a href="https://github.com/alexrut99/ARutGIS/blob/main/CITATION.cff">CITATION.cff</a></p>
+      <p>แจ้งปัญหาหรือเสนอความคิดเห็นได้ที่ <a href="https://github.com/alexrut99/ARutGIS/issues">GitHub Issues</a></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="band" style="padding-block:26px">
+  <div class="in">
+    <span>ARutGIS · ฟรีและโอเพนซอร์ส · Apache-2.0</span>
+    <span><a href="../?lang=th">เปิดใช้บนเว็บ</a> · <a href="https://github.com/alexrut99/ARutGIS">ซอร์สโค้ดบน GitHub</a> · <a href="https://github.com/alexrut99/ARutGIS/blob/main/NOTICE">NOTICE</a></span>
+  </div>
+</footer>
+<script>
+// The version and the download links follow the latest release; without an answer from GitHub
+// they stay on the release page, which always has every file.
+(function () {
+  var API = "https://api.github.com/repos/alexrut99/ARutGIS/releases/latest";
+  var FILES = "https://github.com/alexrut99/ARutGIS/releases/download/";
+  var KEY = "arutgis-latest-release";
+  function apply(release) {
+    if (!release || typeof release.tag !== "string" || !Array.isArray(release.assets)) return false;
+    var version = release.tag.replace(/^v/i, "");
+    if (!/^[0-9]+(\.[0-9]+){1,2}$/.test(version)) return false;
+    document.querySelectorAll("[data-version]").forEach(function (el) {
+      el.textContent = el.getAttribute("data-version").replace("{v}", version);
+    });
+    document.querySelectorAll("a[data-asset]").forEach(function (a) {
+      var suffix = a.getAttribute("data-asset");
+      var hit = release.assets.filter(function (f) {
+        return typeof f.name === "string" && f.name.slice(-suffix.length) === suffix;
+      })[0];
+      if (hit && typeof hit.url === "string" && hit.url.indexOf(FILES) === 0) a.href = hit.url;
+    });
+    return true;
+  }
+  try {
+    if (apply(JSON.parse(sessionStorage.getItem(KEY) || "null"))) return;
+  } catch (e) {}
+  if (!window.fetch) return;
+  fetch(API, { headers: { Accept: "application/vnd.github+json" } })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) {
+      if (!j || !j.tag_name) return;
+      var release = {
+        tag: j.tag_name,
+        assets: (j.assets || []).map(function (f) { return { name: f.name, url: f.browser_download_url }; })
+      };
+      if (apply(release)) {
+        try { sessionStorage.setItem(KEY, JSON.stringify(release)); } catch (e) {}
+      }
+    })
+    .catch(function () {});
+})();
+</script>
+</body>
+</html>
