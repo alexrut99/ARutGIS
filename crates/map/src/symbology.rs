@@ -2156,12 +2156,13 @@ impl Renderer {
             }
             Renderer::Graduated { breaks, symbols, min, class_labels, class_strokes, class_fills, .. } => {
                 let mut lo = *min;
+                let f = BoundFormat::for_bounds(*min, breaks);
                 breaks
                     .iter()
                     .zip(symbols)
                     .enumerate()
                     .map(|(i, (b, s))| {
-                        let label = class_labels.get(&i).cloned().unwrap_or_else(|| range_label(lo, *b));
+                        let label = class_labels.get(&i).cloned().unwrap_or_else(|| range_label_as(lo, *b, f));
                         lo = *b;
                         LegendEntry::class(label, *s, class_strokes.get(&i), class_fills.get(&i))
                     })
@@ -2337,7 +2338,8 @@ impl Renderer {
             (Renderer::Graduated { symbols, class_labels, breaks, min, .. }, ClassRef::Index(i)) => {
                 // The range the class shows when it has no label of its own.
                 let lo = if *i == 0 { Some(*min) } else { breaks.get(*i - 1).copied() };
-                let range = lo.zip(breaks.get(*i).copied()).map(|(lo, hi)| range_label(lo, hi));
+                let f = BoundFormat::for_bounds(*min, breaks);
+                let range = lo.zip(breaks.get(*i).copied()).map(|(lo, hi)| range_label_as(lo, hi, f));
                 let n = symbols.len();
                 let s = symbols.get_mut(*i).ok_or_else(|| format!("no class {i}: this renderer has {n} (0 to {})", n.saturating_sub(1)))?;
                 restyle(s);
@@ -2778,11 +2780,42 @@ fn unique_label(class_labels: &BTreeMap<String, String>, value: &str) -> String 
 /// at an open end. The words are English, as layouts and exports show them; the app's panes say
 /// them in the interface language.
 pub fn range_label(lo: f64, hi: f64) -> String {
+    range_label_as(lo, hi, BoundFormat::default())
+}
+
+/// [`range_label`] with the renderer's bounds written as `f` writes them.
+pub fn range_label_as(lo: f64, hi: f64, f: BoundFormat) -> String {
     match (lo <= OPEN_BELOW, hi >= OPEN_ABOVE) {
         (true, true) => "every value".into(),
-        (true, false) => format!("up to {}", fmt_num(hi)),
-        (false, true) => format!("more than {}", fmt_num(lo)),
-        (false, false) => format!("{} – {}", fmt_num(lo), fmt_num(hi)),
+        (true, false) => format!("up to {}", f.fmt(hi)),
+        (false, true) => format!("more than {}", f.fmt(lo)),
+        (false, false) => format!("{} – {}", f.fmt(lo), f.fmt(hi)),
+    }
+}
+
+/// How a Graduated Colors renderer writes its class bounds in the legend: as [`fmt_num`] does,
+/// unless two bounds next to each other would read the same there (0.0213 and 0.0187 both read
+/// 0.02), then all with the fewest decimals that tell every pair apart, up to 8.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoundFormat(Option<usize>);
+
+impl BoundFormat {
+    /// The format for a renderer whose lowest value is `min`, with these upper bounds.
+    pub fn for_bounds(min: f64, breaks: &[f64]) -> Self {
+        let bounds: Vec<f64> = std::iter::once(min).chain(breaks.iter().copied()).filter(|v| *v > OPEN_BELOW && *v < OPEN_ABOVE).collect();
+        let apart = |f: &dyn Fn(f64) -> String| bounds.windows(2).all(|w| matches!(w, [a, b] if a == b || f(*a) != f(*b)));
+        if apart(&fmt_num) {
+            return Self(None);
+        }
+        Self(Some((0..=8).find(|&d| apart(&|v: f64| format!("{v:.d$}"))).unwrap_or(8)))
+    }
+
+    /// One bound, written in this format.
+    pub fn fmt(self, v: f64) -> String {
+        match self.0 {
+            None => fmt_num(v),
+            Some(d) => format!("{v:.d$}"),
+        }
     }
 }
 
@@ -5340,6 +5373,22 @@ mod tests {
         // No values is still refused.
         assert_eq!(manual(&heights(&[None]), &[4.0]).unwrap_err(), "'height' has no numeric values");
         assert_eq!(manual(&heights(&[]), &[4.0]).unwrap_err(), "'height' has no numeric values");
+    }
+
+    #[test]
+    fn bounds_that_would_read_the_same_get_more_decimals() {
+        let base = Symbol::default_for(GeometryType::Polygon, 0);
+        // Close similarity scores: 0.02 would stand for two different bounds.
+        let d = heights(&[Some(-0.64), Some(-0.0213), Some(-0.0187), Some(0.02), Some(1.0)]);
+        let r = Renderer::graduated_manual(&d, &[], "height", &[-0.0213, -0.0187, 0.02], Ramp::Ember, base).unwrap();
+        assert_eq!(labels_of(&r), ["-0.640 – -0.021", "-0.021 – -0.019", "-0.019 – 0.020", "0.020 – 1.000"]);
+        // Bounds that read apart already keep the compact look.
+        assert_eq!(BoundFormat::for_bounds(1.0, &[4.0, 7.0, 35_000.0]), BoundFormat::default());
+        assert_eq!(range_label_as(4.0, 35_000.0, BoundFormat::default()), "4 – 35K");
+        // Open ends are left out of the comparison, and repeated bounds need no telling apart.
+        assert_eq!(BoundFormat::for_bounds(OPEN_BELOW, &[2.0, 2.0, OPEN_ABOVE]), BoundFormat::default());
+        // Bounds no decimals tell apart stop at 8.
+        assert_eq!(BoundFormat::for_bounds(0.0, &[1e-12, 2e-12]).fmt(1e-12), "0.00000000");
     }
 
     #[test]
