@@ -754,10 +754,13 @@ pub fn section_blocked(session: &rustgis_engine::Session, section: &str) -> Opti
     })
 }
 
-/// Starts picking `needed` map points for a workflow.
+/// Starts picking `needed` map points for a workflow: a button, pressed while the map waits for
+/// the points, as a plugin panel's map pick is. (A label that only lit once chosen read as text,
+/// not as the step that runs the workflow.)
 fn pick_button(app: &mut RustGisApp, ui: &mut Ui, purpose: &'static str, needed: usize, label: &str) {
     let active = app.workflow.pick.as_ref().is_some_and(|p| p.purpose == purpose);
-    if ui.selectable_label(active, tl!(label)).clicked() {
+    let button = egui::Button::new(format!("⌖ {}", tl!(label))).selected(active).wrap().min_size(vec2(64.0, 26.0));
+    if ui.add(button).clicked() {
         app.workflow.pick = if active { None } else { Some(Pick { purpose, needed, points: Vec::new() }) };
     }
 }
@@ -835,7 +838,11 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         _ => &features,
     };
     if !inputs.contains(&w.layer) {
-        let layer = inputs.first().cloned().unwrap_or_default();
+        // A viewshed and a line of sight start on ground, not on an earlier answer drawn by classes.
+        let ground = matches!(w.section, "visibility" | "lineOfSight")
+            .then(|| map.layers.iter().find(|l| crate::mapmenu::reads_as_ground(l)).map(|l| l.name.clone()))
+            .flatten();
+        let layer = ground.or_else(|| inputs.first().cloned()).unwrap_or_default();
         if w.section == "similar" && w.layer != layer {
             forget_similar(w);
             (w.result, w.error) = (None, None);
@@ -3015,6 +3022,59 @@ mod tests {
     /// A run asked now in project `opened`, running `script`.
     fn started(opened: u64, script: &str) -> ScriptStart {
         ScriptStart { at: 0, asked: web_time::Instant::now(), opened, script: script.into() }
+    }
+
+    /// The Viewshed and Line of Sight sections start on a raster that reads as ground, not on one
+    /// drawn by classes that sits on top of the map (a land cover, an earlier viewshed's answer).
+    /// Other raster sections start on the first raster as they did.
+    #[test]
+    fn a_viewshed_starts_on_ground_not_on_a_raster_drawn_by_classes() {
+        use base64::Engine;
+        use rustgis_engine::data::raster::{ColorHint, Crs, GeoTransform, Raster, geotiff};
+        use rustgis_engine::map::{Ramp, RasterRenderer};
+        let mut app = RustGisApp::with_sample();
+        let add = |app: &mut RustGisApp, name: &str| {
+            let gt = GeoTransform { origin_x: 10.0, origin_y: 45.02, pixel_width: 0.002, pixel_height: -0.002 };
+            let r = Raster::new(name, 10, 10, vec![vec![200.0; 100]], gt, Crs::LonLat, None, ColorHint::Gray, "Float32").unwrap();
+            let data = base64::engine::general_purpose::STANDARD.encode(geotiff::write(&r, 0).unwrap());
+            app.session.run("layer.addDataBytes", &json!({"fileName": format!("{name}.tif"), "data": data})).unwrap();
+            // The newest layer is the first of the map's.
+            app.session.map().layers.iter().find(|l| l.is_raster()).map(|l| (l.name.clone(), l.id)).unwrap()
+        };
+        let (hill, _) = add(&mut app, "hill");
+        let (cover, cover_id) = add(&mut app, "cover");
+        let classes = RasterRenderer::UniqueValues {
+            band: 0,
+            ramp: Ramp::Harbour,
+            values: vec![(200.0, rustgis_engine::map::Rgba::new(34, 139, 34, 255))],
+            class_labels: Default::default(),
+        };
+        app.session.map_mut().layer_mut(cover_id).and_then(|l| l.raster.as_mut()).unwrap().style.renderer = classes;
+        let first = app.session.map().layers.iter().find(|l| l.is_raster()).unwrap().name.clone();
+        assert_eq!(first, cover, "the raster drawn by classes is the first on the map");
+        let mut fonts = false;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(500.0, 900.0)).build_ui_state(
+            move |ui, app: &mut RustGisApp| {
+                if !fonts {
+                    crate::theme::install_fonts(ui.ctx(), &[], None);
+                    fonts = true;
+                    return;
+                }
+                workflows(app, ui, &Tokens::light());
+            },
+            app,
+        );
+        for (section, starts_on) in [("visibility", &hill), ("lineOfSight", &hill), ("rasterFunctions", &cover)] {
+            h.state_mut().workflow.section = section;
+            h.state_mut().workflow.layer = String::new();
+            h.run_steps(2);
+            assert_eq!(&h.state().workflow.layer, starts_on, "{section}");
+        }
+        // A layer chosen stays chosen: the default is only where none is.
+        h.state_mut().workflow.section = "visibility";
+        h.state_mut().workflow.layer = cover.clone();
+        h.run_steps(2);
+        assert_eq!(h.state().workflow.layer, cover);
     }
 
     /// An empty radius field (or one of spaces) runs the viewshed over the whole DEM, about

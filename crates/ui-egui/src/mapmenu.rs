@@ -104,13 +104,30 @@ fn google_earth_url(c: Coord, zoom: f64) -> String {
     format!("https://earth.google.com/web/@{lat:.p$},{:.p$},0a,{distance}d,35y,0h,0t,0r", wrap_lon(c.x), p = PRECISION)
 }
 
-/// The elevation raster for a viewshed: the active layer when it is a one-band raster, else the
-/// first one-band raster.
+/// Whether a layer is a one-band raster.
+fn one_band(l: &rustgis_engine::map::Layer) -> bool {
+    l.raster.as_ref().and_then(|r| r.data.as_ref()).is_some_and(|d| d.band_count() == 1)
+}
+
+/// Whether a layer reads as ground: a one-band raster drawn as a surface. One drawn by classes (a
+/// viewshed's own answer, a classification) is an answer, not the ground it was worked out from.
+pub(crate) fn reads_as_ground(l: &rustgis_engine::map::Layer) -> bool {
+    one_band(l) && l.raster.as_ref().is_some_and(|r| !r.style.renderer.draws_classes())
+}
+
+/// The elevation raster for a viewshed: the active layer when it reads as ground
+/// ([`reads_as_ground`]), else the first layer that does. So a viewshed's answer, which lands
+/// active, is not the ground of the next one. With no such layer it is a one-band raster as it
+/// was: the active one, else the first.
 fn elevation_layer(app: &RustGisApp) -> Option<String> {
     let map = app.session.map();
-    let one_band = |l: &&rustgis_engine::map::Layer| l.raster.as_ref().and_then(|r| r.data.as_ref()).is_some_and(|d| d.band_count() == 1);
-    let active = app.session.active_layer.and_then(|id| map.layer(id)).filter(one_band);
-    active.or_else(|| map.layers.iter().find(one_band)).map(|l| l.name.clone())
+    let active = app.session.active_layer.and_then(|id| map.layer(id));
+    active
+        .filter(|l| reads_as_ground(l))
+        .or_else(|| map.layers.iter().find(|l| reads_as_ground(l)))
+        .or_else(|| active.filter(|l| one_band(l)))
+        .or_else(|| map.layers.iter().find(|l| one_band(l)))
+        .map(|l| l.name.clone())
 }
 
 /// The clicked place as the commands take it: on a world copy past the antimeridian, the same
@@ -272,6 +289,34 @@ mod tests {
         let nearest = viewshed_here(false, "dem", c, 2000.0, "Viewshed 2 km");
         assert_eq!(nearest, json!({"layer": "dem", "lon": 8.5, "lat": 47.4, "radius": 2000.0, "name": "Viewshed 2 km"}));
         assert_eq!(viewshed_here(true, "dem", c, 2000.0, "Viewshed 2 km")["heights"], json!("bilinear"));
+    }
+
+    /// A viewshed's answer is drawn by classes and lands on top: the next Viewshed Here still reads
+    /// the ground it was worked out from, with the answer active too. Only with no ground left on
+    /// the map is a one-band raster offered as it was.
+    #[test]
+    fn a_viewsheds_answer_is_not_the_ground_of_the_next() {
+        use base64::Engine;
+        use rustgis_engine::data::raster::{ColorHint, Crs, GeoTransform, Raster, geotiff};
+        let mut app = RustGisApp::with_sample();
+        let gt = GeoTransform { origin_x: 10.0, origin_y: 45.02, pixel_width: 0.002, pixel_height: -0.002 };
+        let dem = Raster::new("hill", 10, 10, vec![vec![200.0; 100]], gt, Crs::LonLat, None, ColorHint::Gray, "Float32").unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(geotiff::write(&dem, 0).unwrap());
+        app.session.run("layer.addDataBytes", &json!({"fileName": "hill.tif", "data": data})).unwrap();
+        let (ground, ground_id) = app.session.map().layers.iter().rev().find(|l| l.is_raster()).map(|l| (l.name.clone(), l.id)).unwrap();
+        app.session.active_layer = Some(ground_id);
+        assert_eq!(elevation_layer(&app).as_deref(), Some(ground.as_str()));
+        app.session
+            .run("analysis.viewshed", &json!({"layer": ground, "lon": 10.01, "lat": 45.01, "height": 2.0, "radius": 500, "name": "seen"}))
+            .unwrap();
+        let seen = app.session.map().layer_by_name("seen").map(|l| (reads_as_ground(l), l.id)).unwrap();
+        assert!(!seen.0, "a viewshed's answer is drawn by classes");
+        app.session.active_layer = Some(seen.1);
+        assert_eq!(elevation_layer(&app).as_deref(), Some(ground.as_str()), "the answer, active, is not the ground");
+        app.session.active_layer = None;
+        assert_eq!(elevation_layer(&app).as_deref(), Some(ground.as_str()));
+        app.session.run("layer.remove", &json!({"layer": ground})).unwrap();
+        assert_eq!(elevation_layer(&app).as_deref(), Some("seen"), "with no ground, a one-band raster as before");
     }
 
     /// A place on a world copy reaches the commands within ±180 (they refuse it otherwise), and
