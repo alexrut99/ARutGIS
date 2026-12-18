@@ -41,7 +41,7 @@ fn target(s: &Session, p: &Value) -> Result<Option<(ServiceGroup, Option<u32>)>,
 
 fn request(s: &mut Session, p: &Value) -> CmdResult {
     let mut q = p.clone();
-    let mut anonymous = s.web_logins.is_anonymous() || p.get("anonymous").and_then(Value::as_bool) == Some(true);
+    let mut anonymous = s.web_logins.is_anonymous() || crate::cmd::asks_anonymous(p);
     if let Some((group, child)) = target(s, p)? {
         anonymous |= group.anonymous || child.and_then(|id| s.map().layer(id)).is_some_and(|l| l.anonymous);
         // A plugin-selected source never borrows a login, including a later user refresh.
@@ -82,7 +82,7 @@ fn valid_connection(s: &Session, id: &str, url: &str) -> bool {
 }
 
 fn record_connection(s: &mut Session, layer: u32, request: &Value, anonymous: bool) {
-    if anonymous || request.get("anonymous").and_then(Value::as_bool) == Some(true) {
+    if anonymous || crate::cmd::asks_anonymous(request) {
         if let Some(layer) = s.map_mut().layer_mut(layer) {
             layer.anonymous = true;
             layer.connection.clear();
@@ -184,7 +184,7 @@ fn listing(s: &mut Session, p: &Value) -> Result<(Value, Vec<bool>), String> {
         out["next"] = json!(next);
     }
     out["request"] = json!({"url": q.get("url"), "type": ps(&q, "type").unwrap_or("ogcapi")});
-    if q.get("anonymous").and_then(Value::as_bool) == Some(true) {
+    if crate::cmd::asks_anonymous(&q) {
         out["request"]["anonymous"] = json!(true);
     } else if let Some(connection) = q.get("connection").filter(|v| !v.is_null()) {
         out["request"]["connection"] = connection.clone();
@@ -263,7 +263,7 @@ fn read(s: &mut Session, p: &Value) -> Result<(Value, Vec<(ServiceChild, Dataset
                 source_url: ps(layer, "source_url").unwrap_or_default().to_string(),
             },
             dataset,
-            layer.get("anonymous").and_then(Value::as_bool) == Some(true),
+            crate::cmd::asks_anonymous(layer),
             partial,
         ));
     }
@@ -328,7 +328,7 @@ fn import(s: &mut Session, p: &Value) -> CmdResult {
         name,
         url: ps(req, "url").unwrap_or_default().into(),
         kind: ps(req, "type").unwrap_or("ogcapi").into(),
-        anonymous: req.get("anonymous").and_then(Value::as_bool) == Some(true),
+        anonymous: crate::cmd::asks_anonymous(req),
         expanded: true,
         children,
     };
@@ -380,6 +380,8 @@ fn refresh(s: &mut Session, p: &Value) -> CmdResult {
     let mut heat_cleared = Vec::new();
     let mut heat_unchecked = Vec::new();
     let mut area_notes = Vec::new();
+    // Label classes moved off a field the service dropped, by layer (#4382).
+    let mut relabelled: Vec<(String, String, String)> = Vec::new();
     let mut moved = 0;
     for ((mut child, mut dataset, anonymous, partial), existing) in reads.into_iter().zip(matches) {
         let existing = existing.and_then(|id| s.map_mut().layer_mut(id));
@@ -471,7 +473,12 @@ fn refresh(s: &mut Session, p: &Value) -> CmdResult {
             if lost > 0 {
                 notes.push((layer.name.clone(), lost));
             }
-            layer.labels.repoint_missing_fields(&layer.dataset);
+            let moved_classes = layer.labels.repoint_missing_fields(&layer.dataset);
+            if !moved_classes.is_empty() {
+                // Named with its layer, for one notice for the refresh.
+                let name = crate::clip(&layer.name, 60);
+                relabelled.extend(moved_classes.into_iter().map(|(class, named, now)| (format!("{name} \u{203a} {class}"), named, now)));
+            }
             if layer.definition_query.as_deref().is_some_and(|q| rustgis_data::query::parse_fields(q, &layer.dataset).is_err()) {
                 layer.definition_query = None;
             }
@@ -502,6 +509,10 @@ fn refresh(s: &mut Session, p: &Value) -> CmdResult {
     }
     if let Some(note) = crate::cmd::design::display_area_messages(area_notes.into_iter().filter_map(|id| s.map().layer(id))) {
         s.notify(note, false);
+    }
+    if !relabelled.is_empty() {
+        let text = crate::cmd::items::label_field_notice("the refreshed service layers", &relabelled);
+        s.notify_loss(rustgis_data::loss::LossCode::ChangedLabelField, text.into());
     }
     if !notes.is_empty() {
         let lost: usize = notes.iter().map(|(_, n)| n).sum();
@@ -579,7 +590,7 @@ fn refresh(s: &mut Session, p: &Value) -> CmdResult {
     let map = s.map_mut();
     let group = map.service_groups.iter_mut().find(|g| g.id == old.id).ok_or("the group was removed")?;
     if child_id.is_none() {
-        group.anonymous |= listing["request"].get("anonymous").and_then(Value::as_bool) == Some(true);
+        group.anonymous |= crate::cmd::asks_anonymous(&listing["request"]);
         group.children = children;
     } else {
         // The child's provenance follows the service (a new source address or token).

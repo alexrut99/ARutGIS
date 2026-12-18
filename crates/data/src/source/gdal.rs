@@ -19,7 +19,7 @@ use std::process::Command;
 // GML, MapInfo .mif, OSM PBF, TopoJSON and DXF have built-in readers too (`gml`, `mapinfo`, `osm`,
 // `topojson`, `dxf`). DWG, AutoCAD's own format, is read by GDAL only (its CAD driver, when built
 // in).
-pub const EXTENSIONS: &[&str] = &["dwg", "gdb", "tab", "osm", "geojsonl", "geojsons", "gmt"];
+pub const EXTENSIONS: &[&str] = &crate::formats::ExtensionList::Gdal.extensions::<{ crate::formats::ExtensionList::Gdal.count() }>();
 
 /// Most layers converted from one file.
 const MAX_LAYERS: usize = 64;
@@ -214,7 +214,7 @@ fn check_version(ogrinfo: &Path) -> Result<()> {
 }
 
 /// GDAL's major and minor version, from `--version` (`GDAL 3.8.5, released 2024/04/02`).
-fn version(text: &str) -> Option<(u32, u32)> {
+pub(crate) fn version(text: &str) -> Option<(u32, u32)> {
     let v = text.trim().strip_prefix("GDAL ")?.split([',', ' ']).next()?;
     let mut parts = v.split('.');
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))

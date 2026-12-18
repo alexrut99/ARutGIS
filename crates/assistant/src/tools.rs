@@ -32,7 +32,7 @@ pub fn defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "list_layers",
-            description: "Everything about the open project in one call: its path and unsaved changes, the view (centre, lon/lat extent, scale, projection), the active layer, its layers in table-of-contents order, top first (id, name, group, type, source, lon/lat extent and feature count (the whole table's, whatever its definition query), selection, definition query (with it, shown and shownExtent: the feature count and extent the map draws; for a layer read in place shown counts only the features loaded, shownOf \"loaded\", and shownExtent stays the source's whole extent), renderer, labels, fields, visibility), its web tile layers (XYZ, WMS, vector tiles; index 0 on top, each with the layer it's drawn over, changed with map.setTiles), basemap, tables and layouts with their map frames.",
+            description: "Everything about the open project in one call: its path and unsaved changes, the view (centre, lon/lat extent, scale, projection), the active layer, its layers in table-of-contents order, top first (id, name, group, type, source, lon/lat extent and feature count (the whole table's, whatever its definition query), selection, definition query (with it, shown and shownExtent: the feature count and extent the query alone lets through, read with no map scale, time window or display filters; for a layer read in place shown counts only the features loaded, shownOf \"loaded\", and shownExtent stays the source's whole extent), renderer, labels, fields, visibility), its web tile layers (XYZ, WMS, vector tiles; index 0 on top, each with the layer it's drawn over, changed with map.setTiles), basemap, tables and layouts with their map frames.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -125,7 +125,7 @@ pub fn defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "read_features",
-            description: "Read a vector layer's or a standalone table's attribute rows, optionally only those matching a where clause (SQL-like: pop_max > 1000000 AND continent = 'Asia'). Give layer or table. Compute values without changing the project, for example expressions [{\"name\": \"size\", \"expression\": \"area('km2')\"}] with order_by \"size DESC\" and limit 1. Returns the number matching and up to `limit` rows, each with its row number (_row: what select.rows and the edit commands take), its feature id (_id: what labels.move takes) and a layer's location (_lon, _lat); a field named like one of these is given as field:<name> (field:field:<name> where that is a field's name too).",
+            description: "Read a vector layer's or a standalone table's attribute rows, optionally only those matching a where clause (SQL-like: pop_max > 1000000 AND continent = 'Asia'). Give layer or table. Compute values without changing the project, for example expressions [{\"name\": \"size\", \"expression\": \"area('km2')\"}] with order_by \"size DESC\" and limit 1. Returns the number matching and up to `limit` rows, each with its row number (_row: what select.rows and the edit commands take), its feature id (_id: what labels.move takes) and a layer's location (_lon, _lat); a field named like one of these, or _computed when expressions are given, is given as field:<name> (field:field:<name> where that is a field's name too).",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -140,9 +140,9 @@ pub fn defs() -> Vec<ToolDef> {
                             "properties": {"name": {"type": "string"}, "expression": {"type": "string"}},
                             "required": ["name", "expression"]
                         },
-                        "description": "Named expressions in the same language as where. Values appear under _computed in each returned row. Missing values are null and sort last in either direction. Evaluation errors stop the call."
+                        "description": "Named expressions in the same language as where. Values appear under _computed in each returned row. Missing values are null and sort last in either direction. An evaluation error stops the call: in the expression order_by names, on any matching row; in the others, on a returned row."
                     },
-                    "order_by": {"type": "string", "description": "Sort by a field or expression name. An exact expression name takes precedence over an ASC or DESC suffix."},
+                    "order_by": {"type": "string", "description": "Sort by a field or expression name. An expression name takes precedence over a field of the same name, and an exact expression name over an ASC or DESC suffix."},
                     "descending": {"type": "boolean"},
                     "selected": {"type": "boolean", "description": "Only the selected rows"},
                     "limit": {"type": "integer", "description": "At most this many rows (default 20, at most 200)"}
@@ -413,6 +413,9 @@ fn draw_map(s: &mut Session, region: Option<[f64; 4]>, asked: (Option<f64>, Opti
         }
     };
     let (camera, view_size) = (s.map().camera, s.view_size);
+    // A region isn't the map's view: its tiles failing or loading leave the status `map.tiles`
+    // gives for the view as it was (#4201).
+    let _off_view = fitted.is_some().then(rustgis_engine::render::rustgis_tiles::status::off_view);
     let drawn = draw_within(asked_w, asked_h, max, |w, h| {
         if let Some(e) = &fitted {
             // Fitted at the picture's own size, which the image then keeps.
@@ -560,7 +563,7 @@ pub(crate) struct CommandCompletion {
     said: Said,
 }
 impl CommandCompletion {
-    pub(crate) fn capture(s: &Session) -> Self {
+    pub(crate) fn capture(s: &mut Session) -> Self {
         Self { before: layer_snap(s), said: Said::now(s) }
     }
     /// Retains preparation notices before a wait; unrelated notices during the wait are excluded.
@@ -568,8 +571,9 @@ impl CommandCompletion {
         self.said.earlier_notices = self.said.notices(s);
         self.said.earlier_losses = losses_since(s, &self.said);
     }
-    pub(crate) fn resume(&mut self, s: &Session) {
+    pub(crate) fn resume(&mut self, s: &mut Session) {
         self.before = layer_snap(s);
+        s.settle_notices();
         self.said.mark = s.notice_mark();
         self.said.given = s.losses_given().to_vec();
     }
@@ -626,6 +630,9 @@ fn pending_script_edit(s: &Session, result: &Value) -> bool {
 
 fn pending_edit(s: &Session, id: &str, result: &Value) -> bool {
     result.get("pending").and_then(Value::as_bool) == Some(true)
+        // A raster added now whose overview is still being read (`overviewOf`): the edit and its
+        // Undo step are made, and its pixels landing makes none, so the reply can still be undone.
+        && !result.get("overviewOf").is_some_and(|overview| !overview.is_null())
         && s.registry.get(id).map_or_else(|| id.starts_with(rustgis_engine::plugins::PREFIX), |spec| spec.changes_project())
 }
 
@@ -676,6 +683,7 @@ const MAX_DEPTH: usize = 16;
 /// `pmtiles:…@`) replaced by its plain address. Commands return the bound addresses the app needs
 /// to use a connection's login; the model and MCP clients get only the public ones. Active
 /// raw secrets are scrubbed too, including an echo with no wrapper in the result.
+/// `public_attribute_text` runs the same steps on a bounded prefix: keep the two in step.
 fn public_text(text: String) -> String {
     rustgis_engine::sources::scrub_s3_wrappers(&rustgis_engine::render::rustgis_tiles::logins::scrub(&text))
 }
@@ -997,7 +1005,9 @@ struct Said {
 }
 
 impl Said {
-    fn now(s: &Session) -> Self {
+    /// What a frame found before the run is said first, as it isn't the run's.
+    fn now(s: &mut Session) -> Self {
+        s.settle_notices();
         Self { mark: s.notice_mark(), given: s.losses_given().to_vec(), earlier_notices: Vec::new(), earlier_losses: Vec::new() }
     }
     fn notices(&self, s: &Session) -> Vec<String> {
@@ -1280,7 +1290,7 @@ fn search_commands(s: &Session, a: &Value) -> Result<Value, String> {
                 (c.id.to_lowercase(), c.label.to_lowercase(), c.location.to_lowercase(), c.params.to_lowercase());
             let sc = score(&words, &[&id, &label, &loc, &params]);
             (sc > 0).then(|| {
-                (sc, json!({"id": c.id, "label": c.label, "location": c.location, "params": c.params, "changesProject": c.changes_project()}))
+                (sc, json!({"id": c.id, "label": c.label, "location": c.location, "params": s.command_help(c), "changesProject": c.changes_project()}))
             })
         })
         .collect();
@@ -1431,6 +1441,7 @@ fn read_features(s: &Session, a: &Value) -> Result<Value, String> {
         } else {
             (by, descending)
         };
+        // `exact` matched the whole text; once a suffix is taken off, the rest may name one too.
         let key = if let Some((alias, expr)) = exact.or_else(|| expressions.iter().find(|(alias, _)| *alias == by)) {
             ReadOrder::Expression(alias, expr)
         } else {
@@ -1704,6 +1715,8 @@ pub fn context(s: &Session) -> String {
             line.push_str(&format!(", unavailable: {e}"));
         } else if !t.draws() {
             line.push_str(", hidden by the time slider (no date in its window)");
+        } else if let Some(fe) = rustgis_engine::render::tile_fetch_error(t) {
+            line.push_str(&format!(", {}", clip(rustgis_engine::Session::redacted(&fe).as_str(), 200)));
         }
         if t.opacity < 1.0 {
             line.push_str(&format!(", opacity {:.2}", t.opacity));
@@ -1716,6 +1729,44 @@ pub fn context(s: &Session) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A command's help says how its `path` is read (#4045), in `search_commands` as in
+    /// `info.commands`, and only where `path` names a file here. The search scores the
+    /// description alone: a query of the sentence's words ranks the commands as their own
+    /// descriptions do.
+    #[test]
+    fn a_commands_path_help_is_listed_but_not_searched() {
+        use rustgis_engine::cmd::given_paths::PATH_HELP;
+        let mut s = Session::new(rustgis_engine::Project::default());
+        let found = search_commands(&s, &json!({"query": "layer.addData"})).unwrap();
+        let hit = found["commands"].as_array().unwrap().iter().find(|c| c["id"] == "layer.addData").unwrap();
+        assert!(hit["params"].as_str().unwrap().ends_with(PATH_HELP), "{hit}");
+        let all = s.run("info.commands", &Value::Null).unwrap();
+        let listed = |id: &str| all.as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["params"].as_str().unwrap().to_string();
+        assert!(listed("project.saveAs").ends_with(PATH_HELP));
+        // A bucket prefix, a program, and a command with no path.
+        for id in ["sourcecoop.list", "gp.setGeolibre", "map.zoomFull"] {
+            assert!(!listed(id).contains(PATH_HELP), "{id}");
+        }
+        let query = json!({"query": "home folder saved relative path", "limit": 40});
+        let words = words(&query).unwrap();
+        let mut expected: Vec<(usize, &str)> = s
+            .registry
+            .commands
+            .iter()
+            .filter(|c| !matches!(c.id, "gp.finish" | "info.commands") && s.extensions().blocks(c.id).is_none())
+            .map(|c| {
+                let fields = [c.id, c.label, c.location, c.params].map(str::to_lowercase);
+                (score(&words, &fields.each_ref().map(String::as_str)), c.id)
+            })
+            .filter(|(sc, _)| *sc > 0)
+            .collect();
+        expected.sort_by_key(|h| std::cmp::Reverse(h.0));
+        let found = search_commands(&s, &query).unwrap();
+        let ids: Vec<&str> = found["commands"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!(found["matches"], expected.len());
+        assert_eq!(ids, expected.iter().take(40).map(|h| h.1).collect::<Vec<_>>());
+    }
+
     #[test]
     fn pending_add_url_in_script_run_command_blocks_reply_undo() {
         let mut s = Session::new(rustgis_engine::Project::default());
@@ -1724,6 +1775,21 @@ mod tests {
         assert_eq!(result["ran"][0]["result"]["pending"], true);
         let call = ToolCall { id: "script".into(), name: "run_command".into(), args: json!({"command": "script.run", "params": params}) };
         assert!(pending_call_edit(&s, &call, &result));
+    }
+
+    /// A large GeoTIFF added while its overview is still read (`"pending": true` with the layer
+    /// and `overviewOf`) is an edit already made, with its Undo step: it doesn't block reply undo.
+    #[test]
+    fn a_raster_added_before_its_overview_does_not_block_reply_undo() {
+        let s = Session::new(rustgis_engine::Project::default());
+        let added = json!({"layer": 1, "name": "scene", "width": null, "height": null, "bands": 4, "overviewOf": [125274, 118107], "pending": true});
+        assert!(!pending_edit(&s, "layer.addData", &added));
+        let call = ToolCall {
+            id: "add".into(),
+            name: "run_command".into(),
+            args: json!({"command": "layer.addData", "params": {"path": "scene.tif"}}),
+        };
+        assert!(!pending_call_edit(&s, &call, &added));
     }
 
     #[test]

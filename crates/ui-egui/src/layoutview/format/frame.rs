@@ -1,12 +1,13 @@
 //! A map frame's Format rows, its grid, extent indicator and border.
 
+use super::GRID_CRS;
 use super::*;
 use crate::RustGisApp;
 use crate::widgets::Dragged;
 use egui::{Ui, vec2};
 use rustgis_engine::map::layout::{
-    CoordFormat, DmsParts, Element, ElementKind, Grid, GridDash, GridKind, GridStyle, GridSuffix, Layout, MAX_FRAME_SCALE, MAX_GRID_WIDTH,
-    MAX_SECTIONS, MAX_TICK_MM, MIN_FRAME_SCALE, Orientation, Section, SectionLine,
+    CoordFormat, DmsParts, Element, ElementKind, FrameShape, Grid, GridDash, GridKind, GridStyle, GridSuffix, Layout, MAX_FRAME_SCALE,
+    MAX_GRID_WIDTH, MAX_GRIDS, MAX_SECTIONS, MAX_TICK_MM, MIN_FRAME_SCALE, Orientation, Section, SectionLine,
 };
 use serde_json::{Value, json};
 
@@ -137,16 +138,24 @@ fn section_rows(
     add
 }
 
-/// A map frame's grid options; `set` sends the changed ones (`false` removes the grid). A first
-/// grid's (not `second`) end with its second grid's.
-fn grid_properties(app: &mut RustGisApp, ui: &mut Ui, grid: Option<&Grid>, li: usize, id: u32, set: &dyn Fn(&mut RustGisApp, Value)) {
+/// The options of a map frame's grid at `n` (from 0); `set` sends the changed ones. A frame with one
+/// grid or none (`alone`) turns it on and off here (`set` of `false` removes it). A first grid's
+/// (not `second`) end with its second grid's, which is always turned on and off here.
+fn grid_properties(
+    app: &mut RustGisApp,
+    ui: &mut Ui,
+    grid: Option<&Grid>,
+    (li, id): (usize, u32),
+    (n, alone): (usize, bool),
+    set: &dyn Fn(&mut RustGisApp, Value),
+) {
     let second = id & SECOND_GRID != 0;
     let mut on = grid.is_some();
-    if ui.checkbox(&mut on, tl!(if second { "Show a second grid" } else { "Show grid" })).changed() {
+    if (alone || second) && ui.checkbox(&mut on, tl!(if second { "Show a second grid" } else { "Show grid" })).changed() {
         set(app, json!(on));
     }
     let Some(g) = grid else { return };
-    grid_rows(app, ui, g, li, id, set);
+    grid_rows(app, ui, g, (li, id, n), set);
     if g.labels {
         let own = g.text.color.unwrap_or(rustgis_engine::map::Rgba::rgb(0x20, 0x20, 0x20));
         egui::CollapsingHeader::new(tl!("Grid label type")).id_salt(("grid_type", id)).show(ui, |ui| {
@@ -162,20 +171,26 @@ fn grid_properties(app: &mut RustGisApp, ui: &mut Ui, grid: Option<&Grid>, li: u
                     .small()
                     .weak(),
             );
-            grid_properties(app, ui, g.second.as_deref(), li, id | SECOND_GRID, &|app, v| set(app, json!({"second": v})));
+            grid_properties(app, ui, g.second.as_deref(), (li, id | SECOND_GRID), (n, true), &|app, v| set(app, json!({"second": v})));
         });
     }
 }
 
 /// A grid's rows of options: its type, step, lines, ticks and labels.
-pub(super) fn grid_rows(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, li: usize, id: u32, set: &dyn Fn(&mut RustGisApp, Value)) {
+pub(super) fn grid_rows(
+    app: &mut RustGisApp,
+    ui: &mut Ui,
+    g: &Grid,
+    (li, id, n): (usize, u32, usize),
+    set: &dyn Fn(&mut RustGisApp, Value),
+) {
     // Each number kept across a drag until it is let go (#607).
-    let key = |field: &str| egui::Id::unique(("grid_drag", id, field));
+    let key = |field: &str| egui::Id::unique(("grid_drag", id, n, field));
     let measured = g.kind == GridKind::Measured;
-    egui::Grid::new(("grid_props", id)).num_columns(2).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
+    egui::Grid::new(("grid_props", id, n)).num_columns(2).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
         // Latitudes and longitudes, or eastings and northings (ArcGIS Pro's measured grid).
         let input_label = ui.label(tl!("Type"));
-        egui::ComboBox::from_id_salt(("grid_kind", id))
+        egui::ComboBox::from_id_salt(("grid_kind", id, n))
             .selected_text(tl!(g.kind.label()))
             .show_ui(ui, |ui| {
                 for v in GridKind::ALL {
@@ -188,42 +203,50 @@ pub(super) fn grid_rows(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, li: usize, 
             .labelled_by(input_label.id);
         ui.end_row();
         if measured {
-            crs_row(app, ui, g, li, id, set);
+            crs_row(app, ui, g, (li, id, n), set);
         }
-        let input_label = ui.label(tl!("Interval"));
-        let mut step = g.step;
-        let drag = Dragged::lend(ui, key("step"), &mut step);
+        // The step between the lines up (longitudes, eastings), then the one across, which an MGRS
+        // grid hasn't: 0 there takes the first's.
         let (most, speed) = if measured {
             (rustgis_engine::map::layout::MAX_MEASURED_STEP, 10.0)
         } else {
             (rustgis_engine::map::layout::MAX_GRATICULE_STEP, 0.05)
         };
-        let r = ui
-            .add(
-                egui::DragValue::new(&mut step)
-                    .update_while_editing(false)
-                    .range(0.0..=most)
-                    .speed(speed)
-                    .max_decimals(4)
-                    .custom_formatter(|v, _| {
-                        if v <= 0.0 {
-                            tl!("Auto").to_string()
-                        } else if measured {
-                            // (The system's units: metres for UTM.)
-                            format!("{v}")
-                        } else {
-                            format!("{v}°")
-                        }
-                    }),
-            )
-            .on_hover_text(if measured { tl!("In the coordinate system's units: metres for UTM.") } else { tl!("In degrees.") })
-            .labelled_by(input_label.id);
-        if drag.settled(ui, &r, &mut step) && (step - g.step).abs() > 1e-9 {
-            set(app, json!({"step": step}));
+        for (name, param, current) in [(tl!("Interval"), "step", g.step), (tl!("Interval across"), "stepY", g.step_y.unwrap_or(0.0))] {
+            if param == "stepY" && g.mgrs {
+                continue;
+            }
+            let input_label = ui.label(name);
+            let mut step = current;
+            let drag = Dragged::lend(ui, key(param), &mut step);
+            let none = if param == "stepY" { tl!("Same") } else { tl!("Auto") };
+            let r = ui
+                .add(
+                    egui::DragValue::new(&mut step)
+                        .update_while_editing(false)
+                        .range(0.0..=most)
+                        .speed(speed)
+                        .max_decimals(4)
+                        .custom_formatter(|v, _| {
+                            if v <= 0.0 {
+                                none.to_string()
+                            } else if measured {
+                                // (The system's units: metres for UTM.)
+                                format!("{v}")
+                            } else {
+                                format!("{v}°")
+                            }
+                        }),
+                )
+                .on_hover_text(if measured { tl!("In the coordinate system's units: metres for UTM.") } else { tl!("In degrees.") })
+                .labelled_by(input_label.id);
+            if drag.settled(ui, &r, &mut step) && (step - current).abs() > 1e-9 {
+                set(app, json!({ param: step }));
+            }
+            ui.end_row();
         }
-        ui.end_row();
         let input_label = ui.label(tl!("Style"));
-        egui::ComboBox::from_id_salt(("grid_style", id))
+        egui::ComboBox::from_id_salt(("grid_style", id, n))
             .selected_text(tl!(g.style.label()))
             .show_ui(ui, |ui| {
                 for v in GridStyle::ALL {
@@ -596,9 +619,10 @@ fn halo_row(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, id: u32, set: &dyn Fn(&
 
 /// A measured grid's coordinate system, typed (EPSG:25832, WKT or a PROJ string) and set when the
 /// field is left; empty is the map's when projected, else the UTM zone at the frame's centre.
-fn crs_row(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, li: usize, id: u32, set: &dyn Fn(&mut RustGisApp, Value)) {
+fn crs_row(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, (li, id, n): (usize, u32, usize), set: &dyn Fn(&mut RustGisApp, Value)) {
     let input_label = ui.label(tl!("Coordinate system"));
-    let key = (li, id, Field::Own("crs"));
+    // `n` is below MAX_GRIDS (the pane lists that many); the bound is explicit, not a panic.
+    let key = (li, id, Field::Own(GRID_CRS[n.min(GRID_CRS.len() - 1)]));
     let current = g.crs.clone().unwrap_or_default();
     let mut buf = draft(app, &key, &current);
     let (hint, help) = if g.mgrs {
@@ -628,7 +652,7 @@ fn crs_row(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, li: usize, id: u32, set:
 
 /// A map frame's rows in the grid.
 pub(super) fn frame_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Element, update: &dyn Fn(&mut RustGisApp, Value)) {
-    let ElementKind::MapFrame { map, scale, bearing, pitch, .. } = &e.kind else { return };
+    let ElementKind::MapFrame { map, scale, bearing, pitch, shape, .. } = &e.kind else { return };
     let id = e.id;
     let drag_key = |field: &str| number_key(li, id, field);
     let input_label = ui.label(tl!("Map"));
@@ -645,6 +669,7 @@ pub(super) fn frame_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Eleme
         .response
         .labelled_by(input_label.id);
     ui.end_row();
+    frame_shape_rows(app, ui, (li, id), map, shape, update);
     let input_label = ui.label(tl!("Scale 1:"));
     let mut sc = *scale;
     let speed = sc * 0.01;
@@ -674,6 +699,74 @@ pub(super) fn frame_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Eleme
             .labelled_by(input_label.id);
         if drag.settled(ui, &r, &mut v) && (v - current).abs() > 1e-6 {
             update(app, json!({key: v}));
+        }
+        ui.end_row();
+    }
+}
+
+/// A map frame's shape (#3457): a rectangle, circle or ellipse, or the polygons of one of its map's
+/// layers, those a filter picks when one is typed. A polygon or lasso is drawn with the layout's
+/// tools, so it is shown here but not offered. The layers offered are those a frame can take its
+/// shape from, as a block diagram takes polygons (`walls_layer`): polygons, held whole, and the only
+/// layer of their name.
+fn frame_shape_rows(
+    app: &mut RustGisApp,
+    ui: &mut Ui,
+    (li, id): (usize, u32),
+    map: &str,
+    shape: &FrameShape,
+    update: &dyn Fn(&mut RustGisApp, Value),
+) {
+    let input_label = ui.label(tl!("Shape"));
+    let layers: Vec<String> = app
+        .session
+        .project
+        .maps
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(map))
+        .map(|m| {
+            m.layers.iter().filter(|l| rustgis_engine::render::terrain::walls_layer(m, &l.name).is_some()).map(|l| l.name.clone()).collect()
+        })
+        .unwrap_or_default();
+    let current = match shape {
+        FrameShape::Rectangle => tl!("Rectangle").to_string(),
+        FrameShape::Circle => tl!("Circle").to_string(),
+        FrameShape::Ellipse => tl!("Ellipse").to_string(),
+        FrameShape::Polygon(_) => tl!("Polygon").to_string(),
+        FrameShape::Layer { layer, .. } => crate::i18n::fmt("Polygons of {layer}", &[("layer", layer.as_str())]),
+    };
+    egui::ComboBox::from_id_salt(("frame_shape", id))
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for (label, name, own) in [
+                (tl!("Rectangle"), "rectangle", FrameShape::Rectangle),
+                (tl!("Circle"), "circle", FrameShape::Circle),
+                (tl!("Ellipse"), "ellipse", FrameShape::Ellipse),
+            ] {
+                if ui.selectable_label(*shape == own, label).clicked() {
+                    update(app, json!({"shape": name}));
+                }
+            }
+            for layer in &layers {
+                let on = matches!(shape, FrameShape::Layer { layer: l, .. } if l.eq_ignore_ascii_case(layer));
+                let label = crate::i18n::fmt("Polygons of {layer}", &[("layer", layer.as_str())]);
+                // Its own layer picked again keeps its filter.
+                if ui.selectable_label(on, label).clicked() && !on {
+                    update(app, json!({"shape": {"layer": layer}}));
+                }
+            }
+        })
+        .response
+        .labelled_by(input_label.id)
+        .on_hover_text(tl!("A polygon layer of the frame's map gives the frame its outline, following the map."));
+    ui.end_row();
+    // Which of its polygons, in the language of queries; empty: all of them.
+    if let FrameShape::Layer { layer, filter } = shape {
+        let input_label = ui.label(tl!("Filter"));
+        let current = filter.clone().unwrap_or_default();
+        let hint = tl!("All its polygons");
+        if let Some(typed) = hinted_text_field(app, ui, (li, id, super::SHAPE_FILTER), &current, false, Some(hint), input_label.id) {
+            update(app, json!({"shape": {"layer": layer, "where": typed}}));
         }
         ui.end_row();
     }
@@ -789,10 +882,61 @@ pub(super) fn frame_sections(
             });
         }
     }
-    if let ElementKind::MapFrame { grid, .. } = &e.kind {
+    if let ElementKind::MapFrame { .. } = &e.kind {
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(tl!("Grid")).id_salt(("frame_grid", id)).default_open(grid.is_some()).show(ui, |ui| {
-            grid_properties(app, ui, grid.as_ref(), li, id, &|app, g| update(app, json!({"grid": g})));
+        let grids: Vec<Grid> = e.kind.grid_list().take(MAX_GRIDS).cloned().collect();
+        egui::CollapsingHeader::new(tl!("Grid")).id_salt(("frame_grid", id)).default_open(!grids.is_empty()).show(ui, |ui| {
+            // The first grid's changes are sent as a frame's only grid's always were, without "index".
+            let set = |app: &mut RustGisApp, n: usize, mut g: Value| {
+                if n > 0 {
+                    // A later grid is named: without a place the change would land on the first.
+                    let Some(options) = g.as_object_mut() else { return };
+                    options.insert("index".into(), n.into());
+                }
+                update(app, json!({"grid": g}));
+            };
+            if grids.len() < 2 {
+                grid_properties(app, ui, grids.first(), (li, id), (0, true), &|app, g| set(app, 0, g));
+            } else {
+                let mut removed = false;
+                for (n, g) in grids.iter().enumerate() {
+                    if removed {
+                        break;
+                    }
+                    let title = crate::i18n::fmt("Grid {n}", &[("n", &(n + 1).to_string())]);
+                    egui::CollapsingHeader::new(title).id_salt(("frame_grid_n", id, n)).default_open(true).show(ui, |ui| {
+                        if ui.button(crate::i18n::fmt("Remove Grid {n}", &[("n", &(n + 1).to_string())])).clicked() {
+                            // What is being typed goes to its own grid first, while the grids
+                            // still sit where it was typed.
+                            let keys = GRID_CRS.map(|f| (li, id, Field::Own(f)));
+                            crate::layoutview::save_fields(app, keys.to_vec());
+                            let off = json!({"layout": li, "kind": "grid", "frame": id, "index": n, "off": true});
+                            // Only a removal that happened moves the texts: the removed grid's
+                            // refused text goes with it, a later grid's moves up with that grid, to
+                            // be corrected where it now is. A refused one (a locked frame) moves none.
+                            if app.run("layout.addElement", off).is_ok() {
+                                for (k, this) in keys.iter().enumerate().skip(n) {
+                                    app.layout.sent.remove(this);
+                                    if let Some(mut sent) = keys.get(k + 1).and_then(|next| app.layout.sent.remove(next)) {
+                                        // Its row isn't drawn again this frame: kept by `save_drafts` all the same.
+                                        sent.drawn = true;
+                                        app.layout.sent.insert(this.clone(), sent);
+                                    }
+                                }
+                            }
+                            removed = true;
+                        }
+                        // The grids moved up: their rows are drawn again from the next frame.
+                        if removed {
+                            return;
+                        }
+                        grid_properties(app, ui, Some(g), (li, id), (n, false), &|app, g| set(app, n, g));
+                    });
+                }
+            }
+            if (1..MAX_GRIDS).contains(&grids.len()) && ui.button(tl!("Add Grid")).clicked() {
+                set(app, grids.len(), json!({}));
+            }
         });
     }
     if let ElementKind::MapFrame { sections, .. } = &e.kind {
@@ -832,6 +976,25 @@ pub(super) fn frame_sections(
                 let drag = drag_key(&format!("extentWidth{of}"));
                 let line = Outline { key: "extentIndicator", drag, color: i.color, width: i.width, range };
                 outline_rows(app, ui, ("indicator_props", id, of), line, None, &one);
+                // What the outline encloses, under it (#4019): off, or a colour (the outline's, a
+                // quarter solid, to begin with).
+                ui.horizontal_wrapped(|ui| {
+                    let mut filled = i.fill.is_some();
+                    let check = ui.checkbox(&mut filled, tl!("Fill"));
+                    if check.changed() {
+                        let start = rustgis_engine::map::Rgba([i.color.0[0], i.color.0[1], i.color.0[2], 0x40]);
+                        one(app, json!({"extentIndicator": {"fill": filled.then(|| start.hex())}}));
+                    }
+                    if let Some(fill) = i.fill {
+                        // The fill's colour; its alpha is the opacity, so a clear fill draws nothing.
+                        let (resp, picked) = crate::widgets::rgba_button(ui, fill);
+                        let resp = resp.labelled_by(check.id);
+                        if let Some(c) = picked {
+                            crate::widgets::one_step_per_press(app, &resp);
+                            one(app, json!({"extentIndicator": {"fill": c.hex()}}));
+                        }
+                    }
+                });
                 ui.push_id(of, |ui| {
                     if ui.button(tl!("Remove Extent Indicator")).clicked() {
                         let remove = if several { json!({"of": of, "remove": true}) } else { json!(false) };

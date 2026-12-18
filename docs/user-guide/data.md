@@ -28,6 +28,7 @@ Formats](data-formats.md).
 | ASCII grid (`.asc`, with an optional `.prj`) | Yes | No |
 | GRIB editions 1 and 2, simple packing and GRIB2's complex packing on latitude/longitude grids (`.grb`, `.grib`, `.grb2`, `.grib2`) | Yes | No |
 | SRTM height tiles (`.hgt`) and DTED (`.dt0`–`.dt2`) | Yes | No |
+| GrADS gridded binary (a `.ctl` descriptor and the data file it names) | Yes (by path on the desktop, command line and Python; by address) | By address (the same download path; not yet tried in a browser) |
 | Unreferenced TIFF and PNG scans; JPEG with `"as": "scan"` | Yes | GeoTIFF after georeferencing |
 | PDF pages: GeoPDFs placed by their coordinates, other pages as scans; a page with PDF layers as a group of them | Yes (desktop, command line and Python) | GeoTIFF after georeferencing |
 | Through GDAL: JPEG 2000, ERDAS Imagine, NetCDF, HDF, ENVI, SAGA… | Yes (desktop, when GDAL is installed) | No |
@@ -100,6 +101,10 @@ members that do not resemble tables, including single-column `README.txt` docume
 skipped with a notice. Give `"crs"` when the archive's text tables use projected coordinates.
 A zipped File Geodatabase must be unzipped first: on the desktop, add the
 `.gdb` folder. The archive reader says this when it finds one, including beside readable files.
+An ArcGIS Pro package (a project package `.ppkx`, map package `.mpkx` or layer package `.lpkx`)
+is a 7z archive, and ArcMap's `.mpk` and `.lpk` are archives 7-Zip opens too. RustGIS doesn't read
+them yet: unpack the package, with 7-Zip for one, and add the data inside, such as its `.gdb` folder. Add Data, Open Project and the
+command line say this when given one.
 
 **Home › Add › Add Data › Delimited Text…** asks for a CSV or a spreadsheet first, then lists its columns to pick the x and y (or WKT)
 ones from, with the coordinate system (such as `EPSG:2263`) and the separator (changing it reads
@@ -141,8 +146,20 @@ the table's name beside it (`input_name`). The **XY Table To Point** tool
 ([Geoprocessing](analysis.md), and a table's right-click menu) makes points of a table already in
 the project, from two fields of coordinates and their coordinate system. The points keep the table's
 numbers, held in that system, which exports use by default; a row whose numbers have no place in
-longitude/latitude gets no point. In a text field a single comma is the decimal separator
-(`1,234` is 1.234); thousands separators are not read.
+longitude/latitude gets no point. In a coordinate field of text, XY Table To Point reads a single
+comma as the decimal separator (`1,234` is 1.234) and never reads thousands separators; that is
+separate from how a delimited-text file's columns are read, below.
+
+**Numbers written with thousands separators.** A delimited-text column whose values are all
+plain numbers or grouped numbers (`"12,345"`, `"1,234,567.5"`, or `"1.234.567,5"` with `.` as the
+group mark) is read as a numeric field when the whole column fits one convention and at least one
+value only that convention allows: two or more groups, both marks, or a value the other
+convention can't read (`1.5` beside `1,234` makes the comma the thousands separator). A notice
+says so: `'affected': read as numbers, ',' taken as thousands separator (3 values)`. A column of
+single groups only (`1,234` and `5,678`: 1234 or 1.234) stays text, and so does a column that mixes
+grouped numbers with other text; the notice says why. A column grouped with `.` and holding no
+decimal comma (`100.200.300`, more often a code than a number) stays text without a notice, as do
+columns with no grouped-looking value.
 
 **Use a polygon's published interior point.** To place TIGER interior points, run **XY Table
 To Point** with the polygon layer as **Input Table**. Set **X Field** to `INTPTLON` and **Y Field**
@@ -361,7 +378,7 @@ The geometry calculator fills a new double field or an existing numeric field wi
 perimeter, length or point X/Y, for all or selected features; areas can also be Thai rai, or a
 title deed's rai-ngan-square wa as text. Point coordinates can be WGS 84
 degrees or a supported projected EPSG system's units. Areas, perimeters and lengths measure on
-the WGS 84 ellipsoid; how full-turn rings (globe-wide bands) and rings split at the antimeridian
+the WGS 84 ellipsoid, or planar in a projected system given as `epsg` (see [Editing](editing.md)); how full-turn rings (globe-wide bands) and rings split at the antimeridian
 are measured, and the exception for polar rings, are under
 [Geoprocessing](analysis.md#geoprocessing-tools).
 See [Editing](editing.md) for field
@@ -513,6 +530,21 @@ type, points on top, and empty tables (such as the TIGER geocoder's) are left ou
 their ids between views: the table's integer primary key, else the row's place in the table (the
 rows of a view or a partitioned table without a key are numbered as read, so theirs can change
 between views).
+
+A definition query ([expression](expressions.md)) on a layer read a view at a time is sent to the server with
+each view, for the part of it that means exactly the same there: comparisons of whole-number,
+decimal and text fields with a value, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `IS NULL` and `LIKE`
+(text compared ignoring case, as the expression does, for values in ASCII). Only the rows
+matching what the server takes cross the network, and a sample of a crowded view is a sample of
+those. When it takes all of the query, they are the matches; the layer still checks a `LIKE`
+again, as the expression can answer a very long one differently. The rest of a query (functions,
+arithmetic, dates, `<` and `>` on text, text outside ASCII) is applied to the rows each view reads.
+A crowded view can leave matches out either way, and `layer.definitionQuery` says so.
+
+**Zoom To Layer**, **Full Extent** and a layout's **Zoom Frame** on a filtered table ask the server
+for the extent of the rows the query keeps (`ST_Extent`), within the same 10-second limit as the
+table's other probes. A query the server applies only in part, or a server that doesn't answer in
+time, zooms to the whole table and says why.
 
 `date` columns are read as dates, and `timestamp` and `timestamptz` columns as date-times:
 a `timestamp` stays the wall-clock time it holds, and a `timestamptz` is the instant, shown in UTC
@@ -724,6 +756,11 @@ becomes a layer per type, points on top. Features keep their ids between views f
 integer primary key; a table without one has its rows numbered as read, so theirs can change
 between views.
 
+A definition query on a layer read a view at a time is sent to the server as it is for
+[PostgreSQL](#postgresql-and-postgis), for the same part of it, except a `LIKE` with a backslash.
+Decimals are compared as the numbers RustGIS reads; a condition on a `FLOAT`, `DOUBLE`,
+`BIGINT UNSIGNED`, `YEAR`, `BIT`, `DATE`, `DATETIME` or `TIMESTAMP` column, or a `TINYINT(1)` flag, stays with the layer.
+
 Passwords are never written to the project and last for the session unless you opt in with
 **Remember on this computer** for a named desktop connection. The same exact-address reconnect,
 chooser and Forget rules in [Named connections](#named-connections) apply. `MYSQL_PWD` can serve when you explicitly
@@ -766,6 +803,8 @@ more rows match than a view draws; small tables are loaded whole. Curves are lin
 coordinates converted to longitude/latitude. Only rows with the first non-null geometry's SRID
 are read; give `"crs"` for SRID 0. Mixed geometry families become separate layers. An integer
 primary key provides stable feature ids; without one (including views), ids are numbered as read.
+A definition query on a layer read a view at a time is sent to the server as it is for
+[PostgreSQL](#postgresql-and-postgis), for the same part of it, except a `LIKE`, a list of more than 10 texts, a float too small to be normal, more than 2,000 values, and a `BIT`, `DATE`, `DATETIME`, `DATETIME2`, `SMALLDATETIME` or `DATETIMEOFFSET` column, which the layer applies.
 
 `date` columns are read as dates, and `datetime`, `datetime2` and `smalldatetime` columns as
 date-times without a zone. A `datetimeoffset` keeps its offset. RustGIS keeps times to the
@@ -973,6 +1012,22 @@ rustgis-cli run --cmd 'layer.addData={"path":"stores.csv"}' --cmd 'layer.geocode
 The addresses are sent to the geocoder's server, so the [AI Assistant](assistant.md) asks before
 it geocodes, and plugins need the network permission.
 
+## Read an area from a web file
+
+In **Home › Add › Add Data › From URL…**, enter the address of an indexed FlatGeobuf or a
+GeoParquet with a bbox covering. To load an ordinary vector layer for analysis or editing,
+fill in **Area** with four comma-separated coordinates in the file's coordinate system.
+RustGIS fetches byte ranges from the server and keeps whole features whose bounds touch the box.
+Use a smaller box if the read exceeds its feature or memory limit. If the server cannot serve
+byte ranges or the file lacks a spatial index or covering, RustGIS tries a bounded whole
+download and then reads the box. The notice tells you when it downloaded the whole file.
+
+The CLI, Python and command tools take the same coordinates in `layer.addUrl` as
+`"bbox": [minX, minY, maxX, maxY]`. With a vector box, `"where": "kind = 2"` uses the
+same expression language as Definition Query and filters rows before the feature limit.
+Leave out the box to open the file for drawing by view. In the desktop app, a task, notebook or script
+step can't wait for an area read: add the area on its own first, then run the steps.
+
 ## S3 buckets
 
 An `s3://bucket/key` address works wherever data is added by its address: **Home › Add › Add Data ›
@@ -1091,11 +1146,12 @@ Data Sources** also opens it) gathers the places data comes from:
   service layer or a STAC collection, **Add With Options…** opens the database, service or STAC
   add dialog on it; on a connection, it opens the kind's add dialog. Right-click a connection to
   edit, test, duplicate, copy its address or remove it.
-- **Library**: well-known public sources: OpenStreetMap tiles, EOX Sentinel-2 cloudless and
-  NASA GIBS (WMTS), USGS imagery, topographic and hydrography maps (ArcGIS), GEBCO bathymetry
-  (WMS), swisstopo's maps and imagery (geo.admin.ch) as WMTS tiles and as a WMS (most of its
-  layers answer Identify), Earth Search and Planetary Computer (STAC), and the Natural Earth
-  sample layers.
+- **Library**: well-known public sources: OpenStreetMap tiles, EOX Sentinel-2 cloudless
+  mosaics (2016 as ready tiles under CC BY 4.0; the latest year for non-commercial use only,
+  and the WMTS service), NASA GIBS (WMTS), USGS imagery, topographic and hydrography maps
+  (ArcGIS), GEBCO bathymetry (WMS), swisstopo's maps and imagery (geo.admin.ch) as WMTS tiles
+  and as a WMS (most of its layers answer Identify), Earth Search and Planetary Computer (STAC),
+  and the Natural Earth sample layers.
 
 A click on a file, a web address, a tile layer or a sample adds it at once. The lists are kept
 with the app's preferences, never in a project. They hold no secrets: a web address loses its
@@ -1617,9 +1673,27 @@ as below.
 Geoprocessing tools, other exports and
 **Load All Features** read the whole source. A GeoPackage, FlatGeobuf or GeoParquet file, or a
 Shapefile read in place, is read a chunk at a time, with no limit on its feature count, up to
-4 GiB of features in memory (1 GiB in the web app). Other sources (a large GeoJSON read in
-place, LAS/LAZ, databases, a file by its web address) are read at once, up to 2 million features
-(500,000 in the web app; a source that doesn't report its feature count must have fewer than
+a budget for the features in memory. On the desktop, **Automatic** plans for up to a quarter of
+the computer's memory, between 256 MiB and 4 GiB, taking into account what RustGIS already holds
+and how much memory is free. If total memory is unknown, Automatic uses 4 GiB on the desktop and
+1 GiB in the web app.
+
+Use **Settings › Performance › Whole-Read Memory** to set a custom cap in MiB for subsequent
+reads. On the desktop a custom cap can go past Automatic's quarter: it is given up to
+three-quarters of the computer's memory, less what RustGIS already holds, and no more than is
+free less a margin, so the last quarter stays for drawing and the window. A cap of 256 MiB or
+less is always given in full, and a larger one never gets less than 256 MiB. When the cap is
+more than RustGIS can give, it says so when you set it, and a read it refuses names the smaller
+budget. When it can't determine total memory, the cap is given up to 4 GiB. The web app allows
+caps up to 1,024 MiB to leave space for the rest of the app. The preference is kept with the
+app's settings.
+For a command-line invocation, use `--read-budget-mib N`. In Python use
+`rustgis.Session(read_budget_mib=N)`, or `s.run("gp.readBudget", mib=N)` for an existing session.
+The Python setting applies to the whole process. Use `mib=None` to restore Automatic, or
+`s.run("gp.readBudget")` to see the current setting and budget.
+
+Other sources (a large GeoJSON read in place, LAS/LAZ, databases, a file by its web address)
+are read at once, up to 2 million features (500,000 in the web app; a source that doesn't report its feature count must have fewer than
 that, since a read that reaches the limit is refused). A source past its limit, memory or
 count, is refused rather than processed as a sample, and these limits also apply to a file added
 without streaming (`layer.addData` with `"stream": false`) or given to a geoprocessing tool as a
@@ -1682,8 +1756,18 @@ Add a GeoTIFF or an ASCII grid with **Add Data**, by dropping it on the window, 
 by picking it. Local ASCII grids can be up to 1 GiB; ASCII-grid uploads are limited to 256 MiB in the web app.
 A TIFF or PNG without coordinates opens as a scan to place with **Georeference**; see
 [Supported Data Formats](data-formats.md). An ASCII grid takes its coordinate system from a `.prj`
-file next to it (as a Shapefile does); otherwise, and always for uploads, it must be in
-longitude/latitude degrees, and is read as WGS 84 with a notice. On the desktop, a GDAL `.aux.xml` file next to a raster (`dem.tif.aux.xml`
+file next to it (as a Shapefile does), or from the `crs` parameter of `layer.addData`,
+`layer.addDataBytes` or `layer.addUrl`. An explicit `crs` takes precedence over a `.prj` and is
+kept when the project reopens. Without either, coordinates must fit longitude/latitude degrees
+and are read as WGS 84 with a notice; coordinates outside those degrees are refused. ASCII-grid URLs can
+omit a file extension: the header identifies the format. For example:
+
+```bash
+rustgis-cli run --cmd 'layer.addUrl={"url":"https://example.org/coverage","crs":"EPSG:2180"}'
+```
+
+Desktop file, upload and download reads use the background read queue and can be cancelled.
+On the desktop, a GDAL `.aux.xml` file next to a raster (`dem.tif.aux.xml`
 or `dem.aux.xml`) names its bands from their descriptions, gives the no-data value when the file
 has none, and supplies the band statistics when only an overview of the raster is read. Its
 category names (GDAL's `SetCategoryNames`, one per value) label the classes in the legend of a
@@ -1693,11 +1777,58 @@ of value ranges isn't read, and is said). The band
 descriptions GDAL and rasterio write inside a GeoTIFF (its `GDAL_METADATA` tag) name its bands
 too, a sidecar's taking precedence; a table's names don't replace class names the GeoTIFF itself
 gives, or the sidecar's category names, and a table left unread that way is said.
+A band's scale and offset (GDAL's `scale` and `offset` items in the GeoTIFF's metadata, or
+`<Scale>` and `<Offset>` in its sidecar, which takes precedence) are applied as the raster is read:
+each value becomes `stored × scale + offset`, in the units the file says it means (WaPOR's
+evapotranspiration, stored in tenths of a millimetre, reads as millimetres), and the raster is
+`Float32`. Cells holding the no-data value keep it, and a value scaling takes onto it, or past the
+range of 32-bit floats, has no value and is said. A band whose values are classes or a colour
+table's indexes, every band of a raster with an alpha band, and a scale of 0 or one that isn't a
+number keep their stored values, and that is said. `"scaled": false` on Add Data and
+`layer.addUrl` keeps the stored values. A raster read in place (a cloud-optimised GeoTIFF by its
+address, a large tiled GeoTIFF on this computer) is scaled too: its overview, the map, identify,
+spectral profiles and the tools that read its file all give the values in physical units, and a
+window of one (`"bbox"`) is scaled as well. A raster from a web service (Add Service Layer: a
+GeoTIFF answer or a WCS coverage) and a raster a geoprocessing tool, a GeoLibre tool or a plugin
+makes are scaled in the same way; `"scaled": false` on `service.add` keeps a service's stored values.
+A dated series and a data cube's file, drawn as tile layers, keep their stored values and say so,
+unless `"scaled": true` on Add Data or `layer.addUrl` asks for physical units: the map then draws
+their values scaled, and their stretch and a `range` given with it are in those units. Tile layers
+have no identify. The `map.setTiles` command switches one with `"scaled"`, putting its
+fixed range in the new units. Without a `range` given, that is refused, saying why, when its bands
+shown are scaled differently, its scale is negative, its dates are files of their own (each may
+have its own scale) or its file's header isn't read yet; a `range` given with `"scaled"` is taken
+as is. A layer on the stretch read from its file switches always. A project saved with one drawn
+in physical units requires `raster-scaled`. Embeddings keep their stored values, since they are
+dequantised from them. A raster in a project saved before RustGIS
+applied scales (to a raster read in place, before it applied them to those) opens as it was, with
+its stored values. A Zarr store's CF
+`scale_factor` and `add_offset` are applied as it is read, as before, whatever `"scaled"` says.
 Exporting a raster opened from an overview writes that overview; the results of adding and of
 exporting it (`layer.addData`, `share.exportRaster`) give the full size as `overviewOf`, so scripts
 and the MCP server see it too. A GeoTIFF read in place that is added before its overview is in
 (the desktop app, the browser) answers `"reading": true`, sized by its header when that is in, and
 with `null` for its size and bands until then.
+`raster.info` (Data › Raster Information) also says what is drawn and how the file is stored,
+beside its earlier keys: `stretchSettings` (the stretch's parameters, such as a percent clip's `low`
+and `high`, a standard deviation's `n` or a custom stretch's `min` and `max`, and `dra`);
+`drawnBounds` (the `min` and `max` each drawn band is stretched between, as `"from": "layer"`; for
+a histogram equalization, the range its lookup spans, the values between drawn by their rank rather
+than evenly; with
+DRA on they follow the pixels in view, known only as the map draws, so it says `"from": "view"` with
+`"bands": null`, unless the stretch's bounds are fixed; a layer drawn by classes, a colour table or
+relief has no bands); `extentInCrs` (the extent in the raster's own system, with its `unit`),
+`cellSizeUnit` and `cellSizeText` (the cell size to 12 significant digits, such as `0.2 × 0.2 m`);
+and `file` (`format`, `GeoTIFF` for a TIFF holding GeoTIFF keys and `TIFF` for one placed by a
+world file; `compression`; and `overviews` with the number held `internal`, the images marked as
+reduced-resolution, and an `external` `.ovr` beside the file, named with its levels when its header
+reads and `"read": false`, as its pixels aren't used; a `note` says when a count may be off, as
+past 64 images or at one that couldn't be read, or when the GeoTIFF keys couldn't be read). A GeoTIFF's compression and overviews are read from the header of a file on
+this computer, and only for the app's own commands: for the Assistant, MCP and plugins, as for a web
+address (its query left out) or a layer read in place, `file` gives the format alone with a `note`
+saying why, as it does when the header can't be read. A computed layer's `file` is `null` until the
+project is saved and opened again; after that it is held in the project as a GeoTIFF and reported
+as one.
 `share.exportRaster` writes an untiled GeoTIFF, in strips of rows, with an 8-bit grey band (a
 hillshade, say) as bytes and another single band as 32-bit floats (so is an RGBA raster with a NaN
 colour that isn't see-through); with `"cog": true` it writes a cloud-optimised one: 512-pixel
@@ -1719,6 +1850,13 @@ table can't hold (GDAL drops it too). Either file is classic TIFF when it would 
 uncompressed and BigTIFF when it might not.
 Exported to a file, a cloud-optimised one is written tile by tile, never held whole in memory (the
 browser builds it in memory to download it).
+Which band a plain GeoTIFF holds is the command's `band` (the first by default); `"all"` writes
+every band of a multiband raster that isn't a colour one (a browser download of it is held to the download room):
+
+```
+rustgis-cli run --data Reflectance.tif --cmd 'share.exportRaster={"layer":"Reflectance","path":"reflectance_all.tif","band":"all"}'
+```
+
 GeoTIFFs may be regular or cloud-optimised: grey, RGB(A), palette (coloured by the file's colour
 table, as land cover such as the NLCD is) or multiband, of any pixel type, tiled or striped, and
 compressed with Deflate, LZW, PackBits, JPEG, Zstandard or LERC (alone, or wrapped in Deflate or
@@ -1756,10 +1894,25 @@ In the browser, ETag is visible only if the server exposes it with
 `Access-Control-Expose-Headers`; a hidden header is treated as absent. Use a versioned or
 immutable object address when the server cannot expose a validator.
 
-On the desktop, a tiled GeoTIFF on this computer too large to hold, with overviews, is read in
-place too: the map draws the part in view at the level it needs. Commands that make a raster from
-it read the file again as they run. **Clip** by an extent reads only the part under the extent,
-at the file's full resolution when that part fits. **Indices**, **Raster Functions** (band math,
+On the desktop, a large tiled GeoTIFF with usable overviews opens in place. The map draws tiles
+from the part in view while the overview loads in the background. Cancel in the status bar stops
+the overview read. The map can still draw source tiles within its cache budget.
+
+In the desktop and phone apps, `layer.addData` can return before the overview is ready, with
+`"pending": true` and null `width` and `height`. This applies to every caller in those apps: the
+Add Data dialog, the Assistant, MCP clients attached to the app and plugins. The command line,
+Python and standalone MCP wait and return the completed size. Identify reports a pending
+overview when it can locate the point in the raster. Run Identify again once the overview is
+ready to get the full-resolution values. After Cancel or an overview read failure, use
+**Reload Data** on a linked local raster—or add the remote address again for a remote COG—before
+running Identify or a spectral query on that layer. Reloading a linked local raster waits for its
+overview to finish before drawing the layer again.
+
+Commands that make a raster from a GeoTIFF read in place require the layer's overview to be ready
+before they reread the file as they run: wait for a pending overview to finish, or after Cancel or
+an overview read failure reload a linked local raster (or add a remote COG address again) first.
+**Clip** by an extent reads only the part under the extent, at the file's full resolution
+when that part fits. **Indices**, **Raster Functions** (band math,
 NDVI, remap, threshold, slope, aspect and hillshade, those over a cell's neighbours reading each
 block with the cells around it), the **Function Editor** with those steps, and **Classification
 Tools** (each class's mean summed from the rows of the file under the training polygons, as
@@ -1790,6 +1943,26 @@ With a raster layer selected in Layers, the **Style** and **Data** tabs show its
 | Style › Enhancement | Brightness, contrast, gamma; a tone **Curve** (in the Symbology pane) |
 | Data | Raster information (size, bands, statistics, coordinate system) and Export Raster (GeoTIFF) |
 
+**Classify** draws one band in classes, worked out by the same methods as Graduated Colors, or
+typed by hand with **Manual** (`raster.symbology` with `"method": "manual", "breaks": [5, 10, 15]`):
+each number is a class's upper bound, the band's largest value closes the last class, and at most
+32 classes are made. Fixed bounds keep the classes the same on two rasters, or on a raster and the
+points it was interpolated from. The first manual class's legend row reads "≤ 5", as the band's
+smallest value may lie on either side of its bound. Manual with no `breaks` keeps the layer's
+current Classify breaks on the same band, and changing the mask keeps manual breaks as they are.
+Moving a manual bound keeps the class labels and colours set by hand while there are as many
+classes; with more or fewer, they are dropped and RustGIS says how many. Another colour scheme
+replaces the colours set by hand, and that is said too.
+
+Stretch and the elevation colours in Shaded Relief sample a colour ramp at each value's
+position on the stretch without rounding that position to a 256-step grid. Continuous ramps
+interpolate between their stops, so closely spaced stops remain distinct even over wide custom bounds.
+Qualitative ramps still choose a single swatch without blending, but Stretch and Shaded Relief
+may choose a different swatch near a boundary than older versions that rounded the position.
+Classify keeps its explicit class breaks and swatch assignments.
+The output colour channels are still 8-bit; brightness, contrast, gamma and the tone curve apply
+after the ramp.
+
 **Curve** (`raster.curve`) gives a raster layer a tone curve: points that map the tones it draws
 (0 to 255) to new ones, so you can lift the darkest shadows without greying the lit slopes, or
 steepen only the mid-tones. It acts on the layer's final colours, after its symbology (Shaded
@@ -1799,7 +1972,9 @@ out from its sun alone, so it is close to the drawn one, not equal; with dynamic
 the map stretches the pixels in view, while the histogram reads the whole raster): drag a point to move it,
 double-click to add one, right-click a point to remove it. **Channel** picks the composite (**All**,
 every colour channel) or **Red**, **Green** or **Blue** alone; each channel's own curve applies
-first, then the composite. **Reset** puts the channel back to a straight line, **Reset All** every
+first, then the composite. **All** plots each colour's brightness (its luma), while **Red**,
+**Green** and **Blue** plot the values their own curves take: a pure red shows at 76 under **All**,
+though the composite curve takes its red at 255 and its green and blue at 0. **Reset** puts the channel back to a straight line, **Reset All** every
 channel.
 
 The points are joined by a monotone cubic (Fritsch and Carlson, 1980), so between two points the
@@ -1858,6 +2033,13 @@ offline area's map posts the same notice, and one whose model is downloaded whol
 (an S3 or login-protected address) posts it when the cells land. Several such layers that arrive
 together, or whose cells land at the same moment, share one notice, which counts them and names the
 first five with their values; downloads that finish at different moments each post their own.
+
+In the Symbology pane each of a Shaded Relief's numeric lighting settings is a slider with its value
+beside it, so you can see where the value sits between its ends: drag the slider, or type a value in
+the box. The map redraws, and one Undo step is made, when you let go of the slider or leave the box.
+Z factor and Generalise run on a logarithmic scale, so the small values take as much of the track as
+the large ones. Balanced light and Coloured light are check boxes, and the Rock on steep slopes
+limits keep their number boxes.
 
 **Cast shadows**, on a Shaded Relief layer (`raster.symbology` `"shadow"`, 0 to 1), darkens the
 slopes the terrain hides from the sun as well as those facing away from it: a valley behind a ridge
@@ -1929,7 +2111,7 @@ cast shadows leave of the sun (1 without them); the fill light is added to that.
 share a slope turned fully from the sun keeps: lower draws deeper shadows. With the balanced light,
 `h` is divided by its value on flat ground (`sin altitude`), and the sum is held to at most 1.3
 before the fill light is added: flat ground that sees the whole sky is drawn in the ramp's own colour, the colour the legend
-shows, slopes turned to the sun brighten (each channel clamped to 255) and slopes turned away fall
+shows (with no coloured light; a coloured sun or shadow tints it), slopes turned to the sun brighten (each channel clamped to 255) and slopes turned away fall
 toward `ambient`. A sun within about 0.1° of the horizon lights no flat ground, so there the
 balanced light is drawn as the plain one, with its own ambient; below about 1° the picture changes
 sharply with small changes of altitude, so keep the sun higher with the balanced light. A layout's colour bar shows the
@@ -2014,8 +2196,8 @@ where a channel would be lit past white, the colour is brought back toward the g
 luminance, not clipped alone, so it keeps its brightness. Where the light is brightest, a strongly
 coloured sun washes out to white for the same reason: brightness is kept before hue. On a coloured
 ramp each channel is lit by its own factor, so a light colour far from the ramp's (a blue sun on a
-red ramp) does change its brightness. Each channel is the ramp's colour times *ambient × shadow +
-direct × sun + fill × shadow*.
+red ramp) does change its brightness. Before that pull toward grey, each channel is the ramp's
+colour times *ambient × shadow + direct × sun + fill × shadow*.
 
 The **Coloured light** check box in the Symbology pane turns it on with a sun of `#FFFBF3` and a
 shadow of `#95A7BB`, the tones of a hand-finished relief map, and shows a colour for each. The
@@ -2069,8 +2251,8 @@ with its texture as one more light: the drainage network and the ridges between 
 every scale at once and with no light direction, as [Texture Shading](analysis.md#texture-shading) draws
 them. The layer's texture is the tool's with its defaults (an exponent of 0.5, stretched between
 the 0.5 and 99.5 percentiles of its cells). Its value `t` at each cell is 0 in the deepest valleys
-and 1 on the highest ridges, and the sun's direct light is multiplied by `1 − texture × (1 − t)`, as it is by the light
-its cast shadows leave: the ridges keep the sun, the valleys lose up to the strength of it, and the
+and 1 on the highest ridges, and the sun's direct light is multiplied by `1 − texture × (1 − t)`,
+as it is by the light its cast shadows leave: the ridges keep the sun, the valleys lose up to the strength of it, and the
 ambient light is left as it is. It is of the cells' own heights, so the mask, the Z factor and
 Generalise don't change it, and neither does the sun: moving the sun or changing the strength draws
 at once. It is worked out once for the layer's band, off the map's frame on the desktop, and the
@@ -2087,8 +2269,7 @@ none. When the texture is turned on, moved to another band, or opened with a pro
 map, a layer file or an offline area's map, a notice says how many cells of the band have no value,
 naming the layer (one notice for several layers, with the first five and their counts); a model
 downloaded whole after it opens, from an S3 or login-protected address, says it as its cells
-arrive. A
-value outside 0 to 1 is refused; in a file written by hand it is set to the nearest (past 1, 1;
+arrive. A value outside 0 to 1 is refused; in a file written by hand it is set to the nearest (past 1, 1;
 below 0 or not a number, none) and said as it opens. In a script, `"texture": 0.6` sets it, and
 `null` or 0 removes it; a saved step that sets it needs a RustGIS that draws it
 (`shaded-relief-texture`). It is saved with the project only when set.
@@ -2098,8 +2279,8 @@ degrees), turns the light locally so the major landforms are lit across, as manu
 the Swiss school do. A ridge or scarp running along the light is lit equally on both sides and
 vanishes; with this setting the light turns toward its face, or its back, whichever is nearer the
 sun's azimuth, by at most that many degrees, so one flank comes out lit and the other shaded. The
-landforms are read from the heights generalised with a Gaussian of 8 cells, so gullies don't turn
-the light. Each cell's landform axis is weighted by its generalised slope (fully from 10°, not at
+landforms are read from the heights generalised with a Gaussian of 8 cells, so small gullies barely
+turn the light (a gully tens of cells wide still can). Each cell's landform axis is weighted by its generalised slope (fully from 10°, not at
 all on flat ground) and the axes are smoothed with that weight, so gentle ground follows the slopes
 around it; the turn is worked out from them, at most the setting where a landform runs along the
 light, and smoothed over 4 cells, so the light changes gradually. On
@@ -2139,8 +2320,10 @@ your own way, style one with the Stretch symbology, then click **Save as Default
 alike, take its color scheme, inversion, stretch type and
 resampling (a Custom Min/Max stretch is in one raster's own units, so it can't be saved). **Reset
 Default** goes back to the grey stretch. The app keeps the setting with its preferences, for every
-project; colour images, rasters with their own color table and rasters of a few categories keep
-their own look. Scripts use `raster.setDefaultStyle`, e.g.
+project. New file layers that use default RGB take the stretch and resampling settings. With the
+built-in stretch preference, an RGB-photometric UInt8 raster using bands 1, 2 and 3 displays its
+stored values without percent clipping.
+Palette and classified layers keep their default styles. Scripts use `raster.setDefaultStyle`, e.g.
 `{"ramp": "Viridis", "invert": false, "stretch": "standardDeviation", "n": 2, "resampling": "bilinear"}`,
 `{"fromLayer": true}` or `{"reset": true}`; with no parameters it returns the current setting.
 
@@ -2309,6 +2492,11 @@ RustGIS saves pieces of a project as files you can share and reuse:
 | Task (guided command steps) | `.rgistask` | Analyze › Task, Publish › Save As › Task Item | Analyze › Task › Import Task |
 | Bookmarks (as longitude, latitude and scale) | `.rgisbookmarks` | Home › Navigate › Bookmarks › Export Bookmarks | Home › Navigate › Bookmarks › Import Bookmarks |
 | Layout | `.rgislayout` | Publish › Save Layout File | Home › New Layout › Import Layout |
+
+A style file whose styles use something an older RustGIS would apply them without (picture or
+SVG markers, classes kept in order or switched off, fill levels, label settings such as guide
+lines, weights or stacking) says so in the file: an older release refuses it instead of applying
+the styles without what they use. Other style files are written as before.
 
 Packages are zip files. Project and map packages can newly embed a combined 512 MiB of linked
 raster files on the desktop (128 MiB in the web app); a raster that doesn't fit stays linked.

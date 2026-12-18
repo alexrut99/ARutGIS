@@ -51,6 +51,11 @@ fn minor_values(first: f64, last: f64, step: f64, parts: u32) -> Vec<f64> {
     out
 }
 
+/// The most lines a graticule draws up, and across (the lines across share the budget with the
+/// lines up unless a step across is set, #4019): a step that would take more is widened.
+const MAX_UP_LINES: usize = 200;
+const MAX_ACROSS_LINES: usize = 400;
+
 /// A graticule's lines over `ext` (longitude/latitude), each with its label.
 pub(super) fn graticule_lines(g: &Grid, ext: Extent, lines: &mut Vec<GridLine>) {
     if ext.is_empty() {
@@ -62,6 +67,29 @@ pub(super) fn graticule_lines(g: &Grid, ext: Extent, lines: &mut Vec<GridLine>) 
     } else {
         *[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0].iter().find(|s| span / **s <= 8.0).unwrap_or(&60.0)
     };
+    // A step too fine for the frame would be cut off from its bottom and left, leaving the rest bare:
+    // widened to about `WIDENED_LINES` lines, as a measured grid's is, and said (#4068). Only where
+    // the loops below would cut it, counting the lines as they do. With a step across of its own, each
+    // way is counted and widened along its own side; without, one step serves both, which share the
+    // budget, and is widened over the longer side.
+    let own_y = g.step_y.filter(|y| y.is_finite() && *y > 0.0).map(|y| y.max(0.001));
+    let count = |lo: f64, hi: f64, step: f64| ((hi + step * 1e-9) / step).floor() - (lo / step).floor() + 1.0;
+    let (up, across) = (|s: f64| count(ext.min_x, ext.max_x, s), |s: f64| count(ext.min_y, ext.max_y, s));
+    let wider = |asked: f64, along: f64| if along.is_finite() { nice_step(along * 8.0 / WIDENED_LINES, asked) } else { asked };
+    let asked = step;
+    let step = match own_y {
+        Some(_) if up(asked) > MAX_UP_LINES as f64 => wider(asked, ext.width()),
+        None if up(asked) > MAX_UP_LINES as f64 || up(asked) + across(asked) > MAX_ACROSS_LINES as f64 => wider(asked, span),
+        _ => asked,
+    };
+    // The lines across keep the same step unless a Y step is given.
+    let step_y = own_y.map_or(step, |y| if across(y) > MAX_ACROSS_LINES as f64 { wider(y, ext.height()) } else { y });
+    if step > asked {
+        crate::approximations::grid_step_widened(asked, step, MAX_UP_LINES, false);
+    }
+    if let Some(y) = own_y.filter(|y| step_y > *y) {
+        crate::approximations::grid_step_widened(y, step_y, MAX_ACROSS_LINES, true);
+    }
     // Lines run a little past the frame so they cross its edges rather than end on them.
     let pad = span * 0.02;
     let (lat0, lat1) = ((ext.min_y - pad).max(-89.9), (ext.max_y + pad).min(89.9));
@@ -71,7 +99,7 @@ pub(super) fn graticule_lines(g: &Grid, ext: Extent, lines: &mut Vec<GridLine>) 
     let mut n = 0;
     let first_lon = (ext.min_x / step).floor() * step;
     let mut lon = first_lon;
-    while lon <= ext.max_x + step * 1e-9 && n < 200 {
+    while lon <= ext.max_x + step * 1e-9 && n < MAX_UP_LINES {
         let label = grid_label(g, lon, true, step);
         let labelled = labelled(lon, step, g.label_every);
         lines.push(GridLine { pts: meridian(lon), full: label.clone(), label, lon: true, labelled, minor: false });
@@ -79,23 +107,26 @@ pub(super) fn graticule_lines(g: &Grid, ext: Extent, lines: &mut Vec<GridLine>) 
         n += 1;
     }
     let last_lon = lon - step;
-    let first_lat = (ext.min_y / step).floor() * step;
+    // The step across, when it has one of its own (#4019): it then has a count of its own, so the
+    // lines up don't cut it short; without one the lines share the budget, as they always have.
+    let mut m = if own_y.is_some() { 0 } else { n };
+    let first_lat = (ext.min_y / step_y).floor() * step_y;
     let mut lat = first_lat;
-    while lat <= ext.max_y + step * 1e-9 && n < 400 {
+    while lat <= ext.max_y + step_y * 1e-9 && m < MAX_ACROSS_LINES {
         if lat.abs() <= 90.0 {
-            let label = grid_label(g, lat, false, step);
-            let labelled = labelled(lat, step, g.label_every);
+            let label = grid_label(g, lat, false, step_y);
+            let labelled = labelled(lat, step_y, g.label_every);
             lines.push(GridLine { pts: parallel(lat), full: label.clone(), label, lon: false, labelled, minor: false });
         }
-        lat += step;
-        n += 1;
+        lat += step_y;
+        m += 1;
     }
-    let last_lat = lat - step;
+    let last_lat = lat - step_y;
     let minor = |pts: Vec<Coord>, lon: bool| GridLine { pts, label: String::new(), full: String::new(), lon, labelled: false, minor: true };
     for v in minor_values(first_lon, last_lon, step, g.minor_ticks) {
         lines.push(minor(meridian(v), true));
     }
-    for v in minor_values(first_lat, last_lat, step, g.minor_ticks).into_iter().filter(|v| v.abs() <= 90.0) {
+    for v in minor_values(first_lat, last_lat, step_y, g.minor_ticks).into_iter().filter(|v| v.abs() <= 90.0) {
         lines.push(minor(parallel(v), false));
     }
 }
@@ -109,6 +140,18 @@ pub(super) const WIDENED_LINES: f64 = 50.0;
 /// A measured grid's lines over the frame whose edges are `lonlats`, in the coordinate system of
 /// `tr`: eastings (north–south) and northings, each back in longitude/latitude, with its label.
 pub(super) fn measured_grid_lines(g: &Grid, tr: &rustgis_data::raster::Transformer, lonlats: &[Coord], lines: &mut Vec<GridLine>) {
+    measured_grid_lines_saying(g, tr, lonlats, lines, true);
+}
+
+/// [`measured_grid_lines`], saying a step it widens when `say` (a step the code picked itself, as
+/// the map view's, is no step asked).
+pub(super) fn measured_grid_lines_saying(
+    g: &Grid,
+    tr: &rustgis_data::raster::Transformer,
+    lonlats: &[Coord],
+    lines: &mut Vec<GridLine>,
+    say: bool,
+) {
     let mut ext = Extent::EMPTY;
     for c in lonlats.iter().filter_map(|c| tr.from_lonlat(*c)) {
         ext.expand(c);
@@ -127,7 +170,12 @@ pub(super) fn measured_grid_lines(g: &Grid, tr: &rustgis_data::raster::Transform
         nice_step(span, rustgis_map::layout::MIN_MEASURED_STEP)
     };
     // A step too fine for the frame (a 1 m grid over a country) is widened, not drawn as a blur.
+    let asked = step;
     let step = if span / step > MAX_MEASURED_LINES { nice_step(span * 8.0 / WIDENED_LINES, step) } else { step };
+    // Said of a step asked for, not of one picked for the frame (`step` 0).
+    if say && given > 0.0 && step > asked {
+        crate::approximations::measured_step_widened(asked, step, MAX_MEASURED_LINES as usize, false);
+    }
     let pad = span * 0.02;
     let (x0, x1, y0, y1) = (ext.min_x - pad, ext.max_x + pad, ext.min_y - pad, ext.max_y + pad);
     let back = |x: f64, y: f64| tr.to_lonlat(Coord::new(x, y));
@@ -136,13 +184,27 @@ pub(super) fn measured_grid_lines(g: &Grid, tr: &rustgis_data::raster::Transform
     let northing = |y: f64| -> Vec<Coord> { (0..=48).filter_map(|i| back(x0 + (x1 - x0) * f64::from(i) / 48.0, y)).collect() };
     // Counted too: at coordinates far larger than the step, adding it may not move a line on.
     let most = 2 * MAX_MEASURED_LINES as usize;
-    let first = |min: f64| (min / step).floor() * step;
-    let values = |min: f64, max: f64| -> Vec<f64> {
-        std::iter::successors(Some(first(min)), |v| Some(v + step)).take_while(|v| *v <= max + step * 1e-9).take(most).collect()
+    // The step across, when it has one of its own (#4019), widened as the first is.
+    // (An MGRS grid has one step, whatever a file gives it.)
+    let step_y = match g.step_y.filter(|y| !g.mgrs && y.is_finite() && *y > 0.0) {
+        Some(y) => {
+            let y = y.clamp(rustgis_map::layout::MIN_MEASURED_STEP, rustgis_map::layout::MAX_MEASURED_STEP);
+            let wide = if ext.height() / y > MAX_MEASURED_LINES { nice_step(ext.height() * 8.0 / WIDENED_LINES, y) } else { y };
+            if say && wide > y {
+                crate::approximations::measured_step_widened(y, wide, MAX_MEASURED_LINES as usize, true);
+            }
+            wide
+        }
+        None => step,
     };
-    let (xs, ys) = (values(ext.min_x, ext.max_x), values(ext.min_y, ext.max_y));
+    let values = |min: f64, max: f64, step: f64| -> Vec<f64> {
+        let first = (min / step).floor() * step;
+        std::iter::successors(Some(first), |v| Some(v + step)).take_while(|v| *v <= max + step * 1e-9).take(most).collect()
+    };
+    let (xs, ys) = (values(ext.min_x, ext.max_x, step), values(ext.min_y, ext.max_y, step_y));
     let all: Vec<(f64, bool)> = xs.iter().map(|x| (*x, true)).chain(ys.iter().map(|y| (*y, false))).collect();
     for (v, east) in all {
+        let step = if east { step } else { step_y };
         lines.push(GridLine {
             pts: if east { easting(v) } else { northing(v) },
             label: g.measured_text(v, step, east, false),
@@ -159,7 +221,7 @@ pub(super) fn measured_grid_lines(g: &Grid, tr: &rustgis_data::raster::Transform
         }
     }
     if let (Some(a), Some(z)) = (ys.first(), ys.last()) {
-        for v in minor_values(*a, *z, step, g.minor_ticks) {
+        for v in minor_values(*a, *z, step_y, g.minor_ticks) {
             lines.push(minor(northing(v), false));
         }
     }
@@ -168,6 +230,7 @@ pub(super) fn measured_grid_lines(g: &Grid, tr: &rustgis_data::raster::Transform
 /// A measured grid's lines for the map's own graticule ([`crate::mapgrid`]): each line's points
 /// in longitude and latitude, its label (with a decimal comma or not) and whether it is an
 /// easting. The lines a layout's grid draws ([`measured_grid_lines`]), without its minor ticks.
+#[cfg(test)]
 pub(crate) fn measured_lines(
     g: &Grid,
     tr: &rustgis_data::raster::Transformer,
@@ -175,8 +238,20 @@ pub(crate) fn measured_lines(
     comma: bool,
     lines: &mut Vec<(Vec<Coord>, String, bool)>,
 ) {
+    measured_lines_saying(g, tr, lonlats, comma, lines, true);
+}
+
+/// [`measured_lines`], saying a step it widens when `say`.
+pub(crate) fn measured_lines_saying(
+    g: &Grid,
+    tr: &rustgis_data::raster::Transformer,
+    lonlats: &[Coord],
+    comma: bool,
+    lines: &mut Vec<(Vec<Coord>, String, bool)>,
+    say: bool,
+) {
     let mut all = Vec::new();
-    measured_grid_lines(g, tr, lonlats, &mut all);
+    measured_grid_lines_saying(g, tr, lonlats, &mut all, say);
     lines.extend(all.into_iter().filter(|l| !l.minor).map(|l| (l.pts, decimal(l.label, comma), l.lon)));
 }
 

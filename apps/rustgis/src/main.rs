@@ -1,7 +1,7 @@
 //! RustGIS desktop app.
 //!
 //! `rustgis [project.rgis | data.geojson|csv|shp …] [--sample] [--backend dx12|vulkan|gl|metal]`
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -63,6 +63,8 @@ mod prefs {
         SetAside(PathBuf),
         /// A setting couldn't be saved.
         NotSaved(String),
+        /// The whole-read cap is queued for the next preference retry.
+        ReadBudgetPending,
         /// Settings were saved without the lock other copies of RustGIS share, and why.
         Unlocked(String),
         /// Changes of this many settings, left to save, were dropped in one retry: another copy
@@ -177,6 +179,7 @@ mod prefs {
                 &[("path", &path.display().to_string())],
             ),
             Notice::NotSaved(error) => fmt("Settings could not be saved reliably ({error}).", &[("error", error)]),
+            Notice::ReadBudgetPending => rustgis_ui_egui::read_budget_save_pending(),
             Notice::Overtaken(1) => {
                 fmt("1 setting changed here wasn't saved: another copy of RustGIS saved it since, so that copy's value is kept.", &[])
             }
@@ -207,11 +210,15 @@ mod prefs {
             // `retry_prefs` writes it on a later frame (and `on_exit` at the end).
             save_pref: Some(Box::new(|key: &str, value: &str| match rustgis_engine::prefs::write(key, value) {
                 Ok(rustgis_engine::prefs::Updated::Saved(set_aside)) => saved(Ok(set_aside)),
+                Ok(rustgis_engine::prefs::Updated::Unchanged) => saved(Ok(None)),
                 // Never written over, nor tried again this session; said once for the key.
                 Ok(rustgis_engine::prefs::Updated::Newer) => {
                     if let Some(notice) = rustgis_engine::prefs::newer_notice_once(key) {
                         saved(Err(notice));
                     }
+                }
+                Ok(rustgis_engine::prefs::Updated::Busy) if key == rustgis_engine::READ_BUDGET_KEY => {
+                    notices().push(Notice::ReadBudgetPending);
                 }
                 Ok(_) => {}
                 Err(error) => saved(Err(error)),
@@ -619,10 +626,32 @@ fn append_documents(app: &mut RustGisApp, inbox: &open_documents::Inbox, raw_inp
     }
 }
 
+/// A monitor at `at`, `size` large, both in pixels, in points at `pixels_per_point`, as egui gives
+/// a window's position.
+fn in_points(at: (i32, i32), size: (u32, u32), pixels_per_point: f32) -> egui::Rect {
+    let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 { pixels_per_point } else { 1.0 };
+    egui::Rect::from_min_size(egui::pos2(at.0 as f32 / ppp, at.1 as f32 / ppp), egui::vec2(size.0 as f32 / ppp, size.1 as f32 / ppp))
+}
+
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // The GPU map backend draws inside egui's wgpu pass; hand over the render state.
         self.0.set_render_state(frame.wgpu_render_state().cloned());
+        // A window of its own about to open where it was last: on a monitor still there?
+        if self.0.wants_monitors()
+            && let Some(window) = frame.winit_window()
+        {
+            // Each in its own scale, as a window on it gives its position: a mixed-DPI desktop.
+            let zoom = ctx.zoom_factor();
+            let monitors = window
+                .available_monitors()
+                .map(|m| {
+                    let (at, size) = (m.position(), m.size());
+                    in_points((at.x, at.y), (size.width, size.height), zoom * m.scale_factor() as f32)
+                })
+                .collect();
+            self.0.set_monitors(monitors);
+        }
         #[cfg(target_os = "macos")]
         {
             let titlebar = macos::titlebar();
@@ -632,10 +661,11 @@ impl eframe::App for App {
             }
             self.0.ui.titlebar = titlebar;
         }
-        // Settings that couldn't be read or saved, since the last frame.
+        // Preference notices from the last frame.
         for notice in prefs::take_notices() {
             let text = prefs::text(&notice);
-            self.0.session.notify(text, true);
+            let error = !matches!(notice, prefs::Notice::ReadBudgetPending);
+            self.0.session.notify(text, error);
         }
         self.0.logic(ctx);
         // A command that has ended stays noted while what it started runs in the background.
@@ -770,11 +800,20 @@ impl App {
     }
 }
 
+/// Chooses the interface language before anything on this thread speaks: opening the autosave
+/// store (and saying why it couldn't) comes before `with_services` reads the rest.
+fn choose_startup_language(app: &mut RustGisApp, saved: Option<String>) {
+    if let Some(language) = saved {
+        app.ui.language = language;
+    }
+    rustgis_ui_egui::i18n::set_current(app.chosen_lang());
+}
+
 /// This run's recovery folder, `recovery` in the app-data folder `data` (see
 /// `docs/installation.md`), or why there is none: the app then starts without autosave and says so.
 fn recovery_store(data: Option<std::path::PathBuf>) -> Result<Box<dyn rustgis_ui_egui::RecoveryStore>, String> {
     let dir = data.ok_or("this computer has no folder for RustGIS's app data")?.join("recovery");
-    let store = rustgis_ui_egui::FolderStore::open(&dir)?;
+    let store = rustgis_ui_egui::FolderStore::open_desktop(&dir)?;
     Ok(Box::new(store))
 }
 
@@ -783,7 +822,10 @@ fn recovery_store(data: Option<std::path::PathBuf>) -> Result<Box<dyn rustgis_ui
 fn open_files(app: &mut RustGisApp, files: &[&String]) -> Vec<String> {
     let mut errors = Vec::new();
     for f in files {
-        if let Err(e) = app.run(rustgis_engine::project::open_command(f), json!({"path": f})) {
+        // Typed in a shell (or given by the system as a full path): read from its working folder,
+        // not from the folder of a project named before it (#3390).
+        let path = rustgis_engine::cmd::given_paths::from_working_folder(f);
+        if let Err(e) = app.run(rustgis_engine::project::open_command(f), json!({"path": path})) {
             errors.push(format!("{f}: {e}"));
         }
     }
@@ -863,7 +905,10 @@ fn main() -> eframe::Result {
     // Autosave, in a recovery folder only the copy holding the run marker uses: a second copy
     // running alongside would offer, or overwrite, the first one's unsaved work.
     // Without the marker to itself, a run can't tell whether another copy uses the folder: it
-    // doesn't autosave, and says why.
+    // doesn't autosave, and says why, in the user's language: the store opens before
+    // `with_services` reads the preference, so choose it first.
+    let startup_language = services.load_pref.as_ref().and_then(|load| load("language"));
+    choose_startup_language(&mut app, startup_language);
     let no_autosave = match &marker {
         Ok(m) if m.locked() => match recovery_store(rustgis_engine::data::dirs::app_data_dir()) {
             Ok(store) => {
@@ -894,6 +939,8 @@ fn main() -> eframe::Result {
     app.session.on_run = Some(Box::new(move |run| running::note(&crumbs, run)));
     // Add Data and Load All read on a thread of their own, so a large file doesn't hold the window.
     app.reads_off_frame = true;
+    // A development build warns of whatever still holds the window past 100 ms, naming it.
+    app.watch_interface_thread();
     // Linked local files changed by another program are reported, with Reload Data (#1477).
     app.watch_files = true;
     // Settings › Start-up; `--sample` still opens the sample.
@@ -925,6 +972,7 @@ fn main() -> eframe::Result {
         eprintln!("rustgis: {e}");
     }
     app.session.mark_saved();
+    app.start_recovery_journal();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ARutGIS")
         .with_app_id("org.rustgis.RustGIS")
@@ -992,6 +1040,39 @@ fn main() -> eframe::Result {
 mod tests {
     use super::{backends, crash, flag, prefs, running};
     use eframe::wgpu::Backends;
+
+    /// The autosave store opens before `with_services` reads the preference: the startup choice
+    /// must already be the saved one. The worker's use of the language it is given is covered by
+    /// `rustgis_ui_egui::autosave::tests::the_worker_follows_a_language_change`; this test keeps
+    /// the order that matters here, which a store opened in a test would not exercise.
+    #[test]
+    fn the_startup_language_is_the_saved_one() {
+        const CHILD: &str = "RUSTGIS_TEST_STARTUP_LANGUAGE";
+        if std::env::var_os(CHILD).is_some() {
+            let dir = prefs::dir().unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(rustgis_engine::prefs::FILE), r#"{"language":"de"}"#).unwrap();
+            let services = prefs::services();
+            let saved = services.load_pref.as_ref().and_then(|load| load("language"));
+            let mut app = super::RustGisApp::with_sample();
+            super::choose_startup_language(&mut app, saved);
+            assert_eq!(rustgis_ui_egui::i18n::current().code(), "de");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rustgis-startup-language-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _cleanup = TempDir(dir.clone());
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::the_startup_language_is_the_saved_one"])
+            .env("RUSTGIS_CONFIG_DIR", &dir)
+            .env("RUSTGIS_APP_DATA_DIR", &dir)
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && out.contains("1 passed"), "{out}");
+    }
 
     #[test]
     fn malformed_preferences_keep_assistant_access_at_ask() {
@@ -1249,6 +1330,79 @@ mod tests {
     fn a_save_without_the_lock_says_why() {
         let text = prefs::text(&prefs::Notice::Unlocked("couldn't open prefs.json.lock".into()));
         assert!(text.contains("couldn't open prefs.json.lock") && text.contains("saved settings, data sources included"), "{text}");
+    }
+
+    #[test]
+    fn a_busy_read_budget_save_announces_the_pending_retry() {
+        // Isolate the config directory and process-wide notices from other tests.
+        const CHILD: &str = "RUSTGIS_TEST_BUSY_READ_BUDGET_SAVE";
+        if std::env::var_os(CHILD).is_some() {
+            let file = prefs::dir().unwrap().join(rustgis_engine::prefs::FILE);
+            let old = r#"{"whole_read_budget":"v1:256"}"#;
+            std::fs::write(&file, old).unwrap();
+            let lock = std::fs::File::create(file.with_extension("json.lock")).unwrap();
+            lock.try_lock().unwrap();
+            let mut app =
+                super::RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default())).with_services(prefs::services());
+            app.run("ui.readBudget", serde_json::json!({"mib": 512})).unwrap();
+            assert_eq!(prefs::take_notices(), [prefs::Notice::ReadBudgetPending]);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+            drop(lock);
+
+            assert!(prefs::retry_saves(std::time::Duration::ZERO).is_none());
+            assert_eq!(rustgis_engine::prefs::read().unwrap()[rustgis_engine::READ_BUDGET_KEY], "v1:512");
+            assert!(prefs::take_notices().is_empty(), "a successful retry stays quiet");
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("rustgis-busy-budget-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let _cleanup = TempDir(dir.clone());
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_busy_read_budget_save_announces_the_pending_retry"])
+            .env("RUSTGIS_CONFIG_DIR", &dir)
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && out.contains("1 passed"), "{out}");
+    }
+
+    #[test]
+    fn an_unchanged_read_budget_save_rearms_the_refusal_notice() {
+        const CHILD: &str = "RUSTGIS_TEST_DESKTOP_READ_BUDGET_REFUSAL";
+        if std::env::var_os(CHILD).is_some() {
+            let file = prefs::dir().unwrap().join(rustgis_engine::prefs::FILE);
+            let save = prefs::services().save_pref.unwrap();
+            let newer = r#"{"whole_read_budget":"v2:adaptive"}"#;
+            let refuse = || {
+                std::fs::write(&file, newer).unwrap();
+                save(rustgis_engine::READ_BUDGET_KEY, "v1:512");
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+                let said = prefs::take_notices();
+                assert!(matches!(&said[..], [prefs::Notice::NotSaved(error)] if error.contains("newer RustGIS")), "{said:?}");
+            };
+            refuse();
+            let already_saved = r#"{"whole_read_budget": "v1:512"}"#;
+            std::fs::write(&file, already_saved).unwrap();
+            save(rustgis_engine::READ_BUDGET_KEY, "v1:512");
+            assert!(prefs::take_notices().is_empty());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), already_saved);
+            refuse();
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("rustgis-budget-refusal-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let _cleanup = TempDir(dir.clone());
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::an_unchanged_read_budget_save_rearms_the_refusal_notice"])
+            .env("RUSTGIS_CONFIG_DIR", &dir)
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && out.contains("1 passed"), "{out}");
     }
 
     #[test]

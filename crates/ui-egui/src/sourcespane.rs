@@ -207,6 +207,9 @@ fn attempt(app: &mut RustGisApp) -> Option<crate::PrefUpdate> {
             }
         }
     });
+    // The next try is timed from when this write returned, not from before it: a slow failure
+    // otherwise schedules it in the past, and the frame's end would try again at once.
+    let after = web_time::Instant::now();
     let state = &mut app.ui.sources;
     match (outcome, next) {
         (crate::PrefUpdate::Saved, Some((sources, text))) => {
@@ -228,7 +231,7 @@ fn attempt(app: &mut RustGisApp) -> Option<crate::PrefUpdate> {
             let since = *state.busy_since.get_or_insert(now);
             // Busy answers count apart from failed writes.
             state.retry.failures = state.busy_tries;
-            state.retry.failed(now, BUSY_RETRY.0, BUSY_RETRY.1);
+            state.retry.failed(after, BUSY_RETRY.0, BUSY_RETRY.1);
             state.busy_tries = state.retry.failures;
             if now.duration_since(since) >= BUSY_SAY {
                 let said =
@@ -251,7 +254,7 @@ fn attempt(app: &mut RustGisApp) -> Option<crate::PrefUpdate> {
         _ => {
             state.busy_since = None;
             state.retry.failures = state.failed_tries;
-            state.retry.failed(now, FAILED_RETRY.0, FAILED_RETRY.1);
+            state.retry.failed(after, FAILED_RETRY.0, FAILED_RETRY.1);
             state.failed_tries = state.retry.failures;
             // Said when a save refuses, though the same was said when the sources were read.
             if let Some(why) = unreadable
@@ -273,9 +276,10 @@ fn attempt(app: &mut RustGisApp) -> Option<crate::PrefUpdate> {
 pub fn save_prefs_at_exit(app: &mut RustGisApp, wait: std::time::Duration) {
     let deadline = web_time::Instant::now() + wait;
     save_sources_at_exit(app, deadline);
-    if let Some(retry) = &app.services.retry_prefs
-        && let Some(left) = retry(deadline.saturating_duration_since(web_time::Instant::now()))
-    {
+    // The windows of their own: only busy keeps them, as anything else isn't tried again.
+    let windows_left = crate::detach::save_at_exit(app, deadline).then_some(crate::PrefsLeft::Busy);
+    let left = app.services.retry_prefs.as_ref().and_then(|retry| retry(deadline.saturating_duration_since(web_time::Instant::now())));
+    if let Some(left) = left.or(windows_left) {
         let (why, said) = match left {
             crate::PrefsLeft::Busy => {
                 ("another copy of RustGIS kept its preferences busy", crate::tl!("another copy of RustGIS kept its preferences busy"))
@@ -321,8 +325,9 @@ fn save_sources_at_exit(app: &mut RustGisApp, deadline: web_time::Instant) {
             ));
             return;
         }
+        // Never past the deadline: the next try then sees it reached and says so.
         #[cfg(not(target_arch = "wasm32"))]
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(deadline.saturating_duration_since(web_time::Instant::now()).min(std::time::Duration::from_millis(50)));
     }
 }
 
@@ -369,10 +374,12 @@ pub fn retry_prefs(app: &mut RustGisApp) -> Option<std::time::Duration> {
     if !overtaken.is_empty() {
         app.reload_prefs(&overtaken);
     }
+    // Timed from when the write returned, as `attempt` does.
+    let after = web_time::Instant::now();
     let state = &mut app.ui.sources.prefs_retry;
     if left {
-        state.failed(now, BUSY_RETRY.0, BUSY_RETRY.1);
-        state.wait(now)
+        state.failed(after, BUSY_RETRY.0, BUSY_RETRY.1);
+        state.wait(after)
     } else {
         state.done();
         None
@@ -452,6 +459,12 @@ pub fn open(app: &mut RustGisApp, s: &Source) -> Result<(), String> {
                 && let Some(crs) = text(x, "coverageCrs")
             {
                 p["coverageCrs"] = json!(crs);
+            }
+            if let Some(bbox) = text(x, "bbox") {
+                p["bbox"] = serde_json::from_str(bbox).map_err(|_| tl!("The saved area coordinates are invalid").to_string())?;
+                if let Some(filter) = text(x, "where") {
+                    p["where"] = json!(filter);
+                }
             }
             app.run("ui.addUrl", p).map(|_| ())
         }

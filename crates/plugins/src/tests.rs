@@ -117,11 +117,17 @@ fn plugins_ship_skills_and_skills_packages_have_no_code() {
 fn hostile_modules_are_stopped_not_crashes() {
     load("unit-hostile", &[]);
     let mut host = Recorder::default();
-    for (id, want) in [("s", "too long"), ("g", "out of bounds"), ("o", "error")] {
+    for (id, want) in [("s", "used its 500 million instructions and was stopped"), ("g", "out of bounds"), ("o", "error")] {
         let cmd = crate::command(&format!("plugin:unit-hostile/{id}")).unwrap();
         let e = crate::run_command(&cmd, &mut host, &json!({})).unwrap_err();
         assert!(e.contains(want), "{id}: {e}");
     }
+    // Running out of fuel says what to do instead, and isn't the clock's stop (the app adds
+    // its two minutes to that one only).
+    let cmd = crate::command("plugin:unit-hostile/s").unwrap();
+    let e = crate::run_command(&cmd, &mut host, &json!({})).unwrap_err();
+    assert!(e.contains("layer.addUrl") && e.contains("plugin tool"), "{e}");
+    assert!(!e.ends_with(crate::RAN_TOO_LONG), "{e}");
     crate::unload("unit-hostile");
 }
 
@@ -244,7 +250,7 @@ fn command_dialog_fields_are_checked() {
     assert!(parsed.commands[1].form.is_empty());
     m["commands"][0]["form"][1]["kind"] = json!("file");
     let e = Manifest::parse(&m.to_string()).unwrap_err();
-    assert!(e.contains("unknown parameter kind 'file'"), "{e}");
+    assert!(e.contains("'samples' is a file a command dialog can't read"), "{e}");
     m["commands"][0]["form"][1] = json!({"name": "image", "label": "Again", "kind": "text"});
     let e = Manifest::parse(&m.to_string()).unwrap_err();
     assert!(e.contains("parameter 'image' is invalid or repeated"), "{e}");
@@ -402,12 +408,76 @@ fn wasm_host_requests_stop_at_the_time_limit() {
     // The limit is far off for the first request, so no scheduling delay can end it early; the
     // deadline then passes before the second.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let mut timed = crate::Timed { host: &mut host, deadline };
+    let mut timed = crate::Timed { host: &mut host, deadline, limit: std::time::Duration::from_secs(600) };
     assert!(timed.call("a", &json!({})).is_ok());
     timed.deadline = std::time::Instant::now();
     let e = timed.call("b", &json!({})).unwrap_err();
-    assert!(e.contains("too long"), "{e}");
+    assert!(e.contains("ran for its 600 s and was stopped") && e.contains("plugin tool"), "{e}");
     assert_eq!(host.0, 1, "the request after the limit never reached the host");
+}
+
+/// A call that used all its fuel names the budget; a command is told where heavy work belongs, a
+/// tool (which has the larger budget) is not.
+#[test]
+fn a_fuel_stop_names_its_budget() {
+    let command = crate::runtime::fuel_stop(crate::runtime::COMMAND_FUEL);
+    assert!(command.starts_with("it used its 500 million instructions and was stopped: "), "{command}");
+    assert!(command.contains("layer.addUrl, layer.addDataText, host.addLayer") && command.ends_with("plugin tool"), "{command}");
+    assert_eq!(crate::runtime::fuel_stop(crate::runtime::TOOL_FUEL), "it used its 30 billion instructions and was stopped");
+}
+
+/// A command that answers after its declared `timeout` says how long it was given, and what to
+/// do instead of waiting on it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_wasm_command_past_its_timeout_says_its_limit() {
+    struct Slow;
+    impl Host for Slow {
+        fn call(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            std::thread::sleep(std::time::Duration::from_millis(1_100)); // test-wait: pass the command's one-second limit
+            Ok(json!(1))
+        }
+    }
+    let mut manifest: Value = serde_json::from_str(&testing::manifest("unit-timeout", &[])).unwrap();
+    manifest["commands"][1]["timeout"] = json!(1);
+    let wasm = testing::wasm();
+    let pkg = Package::from_zip(&testing::zip_of(&[("plugin.json", manifest.to_string().as_bytes()), ("plugin.wasm", &wasm)])).unwrap();
+    crate::load(pkg, "test").unwrap();
+    let cmd = crate::command("plugin:unit-timeout/f").unwrap();
+    let e = crate::run_command(&cmd, &mut Slow, &json!({"op": "x"})).unwrap_err();
+    assert!(e.starts_with("Forward: it ran for its 1 s and was stopped: "), "{e}");
+    assert!(e.contains("layer.addUrl") && e.contains("plugin tool"), "{e}");
+    crate::unload("unit-timeout");
+}
+
+/// A command that fails after its `timeout` has passed gets the time-limit error too, not only one
+/// that answers: the slow request is why it failed.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_wasm_command_that_fails_past_its_timeout_says_its_limit() {
+    struct SlowAndFailing;
+    impl Host for SlowAndFailing {
+        fn call(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            std::thread::sleep(std::time::Duration::from_millis(1_100)); // test-wait: pass the command's one-second limit
+            Err("the server didn't answer".into())
+        }
+    }
+    let mut manifest: Value = serde_json::from_str(&testing::manifest("unit-timeout-fail", &[])).unwrap();
+    manifest["commands"][1]["timeout"] = json!(1);
+    let wasm = testing::wasm();
+    let pkg = Package::from_zip(&testing::zip_of(&[("plugin.json", manifest.to_string().as_bytes()), ("plugin.wasm", &wasm)])).unwrap();
+    crate::load(pkg, "test").unwrap();
+    let cmd = crate::command("plugin:unit-timeout-fail/f").unwrap();
+    let e = crate::run_command(&cmd, &mut SlowAndFailing, &json!({"op": "x"})).unwrap_err();
+    assert!(e.starts_with("Forward: it ran for its 1 s and was stopped: "), "{e}");
+    // Inside its limit, the plugin's own error stands.
+    manifest["commands"][1]["timeout"] = json!(60);
+    let pkg = Package::from_zip(&testing::zip_of(&[("plugin.json", manifest.to_string().as_bytes()), ("plugin.wasm", &wasm)])).unwrap();
+    crate::load(pkg, "test").unwrap();
+    let cmd = crate::command("plugin:unit-timeout-fail/f").unwrap();
+    let e = crate::run_command(&cmd, &mut SlowAndFailing, &json!({"op": "x"})).unwrap_err();
+    assert_eq!(e, "Forward: the server didn't answer");
+    crate::unload("unit-timeout-fail");
 }
 
 /// Enabled plugin tools register with geoprocessing and return layers or selections.
@@ -774,6 +844,15 @@ fn plugin_tabs_are_checked() {
         let e = with_tab(bad.clone()).unwrap_err();
         assert!(e.contains(why), "{bad}: {e}");
     }
+}
+
+/// The redactor reads `<id>` as a body's start and cuts the refusal there (#4220): it says how a
+/// tool is named without brackets.
+#[test]
+fn a_tab_entry_that_is_nothing_declared_says_how_tools_are_named_whole() {
+    let e = parse_tab(json!({"label": "T", "groups": [{"label": "G", "items": ["nope"]}]})).unwrap_err();
+    assert!(e.ends_with("tools (tool: followed by the tool's id) or its panel (panel)"), "{e}");
+    assert_eq!(rustgis_data::diagnostics::redact(&e), e);
 }
 
 #[test]
@@ -1571,6 +1650,167 @@ fn path_mode_file_parameters_hand_process_tools_the_path_unread() {
         json!(7),
     ] {
         assert!(crate::tools::request(decl, &json!({"model": bad}), Default::default()).is_err(), "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The file `" new.gpkg "` names. Windows drops the spaces that end a path's last part
+/// (`GetFullPathNameW`, which `std::path::absolute` calls), so the file written there is
+/// `" new.gpkg"`, and the full path handed to the program says so; elsewhere both spaces stay.
+const SPACED_AS_WRITTEN: &str = if cfg!(windows) { " new.gpkg" } else { " new.gpkg " };
+
+#[test]
+fn folder_and_save_parameters_hand_process_tools_a_path() {
+    let params = |m: &mut Value, folder: Value, save: Value| m["tools"][2]["params"] = json!([folder, save]);
+    let folder = json!({"name": "models", "label": "Models", "kind": "folder"});
+    let save = json!({"name": "out", "label": "Out", "kind": "file", "mode": "save", "extensions": ["gpkg"], "default": "result.gpkg"});
+    // Only a process plugin with `files` declares them.
+    for (one, said) in [(&folder, "is a folder, which only"), (&save, "mode 'save'")] {
+        let mut wasm: Value = serde_json::from_str(&testing::manifest("save-param", &["files"])).unwrap();
+        wasm["tools"][2]["params"] = json!([one]);
+        assert!(Manifest::parse(&wasm.to_string()).unwrap_err().contains(said), "{one}");
+    }
+    let mut m: Value = serde_json::from_str(&testing::process_manifest("save-param", &["files"], &["prog".into()])).unwrap();
+    params(&mut m, folder.clone(), save.clone());
+    let parsed = Manifest::parse(&m.to_string()).unwrap();
+    let mut bad = m.clone();
+    bad["permissions"] = json!([]);
+    assert!(Manifest::parse(&bad.to_string()).unwrap_err().contains("'files' permission"));
+    // A save default is a file name, not a place.
+    for default in [json!("out/result.gpkg"), json!("..\\result.gpkg"), json!(".."), json!(""), json!(7)] {
+        let mut bad = m.clone();
+        bad["tools"][2]["params"][1]["default"] = default.clone();
+        assert!(Manifest::parse(&bad.to_string()).unwrap_err().contains("file name"), "{default}");
+    }
+    let decl = parsed.tools.iter().find(|t| t.id == "r").unwrap();
+    let dir = std::env::temp_dir().join(format!("rustgis-test-save-param-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let there = dir.join("there.gpkg");
+    std::fs::write(&there, b"x").unwrap();
+    let text = |p: &std::path::Path| p.display().to_string();
+    let run = |models: Value, out: Value| crate::tools::request(decl, &json!({"models": models, "out": out}), Default::default());
+    // A new file and an existing one pass as full paths, with nothing read or created.
+    let new = dir.join("new.gpkg");
+    for out in [&new, &there] {
+        let r = run(json!(text(&dir)), json!(text(out))).unwrap();
+        assert_eq!((r["params"]["models"].as_str(), r["params"]["out"].as_str()), (Some(text(&dir).as_str()), Some(text(out).as_str())));
+        assert!(r.get("files").is_none());
+    }
+    assert!(!new.exists());
+    let r = run(json!("src"), json!("new.gpkg")).unwrap();
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(r["params"]["models"], text(&here.join("src")));
+    assert_eq!(r["params"]["out"], text(&here.join("new.gpkg")));
+    // A path is taken as given (spaces may start or end a file's name, and the checks on files
+    // to write saw it so), and a path of only spaces names nothing, as a command's.
+    let r = run(Value::Null, json!(" new.gpkg ")).unwrap();
+    assert_eq!(r["params"]["out"], text(&here.join(SPACED_AS_WRITTEN)));
+    let r = run(json!(""), json!(" \t ")).unwrap();
+    assert!(r["params"].get("models").is_none() && r["params"].get("out").is_none(), "{r}");
+    // A folder that isn't one: missing, a file, not text.
+    for models in [json!(text(&dir.join("missing"))), json!(text(&there)), json!(7), json!("a\0b")] {
+        assert!(run(models.clone(), Value::Null).unwrap_err().starts_with("Models: "), "{models}");
+    }
+    // A destination that can't be written: a folder, a missing folder, a trailing separator.
+    for out in [json!(text(&dir)), json!(text(&dir.join("missing/new.gpkg"))), json!(format!("{}/", text(&new))), json!(7), json!("a\0b")] {
+        assert!(run(Value::Null, out.clone()).unwrap_err().starts_with("Out: "), "{out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A process plugin's command dialog takes a folder and a file to write, as a tool does (#3382);
+/// a file it would read isn't one, for a command asks for those with host calls.
+#[test]
+fn command_dialogs_take_folder_and_save_fields() {
+    let folder = json!({"name": "models", "label": "Models", "kind": "folder", "required": true});
+    let save = json!({"name": "out", "label": "Out", "kind": "file", "mode": "save", "extensions": ["gpkg"], "default": "result.gpkg"});
+    let form = |m: &mut Value, fields: Vec<Value>| m["commands"][0]["form"] = json!(fields);
+    let mut m: Value = serde_json::from_str(&testing::process_manifest("save-form", &["files"], &["prog".into()])).unwrap();
+    form(&mut m, vec![folder.clone(), save.clone()]);
+    let parsed = Manifest::parse(&m.to_string()).unwrap();
+    assert_eq!(parsed.commands[0].form.len(), 2);
+    // Only a process plugin with `files` declares them.
+    let mut wasm: Value = serde_json::from_str(&testing::manifest("save-form", &["files"])).unwrap();
+    for (one, said) in [(&folder, "is a folder, which only"), (&save, "mode 'save'")] {
+        form(&mut wasm, vec![one.clone()]);
+        assert!(Manifest::parse(&wasm.to_string()).unwrap_err().contains(said), "{one}");
+    }
+    let mut bad = m.clone();
+    bad["permissions"] = json!([]);
+    assert!(Manifest::parse(&bad.to_string()).unwrap_err().contains("'files' permission"));
+    // A save default is a file name, not a place.
+    let mut bad = m.clone();
+    bad["commands"][0]["form"][1]["default"] = json!("out/result.gpkg");
+    assert!(Manifest::parse(&bad.to_string()).unwrap_err().contains("file name"));
+    // A file the dialog would read, whatever its mode, is for host calls.
+    for mode in [json!("contents"), json!("path")] {
+        let mut bad = m.clone();
+        bad["commands"][0]["form"][1] = json!({"name": "src", "label": "Source", "kind": "file", "mode": mode});
+        let e = Manifest::parse(&bad.to_string()).unwrap_err();
+        assert!(e.contains("'src' is a file a command dialog can't read"), "{e}");
+    }
+    // Tools are as they were.
+    assert!(Manifest::parse(&m.to_string()).is_ok());
+}
+
+/// A command's folder and save fields come to the program as full paths, checked as a tool's are.
+#[test]
+fn command_paths_are_full_and_checked() {
+    let field = |name: &str, kind: &str, mode: Value| {
+        serde_json::from_value::<crate::manifest::ParamDecl>(json!({"name": name, "label": name, "kind": kind, "mode": mode})).unwrap()
+    };
+    let form =
+        [field("models", "folder", json!("contents")), field("out", "file", json!("save")), field("note", "text", json!("contents"))];
+    let dir = std::env::temp_dir().join(format!("rustgis-test-command-paths-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let there = dir.join("there.gpkg");
+    std::fs::write(&there, b"x").unwrap();
+    let text = |p: &std::path::Path| p.display().to_string();
+    let m = Manifest::parse(&testing::process_manifest("command-paths", &["files"], &["prog".into()])).unwrap();
+    let run = |params: Value| crate::tools::command_paths(&m, &form, &params);
+    // A new file and an existing one pass as full paths, other fields as they were, nothing made.
+    let new = dir.join("new.gpkg");
+    for out in [&new, &there] {
+        let r = run(json!({"models": text(&dir), "out": text(out), "note": "a/b"})).unwrap();
+        assert_eq!(r, json!({"models": text(&dir), "out": text(out), "note": "a/b"}));
+    }
+    assert!(!new.exists());
+    let here = std::env::current_dir().unwrap();
+    let r = run(json!({"models": "src", "out": "new.gpkg"})).unwrap();
+    assert_eq!((r["models"].clone(), r["out"].clone()), (json!(text(&here.join("src"))), json!(text(&here.join("new.gpkg")))));
+    // Left out or null: as it was, so a command without them still runs.
+    for params in [json!({}), json!({"models": null}), json!(null), json!([1])] {
+        assert_eq!(run(params.clone()).unwrap(), params);
+    }
+    // Empty or only spaces names nothing: taken out, as the dialog sends it.
+    assert_eq!(run(json!({"models": "", "out": " \t ", "note": " "})).unwrap(), json!({"note": " "}));
+    // Any other path is taken as given: spaces may start or end a file's name.
+    let r = run(json!({"out": " new.gpkg "})).unwrap();
+    assert_eq!(r, json!({"out": text(&here.join(SPACED_AS_WRITTEN))}));
+    // A folder named with a space after it is another, missing folder, except on Windows, where
+    // the space is dropped (as for `SPACED_AS_WRITTEN`) and the path names the folder itself.
+    let spaced = run(json!({"models": format!("{} ", text(&dir))}));
+    if cfg!(windows) {
+        assert_eq!(spaced.unwrap(), json!({"models": text(&dir)}));
+    } else {
+        assert!(spaced.unwrap_err().starts_with("models: "));
+    }
+    // A link to a file that isn't there would write it under another name: refused.
+    #[cfg(unix)]
+    {
+        let link = dir.join("link.gpkg");
+        std::os::unix::fs::symlink(dir.join("absent.gpkg"), &link).unwrap();
+        let e = run(json!({"out": text(&link)})).unwrap_err();
+        assert!(e.starts_with("out: ") && e.contains("a link to a file that isn't there"), "{e}");
+        assert!(!dir.join("absent.gpkg").exists());
+    }
+    // A folder that isn't one: missing, a file, not text.
+    for models in [json!(text(&dir.join("missing"))), json!(text(&there)), json!(7), json!([])] {
+        assert!(run(json!({"models": models})).unwrap_err().starts_with("models: "), "{models}");
+    }
+    // A destination that can't be written: a folder, a missing folder, a trailing separator, not text, a NUL.
+    for out in [json!(text(&dir)), json!(text(&dir.join("missing/new.gpkg"))), json!(format!("{}/", text(&new))), json!(7), json!("a\0b")] {
+        assert!(run(json!({"out": out})).unwrap_err().starts_with("out: "), "{out}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -178,6 +178,7 @@ impl PublicationLegend {
                     column_breaks: &[],
                     labels: &labels,
                     class_labels: &rustgis_map::layout::ClassLabels::NONE,
+                    hidden_classes: &rustgis_map::layout::HiddenClasses::NONE,
                     show_counts: false,
                     sizes: Default::default(),
                     look: &look,

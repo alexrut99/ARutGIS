@@ -7,11 +7,14 @@ use rustgis_map::{Basemap, Bookmark, Map, Projection};
 use serde_json::{Value, json};
 
 use super::{f, ps};
-use crate::{CmdResult, CommandSpec as C, Session};
+use crate::{CmdResult, CommandSpec as C, OnACopy, Session};
 
 pub fn commands() -> Vec<C> {
     vec![
-        C::new("map.zoomFull", "Full Extent", "Home › Navigate", zoom_full).roles(&[]).effects(crate::policy::Effects::NONE).view(),
+        C::new("map.zoomFull", "Full Extent", "Home › Navigate", zoom_full).roles(&[]).effects(crate::policy::Effects::NONE).view()
+            // A layer read in place measures the features its definition query shows.
+            // It takes no params: the layers are those the map shows.
+            .read_ahead("Full Extent", true, |s, _, _| Ok(super::shown::ahead(s, "map.zoomFull", &Value::Null).into())),
         C::new("map.zoomIn", "Fixed Zoom In", "Home › Navigate", |s, _| zoom(s, 2.0)).roles(&[]).effects(crate::policy::Effects::NONE).view().key("Mod+="),
         C::new("map.zoomOut", "Fixed Zoom Out", "Home › Navigate", |s, _| zoom(s, 0.5)).roles(&[]).effects(crate::policy::Effects::NONE).view().key("Mod+-"),
         C::new("map.prevExtent", "Previous Extent", "Home › Navigate", |s, _| {
@@ -118,6 +121,7 @@ pub fn commands() -> Vec<C> {
             }
             Ok(out)
         }).roles(&[]).effects(crate::policy::Effects::NONE)
+            .on_a_copy(OnACopy::UnlessItTouchesFiles)
         .params(r#"{"type"?: "mercator"|"globe"|preset id (with parameters: "robinson +lon_0=150")|"EPSG:<code>"|"ESRI:<code>" (toggles the globe when omitted), "lon_0"?: degrees (a preset's central meridian), "lat_1"?, "lat_2"?: degrees (a conic preset's standard parallels; these apply to the map's own preset when type is omitted)}"#),
         C::new("map.projections", "Projections", "View › View", |_, _| {
             let mut v = vec![json!({"id": "mercator", "label": "Web Mercator"}), json!({"id": "globe", "label": "Globe"})];
@@ -335,9 +339,18 @@ pub(crate) fn follow_renamed_map(s: &mut Session, old: &str, new: &str) {
 }
 
 fn zoom_full(s: &mut Session, _: &Value) -> CmdResult {
+    super::shown::measure(s, "map.zoomFull", &Value::Null)?;
     let ids = s.shown_layer_ids();
     if s.zoom_to_layers(&ids, rustgis_map::ExtentOf::Shown).is_none() {
-        s.zoom_to(&Extent::new(-170.0, -58.0, 180.0, 78.0));
+        // Layers shown that give no extent (a definition query that picks nothing, say): said, so
+        // the world isn't taken for their extent. An empty map has nothing to say.
+        // Said only when the world is shown: a view too small to zoom leaves the camera as it was.
+        if s.zoom_to(&Extent::new(-170.0, -58.0, 180.0, 78.0)) && !ids.is_empty() {
+            s.notify(
+                "Full Extent: the shown layers have nothing to zoom to (no feature or cell they draw), so the map shows the world",
+                false,
+            );
+        }
     }
     Ok(Value::Null)
 }
@@ -1148,7 +1161,7 @@ pub(crate) fn go_to_view(
     pitch: Option<f64>,
 ) -> Result<(), String> {
     let m = s.map();
-    let flat = m.flat();
+    let flat = m.flat().unnoted();
     let lonlat = match center {
         Some(c) => c,
         None => flat.inverse(m.camera.center).ok_or("the view shows no part of the Earth")?,
@@ -1414,7 +1427,7 @@ fn place_at(map: &Map, lonlat: Coord, ground: f64) -> Option<rustgis_map::Camera
     if !(ground.is_finite() && ground > 0.0) {
         return None;
     }
-    let flat = map.flat();
+    let flat = map.flat().unnoted();
     let center = flat.forward_checked(lonlat)?;
     let mut camera = map.camera;
     camera.center = center;

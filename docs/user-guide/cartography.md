@@ -21,10 +21,13 @@ Select a layer in Layers and open **Style › Symbology** (or the Symbology pane
   expression keeps the number chosen. By command, `maxClasses` takes any number up to 1,000
   (`layer.symbology={"type": "unique", "field": "UnidMapFin", "maxClasses": 1000}`); other
   symbologies refuse it. The Symbology pane lists up to 1,000 classes, and says how many more an
-  imported style has. Past the colour scheme's own colours (Harbour has ten), a qualitative
+  imported style has. With more than 200 classes, only the rows in view are built, so Tab moves
+  through those and then on past the list: scroll to reach a class below them. Past the colour
+  scheme's own colours (Harbour has ten), a qualitative
   scheme gives the next classes its colours again, lighter or darker (by 12 % and then 24 % in
   OKLab lightness) and then with the hue turned, so a class and the one a round of colours later
-  never share a colour. A field with hundreds of values, such as a soil map's units, often reads
+  never share a colour. A grey stop, which a hue turn leaves grey, gives fifteen colours before one
+  comes back, so past fifteen rounds of the scheme two of its classes can share a colour. A field with hundreds of values, such as a soil map's units, often reads
   better grouped by an expression, such as the unit code with every digit removed (`PVAe38` and `PVAe1`
   both give `PVAe`: `replace(replace(UnidMapFin, '1', ''), '2', '')` and so on for each digit),
   with each group named with `layer.classStyle={"value": "…", "label": "…"}`. The
@@ -61,7 +64,8 @@ Select a layer in Layers and open **Style › Symbology** (or the Symbology pane
   while those stay under 40% of the values they were taken from: for a few very large values among
   many small ones (city sizes, incomes). It sets its own number of classes, at most the number
   asked. Manual keeps the bounds you type: each class's upper bound is a number to edit or take out, **Split the widest
-  class** adds one, and the field's largest value closes the last class. On a layer read in
+  class** adds one, and the field's largest value closes the last class. A first bound below the field's
+  smallest value leaves the first class empty, and its legend row reads "up to" that bound. On a layer read in
   place, whose values aren't all at hand, a GeoParquet file's column statistics give the field's
   smallest and largest values, which close the classes (the whole file's, even when a definition
   query keeps fewer rows); without them the range is unknown: the
@@ -150,6 +154,11 @@ draws a circle, so the point still shows. By command:
 ```text
 layer.marker={"layer":"Peaks","char":"▲","font":"DejaVu Sans","size":12}
 ```
+
+By command, a marker symbol's `size` is 1 to 80 points; a size outside that is set to the nearer
+end, and a notice says so. A layer sized by a field or an expression (Size by) still draws each
+point at the size those give (the expression's over the field's), and a point that neither gives
+a number is drawn at the symbol's size.
 
 A marker can also be an **image**: a PNG, JPEG or SVG file picked with **Image…** at the end of
 **Shape** (choose it again for another image), or given by command as base64 (at most
@@ -297,18 +306,21 @@ For raster renderers and band stretches, see [Rasters](data.md#rasters).
 
 ### Edit a class
 
-With Unique Values or Graduated Colors, each class in the Symbology pane's list has a colour button
-and a legend label. Pick a colour and opacity to give that class its own. Type a label to show in the Layers
-pane and in layout legends instead of the value or range (for example `High income` for
-`1. High income: OECD`); clear it to show the value again. `<all other values>` can be edited the
-same way. The list shows up to 1,000 classes. A style imported with more says below the list how many
-it leaves out: the list's limit doesn't change how they're drawn, and `layer.classStyle` edits them,
-a Unique Values class by its `value` (a value listed twice is drawn, and edited, as its first class)
-and a Graduated Colors class by its `index`. Applying the symbology again on the same field keeps
-the colours, outlines and labels you set by hand on the classes that are still there (the others
-take the scheme's colours again); picking another colour scheme recolours every class but keeps the
-labels. A Graduated Colors class keeps its colour and label while its range stays the same. By
-command:
+With Unique Values or Graduated Colors — and on rasters drawn with Unique Values, Colormap or
+Classify — each class in the Symbology pane's list has a colour button and a legend label. Pick a
+colour and opacity to give that class its own. Type a label to show in the Layers pane and in
+layout legends instead of the value or range (for example `High income` for
+`1. High income: OECD`, or `Low` for raster value `2`); clear it to show the value again. On
+vector layers `<all other values>` can be edited the same way. The list shows up to 1,000 classes
+(256 on rasters). A style imported with more says below the list how many it leaves out: the list's
+limit doesn't change how they're drawn, and `layer.classStyle` edits them, a Unique Values or
+raster Colormap class by its `value` (exact pixel value or palette index; a vector value listed
+twice is drawn, and edited, as its first class) and a Graduated Colors or raster Classify class by
+its `index`. Applying the symbology again on the same field or band keeps the colours, outlines and
+labels you set by hand on the classes that are still there (the others take the scheme's colours
+again); picking another colour scheme recolours every class but keeps the labels. A Graduated
+Colors or raster Classify class keeps its label while its breaks stay the same, and keeps its colour
+while its breaks and colour scheme stay the same. By command:
 
 ```text
 layer.classStyle={"layer":"Countries","value":"1. High income: OECD","color":"#2E6B4F","label":"High income"}
@@ -316,6 +328,8 @@ layer.classStyle={"layer":"Countries","index":0,"label":"Under 1 million"}
 layer.classStyle={"layer":"Countries","index":0,"color":"#2E6B4FFF"}
 layer.classStyle={"layer":"Countries","other":true,"label":"No data"}
 layer.classStyle={"layer":"Countries","field":"income_grp","value":"New category","create":true}
+layer.classStyle={"layer":"Hazard","value":"2","color":"#FFAA00","label":"Low"}
+layer.classStyle={"layer":"Elevation","index":0,"color":"#2B83BA","label":"Lowland"}
 edit.setValue={"layer":"Annotations","row":0,"field":"class","value":"truck","classStyle":true}
 ```
 
@@ -457,6 +471,14 @@ layer.lineStrokes={"layer":"Roads","value":"Motorway","strokes":[{"color":"#5A3A
 layer.strokeLevels={"layer":"Roads","on":true}
 ```
 
+A point layer with marks draws them in levels too: **Draw marks in levels** draws every point's
+marks of one level before any of the next, so a halo at level 0 stays under every point's core
+where points overlap, as QGIS's symbol levels draw them. A point with no marks of its own draws
+its marker at level 0. As for lines, a layer read in place from its file draws its levels a batch
+of features at a time, and points drawn apart by **Displacement** draw their marks a point at a
+time (both noted, as `approximated.levels`). A frame holds as many features waiting for their
+levels as the memory left allows; past that, the rest draw a feature at a time, noted the same.
+
 A stroke can draw markers or hash marks along the line instead of a line, as railways, boundaries
 and directions of flow are drawn: its **Draw** menu picks **Line**, **Markers** or **Hash marks**.
 Markers take a **Shape** (a character of a font too, as for points) and a **Size**; hash marks a
@@ -527,6 +549,21 @@ A gradient's `from` and `to` are places in the feature's box (`[across, down]`, 
 globe, patterns keep to the screen rather than the map as it turns). A layout legend draws
 them in the polygon's swatch, and the Layers and Symbology panes in its patch.
 
+Polygons draw in levels too: **Draw fills in levels** draws every feature's fills of one level
+before any of the next, so a fill at a higher level lies over every neighbour's lower ones, as
+QGIS's symbol levels draw them. A fill's level is its place in the stack (the bottom one 0) unless
+it is given one in its **Level** row. The outline is drawn with each feature's top fill, over it,
+unless **Outline level** gives it a level of its own: at level 1 over fills at 0, every polygon's
+outline lies over every neighbour's fill, so shared edges and overlapping polygons keep their
+outlines whole. A polygon with no stacked fills draws its fill at level 0. As for lines and
+points, a frame holds as many features waiting for their levels as the memory left allows. By
+command (`"level"` on a fill; `"outlineLevel"`, `null` for with the fills):
+
+```text
+layer.fillLayers={"layer":"Parcels","fills":[{"color":"#F2EBD9","level":0},{"color":"#8A6E4B","pattern":"hatch","angle":45,"level":2}]}
+layer.strokeLevels={"layer":"Parcels","on":true,"outlineLevel":1}
+```
+
 **Hatch only flagged polygons.** Use an overlay to hatch unreliable estimates while keeping
 the choropleth's colours visible.
 
@@ -540,6 +577,29 @@ the choropleth's colours visible.
    shows its hatch lines, as does its patch in the Layers pane.
 
 The new layer contains a copy of the selected features. Recreate it if the flag values change.
+
+### Sizes and units
+
+RustGIS measures sizes in two kinds of point, and both are shown as "pt":
+
+- **Symbol sizes and line widths** (marker sizes, Proportional Symbols' smallest and largest
+  sizes, outline, line and stroke widths and offsets, dash lengths, and the widths of layout
+  lines, rectangles, ellipses and grids) are in points of 1/96 inch, a screen pixel at 100 %:
+  a 72 pt circle marker is 72 pixels across in a map exported at 96 dpi, which is 0.75 inch, and
+  1 pt is 0.75 of a typographic point. Other shapes differ from the circle: a square is 0.9 of
+  its size across, a diamond 0.9 wide and 1.15 tall, a triangle as wide and 0.93 tall, and a star
+  about 1.14 wide and 1.09 tall.
+- **Text sizes** (labels, layout text, legend and chart text) are typographic points, 1/72 inch,
+  as in other programs: a 72 pt label's em is one inch.
+
+So a size from ArcGIS Pro, QGIS or a style guide, where every point is 1/72 inch, is typed as is
+for text and multiplied by 4/3 for a symbol or a line: a 3 pt marker is 4 here, a 0.75 pt line
+is 1. Styles imported from QGIS are converted already. The symbols of an ArcGIS map or feature
+service layer are not converted yet, a known gap, so for now they draw at 3/4 of the size the
+service gives them. The help of the main symbol commands (`layer.marker`, `layer.outline`,
+`layer.symbology`, `layer.sizeBy` and `layout.addElement`) names these sizes as points of 1/96
+inch, `layer.lineStrokes` does so for its widths and offsets, and `layout.update` for the widths
+of rectangles, ellipses and lines; other entries say only "points", or give no unit.
 
 ### Reference scale
 
@@ -739,6 +799,11 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   them where they were found along the line, and the distance grows with the labels at a reference
   scale (`labels.placement={"layer": "Rivers", "lineOffset": 4}`; negative is below, `0` or `null`
   on the line).
+- **Past the line's ends**: a label along a line (Parallel or Curved) may run past each end of it,
+  by about three quarters of its text size unless you set how far (Labeling pane › Position › **Set how far
+  past the line's ends**, 0 to 200 points). More of it labels lines shorter than their names; 0
+  keeps every label within its line (`labels.placement={"layer": "Rivers", "overrun": 30}`; `null`
+  goes back to that).
 - **Show all labels** (Labeling pane › Position): the view's first 20,000 label candidates, by
   weight, then priority, are drawn, over the others where they crowd, rather than some left out
   (`labels.placement={"layer": "Cities", "showAll": true}`).
@@ -764,27 +829,28 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   The inside is measured on a grid of 8 points, so a label may be kept up to that far from a fill's
   edge, and a part of a fill narrower than that, without an outline, may not be found. A polygon
   under 8 points across (on the globe, as drawn) is one obstacle over all of it: if filled, while
-  any of its fill shows, even where a layer mask or swipe hides the rest; if only outlined,
-  off the globe and where no layer mask or swipe applies to its layer. An extruded polygon counts
-  by its roof only while the roof isn't raised further than its edge reaches (no height, or a scale
-  at which it hardly shows): raised past it, it is no obstacle. The globe, and a tilted view while
-  it moves, draw polygons flat. A label never keeps off its own feature's point, line, outline or
-  fill (a border it shares with a neighbour is the neighbour's too, so it keeps off that), nor, for
-  a point's label, a point in the same place on the screen in any layer (an annotation goes over
-  the point it came from); it keeps off the other features, of its layer too. Only the features
-  drawn count (a clustered or heat map layer draws none), whether or not their layer's labels are
-  on; vector tile labels keep off them too. Features that show nothing (a wholly transparent layer,
-  symbol or stroke) are none. Obstacles in one point of the screen count as one, so a dense layer
-  takes room as the view does, not as its rows do, and a marker or a stroke counts as no more than
-  32 points from its centre. A frame holds only as many obstacles as memory allows (never fewer
-  than 250,000), and walks no more than 8 million samples of its lines and outlines and cells of
-  its fills: past either, the layer's remaining features aren't kept off, and a notice says how
-  many. Points a layer mask hides still count; the stretches of a line or outline, and the parts of
-  a fill, a mask or the swipe divider hides don't. The elements of a graphics layer are no
-  obstacle. A label moved by hand, one with Show all labels and locked labels are drawn where they
-  go, over them or not. The row is the same for every class of the layer, and a command sets it too
-  (`labels.placement={"layer": "Hospitals", "obstacleWeight": 5}`; a fraction is rounded and a
-  number past 0 or 10 brought to it, with a notice; `0` or `null` turns it off).
+  any of its fill shows, even where a layer mask or swipe hides the rest; if only outlined, off the
+  globe and where no layer mask or swipe applies to its layer. An extruded polygon counts by its
+  roof only while the roof isn't raised further than its edge reaches (no height, or a scale at
+  which it hardly shows): raised past it, it is no obstacle. The globe, and a tilted view while it
+  moves, draw polygons flat. A label never keeps off its own feature's point, line, outline or fill
+  (a border it shares with a neighbour is the neighbour's too, so it keeps off that), nor, for a
+  point's label, a point in the same place on the screen in any layer (an annotation goes over the
+  point it came from); it keeps off the other features, of its layer too. Only the features drawn
+  count (a binned or heat map layer draws none; a clustered layer only its points alone), whether
+  or not their layer's labels are on; vector tile labels keep off them too. Features that show
+  nothing (a wholly transparent layer, symbol or stroke) are none. Obstacles in one point of the
+  screen count as one, so a dense layer takes room as the view does, not as its rows do, and a
+  marker or a stroke counts as no more than 32 points from its centre. A frame holds only as many
+  obstacles as memory allows (never fewer than 250,000), and walks no more than 8 million samples
+  of its lines and outlines and cells of its fills: past either, the layer's remaining features
+  aren't kept off, and a notice says how many. Points a layer mask hides still count; the stretches
+  of a line or outline, and the parts of a fill, a mask or the swipe divider hides don't. The
+  elements of a graphics layer are no obstacle. A label moved by hand, one with Show all labels and
+  locked labels are drawn where they go, over them or not. The row is the same for every class of
+  the layer, and a command sets it too (`labels.placement={"layer": "Hospitals", "obstacleWeight":
+  5}`; a fraction is rounded and a number past 0 or 10 brought to it, with a notice; `0` or `null`
+  turns it off).
 - **Clearance** (Labeling pane › Position): the room, in points, a class's labels keep free of
   other labels (0 to 100, 2 to start with, the room every label kept before). Two labels keep
   both their clearances apart: a river's name with 10 keeps a town's with 2 at least 12 points
@@ -833,11 +899,12 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   range with a notice. Clean settings give no such notice.
 - **Font**: the labels' font family, any installed on the computer (Labeling pane › Symbol
   › **Font**; type part of a name to find it), or the label font the interface uses. Bold and
-  italic take the family's own bold and italic faces where it has them. The family is saved by
-  its name, so a project keeps it on a computer that lacks it, drawing its labels in the label
-  font there (the pane shows it as not installed), and in the browser, which reads no installed
-  fonts (`labels.style={"layer": "Rivers", "font": "Liberation Serif"}`; `labels.fonts` lists the
-  installed families, `{"font": ""}` goes back to the label font).
+  italic take the family's own bold and italic faces where it has them, of normal width where the
+  family also has narrow or wide ones (`Arial` draws Arial, `Arial Narrow` the narrow faces). The
+  family is saved by its name, so a project keeps it on a computer that lacks it, drawing its
+  labels in the label font there (the pane shows it as not installed), and in the browser, which
+  reads no installed fonts (`labels.style={"layer": "Rivers", "font": "Liberation Serif"}`;
+  `labels.fonts` lists the installed families, `{"font": ""}` goes back to the label font).
 - **SQL**: label only the features that match a SQL clause (the language of definition
   queries), such as `pop_max > 5000000`. In the Labeling pane, Class › **SQL** › **New
   expression**: write the clause (the field and operator buttons, and the **Functions** and
@@ -853,7 +920,7 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   "aboveRight"}`). Lines can be labelled **along** them (Position › Along lines): **Parallel**
   sets the text straight, turned to the line's direction across it; **Curved** turns each
   character with the line where it bends. Both sit at the middle of the line's longest stretch
-  in view, centred on the line and kept upright, and may run past its ends by about a letter; a
+  in view, centred on the line and kept upright, and may run past its ends (how far: **Past the line's ends**, above); a
   line too short for its text, or (curved) one bending more than 25° from one character to the
   next, is left unlabelled. A text over 200 characters long is set straight rather than
   curved. Points with these placements, and polygons placed parallel, are labelled as automatic
@@ -861,8 +928,10 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   has its label on one line along its centre line, the longest path down the middle of its part
   in view, as a lake's or a valley's name follows its shape: from its middle, else as near it as
   the text fits, with the polygon at least half the text's height either side and the centre
-  line trimmed short of its tips. A polygon too short, narrow or sharply bent for its text is
-  labelled as automatic (`labels.placement={"layer": "Lakes", "position": "curved"}`).
+  line trimmed short of its tips. A polygon narrower than the text (a river drawn as an area, at
+  a scale where it is thin) has its label along the same line moved off it to one side, above as
+  the text reads or else below, clear of the outline. A polygon too short or sharply bent for its
+  text is labelled as automatic (`labels.placement={"layer": "Lakes", "position": "curved"}`).
 - **Guide lines**: a point's or a polygon's label can be curved along a line of another layer,
   as a range's name follows its ridge (ridge and valley lines from GeoLibre's
   `ridge_and_valley_vectors`, or lines drawn by hand; the guide layer needn't be shown). Each
@@ -907,6 +976,25 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   pane › Position › **Stack the text on two lines when it doesn't fit** (point and polygon layers),
   or with
   `labels.placement={"layer": "Cities", "stack": true}`.
+- **Smaller labels**: a point's or a polygon's label that fits nowhere at its size, at any place it
+  tries, tries them all again at up to three smaller sizes, spread evenly down to a minimum you
+  give: a 12 pt label with a minimum of 6 tries 10, 8 and 6. The minimum is a size like the
+  label's own, in points, so where a layer's reference scale makes its labels bigger or smaller the
+  minimum scales with them. At each size it tries one line first, then, where it stacks, two. A
+  polygon's label tries at each size the places further inside it too, and one that only a smaller
+  size fits is placed there at that size; one wider than the box of its polygon keeps going round
+  that box, at every size. Only where those fail too does a callout move it, at its own size, and
+  View Unplaced shows it at that size. A label sized by expression shrinks from its own size, and
+  one already at the minimum or under it keeps it. A label moved by hand, of a class showing all
+  labels, set square to a line or following a guide or curve where it finds one, or a polygon's
+  turned by its angle expression, isn't shrunk. Off by default: a label that now fits can take the
+  place a less important one had. Lock keeps the place a label took and the form it took, which is
+  a step down towards the minimum, not a size in points: where an expression gives the label
+  another size later, it replays that form at the new one (a 12 pt label with a minimum of 6,
+  locked at 10, is about 15.3 pt after the expression gives 20), and where that size has no form so
+  small it keeps the place, at its size. Turn it on at Labeling pane › Position › **Make the label
+  smaller when it doesn't fit** (point and polygon layers), which sets a minimum of 6 pt you can
+  change under it, or with `labels.placement={"layer": "Cities", "minSize": 7}`.
 - **Other places inside polygons**: a polygon's label goes where its shape fits best inside the
   polygon, as seen on the screen (the point with the most room round it for something as wide and
   tall as the text), so a name sits in the body of a lake or bay rather than against a shore. Where
@@ -980,6 +1068,22 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
 - **Convert** (Labeling › Map Labeling, or Layers › right-click › **Convert To Annotation**) turns a
   layer's labels into an annotation layer: one point per label, carrying its
   text in a `TEXT` field, which you can then edit, move or delete like any other features.
+  Each point is where the map places the label in the current view (its other places and
+  callouts included, and its angle in `ANGLE`; one curved along a guide line is drawn straight
+  there), and the conversion says the scale. A label drawn on two lines to fit keeps that
+  break in `TEXT`, and one drawn smaller keeps that size in `SIZE` (before the
+  layer's reference scale, which the annotation doesn't take). A label the
+  view doesn't place stays at its feature's label point; a label moved by hand stays where it was
+  put. A tilted view can't be converted from unless labels are paused. With labels locked, they
+  are locked again where the map places them next, the annotation's with them, so its labels show.
+  In the app the labels are placed on a thread of its own, with progress and **Cancel**, so the window stays
+  usable. If the map changes meanwhile (its view, time slider, label settings or lock, or a layer's rows, name,
+  query, visibility, transparency or scale range, hidden guide layers included), the conversion changes nothing
+  and says so: convert again.
+  While labels are paused, or with more features and vertices in the map's vector layers than the
+  free memory can draw (about 100,000 simple features are always drawn), no label is placed: each
+  one not moved by hand is at its feature's label point, with its class's offset and guide,
+  and the conversion says so.
   The annotation layer is held in the labelled layer's system; for a layer in
   longitude/latitude, Web Mercator or another system in degrees, in the project's coordinate
   system when it has one (not a geocentric one). In a projected system a label's point is found in its own coordinates, where a map in that system draws it; a moved label that
@@ -1083,7 +1187,8 @@ the Layers pane, it changes what that pane shows, not the layer, so it isn't a s
 
 On the **Style** tab, **Masking** shows a layer only inside another layer's polygons;
 **Display Filters** show different features at different scales (a SQL condition per scale
-range); **Aggregation** draws points as hexagon or square bins coloured by count, or as a heat map.
+range); **Aggregation** draws points as hexagon or square bins coloured by count (the darkest for the most points a bin on the map holds),
+as a heat map, or near points as clusters.
 **Extrusion** raises polygons by a constant height or numeric field (in metres), multiplied by
 **Factor**, with **Face Culling**, **Lighting** and **Cast Shadow** controls. It draws in an
 oblique view on an untilted flat map and in perspective on a tilted map; the globe draws the
@@ -1108,6 +1213,9 @@ follows the zoom, in the window, exports and layouts alike. The **Heat Map** men
   set does, so maps of several places compare. A lone point of weight 1 gives 1 at its centre;
 - **Colours**, any colour ramp, the project's own among them (Inferno by default).
 
+A QGIS layer drawn with QGIS's heat map renderer comes in as a heat map
+([QGIS projects and styles](workspace.md#qgis-projects-and-styles)).
+
 ```text
 layer.aggregation={"layer":"Museums","shape":"heatmap","radius":30,"weight":"visitors"}
 layer.aggregation={"layer":"Museums","shape":"heatmap","radiusUnit":"metres","radius":500,"max":10}
@@ -1124,6 +1232,103 @@ map key with `"shape": "none"` or no `shape`) is refused unless it is `null`; `s
 `"none"` is ignored, as before heat maps. A
 project, map or layer file with a heat map lists the `heat-map` capability, so a RustGIS from
 before it refuses the file instead of drawing bins.
+
+**Aggregation › Clusters** draws points that lie near one another on the page as one circle with the
+number of them written on it, as QGIS's point cluster renderer does. In the layer's order, a point
+joins the cluster whose first point lies within the distance of it across and down (the one whose
+middle is nearest, if more than one does), else it starts one; a cluster's circle is drawn at the
+middle of its points. A multipoint of several points isn't clustered. A point with no other near it
+is drawn as the layer draws it, with its own symbol, label and diagram; the points in a cluster
+aren't, nor are their labels (but see a layer read in parts, below). The clusters are worked out
+again for every view, so they follow the zoom, in the window, exports and layouts alike. On the
+globe the distance is measured as on the flat map at the view's scale, so a click reaches the
+circle's points there too. A count stays upright when the map turns, and the circle grows with the
+layer's symbols at a reference scale. A QGIS style with a renderer of its own, imported onto the
+layer, takes the clusters' place, as in QGIS (said). Clicking a cluster's circle identifies or
+selects all its points, as a selection rectangle reaching it does; selecting by a drawn outline or a
+radius goes by where the points lie. A cluster holding a selected point is ringed in the selection's
+colour. A layer read from its source in parts (a large file kept in place) groups each part's points
+with the clusters before it, so a point alone in its part that a later part's point joins is drawn
+under its cluster's circle. A view holds only as many clusters as memory allows (at least about
+a million): past that, a point that would start another is drawn alone at its own place, while a
+later point near an existing cluster still joins it, and a notice (`approximated.grouping`) says how
+many were left out; filtering or clipping the layer to fewer groups than that groups them all. A
+click still finds such a point where the clusters would take it, as a click groups the layer in
+memory without that limit. The **Clusters** menu beside **Aggregation** sets:
+
+- **Distance**, how near on the page, in points (11.3 by default, QGIS's 3 mm; 1 to 200);
+- **Symbol size**, the circle's diameter in points (15.1 by default, QGIS's 4 mm; 4 to 100);
+- **Show count**, the number written in white;
+- **Points' colour**: on, each circle takes its points' colour where they share one, else the
+  layer's first symbol's; off, the colour you pick.
+
+```text
+layer.aggregation={"layer":"Museums","shape":"cluster"}
+layer.aggregation={"layer":"Museums","shape":"cluster","distance":20,"symbolSize":16,"fill":"#2850C8"}
+layer.aggregation={"layer":"Museums","shape":"cluster","outline":"#FFFFFF","count":"#000000"}
+```
+
+The command's `outline` is the circle's outline (dark grey by default) and `count` the number's
+colour, or `false` for none. A cluster key left out keeps the layer's setting, and a distance or
+size saved out of range (a file edited by hand) draws, and is saved at its next change, held to its
+range. Bins or a heat map in the clusters' place keep none of their settings. A project, map or
+layer file with clusters lists the `point-clusters` capability, so a RustGIS from before it refuses
+the file instead of drawing bins. A QGIS layer drawn with QGIS's point cluster renderer comes in
+as clusters ([QGIS projects and styles](workspace.md#qgis-projects-and-styles)).
+
+**Aggregation › Displacement** draws points that lie near one another on the page apart, each with
+its own symbol, around the middle of their group, as QGIS's point displacement renderer does. The
+points are grouped as clusters are (above). A group's points are placed as QGIS 4.4 places them: on
+one **Ring** around the middle (the first below it, the others in turn counter-clockwise), on
+**Concentric rings** around the center symbol, each holding as many as fit, or on a **Grid** filled
+row by row, its places joined by lines. A ring grows with the number of points and the group's
+largest symbol; symbols turned or not round may still touch unless a gap is set. Concentric rings
+draw the outermost one. A point with no other near it is drawn where it is. A displaced point keeps
+its own symbol, size, marks and turn; its label and diagram stay at its own place, as in QGIS.
+Clicking a displaced point's symbol identifies or selects that point, as a selection rectangle
+reaching it does, and a selected point is ringed where it is drawn; selecting by a drawn outline or
+a radius goes by where the points lie. The places are on the page, so they stay upright when the map
+turns, and grow with the layer's symbols at a reference scale. On a tilted map they are grouped
+and laid out at the scale the map shows, its display filters and symbol sizes by `@map_scale`
+included, as a click finds them, nearer and farther alike. A layer read in parts groups as
+clusters do: a point alone in its part that a later part's point joins is drawn both at its place
+and in its group, and a click reaches it in its group. Past the points memory allows (each
+grouped point is kept until all are in), a point that doesn't fit is drawn alone at its own place,
+as for clusters, while a later one may still fit; filtering or clipping the layer to fewer points
+than that groups them all. A QGIS style with a renderer of its own, or a
+heat map, imported onto the layer takes the displacement's place (said); one drawn with QGIS's
+point displacement renderer comes in as displacement
+([QGIS projects and styles](workspace.md#qgis-projects-and-styles)). The **Displacement** menu
+beside **Aggregation** sets:
+
+- the placement (**Ring**, **Concentric rings** or **Grid**);
+- **Distance**, how near on the page, in points (11.3 by default, QGIS's 3 mm; 1 to 200);
+- **Gap**, more room between the middle and the ring, or between a grid's places, in points (0 by
+  default; up to 100);
+- **Ring width** (1.5 points by default, QGIS's 0.4 mm; up to 20) and **Show ring**, which on a
+  grid are its lines;
+- **Center size** (7.6 points by default, QGIS's 2 mm; up to 100) and **Show center**, a circle at
+  the group's middle;
+- **Center outline**, the circle's outline (dark grey by default). A clear center with no outline
+  draws nothing but keeps its room, as QGIS's clear center symbol does;
+- **Ring color** (grey by default), **Center color** (red by default) or **Outline color**, picked
+  one at a time.
+
+A center outline other than dark grey, or none, is saved with the `displacement-centre-outline`
+capability, so a RustGIS from before it refuses the project instead of drawing it dark grey.
+
+```text
+layer.aggregation={"layer":"Museums","shape":"displacement"}
+layer.aggregation={"layer":"Museums","shape":"displacement","placement":"grid","gap":4,"ring":"#2850C8"}
+layer.aggregation={"layer":"Museums","shape":"displacement","center":false,"ringWidth":0.5}
+layer.aggregation={"layer":"Museums","shape":"displacement","center":"#00000000","centerOutline":false}
+```
+
+A displacement key left out keeps the layer's setting; switching from clusters, or back to
+them, keeps the distance. `ring` and `center` take a colour, `true` to show it (in the default
+colour when it was off), or `false` for none. A number saved out of range (a file edited by hand) draws, and is saved at its next change, held to its
+range. A project, map or layer file with displacement lists the `point-displacement` capability, so
+a RustGIS from before it refuses the file instead of drawing bins.
 
 An extrusion can stand on a **base**: its walls rise from the base to the base plus the height,
 so a balcony or a bridge floats above the ground. The base is a numeric field's value (such as the
@@ -1167,6 +1372,52 @@ the range** turns it round. Where the raster has no value, the layer is hidden. 
 as the map draws it, and it may be hidden itself. The Layer Properties pane's Display tab has the
 same choices (`layer.mask` with `{"raster", "min", "max", "inside", "feather"}`).
 
+A feature layer can cast a **Drop Shadow** (**Style › Drawing Effects › Drop Shadow**): a soft copy
+of its features, offset **Across** and **Down**, with a **Blur** (all in points, so the view and an
+export look alike), an **Opacity** and a **Colour**, drawn just beneath the layer. Its labels cast
+none; a diagram's value or percent text, drawn with its chart, casts one with it. The layer's transparency, blend and mask apply to the layer and its shadow together, so a
+polygon masked by the area around it shows only the shadow it casts there. A PNG draws the shadow
+at the export's resolution; a PDF or SVG keeps the layer as vectors over one picture of its shadow,
+unless something else already makes the layer a picture there (a mask, for one). Features just
+outside the map's edge cast their shadows onto it, except a water layer's shore band and, in a PDF
+or SVG, what is drawn there as pixels (a shapeburst fill, a heat map); a heat map without the memory
+for its heat past the edge casts none from there, and says so. A tilted view's extrusions cast none (the frame says so). When there
+isn't memory for the pictures a shadow is cast with, the layer is drawn without it, and the frame
+says so. These notices carry the loss code [`dropped.effect`](loss-codes.md#dropped.effect), so
+`rustgis-cli run --strict` stops at them unless `--allow dropped.effect` (or `dropped`) is given.
+`layer.shadow` sets it (`dx`, `dy`, `blur`, `color`, `opacity`; `"off": true` removes it,
+and clears one saved with a raster layer, which casts none).
+
+A feature layer can also have an **Outer Glow** (**Style › Drawing Effects › Outer Glow**): a soft
+halo round its features, widened by a **Spread** and softened by a **Blur** (both in points), with
+an **Opacity** and a **Colour** (white, at 90%, by default), so a small coloured symbol reads over
+any part of an aerial photo, or a line glows on a dark basemap. It is drawn just beneath the layer
+and over its drop shadow, each cast from the layer's own features, and everything said above of
+the shadow holds for it: labels cast none, the layer's transparency, blend and mask apply to it,
+a PDF or SVG keeps it as one more picture under the layer's vectors, and features just outside the
+map's edge cast theirs onto it. What is drawn at a quarter of full opacity or more is widened as
+an opaque feature is, and before the blur the glow under it is no stronger than it (the blur can
+then spread a stronger part's glow under it). Fainter parts (a fill under a quarter of full
+opacity, a line thinner than a quarter of a pixel) are blurred but not widened, and within the
+spread of a stronger part (a faint fill inside an opaque outline) the glow under them is as strong
+as round that part. When there isn't memory for one of them, the layer is drawn without both, and
+the frame says so, with the same [`dropped.effect`](loss-codes.md#dropped.effect) code. `layer.glow` sets it (`spread`, `blur`, `color`, `opacity`; `"off": true`
+removes it, and clears one saved with a raster layer, which casts none).
+
+A layout's legend draws both under the layer's rows, cast from each row's symbol as the map casts
+them (from a block of nested sizes as one), at the symbol's own size, in a PNG, PDF or SVG.
+A row cuts them where it cuts its symbol: at its top and bottom, at its column's indent (the
+legend's edge, in the first column) and before its text; a block of nested sizes is cut at its
+bottom: its base, or its lowest label. A drop shadow whose offset moves its symbol mostly outside
+its row is drawn as far as the row reaches, and the export says so; a taller legend patch or a
+smaller offset may show it. When there isn't memory for the pictures a row casts them with, the
+row draws its swatch without them, and the export says so. Both notices carry the
+[`dropped.effect`](loss-codes.md#dropped.effect) code, as the map's do. The Layers pane, and a line layer's widths "In the legend" in the Style
+pane, draw both as a soft shape round each row's patch (a circle for a point, a band along a line, the
+patch's box for an area, whatever marks or fills it stacks), with its offset, spread and blur each
+drawn at most 3 points, so that it stays beside the patch; a layer that is itself wholly
+transparent shows neither.
+
 ## Graphics
 
 **Edit › Graphics** draws shapes in a graphics layer (**Home › Add › Add Data › Graphics Layer**, or
@@ -1185,9 +1436,10 @@ is placed: it says "Text", is selected, and opens in the **Format** pane (beside
 right-hand panes) with its text selected, so you type over
 it. Shift+Enter starts a new line, and Enter ends the text. Dynamic Text is a menu of values that
 update as the map changes (map name, scale, date, time, coordinate system, number of layers, map
-centre): pick one, then click the map, and the text starts with its token (`{map}`, `{scale}`,
-`{date}`, `{time}`, `{crs}`, `{layers}` or `{center}`); the pane's **Insert Dynamic Text** menu adds
-more. Picture: drag a rectangle, then pick a PNG or JPEG image to stretch over it. Tools return
+centre; the date and time are the computer's, in its time zone): pick one, then click the map,
+and the text starts with its token (`{map}`, `{scale}`, `{date}`, `{time}`, `{crs}`, `{layers}`
+or `{center}`); the pane's **Insert Dynamic Text** menu adds more. Picture: drag a
+rectangle, then pick a PNG or JPEG image to stretch over it. Tools return
 to Explore after each graphic unless Keep Tool is on. Each graphic keeps its own fill, outline,
 width, text size, bold, italic, alignment and letter spacing in the layer's attributes, so you can
 edit them in the attribute table or with `graphics.style`. To change a text later, click anywhere
@@ -1199,7 +1451,43 @@ looks the same on the map and in an exported map. Each change is one undo step o
 (`graphics.edit` does the same by layer and row, with `text`, `fontSize`, `fill` for the colour,
 `bold`, `italic`, `align` and `letterSpacing`). Once a text is selected, drag it by
 its text to move it, as one undo step (`points` on `graphics.edit`); a drag anywhere else, or on a
-text that isn't selected, pans the map as usual. A graphics layer that isn't **Selectable** keeps
-its texts from being picked, moved or edited. Closing the
+text that isn't selected, pans the map as usual. Any graphic, of any shape, is moved by `move` on
+`graphics.edit` (`{"from": [lon, lat], "to": [lon, lat]}`: every point goes by what the map shows
+between the two places, on a map in any flat projection and on a turned one; the globe moves as
+Web Mercator), with editing off, as one undo step; it can't be given with `points`. On the globe
+and on a regional or a polar view, where a longitude and the same a whole turn on are one place,
+longitudes more than half a turn apart are read the short way round. On flat Web Mercator, which
+draws a graphic once, at the longitude it is stored at, and on a projection that draws the world
+once, the drag is what is given, so the place grabbed lands where it is dropped. A move of no
+distance changes nothing. A move that would put a part of the graphic where the map doesn't show it
+(past 85.05° of latitude on Web Mercator, or off a world drawn once) is refused, and so is one that
+would leave it past 540° of longitude, what a graphic is kept within (where a whole turn is the
+same place, the graphic is first brought back by whole turns). On a world drawn once a move is also
+refused when it would leave a place on the edge of that world, or for a graphic that lies in more
+than one copy of it; a graphic that starts on the edge can still be moved inward.
+
+Select a graphic of any shape but a text, with nothing else selected on the map, and with the
+Explore or Select tool drag it by the shape to move it: a preview shows where it will land, and it
+is one undo step. It is grabbed inside it (a closed shape) or on its outline, within 6 px (10 px for
+a point), whatever size it is drawn at; a line or a point is grabbed only on itself. A drag that
+starts anywhere else does what it does with that tool (it pans the map with Explore and draws a
+selection box with Select), and so does a drag with Shift or Ctrl held. A selected shape that fills
+the view takes every left-button drag that starts on it: pan then with the middle button. A touch
+never starts the drag, so on a phone a one-finger drag does what it did (it pans with Explore and
+draws a selection box with Select); neither does one while a plugin waits for a box. A move the map
+can't show (see above, or a drop where the map shows no place) is said in the status bar and leaves
+the shape. A shape on a hidden layer, or in a row the map doesn't draw (a filter, the time, the view
+clipping distance), isn't grabbed, and one held while it stops being drawn or selectable is let go;
+so is one held while the selection, the tool, the map or the project changes, or the window loses
+focus, or Esc is pressed, or the place held turns behind the globe (said in the status bar). On a
+projection that draws the world once, a shape across its edge isn't grabbed. On the globe the
+preview slides the shape across the screen; it lands where the move puts it, which can differ in
+size and outline. There a shape is grabbed and previewed by its places joined by straight edges,
+where the map bends a long edge along the globe; a line or a shape with a place behind the globe is
+grabbed on the stretches of it that the map shows (no edge is made across what is hidden), and one
+of them with such a place isn't grabbed inside. A picture is grabbed where the map draws it: the
+upright rectangle between two opposite corners of its extent, as the map draws it on a turned map,
+on the globe or in another projection, whatever it lands as. A graphics layer that isn't **Selectable**
+keeps its texts and shapes from being picked, moved or edited. Closing the
 pane keeps the text selected; double-clicking it or right-clicking it › **Edit Text…** opens the
 pane again. Text sizes go from 2 to 400 points, on the map as on a layout page.
