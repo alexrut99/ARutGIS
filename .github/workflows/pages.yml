@@ -1,5 +1,6 @@
 # Publishes the ARutGIS web app to GitHub Pages (https://alexrut99.github.io/ARutGIS/) after every
-# update to main, with the Thai faces it serves beside itself. RustGIS's own web app
+# update to main, with the Thai faces it serves beside itself, and the website that introduces
+# ARutGIS at https://alexrut99.github.io/ARutGIS/home/. RustGIS's own web app
 # (web.rustgis.app) is published by web-deploy.yml, from opengeos/RustGIS only.
 #
 # GitHub Pages must be set to deploy from GitHub Actions (Settings › Pages › Source).
@@ -50,6 +51,15 @@ jobs:
       - name: Add the service worker
         run: cargo xtask web-pwa dist/web
 
+      - name: Add the website
+        # The page that introduces ARutGIS (website/), served beside the app at /ARutGIS/home/.
+        # After the service worker is written, so the app's worker doesn't cache it: it answers
+        # only the app's own page and files.
+        run: |
+          set -euo pipefail
+          mkdir -p dist/web/home
+          cp -R website/. dist/web/home/
+
       - name: Check the site
         working-directory: dist/web
         run: |
@@ -57,6 +67,7 @@ jobs:
           test -f index.html && ls *_bg.wasm >/dev/null
           test -f fonts/NotoSansThai-Regular.ttf && test -f fonts/NotoSansThai-Bold.ttf && test -f fonts/OFL.txt
           test -f icons/logo.svg && test -f sw.js && test -f manifest.webmanifest
+          test -f home/index.html && test -f home/img/hero.webp && test -f home/img/social.jpg
           touch .nojekyll
           echo "Built site: $(du -sh . | cut -f1)"
 
