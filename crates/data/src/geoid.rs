@@ -130,8 +130,8 @@ impl GeoidGrid {
         }
         let mut values = Vec::with_capacity(points);
         let (mut row_start, mut prev) = (i64::from(base), 0i64);
-        for (i, pair) in raw.chunks_exact(2).enumerate() {
-            let delta = i64::from(i16::from_le_bytes([pair[0], pair[1]]));
+        for (i, pair) in raw.as_chunks::<2>().0.iter().enumerate() {
+            let delta = i64::from(i16::from_le_bytes(*pair));
             let mm = if i % cols == 0 {
                 row_start += delta;
                 row_start
