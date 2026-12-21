@@ -2975,7 +2975,8 @@ can't.
 **Geoid Heights** (`geoidHeights`) gives each point of a point layer its geoid height in a new
 field, `GEOID_N` (metres). With a **Height Field**, it also turns that field's heights: `direction`
 `Ellipsoidal to orthometric` writes H = h − N to `H_ORTHO`, `Orthometric to ellipsoidal` writes
-h = H + N to `H_ELLIPS`. A multipoint uses the mean of its points. Only the selected points when
+h = H + N to `H_ELLIPS`. A multipoint of several places gets empty fields, and the tool says how
+many: split it into single points first. Only the selected points when
 some are selected; the others are kept with empty fields. A point outside the grid, or one with no
 number in the height field, gets an empty value, and the tool says how many (`dropped.value`);
 when no point is within the grid the tool stops with an error.
@@ -2987,7 +2988,8 @@ gp.run={"tool":"geoidHeights","params":{"input":"GNSS points","heightField":"h_e
 **Convert Raster Heights** (`geoidRaster`) turns one band of an elevation raster the same way,
 cell by cell, with N at each cell's centre; the raster may be in any coordinate system. Cells with
 no value stay without one; cells outside the grid are left without one and the tool says how many.
-It writes a 32-bit raster on the input's grid and, on the desktop, runs in the background with
+It writes a 32-bit raster on the input's grid (a raster larger than the computer's memory allows
+for a result is refused: clip or resample it first) and, on the desktop, runs in the background with
 progress and Cancel.
 
 **Geoid Grid** (`geoidGrid`) adds the geoid itself as a raster in longitude/latitude, one cell per

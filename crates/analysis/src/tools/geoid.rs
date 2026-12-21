@@ -40,16 +40,24 @@ fn converted_field(d: HeightConversion) -> &'static str {
     }
 }
 
-/// The place a point layer's feature is at: its point, or for several points their mean.
-fn place(g: &Geometry) -> Option<Coord> {
+/// Where a point layer's feature is.
+enum Place {
+    At(Coord),
+    /// A multipoint of more than one place: one height can't be turned for several.
+    Several,
+    None,
+}
+
+/// The place a point layer's feature is at: its point, or a multipoint's when it has one.
+fn place(g: &Geometry) -> Place {
     match g {
-        Geometry::Point(c) => Some(*c),
-        Geometry::MultiPoint(cs) if !cs.is_empty() => {
-            let n = cs.len() as f64;
-            let (x, y) = cs.iter().fold((0.0, 0.0), |(x, y), c| (x + c.x, y + c.y));
-            Some(Coord::new(x / n, y / n))
-        }
-        _ => None,
+        Geometry::Point(c) => Place::At(*c),
+        Geometry::MultiPoint(cs) => match cs.as_slice() {
+            [] => Place::None,
+            [first, rest @ ..] if rest.iter().all(|c| c == first) => Place::At(*first),
+            _ => Place::Several,
+        },
+        _ => Place::None,
     }
 }
 
@@ -80,7 +88,13 @@ pub(super) fn heights(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     out.name = out_name(p, format!("{}_geoid", ds.name));
     let n_field = out.ensure_field("GEOID_N", FieldType::Double);
     let h_field = height.map(|_| out.ensure_field(converted_field(dir), FieldType::Double));
-    let (mut outside, mut no_height, mut no_place, mut done) = (0usize, 0usize, 0usize, 0usize);
+    // A field the input already had is emptied first, so no value of an earlier run stays.
+    for row in 0..out.features.len() {
+        for f in std::iter::once(n_field).chain(h_field) {
+            out.features.set_value(row, f, Value::Null);
+        }
+    }
+    let (mut outside, mut no_height, mut no_place, mut several, mut done) = (0usize, 0usize, 0usize, 0usize, 0usize);
     crate::control::begin(rows.len());
     for (i, &row) in rows.iter().enumerate() {
         // Each point is a lookup: Cancel is looked at every few hundred.
@@ -88,10 +102,17 @@ pub(super) fn heights(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             crate::control::check()?;
             crate::control::reached(i);
         }
-        let at = ds.features.geometry(row).and_then(|g| Dataset::converted_to_lonlat(&to, g)).and_then(|g| place(&g));
-        let Some(at) = at else {
-            no_place += 1;
-            continue;
+        let at = ds.features.geometry(row).and_then(|g| Dataset::converted_to_lonlat(&to, g)).map_or(Place::None, |g| place(&g));
+        let at = match at {
+            Place::At(at) => at,
+            Place::Several => {
+                several += 1;
+                continue;
+            }
+            Place::None => {
+                no_place += 1;
+                continue;
+            }
         };
         let Some(n) = grid.undulation(at.x, at.y) else {
             outside += 1;
@@ -144,6 +165,14 @@ pub(super) fn heights(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             text: format!("{no_place} feature(s) have no point that can be placed in longitude/latitude: their GEOID_N is empty"),
         });
     }
+    if several > 0 {
+        losses.push(rustgis_data::loss::LossMessage {
+            code: rustgis_data::loss::LossCode::DroppedValue,
+            text: format!(
+                "{several} feature(s) are multipoints of several places, each with its own geoid height: their geoid fields are empty; split them into single points first"
+            ),
+        });
+    }
     if no_height > 0 {
         losses.push(rustgis_data::loss::LossMessage {
             code: rustgis_data::loss::LossCode::DroppedValue,
@@ -176,7 +205,14 @@ pub(super) fn raster(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
     let src = &r.bands.get(*band).ok_or("the band isn't in the raster")?.data;
     let (w, h) = (r.width as usize, r.height as usize);
     let nodata = crate::rasterops::NODATA;
-    let mut cells = vec![nodata; w * h];
+    let max = crate::rasterops::max_pixels();
+    if w.saturating_mul(h) > max {
+        return Err(format!(
+            "'{name}' has {} cells, more than the {max} this computer's memory allows for a result: clip it to the area needed or resample it first",
+            w.saturating_mul(h)
+        ));
+    }
+    let mut cells = crate::rasterops::new_band(w, h, nodata)?;
     let tr = r.transformer();
     let outside = std::sync::atomic::AtomicUsize::new(0);
     let threads = crate::parallel::threads_for_rows(h, w.saturating_mul(h), 0);
@@ -382,6 +418,25 @@ mod tests {
         let r = crate::run("geoidHeights", &inp, &serde_json::json!({"input": "survey"})).unwrap();
         let Output::Layer(out) = r.output else { panic!("a layer") };
         assert!(out.field_index("H_ORTHO").is_none() && out.field_index("GEOID_N").is_some());
+    }
+
+    #[test]
+    fn a_multipoint_of_several_places_and_old_values_are_left_empty() {
+        let mut ds =
+            Dataset::new("pts", GeometryType::Point, vec![Field::new("h", FieldType::Double), Field::new("GEOID_N", FieldType::Double)]);
+        ds.push(
+            Some(Geometry::MultiPoint(vec![Coord::new(100.5, 13.75), Coord::new(98.98, 18.79)])),
+            vec![Value::Float(1.0), Value::Float(99.0)],
+        );
+        ds.push(Some(Geometry::MultiPoint(vec![Coord::new(100.5, 13.75); 2])), vec![Value::Float(1.0), Value::Float(99.0)]);
+        ds.push(Some(Geometry::Point(Coord::new(2.35, 48.85))), vec![Value::Float(1.0), Value::Float(99.0)]);
+        let inp = Inp { layers: HashMap::from([("pts".to_string(), ds)]), raster: None };
+        let r = crate::run("geoidHeights", &inp, &serde_json::json!({"input": "pts", "heightField": "h", "model": "EGM2008"})).unwrap();
+        assert!(r.losses.iter().any(|l| l.text.starts_with("1 feature(s) are multipoints of several places")), "{:?}", r.losses);
+        let Output::Layer(out) = r.output else { panic!("a layer") };
+        assert_eq!(number(&out, 0, "GEOID_N"), None, "several places, and the old 99 is gone");
+        assert!((number(&out, 1, "GEOID_N").unwrap() - -31.482).abs() < 2e-3, "one place twice is that place");
+        assert_eq!(number(&out, 2, "GEOID_N"), None, "outside, and the old 99 is gone");
     }
 
     #[test]
