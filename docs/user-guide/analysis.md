@@ -546,6 +546,9 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Flowpath Characteristics | `flowpathCharacteristics` | Analysis › Terrain |
 | Texture Shading | `textureShading` | Analysis › Terrain |
 | Contour | `contour` | Analysis › Terrain |
+| Geoid Heights | `geoidHeights` | Data Management › Geoid |
+| Convert Raster Heights | `geoidRaster` | Data Management › Geoid |
+| Geoid Grid | `geoidGrid` | Data Management › Geoid |
 | Kernel Density | `kernelDensity` | Analysis › Density |
 
 **Raster to PMTiles** (`rasterToPmtiles`) writes Web Mercator PNG tiles using the raster's current
@@ -2945,6 +2948,56 @@ background with progress and Cancel.
 
 A Shaded Relief layer can draw the same texture as one more light, with no raster written: see
 **Texture** under [Rasters](data.md#rasters).
+
+## Geoid heights over Thailand
+
+A GNSS receiver, and many lidar and drone surveys, give heights above the WGS 84 ellipsoid (h);
+maps and levelling give heights above mean sea level (orthometric, H). The two differ by the
+geoid's height above the ellipsoid, N, which over Thailand is between about −45 m in the north and
++8 m in the far south-east: H = h − N, and h = H + N. ARutGIS carries two geoid grids for
+Thailand and its seas (5°N–21°N, 97°E–106°E, every arc-minute, about 1.85 km), so these tools
+need no download and work offline:
+
+- **WHU-CASM-UGM2025** (the default): the combined global gravity field model of Wuhan University
+  and the Chinese Academy of Surveying and Mapping, to degree and order 11000 (Liu, Wang & Jiang,
+  2026, [doi:10.5880/icgem.2026.002](https://doi.org/10.5880/icgem.2026.002), CC BY 4.0). Its
+  grid was computed for ARutGIS from the model's coefficients at the Earth's surface, with the
+  Bouguer correction from height anomaly to geoid
+  ([how](https://github.com/alexrut99/ARutGIS/blob/main/crates/data/geoid/README.md)).
+- **EGM2008**: NGA's model to degree 2190 (about 9 km), the one most software and GNSS receivers
+  use, as NGA's own one-minute grid.
+
+Both are tide-free and have EGM2008's zero-degree term (−0.41 m), so they can be compared, and
+are read between their points bilinearly. Over Thailand they differ by 0.17 m (one standard
+deviation), up to about 1.3 m in the mountains, where WHU-CASM-UGM2025 holds detail a 9 km model
+can't.
+
+**Geoid Heights** (`geoidHeights`) gives each point of a point layer its geoid height in a new
+field, `GEOID_N` (metres). With a **Height Field**, it also turns that field's heights: `direction`
+`Ellipsoidal to orthometric` writes H = h − N to `H_ORTHO`, `Orthometric to ellipsoidal` writes
+h = H + N to `H_ELLIPS`. A multipoint uses the mean of its points. Only the selected points when
+some are selected; the others are kept with empty fields. A point outside the grid, or one with no
+number in the height field, gets an empty value, and the tool says how many (`dropped.value`);
+when no point is within the grid the tool stops with an error.
+
+```text
+gp.run={"tool":"geoidHeights","params":{"input":"GNSS points","heightField":"h_ell","model":"WHU-CASM-UGM2025"}}
+```
+
+**Convert Raster Heights** (`geoidRaster`) turns one band of an elevation raster the same way,
+cell by cell, with N at each cell's centre; the raster may be in any coordinate system. Cells with
+no value stay without one; cells outside the grid are left without one and the tool says how many.
+It writes a 32-bit raster on the input's grid and, on the desktop, runs in the background with
+progress and Cancel.
+
+**Geoid Grid** (`geoidGrid`) adds the geoid itself as a raster in longitude/latitude, one cell per
+grid point: `values` `Geoid height` for N of the chosen model, or `Difference from EGM2008` for
+WHU-CASM-UGM2025's N minus EGM2008's, which shows where the newer model changes heights.
+
+Thailand's official heights are above the Ko Lak tide-gauge datum; a global geoid such as these
+gives heights above the global mean sea surface it was fitted to, which can be a few decimetres
+from a national datum. For survey work tied to the national levelling network, check against its
+benchmarks.
 
 ## Contour lines and polygons
 

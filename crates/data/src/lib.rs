@@ -23,6 +23,7 @@ pub mod export;
 pub mod filegdb;
 mod footprint;
 pub mod formats;
+pub mod geoid;
 pub mod geometry;
 pub mod georss;
 pub mod gml;

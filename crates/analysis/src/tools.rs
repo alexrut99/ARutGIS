@@ -6,6 +6,7 @@ mod check_geometry;
 mod contour;
 mod dissolve_lines;
 mod flowpath;
+mod geoid;
 mod geometry;
 mod network_analysis;
 mod repair_geometry;
@@ -1434,6 +1435,109 @@ pub static TOOLS: &[ToolSpec] = &[
             P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "Output raster name." },
         ],
         run: texture_shading::run,
+    },
+    ToolSpec {
+        id: "geoidHeights",
+        name: "Geoid Heights",
+        toolbox: "Data Management › Geoid",
+        summary: "Gives each point the geoid height (N) of WHU-CASM-UGM2025 or EGM2008 over Thailand, and turns a height field between above the ellipsoid (GNSS) and above mean sea level: orthometric H = ellipsoidal h − N.",
+        params: &[
+            P {
+                name: "input",
+                label: "Input Points",
+                kind: K::PointLayer,
+                required: true,
+                default: "",
+                help: "The places the heights were measured at. Only the selected points when some are selected. A point outside the grid (5°N–21°N, 97°E–106°E) gets no geoid height.",
+            },
+            P {
+                name: "heightField",
+                label: "Height Field",
+                kind: K::NumericField,
+                required: false,
+                default: "",
+                help: "Heights in metres to turn, written to H_ORTHO (ellipsoidal to orthometric) or H_ELLIPS (orthometric to ellipsoidal). Left out, only GEOID_N is added.",
+            },
+            P {
+                name: "direction",
+                label: "Direction",
+                kind: K::Choice(geoid::DIRECTIONS),
+                required: false,
+                default: "\"Ellipsoidal to orthometric\"",
+                help: "Ellipsoidal to orthometric: from a height above the WGS 84 ellipsoid, as GNSS gives it, to one above mean sea level (H = h − N). Orthometric to ellipsoidal: the other way (h = H + N).",
+            },
+            P {
+                name: "model",
+                label: "Geoid Model",
+                kind: K::Choice(geoid::MODELS),
+                required: false,
+                default: "\"WHU-CASM-UGM2025\"",
+                help: "WHU-CASM-UGM2025: the gravity field model of Wuhan University and the Chinese Academy of Surveying and Mapping to degree 11000 (about 2 km), CC BY 4.0. EGM2008: NGA's model to degree 2190 (about 9 km), as most software uses it. Both every arc-minute, tide-free, with EGM2008's zero-degree term.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "Output point layer name." },
+        ],
+        run: geoid::heights,
+    },
+    ToolSpec {
+        id: "geoidRaster",
+        name: "Convert Raster Heights",
+        toolbox: "Data Management › Geoid",
+        summary: "Turns an elevation raster over Thailand between heights above the ellipsoid and above mean sea level, cell by cell, with the geoid of WHU-CASM-UGM2025 or EGM2008 at each cell's centre.",
+        params: &[
+            P {
+                name: "input",
+                label: "Elevation Raster",
+                kind: K::RasterLayer,
+                required: true,
+                default: "",
+                help: "Heights in metres, in any coordinate system. Cells outside the grid (5°N–21°N, 97°E–106°E) are left without a value.",
+            },
+            P { name: "band", label: "Band", kind: K::Number, required: false, default: "1", help: "1-based band of heights." },
+            P {
+                name: "direction",
+                label: "Direction",
+                kind: K::Choice(geoid::DIRECTIONS),
+                required: false,
+                default: "\"Ellipsoidal to orthometric\"",
+                help: "Ellipsoidal to orthometric: heights above the WGS 84 ellipsoid (many lidar and drone surveys) to above mean sea level (H = h − N). Orthometric to ellipsoidal: the other way (h = H + N).",
+            },
+            P {
+                name: "model",
+                label: "Geoid Model",
+                kind: K::Choice(geoid::MODELS),
+                required: false,
+                default: "\"WHU-CASM-UGM2025\"",
+                help: "WHU-CASM-UGM2025 (degree 11000, about 2 km) or EGM2008 (degree 2190, about 9 km).",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "Output raster name." },
+        ],
+        run: geoid::raster,
+    },
+    ToolSpec {
+        id: "geoidGrid",
+        name: "Geoid Grid",
+        toolbox: "Data Management › Geoid",
+        summary: "Makes a raster of the geoid height over Thailand (5°N–21°N, 97°E–106°E, every arc-minute) of WHU-CASM-UGM2025 or EGM2008, or of how far WHU-CASM-UGM2025 is from EGM2008.",
+        params: &[
+            P {
+                name: "model",
+                label: "Geoid Model",
+                kind: K::Choice(geoid::MODELS),
+                required: false,
+                default: "\"WHU-CASM-UGM2025\"",
+                help: "WHU-CASM-UGM2025 (degree 11000, about 2 km) or EGM2008 (degree 2190, about 9 km).",
+            },
+            P {
+                name: "values",
+                label: "Values",
+                kind: K::Choice(geoid::GRID_VALUES),
+                required: false,
+                default: "\"Geoid height\"",
+                help: "Geoid height: N in metres above the WGS 84 ellipsoid. Difference from EGM2008: the model's N minus EGM2008's, in metres, which shows the detail the newer model adds.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "Output raster name." },
+        ],
+        run: geoid::grid,
     },
     ToolSpec {
         id: "zonalStats",
