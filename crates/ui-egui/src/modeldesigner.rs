@@ -2062,6 +2062,10 @@ mod tests {
         app.run("ui.modelDesigner", Value::Null).unwrap();
         let mut h = harness(app);
         h.run_steps(6);
+        // The tests below handle the Buffer row: shown, wherever the tools above it leave it.
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Buffer").scroll_to_me();
+        h.run_steps(6);
         h
     }
 

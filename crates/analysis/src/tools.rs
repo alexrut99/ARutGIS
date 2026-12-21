@@ -14547,8 +14547,13 @@ mod tests {
             // Check DEM, Texture Shading and Contour read only a raster, which `inputs()` doesn't
             // hold, so they stop before they make anything: they are still run, to write nothing,
             // but aren't counted among those expected to run (with them, fewer than half would).
-            // Flowpath Characteristics also needs an elevation raster, so it stops there too.
-            tested += usize::from(!matches!(spec.id, "checkDem" | "contour" | "flowpathCharacteristics" | "textureShading"));
+            // Flowpath Characteristics also needs an elevation raster, so it stops there too, as
+            // does Convert Raster Heights; Geoid Heights needs points in Thailand, which `inputs()`
+            // doesn't hold either.
+            tested += usize::from(!matches!(
+                spec.id,
+                "checkDem" | "contour" | "flowpathCharacteristics" | "textureShading" | "geoidRaster" | "geoidHeights"
+            ));
             let mut p = serde_json::Map::new();
             for param in spec.params {
                 let value = match serde_json::from_str::<serde_json::Value>(param.default) {
