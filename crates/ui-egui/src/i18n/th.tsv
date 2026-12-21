@@ -7857,3 +7857,27 @@ of	ของ
 {names}, and {n} more	{names} และอีก {n} รายการ
 {n} row(s) counted; {hidden} hidden by the definition query	นับได้ {n} แถว; {hidden} แถวถูกซ่อนโดยคิวรีกำหนดข้อมูล
 {n} selected row(s) counted; {hidden} hidden by the definition query	นับแถวที่เลือกได้ {n} แถว; {hidden} แถวถูกซ่อนโดยคิวรีกำหนดข้อมูล
+Geoid	จีออยด์
+Geoid Heights	ความสูงจีออยด์ของจุด
+Convert Raster Heights	แปลงความสูงของราสเตอร์
+Geoid Grid	กริดจีออยด์
+Geoid Model	แบบจำลองจีออยด์
+Height Field	ฟิลด์ความสูง
+Ellipsoidal to orthometric	ทรงรีเป็นออร์โทเมตริก (เหนือระดับน้ำทะเล)
+Orthometric to ellipsoidal	ออร์โทเมตริกเป็นทรงรี
+Geoid height	ความสูงจีออยด์
+Difference from EGM2008	ส่วนต่างจาก EGM2008
+Output point layer name.	ชื่อชั้นข้อมูลจุดผลลัพธ์
+Output raster name.	ชื่อราสเตอร์ผลลัพธ์
+1-based band of heights.	แบนด์ของความสูง นับจาก 1
+Gives each point the geoid height (N) of WHU-CASM-UGM2025 or EGM2008 over Thailand, and turns a height field between above the ellipsoid (GNSS) and above mean sea level: orthometric H = ellipsoidal h − N.	ใส่ความสูงจีออยด์ (N) ของ WHU-CASM-UGM2025 หรือ EGM2008 ในประเทศไทยให้แต่ละจุด และแปลงฟิลด์ความสูงระหว่างความสูงเหนือทรงรี (GNSS) กับความสูงเหนือระดับน้ำทะเลปานกลาง: ความสูงออร์โทเมตริก H = ความสูงทรงรี h − N
+The places the heights were measured at. Only the selected points when some are selected. A point outside the grid (5°N–21°N, 97°E–106°E) gets no geoid height.	ตำแหน่งที่วัดความสูง ถ้ามีจุดที่เลือกไว้ จะใช้เฉพาะจุดที่เลือก จุดที่อยู่นอกกริด (5°N–21°N, 97°E–106°E) จะไม่ได้ค่าความสูงจีออยด์
+Heights in metres to turn, written to H_ORTHO (ellipsoidal to orthometric) or H_ELLIPS (orthometric to ellipsoidal). Left out, only GEOID_N is added.	ความสูงเป็นเมตรที่จะแปลง เขียนลงฟิลด์ H_ORTHO (ทรงรีเป็นออร์โทเมตริก) หรือ H_ELLIPS (ออร์โทเมตริกเป็นทรงรี) ถ้าไม่ระบุ จะเพิ่มเฉพาะฟิลด์ GEOID_N
+Ellipsoidal to orthometric: from a height above the WGS 84 ellipsoid, as GNSS gives it, to one above mean sea level (H = h − N). Orthometric to ellipsoidal: the other way (h = H + N).	ทรงรีเป็นออร์โทเมตริก: จากความสูงเหนือทรงรี WGS 84 แบบที่ได้จาก GNSS เป็นความสูงเหนือระดับน้ำทะเลปานกลาง (H = h − N) ออร์โทเมตริกเป็นทรงรี: ทางกลับกัน (h = H + N)
+WHU-CASM-UGM2025: the gravity field model of Wuhan University and the Chinese Academy of Surveying and Mapping to degree 11000 (about 2 km), CC BY 4.0. EGM2008: NGA's model to degree 2190 (about 9 km), as most software uses it. Both every arc-minute, tide-free, with EGM2008's zero-degree term.	WHU-CASM-UGM2025: แบบจำลองสนามแรงโน้มถ่วงของมหาวิทยาลัยอู่ฮั่นและสถาบันสำรวจและทำแผนที่แห่งประเทศจีน ถึงดีกรี 11000 (ราว 2 กม.) สัญญาอนุญาต CC BY 4.0 EGM2008: แบบจำลองของ NGA ถึงดีกรี 2190 (ราว 9 กม.) ที่โปรแกรมส่วนใหญ่ใช้ ทั้งสองแบบเป็นกริดทุก 1 ลิปดา ระบบไม่รวมผลน้ำขึ้นน้ำลง (tide-free) และใช้ค่าพจน์ดีกรีศูนย์ของ EGM2008
+Turns an elevation raster over Thailand between heights above the ellipsoid and above mean sea level, cell by cell, with the geoid of WHU-CASM-UGM2025 or EGM2008 at each cell's centre.	แปลงราสเตอร์ความสูงในประเทศไทยระหว่างความสูงเหนือทรงรีกับความสูงเหนือระดับน้ำทะเลปานกลาง ทีละเซลล์ ด้วยค่าจีออยด์ของ WHU-CASM-UGM2025 หรือ EGM2008 ที่กึ่งกลางเซลล์
+Heights in metres, in any coordinate system. Cells outside the grid (5°N–21°N, 97°E–106°E) are left without a value.	ความสูงเป็นเมตร ในระบบพิกัดใดก็ได้ เซลล์ที่อยู่นอกกริด (5°N–21°N, 97°E–106°E) จะไม่มีค่า
+Ellipsoidal to orthometric: heights above the WGS 84 ellipsoid (many lidar and drone surveys) to above mean sea level (H = h − N). Orthometric to ellipsoidal: the other way (h = H + N).	ทรงรีเป็นออร์โทเมตริก: จากความสูงเหนือทรงรี WGS 84 (งานลิดาร์และโดรนจำนวนมาก) เป็นความสูงเหนือระดับน้ำทะเลปานกลาง (H = h − N) ออร์โทเมตริกเป็นทรงรี: ทางกลับกัน (h = H + N)
+WHU-CASM-UGM2025 (degree 11000, about 2 km) or EGM2008 (degree 2190, about 9 km).	WHU-CASM-UGM2025 (ดีกรี 11000 ราว 2 กม.) หรือ EGM2008 (ดีกรี 2190 ราว 9 กม.)
+Makes a raster of the geoid height over Thailand (5°N–21°N, 97°E–106°E, every arc-minute) of WHU-CASM-UGM2025 or EGM2008, or of how far WHU-CASM-UGM2025 is from EGM2008.	สร้างราสเตอร์ความสูงจีออยด์ในประเทศไทย (5°N–21°N, 97°E–106°E ทุก 1 ลิปดา) ของ WHU-CASM-UGM2025 หรือ EGM2008 หรือส่วนต่างระหว่าง WHU-CASM-UGM2025 กับ EGM2008
+Geoid height: N in metres above the WGS 84 ellipsoid. Difference from EGM2008: the model's N minus EGM2008's, in metres, which shows the detail the newer model adds.	ความสูงจีออยด์: ค่า N เป็นเมตรเหนือทรงรี WGS 84 ส่วนต่างจาก EGM2008: ค่า N ของแบบจำลองลบด้วยของ EGM2008 เป็นเมตร ซึ่งแสดงรายละเอียดที่แบบจำลองใหม่เพิ่มเข้ามา

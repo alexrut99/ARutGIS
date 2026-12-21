@@ -136,6 +136,20 @@ const INCLUDED: &[Included] = &[
         paths: &["crates/render/fonts/Sarabun-Regular.ttf", "crates/render/fonts/Sarabun-Bold.ttf"],
         notices: &["Sarabun-OFL.txt"],
     },
+    Included {
+        what: "Geoid heights over Thailand computed from the WHU-CASM-UGM2025 combined global gravity field \
+               model to degree and order 11000, by Cong Liu, Zhengtao Wang and Tao Jiang (Wuhan University and \
+               Chinese Academy of Surveying and Mapping), GFZ Data Services, https://doi.org/10.5880/icgem.2026.002, \
+               licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); changed: synthesized to a \
+               one-minute grid of geoid heights over 5-21N, 97-106E, as crates/data/geoid/README.md describes. \
+               Its topographic correction uses Copernicus GLO-90 heights, (c) DLR e.V. 2010-2014 and (c) Airbus \
+               Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA. \
+               EGM2008 geoid heights by the National Geospatial-Intelligence Agency (a US Government work), \
+               from GeographicLib's egm2008-1 grid, cut to the same area.",
+        krate: "rustgis-data",
+        paths: &["crates/data/geoid/whu-casm-ugm2025-th.geoid", "crates/data/geoid/egm2008-th.geoid"],
+        notices: &[],
+    },
 ];
 
 /// Text of `v[key]`, or "".

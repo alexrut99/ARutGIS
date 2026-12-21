@@ -71,6 +71,15 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         let geometry = json!({"type": "Polygon", "coordinates": [square]});
         s.run("edit.addFeature", &json!({"layer": "Squares", "geometry": geometry, "attributes": {"name": name}})).unwrap();
     }
+    // A small DEM and survey points in Thailand, where the geoid tools have a grid.
+    let thai_dem = format!(
+        "ncols 12\nnrows 10\nxllcorner 100.4\nyllcorner 13.6\ncellsize 0.02\nNODATA_value -9999\n{}",
+        "1 2 3 4 5 6 7 8 9 10 11 12\n".repeat(10)
+    );
+    s.run("layer.addDataText", &json!({"fileName": "thai_dem.asc", "text": thai_dem})).unwrap();
+    let survey = json!({"type": "FeatureCollection", "features": (0..20).map(|i| json!({"type": "Feature", "properties": {"h": i},
+        "geometry": {"type": "Point", "coordinates": [100.4 + f64::from(i) * 0.01, 13.7]}})).collect::<Vec<_>>()});
+    s.run("layer.addDataText", &json!({"fileName": "thai_survey.geojson", "text": survey.to_string()})).unwrap();
     s.run("imagery.workspace", &json!({"kind": "ortho", "name": "Valley", "images": [dem, "dem_later"]})).unwrap();
     s.run("imagery.workspaceOptions", &json!({"name": "Valley", "cellSize": 0.002})).unwrap();
     s.run("layer.addDataBytes", &json!({"fileName": "scene.tif", "data": if boundaries { tiny_raster(true) } else { two_class_b64() }}))
@@ -580,6 +589,8 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("checkDem", json!({"input": dem})),
         ("flowpathCharacteristics", json!({"flowpath": "Rivers", "input": dem, "basins": "Countries"})),
         ("textureShading", json!({"input": dem})),
+        ("geoidRaster", json!({"input": "thai_dem"})),
+        ("geoidHeights", json!({"input": "thai_survey", "heightField": "h"})),
         ("contour", json!({"input": dem, "interval": 20})),
         ("contour", json!({"input": dem, "interval": 20, "outputType": "Polygons"})),
         ("tabulateIntersection", json!({"zones": "Countries", "classes": "Squares", "includeEmptyZones": true})),
