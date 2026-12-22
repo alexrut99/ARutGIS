@@ -7040,7 +7040,9 @@ fn terrain_menu(ui: &mut Ui, app: &mut RustGisApp) {
     let is_world = matches!(terrain.as_ref().map(|t| &t.source), Some(TerrainSource::Tiles { url, .. }) if url == world_url);
     // The selected layer, when it is a raster: a DEM to take the heights from.
     let dem = app.session.active_layer.and_then(|id| app.session.map().layer(id)).filter(|l| l.raster.is_some()).map(|l| l.name.clone());
-    big_menu(
+    // A form menu: Terrain options inside it holds the block diagram's controls and colour picker,
+    // which a click would otherwise close; the actions below close it themselves.
+    big_form_menu(
         ui,
         app,
         "relief",
@@ -7395,6 +7397,9 @@ mod tests {
         app.run("map.terrain", json!({"tiles": "https://example.com/{z}/{x}/{y}.png", "exaggeration": 2})).unwrap();
         let mut h = tab_harness(app, view_tab);
         let terrain = |h: &egui_kittest::Harness<'static, RustGisApp>| h.state().session.map().view.terrain.clone().unwrap();
+        // ARutGIS keeps them in its 3D Terrain menu.
+        h.get_by_label("3D Terrain").click();
+        h.run();
         h.get_by_label("Terrain options").click();
         h.run();
         h.get_by_label("Block Diagram").click();
@@ -7442,6 +7447,9 @@ mod tests {
         let mut app = RustGisApp::with_sample();
         app.run("map.terrain", json!({"tiles": "https://example.com/{z}/{x}/{y}.png", "exaggeration": 2})).unwrap();
         let mut h = tab_harness(app, view_tab);
+        // ARutGIS keeps them in its 3D Terrain menu.
+        h.get_by_label("3D Terrain").click();
+        h.run();
         h.get_by_label("Terrain options").click();
         h.run();
         let now = |h: &egui_kittest::Harness<'static, RustGisApp>| h.state().session.map().view.terrain.clone().unwrap().exaggeration;
@@ -7473,6 +7481,9 @@ mod tests {
         let block = json!({"extent": [-8412303, 692092, -8403954, 697691], "depth": 100});
         app.run("map.terrain", json!({"tiles": "https://example.com/{z}/{x}/{y}.png", "block": block})).unwrap();
         let mut h = tab_harness(app, view_tab);
+        // ARutGIS keeps them in its 3D Terrain menu.
+        h.get_by_label("3D Terrain").click();
+        h.run();
         h.get_by_label("Terrain options").click();
         h.run();
         h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Depth").focus();
@@ -7499,6 +7510,9 @@ mod tests {
         )
         .unwrap();
         let mut h = tab_harness(app, view_tab);
+        // ARutGIS keeps them in its 3D Terrain menu.
+        h.get_by_label("3D Terrain").click();
+        h.run();
         h.get_by_label("Terrain options").click();
         h.run();
         assert!(h.query_by_label("Wall Color").is_some());
@@ -7554,6 +7568,9 @@ mod tests {
         app.session.map_mut().camera = rustgis_engine::map::Camera::new(rustgis_engine::geom::Coord::new(0.0, 0.0), 100.0);
         app.run("map.terrain", json!({"tiles": "https://example.com/{z}/{x}/{y}.png"})).unwrap();
         let mut h = tab_harness(app, view_tab);
+        // ARutGIS keeps them in its 3D Terrain menu.
+        h.get_by_label("3D Terrain").click();
+        h.run();
         h.get_by_label("Terrain options").click();
         h.run();
         h.get_by_label("Block Diagram").click();
@@ -7586,6 +7603,9 @@ mod tests {
             };
             app.session.map_mut().camera = rustgis_engine::map::Camera::new(at, 1000.0);
             let mut h = tab_harness(app, view_tab);
+            // ARutGIS keeps them in its 3D Terrain menu.
+            h.get_by_label("3D Terrain").click();
+            h.run();
             h.get_by_label("Terrain options").click();
             h.run();
             enabled.push(!h.get_by_label("Current map view").accesskit_node().is_disabled());

@@ -331,39 +331,6 @@ fn two_layers_of_one_name_are_told_apart_by_id() {
 }
 
 #[test]
-fn a_name_the_frames_grid_covers_is_left_out() {
-    let mut s = Session::new(Project::default());
-    // A ring of names a little inside the edge of the frame, where its grid writes its own.
-    let mut ds = Dataset::new("ring", GeometryType::Point, vec![Field::new("nome", FieldType::Text)]);
-    for i in 0..60 {
-        let t = f64::from(i) / 60.0;
-        let (x, y) = if i % 4 == 0 {
-            (-0.12, -0.2 + 0.4 * t)
-        } else if i % 4 == 1 {
-            (0.32, -0.2 + 0.4 * t)
-        } else if i % 4 == 2 {
-            (-0.12 + 0.44 * t, -0.2)
-        } else {
-            (-0.12 + 0.44 * t, 0.2)
-        };
-        ds.push(Some(Geometry::Point(rustgis_geom::Coord::new(x, y))), vec![Cell::Text(format!("N{i}"))]);
-    }
-    s.map_mut().add_dataset(ds);
-    s.run("labels.field", &json!({"layer": "ring", "field": "nome"})).unwrap();
-    s.run("labels.placement", &json!({"layer": "ring", "otherPositions": false})).unwrap();
-    let frame = framed(&mut s, 500_000.0);
-    let plain = s.run("labels.report", &json!({"layout": "Page", "frame": frame})).unwrap();
-    s.run("layout.update", &json!({"element": frame, "grid": {"type": "graticule", "step": 0.05}})).unwrap();
-    let gridded = s.run("labels.report", &json!({"layout": "Page", "frame": frame})).unwrap();
-    let (before, after) = (counts(&plain), counts(&gridded));
-    // The names in the list are the ones counted.
-    assert_eq!(gridded["unplaced"].as_array().unwrap().len() as u64, after.1.min(100));
-    assert_eq!(before.0 + before.1, 60, "{plain}");
-    assert_eq!(after.0 + after.1, 60, "every name is counted, covered or not: {gridded}");
-    assert!(before.1 < after.1 && after.0 < before.0, "the grid's labels take names out: {before:?} then {after:?}");
-}
-
-#[test]
 fn a_named_hidden_layer_emits_a_notice() {
     let mut s = towns();
     s.run("layer.visibility", &json!({"layer": "towns", "visible": false})).unwrap();

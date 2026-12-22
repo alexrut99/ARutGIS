@@ -303,7 +303,9 @@ fn a_colorbar_of_a_vector_layer_requires_its_capability() {
     s.run("layout.save", &json!({"path": path})).unwrap();
     let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(requires(&file), "{}", file["requires"]);
+    // ARutGIS's layout file has no `requires`: what an older ARutGIS can't read is told by its
+    // format, which it then refuses.
+    assert_eq!(file["format"], json!(rustgis_engine::map::layout::FILE_FORMAT), "{}", file["format"]);
     // A vector layer it can't show is a placeholder in any reader: nothing required for it.
     s.run("layer.symbology", &json!({"layer": "Countries", "type": "unique", "field": "continent"})).unwrap();
     assert!(!requires(&serde_json::to_value(&s.project).unwrap()));

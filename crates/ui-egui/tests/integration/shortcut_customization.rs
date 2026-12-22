@@ -581,7 +581,7 @@ fn checked_shortcut_save_protects_concurrent_newer_envelope_and_retries_busy() {
     app.run("ui.shortcuts.set", json!({"keys":"F11","command":"ui.theme"})).unwrap();
     assert_eq!(stored.lock().unwrap()["shortcut_changes"], other_copy, "concurrent readable save must not be overwritten");
     let overtaken_notices: Vec<_> =
-        app.session.notices_since(overtaken_mark).iter().filter(|n| n.text.contains("Another copy of RustGIS")).collect();
+        app.session.notices_since(overtaken_mark).iter().filter(|n| n.text.contains("Another copy of ARutGIS")).collect();
     assert_eq!(overtaken_notices.len(), 1, "overtaken notice must not repeat on every edit");
     let before_overtaken_import = app.ui.keymap.clone();
     assert!(app.run("ui.shortcuts.import", json!({"text":doc,"confirm":true})).is_err());

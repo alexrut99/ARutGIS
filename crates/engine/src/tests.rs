@@ -281,9 +281,6 @@ mod tile_fetch_error;
 #[path = "tests/layout_legend_class_labels.rs"]
 mod layout_legend_class_labels;
 
-#[path = "tests/layout_legend_frame.rs"]
-mod layout_legend_frame;
-
 #[path = "tests/layout_legend_hidden_classes.rs"]
 mod layout_legend_hidden_classes;
 

@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(save_checked(&mut app), crate::PrefUpdate::Refused);
         assert!(app.ui.shortcut_preferences_overtaken);
         let overtaken_label = status_label(&app.ui).expect("persistent overtaken label");
-        assert!(overtaken_label.contains("Another copy of RustGIS"), "unexpected label: {overtaken_label}");
+        assert!(overtaken_label.contains("Another copy of ARutGIS"), "unexpected label: {overtaken_label}");
         let notices_after_first = app.session.notices.len();
         assert_eq!(save_checked(&mut app), crate::PrefUpdate::Refused);
         assert_eq!(app.session.notices.len(), notices_after_first, "overtaken notice must not repeat");

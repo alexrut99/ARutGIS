@@ -2565,7 +2565,7 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             ui.horizontal_wrapped(|ui| {
                 // A local engineering drawing's map has no longitude/latitude to pick (#1971).
                 if app.session.map().projection == rustgis_engine::map::Projection::Engineering {
-                    ui.add_enabled(false, egui::Button::new(tl!("Pick on Map")))
+                    ui.add_enabled(false, egui::Button::new(format!("⌖ {}", tl!("Pick on Map"))))
                         .on_disabled_hover_text(tl!("A local engineering drawing's map has no place on the globe to pick points on"));
                 } else {
                     pick_button(app, ui, GCP_PURPOSE, 2, "Pick on Map");

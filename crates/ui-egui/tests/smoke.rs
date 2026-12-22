@@ -1211,7 +1211,7 @@ fn georeference_points_are_picked_on_the_image_and_the_map() {
         h.step();
     };
     let pending = |h: &egui_kittest::Harness<'_, RustGisApp>| h.state().workflow.pick.as_ref().unwrap().points.len();
-    h.get_by_label("Pick on Map").click();
+    h.get_by_label("⌖ Pick on Map").click();
     h.step();
     h.step();
     // Off the image, the first click is refused and the pick waits for another.
@@ -1279,7 +1279,7 @@ fn georeference_points_are_picked_on_the_image_and_the_map() {
     assert!(h.state().workflow.georef.is_empty(), "no row from the old image point");
     // Turned off, nothing is left waiting.
     assert_eq!(pending(&h), 1);
-    h.get_by_label("Pick on Map").click();
+    h.get_by_label("⌖ Pick on Map").click();
     h.step();
     h.step();
     assert!(h.state().workflow.pick.is_none());
@@ -1322,7 +1322,7 @@ fn georeference_points_are_picked_on_the_image_and_the_map() {
     h.step();
     assert_eq!(residual_labels(&h), before + 1, "the column goes with the points it was fitted to");
     // Another pane in view ends the pick, so map clicks are the map's again.
-    h.get_by_label("Pick on Map").click();
+    h.get_by_label("⌖ Pick on Map").click();
     h.step();
     h.state_mut().run("ui.pane.symbology", json!({})).unwrap();
     h.step();
@@ -1510,7 +1510,7 @@ fn georeference_points_are_given_in_the_maps_system() {
     search_layer_command(&mut h, "raster.georeference");
     h.state_mut().workflow.transform = "Affine".into();
     h.step();
-    h.get_by_label("Pick on Map").click();
+    h.get_by_label("⌖ Pick on Map").click();
     h.step();
     h.step();
     for at in [Coord::new(0.5, 1.75), Coord::new(10.0, 50.0)] {
@@ -1538,7 +1538,7 @@ fn georeference_points_are_given_in_the_maps_system() {
     assert!(h.state().workflow.error.is_none(), "{:?}", h.state().workflow.error);
     // Three points in metres: Compare All and Check Fit note the points' system, and Apply puts the raster there, in
     // the system they were given in.
-    h.get_by_label("Pick on Map").click();
+    h.get_by_label("⌖ Pick on Map").click();
     h.step();
     h.state_mut().workflow.georef = rows("0 0 1113194.908 6446275.841\n2 0 1115421.298 6446275.841\n0 2 1113194.908 6442812.914\n");
     h.step();

@@ -8247,3 +8247,94 @@ Needs Attention	ต้องตรวจสอบ
 Needs attention	ต้องตรวจสอบ
 What was typed for {field} wasn't kept: the feature was saved while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์ไว้สำหรับ {field}: ฟีเจอร์ถูกบันทึกระหว่างพิมพ์
 Export QGIS Style	ส่งออกสไตล์ QGIS
+A file picker is already open.	ตัวเลือกไฟล์เปิดอยู่แล้ว
+A JPEG with a GPS position is otherwise read as a geotagged photo: tick this for a map or plan to place with Georeference.	ไฟล์ JPEG ที่มีตำแหน่ง GPS จะถูกอ่านเป็นภาพถ่ายที่มีพิกัด: ติ๊กช่องนี้สำหรับแผนที่หรือแบบแปลนที่จะวางตำแหน่งด้วย อ้างอิงพิกัดภาพ
+A Save As picker is already open.	ตัวเลือก บันทึกเป็น เปิดอยู่แล้ว
+A service sends a limited number of features at once: read the rest page by page, drawn as the service draws them.	บริการส่งฟีเจอร์ได้ครั้งละจำนวนจำกัด: อ่านส่วนที่เหลือทีละหน้า และวาดตามที่บริการวาด
+Add Earth Engine Layer	เพิ่มชั้นข้อมูล Earth Engine
+Add Layer from URL	เพิ่มชั้นข้อมูลจาก URL
+Add Raster Mosaic	เพิ่มโมเสกแรสเตอร์
+Amazon Bedrock	Amazon Bedrock
+Another file wasn't opened: open it again once you've answered about the control points.	ไม่ได้เปิดไฟล์อีกไฟล์หนึ่ง: เปิดอีกครั้งหลังจากตอบเรื่องจุดควบคุมแล้ว
+Barrier Points	จุดกั้น
+Bedrock Mantle	Bedrock Mantle
+Bedrock Runtime	Bedrock Runtime
+Builds aligned terrain and surface rasters from classified points in a projected coordinate system.	สร้างแรสเตอร์ภูมิประเทศและพื้นผิวที่ตรงกันจากจุดที่จำแนกประเภทแล้ว ในระบบพิกัดฉาย
+Cancel Earth Engine Sign-In	ยกเลิกการลงชื่อเข้าใช้ Earth Engine
+Cell Size	ขนาดเซลล์
+Centroid	เซนทรอยด์
+Check Mosaic List	ตรวจรายการโมเสก
+Circle Center	จุดศูนย์กลางวงกลม
+Classified Points	จุดที่จำแนกประเภทแล้ว
+Creates a point at each feature's centroid, or inside it.	สร้างจุดที่เซนทรอยด์ของแต่ละฟีเจอร์ หรือภายในฟีเจอร์
+Cross-Validation	การตรวจสอบไขว้
+dialogs	หน้าต่างโต้ตอบ
+Download STAC Assets	ดาวน์โหลดไฟล์ STAC
+Earth Engine Sign-In Status	สถานะการลงชื่อเข้าใช้ Earth Engine
+element must be an element's id or name	element ต้องเป็นรหัสหรือชื่อขององค์ประกอบ
+Elevation From Tiles	ความสูงจากไทล์
+Export to PostGIS	ส่งออกไปยัง PostGIS
+Fill Outside Polygons	เติมด้านนอกรูปปิด
+Fit Variogram	ปรับโมเดลเวริโอแกรม
+Follows lines upstream, downstream or both ways from points, stopping at barriers or a distance.	ไล่ตามเส้นไปทางต้นน้ำ ท้ายน้ำ หรือทั้งสองทางจากจุด โดยหยุดที่จุดกั้นหรือระยะทางที่กำหนด
+Ground Search Radius	รัศมีค้นหาพื้นดิน
+Include Barrier Lines	รวมเส้นกั้น
+Intersection	จุดตัด
+Label Report: no labels placed or unplaced	รายงานป้าย: ไม่มีป้ายที่วางหรือไม่ได้วาง
+Label Report: {placed} placed ({moved} moved), {unplaced} unplaced	รายงานป้าย: วาง {placed} ป้าย (ย้าย {moved}) ไม่ได้วาง {unplaced} ป้าย
+Label Report: {placed} placed, {unplaced} unplaced	รายงานป้าย: วาง {placed} ป้าย ไม่ได้วาง {unplaced} ป้าย
+Labeling Pane › Position	แผงป้าย › ตำแหน่ง
+Lag Size	ขนาดช่วง (Lag)
+Left half	ครึ่งซ้าย
+LiDAR	LiDAR
+LiDAR Terrain and Surface	ภูมิประเทศและพื้นผิวจาก LiDAR
+Limit	จำกัด
+Merge Features	รวมฟีเจอร์
+Midpoint	จุดกึ่งกลาง
+Needs Attention Features	ฟีเจอร์ที่ต้องตรวจสอบ
+no element {id}	ไม่มีองค์ประกอบ {id}
+Not used: {what} changed while the picker was open. Choose it again.	ไม่ได้ใช้: {what} เปลี่ยนไประหว่างที่ตัวเลือกเปิดอยู่ ให้เลือกใหม่
+Number of Lags	จำนวนช่วง (Lag)
+Only the three newest expanded messages stay available.	เก็บไว้ดูได้เฉพาะข้อความที่ขยายไว้สามรายการล่าสุด
+Open as a scan (a picture with no coordinates)	เปิดเป็นภาพสแกน (ภาพที่ไม่มีพิกัด)
+Parcels	แปลงที่ดิน
+Preserve Topology	รักษาโทโพโลยี
+Quadrant	จุดควอดแรนต์
+Read every page (up to the limit)	อ่านทุกหน้า (ไม่เกินจำนวนที่จำกัด)
+Reference Raster	แรสเตอร์อ้างอิง
+Right half	ครึ่งขวา
+Save Session As Script	บันทึกเซสชันเป็นสคริปต์
+Select Flagged Features	เลือกฟีเจอร์ที่ถูกแจ้ง
+Selected Features Only	เฉพาะฟีเจอร์ที่เลือก
+Separate Starts	แยกจุดเริ่มต้น
+Shells	เปลือก (Shells)
+Sign In to Earth Engine	ลงชื่อเข้าใช้ Earth Engine
+Sign Out of Earth Engine	ออกจากระบบ Earth Engine
+Snap new vertices to nearby vertices, edges, line ends, midpoints, intersections, circle centers and quadrants, and polygon centroids.	สแนปจุดยอดใหม่ไปยังจุดยอด ขอบ ปลายเส้น จุดกึ่งกลาง จุดตัด จุดศูนย์กลางและจุดควอดแรนต์ของวงกลม และเซนทรอยด์ของรูปปิดที่อยู่ใกล้
+Start Points	จุดเริ่มต้น
+the browser couldn't make a request it can stop, so this read, which is held to a time limit, isn't sent	เบราว์เซอร์สร้างคำขอที่หยุดได้ไม่ได้ จึงไม่ได้ส่งการอ่านนี้ซึ่งมีเวลาจำกัด
+the export dialog	หน้าต่างส่งออก
+the layer	ชั้นข้อมูล
+the layer or tile layer	ชั้นข้อมูลหรือชั้นข้อมูลไทล์
+The layout the picture was for is no longer open: choose the picture again.	เลย์เอาต์ที่รูปภาพนี้ใช้ไม่ได้เปิดอยู่แล้ว: เลือกรูปภาพอีกครั้ง
+the project or layout	โปรเจกต์หรือเลย์เอาต์
+the project or presentation	โปรเจกต์หรืองานนำเสนอ
+the project or report	โปรเจกต์หรือรายงาน
+the project or table	โปรเจกต์หรือตาราง
+the project, map or Export Orbit dialog	โปรเจกต์ แผนที่ หรือหน้าต่างส่งออกวงโคจร
+the project, map or layer	โปรเจกต์ แผนที่ หรือชั้นข้อมูล
+Trace Network	ไล่ตามโครงข่าย
+ui.pane.assistant takes ask or connect, not both	ui.pane.assistant รับ ask หรือ connect อย่างใดอย่างหนึ่ง ไม่ใช่ทั้งสอง
+ui.pane.assistant's connect is true or false	connect ของ ui.pane.assistant เป็น true หรือ false
+Whole	ทั้งหมด
+Writes the contour lines of a raster band, contour polygons (the bands between two levels), or contour shells (everything at or above each level), optionally clipped to a mask polygon layer. Lines, bands and shells come from the same marching squares on the cell centres, so a band's or shell's edges are the lines. Squares with a cell with no value are left out.	เขียนเส้นชั้นความสูงของแบนด์แรสเตอร์ รูปปิดชั้นความสูง (แถบระหว่างสองระดับ) หรือเปลือกชั้นความสูง (ทุกส่วนที่สูงเท่ากับหรือเกินแต่ละระดับ) โดยตัดด้วยชั้นข้อมูลรูปปิดหน้ากากได้ เส้น แถบ และเปลือกมาจาก marching squares เดียวกันบนจุดกึ่งกลางเซลล์ ขอบของแถบหรือเปลือกจึงเป็นเส้นชั้นความสูงเหล่านั้น สี่เหลี่ยมที่มีเซลล์ไม่มีค่าจะถูกตัดออก
+Zoom To Flagged Feature	ซูมไปที่ฟีเจอร์ที่ถูกแจ้ง
+{command} isn't recorded: what was copied belongs to this session. Apply a saved style or add the layer again instead.	ไม่ได้บันทึก {command}: สิ่งที่คัดลอกเป็นของเซสชันนี้ ให้ใช้สไตล์ที่บันทึกไว้หรือเพิ่มชั้นข้อมูลอีกครั้งแทน
+{count} directory entry error(s)	ข้อผิดพลาดของรายการในไดเรกทอรี {count} รายการ
+{count} folder(s) reached the scan limit	{count} โฟลเดอร์ถึงขีดจำกัดการสแกน
+{count} unreadable folder(s)	อ่านโฟลเดอร์ไม่ได้ {count} โฟลเดอร์
+{name} is a QGIS style: pick it together with its data file, or apply it to a layer with Import QGIS Style	{name} เป็นสไตล์ QGIS: เลือกพร้อมกับไฟล์ข้อมูล หรือใช้กับชั้นข้อมูลด้วย นำเข้าสไตล์ QGIS
+{name}: the map in view changed while its tileset was read, so it wasn't added with that map's mask	{name}: แผนที่ในมุมมองเปลี่ยนไประหว่างอ่านชุดไทล์ จึงไม่ได้เพิ่มพร้อมหน้ากากของแผนที่นั้น
+{n} other files weren't opened: open them again once you've answered about the control points.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องจุดควบคุมแล้ว
+{n} other files weren't opened: open them again once you've answered about the unsaved changes.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
+{tool} is still running: wait for it, or cancel it, before stopping recording.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อนหยุดการบันทึก
