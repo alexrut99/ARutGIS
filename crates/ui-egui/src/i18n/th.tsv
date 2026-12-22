@@ -7881,3 +7881,369 @@ Ellipsoidal to orthometric: heights above the WGS 84 ellipsoid (many lidar and d
 WHU-CASM-UGM2025 (degree 11000, about 2 km) or EGM2008 (degree 2190, about 9 km).	WHU-CASM-UGM2025 (ดีกรี 11000 ราว 2 กม.) หรือ EGM2008 (ดีกรี 2190 ราว 9 กม.)
 Makes a raster of the geoid height over Thailand (5°N–21°N, 97°E–106°E, every arc-minute) of WHU-CASM-UGM2025 or EGM2008, or of how far WHU-CASM-UGM2025 is from EGM2008.	สร้างราสเตอร์ความสูงจีออยด์ในประเทศไทย (5°N–21°N, 97°E–106°E ทุก 1 ลิปดา) ของ WHU-CASM-UGM2025 หรือ EGM2008 หรือส่วนต่างระหว่าง WHU-CASM-UGM2025 กับ EGM2008
 Geoid height: N in metres above the WGS 84 ellipsoid. Difference from EGM2008: the model's N minus EGM2008's, in metres, which shows the detail the newer model adds.	ความสูงจีออยด์: ค่า N เป็นเมตรเหนือทรงรี WGS 84 ส่วนต่างจาก EGM2008: ค่า N ของแบบจำลองลบด้วยของ EGM2008 เป็นเมตร ซึ่งแสดงรายละเอียดที่แบบจำลองใหม่เพิ่มเข้ามา
+Settings could not be saved in browser storage ({detail}). Changes apply only to this session.	บันทึกการตั้งค่าในพื้นที่จัดเก็บของเบราว์เซอร์ไม่ได้ ({detail}) การเปลี่ยนแปลงจะใช้ได้เฉพาะในเซสชันนี้
+localStorage is unavailable	ใช้ localStorage ไม่ได้
+{name}: its name isn't valid UTF-8, so it wasn't opened.	{name}: ชื่อไฟล์ไม่ใช่ UTF-8 ที่ถูกต้อง จึงไม่ได้เปิด
+{n} command-line arguments have names that aren't valid UTF-8, so they weren't opened: {names}	อาร์กิวเมนต์บรรทัดคำสั่ง {n} รายการมีชื่อที่ไม่ใช่ UTF-8 ที่ถูกต้อง จึงไม่ได้เปิด: {names}
+1. Click the point on the image	1. คลิกจุดบนภาพ
+2. Click where it belongs on the map	2. คลิกตำแหน่งที่จุดนั้นควรอยู่บนแผนที่
+A local engineering drawing's map has no coordinate system to give the points in	แผนที่แบบแปลนวิศวกรรมท้องถิ่นไม่มีระบบพิกัดสำหรับกำหนดจุด
+A local engineering drawing's map has no place on the globe to measure on: the Measure tool measures it in metres	แผนที่แบบแปลนวิศวกรรมท้องถิ่นไม่มีตำแหน่งบนโลกให้วัด: เครื่องมือวัดจะวัดเป็นเมตรของแบบแปลน
+A local engineering drawing's map has no place on the globe to pick points on	แผนที่แบบแปลนวิศวกรรมท้องถิ่นไม่มีตำแหน่งบนโลกให้เลือกจุด
+A map of another body has no Earth coordinate system to give the points in	แผนที่ของดาวดวงอื่นไม่มีระบบพิกัดของโลกสำหรับกำหนดจุด
+Add Row	เพิ่มแถว
+Affine	แอฟฟีน (Affine)
+Check Fit	ตรวจความพอดี
+Choose a raster layer	เลือกชั้นข้อมูลแรสเตอร์
+Click inside the image of the layer	คลิกภายในภาพของชั้นข้อมูล
+Column	คอลัมน์
+Compare All	เปรียบเทียบทั้งหมด
+Convert Points	แปลงพิกัดจุด
+Coordinate system of the points	ระบบพิกัดของจุด
+Discard Points	ทิ้งจุด
+First weight	น้ำหนักที่หนึ่ง
+Five bands at most: blue green red NIR SWIR	ไม่เกินห้าแบนด์: น้ำเงิน เขียว แดง NIR SWIR
+Georeference takes a raster layer: this one holds features	การอ้างอิงพิกัดภาพใช้กับชั้นข้อมูลแรสเตอร์: ชั้นนี้เป็นฟีเจอร์
+Georeference {name}?	อ้างอิงพิกัดภาพ {name} หรือไม่?
+Give the points in {crs}?	กำหนดจุดใน {crs} หรือไม่?
+Keep Numbers	คงตัวเลขเดิม
+Lat	ละติจูด
+Left out	ไม่ได้ใช้
+Lon	ลองจิจูด
+Map ({code})	แผนที่ ({code})
+More than one layer is named {name}: rename one first	มีชั้นข้อมูลชื่อ {name} มากกว่าหนึ่งชั้น: เปลี่ยนชื่อชั้นใดชั้นหนึ่งก่อน
+No control points yet.	ยังไม่มีจุดควบคุม
+No residual: the fit can't map this point	ไม่มีค่าคลาดเคลื่อน: สมการที่ปรับไว้แปลงจุดนี้ไม่ได้
+Other ({code})	อื่นๆ ({code})
+Other EPSG…	EPSG อื่น…
+Pick on Map	เลือกบนแผนที่
+Point {n} has no place in {crs}, so nothing was converted	จุดที่ {n} ไม่มีตำแหน่งใน {crs} จึงไม่ได้แปลงจุดใดเลย
+Point {n}: {field} isn't a number	จุดที่ {n}: {field} ไม่ใช่ตัวเลข
+Point {n}: {field} isn't a number, so nothing was converted	จุดที่ {n}: {field} ไม่ใช่ตัวเลข จึงไม่ได้แปลงจุดใดเลย
+Points CRS	ระบบพิกัดของจุด
+Points each	จุดละ
+Polynomial 2	พหุนามกำลัง 2
+Polynomial 3	พหุนามกำลัง 3
+Power	กำลัง
+Projective	โปรเจกทีฟ (Projective)
+RMSE	RMSE
+Radius (km)	รัศมี (กม.)
+Reading the collection's dates: the status bar shows the progress and Cancel.	กำลังอ่านวันที่ของคอลเลกชัน: แถบสถานะแสดงความคืบหน้าและปุ่มยกเลิก
+Remove point {n}	ลบจุดที่ {n}
+Residual in the file's pixels	ค่าคลาดเคลื่อนเป็นพิกเซลของไฟล์
+Residual	ค่าคลาดเคลื่อน
+Residuals in map units are in {crs}	ค่าคลาดเคลื่อนในหน่วยแผนที่อยู่ใน {crs}
+Row	แถว
+Second weight	น้ำหนักที่สอง
+Seed	ค่าเริ่มสุ่ม (Seed)
+Shift and scale only takes degrees: choose another transformation to give the points in a projected system	การเลื่อนและย่อขยายอย่างเดียวรับเฉพาะองศา: เลือกการแปลงแบบอื่นเพื่อกำหนดจุดในระบบพิกัดฉาย
+Shift and scale only	เลื่อนและย่อขยายอย่างเดียว
+Similarity	คล้าย (Similarity)
+Stretch it over the map view, or give control points: the column and row in the raster, and the coordinates where it belongs, in the system chosen below (the map's own, or WGS 84 longitude and latitude).	ยืดภาพให้เต็มมุมมองแผนที่ หรือกำหนดจุดควบคุม: คอลัมน์และแถวในแรสเตอร์ กับพิกัดที่ภาพควรอยู่ ในระบบที่เลือกด้านล่าง (ระบบของแผนที่เอง หรือลองจิจูดและละติจูด WGS 84)
+That place can't be given in {crs}: click another	ตำแหน่งนั้นกำหนดใน {crs} ไม่ได้: คลิกที่อื่น
+The control points in the table belong to another layer and will be lost.	จุดควบคุมในตารางเป็นของชั้นข้อมูลอื่นและจะหายไป
+The layer or map changed, so the image point was dropped; pick it again	ชั้นข้อมูลหรือแผนที่เปลี่ยนไป จึงทิ้งจุดบนภาพแล้ว ให้เลือกใหม่
+The layer these control points belong to is no longer in the map	ชั้นข้อมูลที่จุดควบคุมเหล่านี้เป็นของไม่อยู่ในแผนที่แล้ว
+The layer's pixels aren't read yet	ยังไม่ได้อ่านพิกเซลของชั้นข้อมูล
+The points are in {crs}, which a map of another body doesn't have	จุดอยู่ใน {crs} ซึ่งแผนที่ของดาวดวงอื่นไม่มี
+The points in the table are in {crs}. Convert them to the new system, or keep their numbers and only change the system they are read in.	จุดในตารางอยู่ใน {crs} แปลงจุดเป็นระบบใหม่ หรือคงตัวเลขเดิมแล้วเปลี่ยนเฉพาะระบบที่ใช้อ่าน
+Thin Plate Spline	Thin Plate Spline
+Transformation	การแปลง
+Type the point's numbers yourself	พิมพ์ตัวเลขของจุดเอง
+Use point {n}	ใช้จุดที่ {n}
+WGS 84 ({code})	WGS 84 ({code})
+X	X
+Y	Y
+no such layer	ไม่มีชั้นข้อมูลนี้
+the project or map	โปรเจกต์หรือแผนที่
+the project or mosaic output	โปรเจกต์หรือผลลัพธ์ของโมเสก
+the project, map, layer or format	โปรเจกต์ แผนที่ ชั้นข้อมูล หรือรูปแบบ
+{box}: '{text}' is too large	{box}: '{text}' ใหญ่เกินไป
+{box}: '{text}' isn't a number	{box}: '{text}' ไม่ใช่ตัวเลข
+{crs} can't be used to convert the points, so nothing was converted	ใช้ {crs} แปลงจุดไม่ได้ จึงไม่ได้แปลงจุดใดเลย
+{id}: RMSE {rmse}	{id}: RMSE {rmse}
+{map} in map units	{map} ในหน่วยแผนที่
+{px} px / {map}	{px} px / {map}
+{px} px	{px} px
+Choose an image, or the grid without an image (Web Mercator grid metres, the layer's own grid, or the map's grid), before drawing.	เลือกภาพ หรือกริดที่ไม่มีภาพ (เมตรกริด Web Mercator กริดของชั้นข้อมูลเอง หรือกริดของแผนที่) ก่อนวาด
+Ground metres ({system}, the UTM zone around the view)	เมตรบนพื้นดิน ({system} โซน UTM รอบมุมมอง)
+Map's grid ({system})	กริดของแผนที่ ({system})
+The project or map changed. Choose an image again, or the grid without an image (Web Mercator grid metres, the layer's own grid, or the map's grid), before drawing.	โปรเจกต์หรือแผนที่เปลี่ยนไป เลือกภาพอีกครั้ง หรือกริดที่ไม่มีภาพ (เมตรกริด Web Mercator กริดของชั้นข้อมูลเอง หรือกริดของแผนที่) ก่อนวาด
+A local engineering drawing's map reads in its own metres	แผนที่แบบแปลนวิศวกรรมท้องถิ่นอ่านค่าเป็นเมตรของตัวเอง
+Cancelling {tool}…	กำลังยกเลิก {tool}…
+Copy whole message	คัดลอกข้อความทั้งหมด
+Messages keeps only the start of a message this long	หน้าต่างข้อความเก็บเฉพาะส่วนต้นของข้อความที่ยาวขนาดนี้
+Review what needs attention in this project	ตรวจสอบสิ่งที่ต้องดูแลในโปรเจกต์นี้
+Running {tool} for {command}…	กำลังรัน {tool} สำหรับ {command}…
+Scale list (set the scales in Settings › Zoom › Scale List)	รายการมาตราส่วน (ตั้งค่ามาตราส่วนได้ที่ การตั้งค่า › การซูม › รายการมาตราส่วน)
+Show in Messages	แสดงในหน้าต่างข้อความ
+The whole message, its code and technical details	ข้อความทั้งหมด รหัส และรายละเอียดทางเทคนิค
+the connection dialog	หน้าต่างเชื่อมต่อ
+{command} failed: {error}	{command} ล้มเหลว: {error}
+{command} was cancelled.	ยกเลิก {command} แล้ว
+The desktop app works out a Zarr cube's trend	แอปเดสก์ท็อปคำนวณแนวโน้มของคิวบ์ Zarr ได้
+1 feature has invalid geometry.	มีฟีเจอร์ 1 รายการที่มีเรขาคณิตไม่ถูกต้อง
+1 feature	1 ฟีเจอร์
+1 flagged in the latest check	1 รายการถูกแจ้งในการตรวจล่าสุด
+1 more is excluded: see Show excluded.	ยกเว้นไว้อีก 1 รายการ: ดูที่ แสดงรายการที่ยกเว้น
+1 needs attention	1 รายการต้องตรวจสอบ
+A later read succeeded.	การอ่านครั้งหลังสำเร็จแล้ว
+Add the file again with Add Data in the browser.	เพิ่มไฟล์อีกครั้งด้วย เพิ่มข้อมูล ในเบราว์เซอร์
+Check Geometry found no invalid geometry this time.	ตรวจเรขาคณิตครั้งนี้ไม่พบเรขาคณิตที่ไม่ถูกต้อง
+Check again	ตรวจอีกครั้ง
+Checked only the {checked} of its {of} features its definition query keeps: 1 has invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} จาก {of} ฟีเจอร์ที่ผ่านเงื่อนไขการกรองของชั้นข้อมูล: 1 รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
+Checked only the {checked} of its {of} features its definition query keeps: {count} have invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} จาก {of} ฟีเจอร์ที่ผ่านเงื่อนไขการกรองของชั้นข้อมูล: {count} รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
+Checked only the {checked} selected of its {of} features: 1 has invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} ฟีเจอร์ที่เลือกจาก {of} ฟีเจอร์: 1 รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
+Checked only the {checked} selected of its {of} features: {count} have invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} ฟีเจอร์ที่เลือกจาก {of} ฟีเจอร์: {count} รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
+Checked only {checked} of its {of} features: 1 has invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} จาก {of} ฟีเจอร์: 1 รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
+Checked only {checked} of its {of} features: {count} have invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} จาก {of} ฟีเจอร์: {count} รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
+Clear history	ล้างประวัติ
+Couldn't read {layer} in {map}.	อ่าน {layer} ใน {map} ไม่ได้
+Couldn't read {layer}.	อ่าน {layer} ไม่ได้
+Couldn't run {command} on {layer}.	รัน {command} กับ {layer} ไม่ได้
+Couldn't run {command}.	รัน {command} ไม่ได้
+Details shortened; Copy diagnostics includes the full message.	ย่อรายละเอียดไว้ คัดลอกข้อมูลการวินิจฉัย จะรวมข้อความเต็ม
+Details were shortened to protect secrets; Copy diagnostics copies the shortened text.	ย่อรายละเอียดเพื่อปกป้องข้อมูลลับ คัดลอกข้อมูลการวินิจฉัย จะคัดลอกข้อความที่ย่อแล้ว
+Error code: {code}	รหัสข้อผิดพลาด: {code}
+Exclude the whole layer	ยกเว้นทั้งชั้นข้อมูล
+Exclude these {count}	ยกเว้น {count} รายการนี้
+Exclude this one	ยกเว้นรายการนี้
+Exclude up to {limit}	ยกเว้นไม่เกิน {limit} รายการ
+Exclude	ยกเว้น
+Exclude…	ยกเว้น…
+Feature {id}	ฟีเจอร์ {id}
+Fixed by updating the source location.	แก้แล้วโดยปรับตำแหน่งของไฟล์ต้นทาง
+Include	รวม
+Invalid geometry in {layer} in {map}.	เรขาคณิตไม่ถูกต้องใน {layer} ใน {map}
+Invalid geometry in {layer}.	เรขาคณิตไม่ถูกต้องใน {layer}
+Learn more	ดูเพิ่มเติม
+Needs attention ({count})	ต้องตรวจสอบ ({count})
+Needs rechecking	ต้องตรวจใหม่
+Next page	หน้าถัดไป
+Not checked since the project opened: 1 feature is excluded. Check again to see whether any feature needs attention.	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์: ยกเว้นไว้ 1 ฟีเจอร์ ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ที่ต้องตรวจสอบหรือไม่
+Not checked since the project opened: {count} features are excluded. Check again to see whether any feature needs attention.	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์: ยกเว้นไว้ {count} ฟีเจอร์ ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ที่ต้องตรวจสอบหรือไม่
+Not checked	ยังไม่ได้ตรวจ
+Nothing needs attention in this project.	ไม่มีสิ่งที่ต้องตรวจสอบในโปรเจกต์นี้
+Nothing was changed.	ไม่มีอะไรเปลี่ยนแปลง
+Open Attribute Table	เปิดตารางข้อมูลคุณลักษณะ
+Previous page	หน้าก่อนหน้า
+Reason, such as: checked on site, drawn this way on purpose	เหตุผล เช่น ตรวจในพื้นที่แล้ว หรือตั้งใจวาดแบบนี้
+Repair Geometry…	ซ่อมเรขาคณิต…
+Report a Problem…	แจ้งปัญหา…
+Resolved ({count})	แก้แล้ว ({count})
+Say these need no attention, with why	ระบุว่ารายการเหล่านี้ไม่ต้องตรวจสอบ พร้อมเหตุผล
+Say this feature needs no attention, with why	ระบุว่าฟีเจอร์นี้ไม่ต้องตรวจสอบ พร้อมเหตุผล
+Select By Attributes…	เลือกตามข้อมูลคุณลักษณะ…
+Select flagged	เลือกรายการที่ถูกแจ้ง
+Select layer	เลือกชั้นข้อมูล
+Show excluded (1 whole layer)	แสดงรายการที่ยกเว้น (ทั้งชั้นข้อมูล 1 ชั้น)
+Show excluded ({count} features, 1 whole layer)	แสดงรายการที่ยกเว้น ({count} ฟีเจอร์ ทั้งชั้นข้อมูล 1 ชั้น)
+Show excluded ({count} features, {layers} whole layers)	แสดงรายการที่ยกเว้น ({count} ฟีเจอร์ ทั้งชั้นข้อมูล {layers} ชั้น)
+Show excluded ({count})	แสดงรายการที่ยกเว้น ({count})
+Show excluded ({layers} whole layers)	แสดงรายการที่ยกเว้น (ทั้งชั้นข้อมูล {layers} ชั้น)
+Show features ({count})	แสดงฟีเจอร์ ({count})
+Show only some of the messages	แสดงเฉพาะข้อความบางส่วน
+Show these in Needs attention again	แสดงรายการเหล่านี้ใน ต้องตรวจสอบ อีกครั้ง
+Source: {path}	ต้นทาง: {path}
+The 1 feature the check flagged is excluded, but the layer changed since. Check again to see whether any feature needs attention.	ฟีเจอร์ 1 รายการที่การตรวจแจ้งไว้ถูกยกเว้น แต่ชั้นข้อมูลเปลี่ยนไปหลังจากนั้น ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ที่ต้องตรวจสอบหรือไม่
+The project wasn't changed.	โปรเจกต์ไม่ได้เปลี่ยนแปลง
+The whole layer	ทั้งชั้นข้อมูล
+The {count} features the check flagged are excluded, but the layer changed since. Check again to see whether any feature needs attention.	ฟีเจอร์ {count} รายการที่การตรวจแจ้งไว้ถูกยกเว้น แต่ชั้นข้อมูลเปลี่ยนไปหลังจากนั้น ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ที่ต้องตรวจสอบหรือไม่
+Turn On Editing	เปิดการแก้ไข
+Two maps are named {map}. Rename one of them, then try again.	มีแผนที่สองแผนที่ชื่อ {map} เปลี่ยนชื่อแผนที่หนึ่งแล้วลองอีกครั้ง
+Why do these need no attention? The reason is saved with the project.	ทำไมรายการเหล่านี้จึงไม่ต้องตรวจสอบ? เหตุผลจะบันทึกไว้กับโปรเจกต์
+Zoom to	ซูมไปที่
+isn't at its row as checked: moved, deleted, or its id changed	ไม่อยู่ที่แถวเดิมตอนตรวจ: ถูกย้าย ถูกลบ หรือรหัสเปลี่ยน
+not checked since the project opened	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์
+not compared since the edit	ยังไม่ได้เปรียบเทียบตั้งแต่แก้ไข
+{count} features have invalid geometry.	มี {count} ฟีเจอร์ที่มีเรขาคณิตไม่ถูกต้อง
+{count} features	{count} ฟีเจอร์
+{count} flagged in the latest check	{count} รายการถูกแจ้งในการตรวจล่าสุด
+{count} more are excluded: see Show excluded.	ยกเว้นไว้อีก {count} รายการ: ดูที่ แสดงรายการที่ยกเว้น
+{count} need attention	{count} รายการต้องตรวจสอบ
+{layer} changed after the check. Run Check Geometry again to update this.	{layer} เปลี่ยนไปหลังการตรวจ รัน ตรวจสอบรูปทรงเรขาคณิต อีกครั้งเพื่ออัปเดต
+{layer} in {map}	{layer} ใน {map}
+Add a polygon layer to the map to mask map tile layers with it	เพิ่มชั้นข้อมูลรูปปิดลงในแผนที่เพื่อใช้บังชั้นข้อมูลไทล์แผนที่
+Map tile layers added from here (WMS, WMTS, OGC API map tiles, map services) are drawn only inside this polygon layer's shapes. Other layers (features, coverages, styles, vector tiles) can't be masked: they are refused while a mask is chosen.	ชั้นข้อมูลไทล์แผนที่ที่เพิ่มจากที่นี่ (WMS, WMTS, ไทล์แผนที่ OGC API, บริการแผนที่) จะวาดเฉพาะภายในรูปทรงของชั้นข้อมูลรูปปิดนี้ ชั้นข้อมูลอื่น (ฟีเจอร์ คัฟเวอเรจ สไตล์ ไทล์เวกเตอร์) บังไม่ได้: จะถูกปฏิเสธขณะเลือกหน้ากากไว้
+Mask	หน้ากาก
+the dialog	หน้าต่างโต้ตอบ
+the data store	ที่เก็บข้อมูล
+The download did not save a mosaic list, so the mosaic was not added.	การดาวน์โหลดไม่ได้บันทึกรายการโมเสก จึงไม่ได้เพิ่มโมเสก
+The download did not save a point cloud list, so the point cloud was not added.	การดาวน์โหลดไม่ได้บันทึกรายการพอยต์คลาวด์ จึงไม่ได้เพิ่มพอยต์คลาวด์
+The downloaded files and mosaic list {path} were saved, but the mosaic was not added. To add it, run this in the Script pane: {line}	บันทึกไฟล์ที่ดาวน์โหลดและรายการโมเสก {path} แล้ว แต่ไม่ได้เพิ่มโมเสก หากต้องการเพิ่ม ให้รันคำสั่งนี้ในหน้าต่างสคริปต์: {line}
+The downloaded files and point cloud list {path} were saved, but the point cloud was not added. To add it, open it with Add Data or run this in the Script pane: {line}	บันทึกไฟล์ที่ดาวน์โหลดและรายการพอยต์คลาวด์ {path} แล้ว แต่ไม่ได้เพิ่มพอยต์คลาวด์ หากต้องการเพิ่ม ให้เปิดด้วย เพิ่มข้อมูล หรือรันคำสั่งนี้ในหน้าต่างสคริปต์: {line}
+The mosaic from {path} will be added when the map {map} is active again.	จะเพิ่มโมเสกจาก {path} เมื่อแผนที่ {map} กลับมาใช้งานอีกครั้ง
+The mosaic was not added because its list {path} was changed or removed after its download.	ไม่ได้เพิ่มโมเสก เพราะรายการ {path} ถูกเปลี่ยนหรือลบหลังการดาวน์โหลด
+The point cloud from {path} will be added when the map {map} is active again.	จะเพิ่มพอยต์คลาวด์จาก {path} เมื่อแผนที่ {map} กลับมาใช้งานอีกครั้ง
+The point cloud was not added because its list {path} was changed or removed after its download.	ไม่ได้เพิ่มพอยต์คลาวด์ เพราะรายการ {path} ถูกเปลี่ยนหรือลบหลังการดาวน์โหลด
+{tool} finished after its task recording ended, so it was not added to the current recording.	{tool} ทำงานเสร็จหลังจากการบันทึกงานสิ้นสุดแล้ว จึงไม่ได้เพิ่มลงในการบันทึกปัจจุบัน
+{tool} is still running: wait for it, or cancel it, then save.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อน แล้วจึงบันทึก
+'{t}' isn't an EPSG code this program knows	'{t}' ไม่ใช่รหัส EPSG ที่โปรแกรมนี้รู้จัก
+The refused text for the graphic wasn't kept: the graphic's text changed elsewhere before it was corrected.	ไม่ได้เก็บข้อความที่ถูกปฏิเสธของกราฟิกไว้: ข้อความของกราฟิกถูกเปลี่ยนจากที่อื่นก่อนจะแก้
+A line joins a moved label to its point (a polygon's label point) when it ends farther from it than this. With Callouts on, the line is drawn from 1 point away.	เส้นจะเชื่อมป้ายที่ถูกย้ายกับจุดของมัน (จุดป้ายของรูปปิด) เมื่อป้ายอยู่ห่างกว่านี้ เมื่อเปิด เส้นโยงป้ายชื่อ เส้นจะวาดเมื่อห่างตั้งแต่ 1 พอยต์
+All weights…	น้ำหนักทั้งหมด…
+Both ways	ทั้งสองทาง
+Callout line	เส้นโยงป้าย
+Every label and obstacle weight of the map, in one window.	น้ำหนักของป้ายและสิ่งกีดขวางทั้งหมดของแผนที่ในหน้าต่างเดียว
+Labels left out or put elsewhere for want of room are moved apart together, with those round them of classes that do the same, where that shows more of them; a line joins one moved far to its feature. It can be used with trying other places, stacking and callouts, but a label stacked or made smaller to fit stays where it is. Not for a label turned, curved or moved by hand, nor for a class that shows all labels or removes duplicates. Turning it off sets its settings back to the usual ones.	ป้ายที่ถูกตัดออกหรือย้ายไปที่อื่นเพราะไม่มีที่ว่าง จะถูกขยับแยกออกจากกันพร้อมกับป้ายรอบๆ ในคลาสที่ทำแบบเดียวกัน เมื่อช่วยให้แสดงป้ายได้มากขึ้น ป้ายที่ถูกย้ายไปไกลจะมีเส้นโยงกลับไปยังฟีเจอร์ ใช้ร่วมกับการลองตำแหน่งอื่น การซ้อนบรรทัด และเส้นโยงป้ายได้ แต่ป้ายที่ซ้อนบรรทัดหรือย่อให้พอดีแล้วจะอยู่ที่เดิม ไม่ใช้กับป้ายที่หมุน โค้ง หรือย้ายด้วยมือ และคลาสที่แสดงป้ายทั้งหมดหรือลบป้ายซ้ำ การปิดจะคืนค่าการตั้งค่าเป็นค่าปกติ
+Line from	เส้นเริ่มจาก
+Lowest value first	ค่าต่ำสุดก่อน
+Most lines	จำนวนบรรทัดสูงสุด
+Move crowded labels apart	ขยับป้ายที่แออัดให้แยกกัน
+Priority field	ฟิลด์ลำดับความสำคัญ
+Simple	แบบธรรมดา
+Simple: the line back to the feature ends by the name's letters. Underline: the name is underlined and the line ends at the underline; a name whose feature is above it keeps the simple line.	แบบธรรมดา: เส้นกลับไปยังฟีเจอร์สิ้นสุดที่ตัวอักษรของชื่อ ขีดเส้นใต้: ชื่อมีเส้นใต้และเส้นสิ้นสุดที่เส้นใต้ ชื่อที่ฟีเจอร์อยู่เหนือชื่อจะใช้เส้นแบบธรรมดา
+The lower value wins instead, as for a road class where 1 is the main road.	ค่าที่ต่ำกว่าจะชนะแทน เช่น ลำดับชั้นถนนที่ 1 คือถนนสายหลัก
+The most lines a crowded name may be broken into, at its spaces. 1: none is broken.	จำนวนบรรทัดมากที่สุดที่ชื่อที่แออัดจะถูกตัดได้ โดยตัดที่ช่องว่าง 1: ไม่ตัด
+Turn on Callouts or Move crowded labels apart first.	เปิด เส้นโยงป้ายชื่อ หรือ ขยับป้ายที่แออัดให้แยกกัน ก่อน
+Underline	ขีดเส้นใต้
+Up and down	ขึ้นและลง
+When a label doesn't fit	เมื่อป้ายไม่พอดี
+When the label is whole inside its polygon only on two lines, or fits nowhere on one, its text goes on two, broken at a space. Not for one word, text already on lines, a label moved by hand or turned by its angle expression, or a class showing all labels; nor for a label along a curve or a guide where it finds one.	เมื่อป้ายอยู่ภายในรูปปิดได้ทั้งหมดเฉพาะเมื่อแบ่งเป็นสองบรรทัด หรือวางเป็นบรรทัดเดียวไม่ได้ ข้อความจะแบ่งเป็นสองบรรทัดที่ช่องว่าง ไม่ใช้กับคำเดียว ข้อความที่มีหลายบรรทัดอยู่แล้ว ป้ายที่ย้ายด้วยมือหรือหมุนตามนิพจน์มุม หรือคลาสที่แสดงป้ายทั้งหมด และป้ายที่วางตามเส้นโค้งหรือเส้นนำทางเมื่อหาได้
+Where labels of this class compete, the feature with the higher value wins; one without a number comes last. It leaves no label out.	เมื่อป้ายในคลาสนี้แย่งที่กัน ฟีเจอร์ที่มีค่าสูงกว่าจะชนะ ฟีเจอร์ที่ไม่มีตัวเลขอยู่ท้ายสุด ไม่ตัดป้ายใดออก
+Label Weights	น้ำหนักของป้าย
+No layer can be an obstacle.	ไม่มีชั้นข้อมูลที่เป็นสิ่งกีดขวางได้
+No layer has labels on.	ไม่มีชั้นข้อมูลที่เปิดป้าย
+Obstacles	สิ่งกีดขวาง
+A file chosen for a project that was replaced wasn't added: add it again.	ไม่ได้เพิ่มไฟล์ที่เลือกไว้สำหรับโปรเจกต์ที่ถูกแทนที่: เพิ่มอีกครั้ง
+A project is opening: wait for it, or cancel it, then try again.	กำลังเปิดโปรเจกต์: รอให้เสร็จหรือยกเลิกก่อน แล้วลองอีกครั้ง
+Nested columns	คอลัมน์ซ้อน
+Read the ones ticked as fields too: a list, map or struct as its JSON text. Each takes memory for every row. At most {n} at once.	อ่านคอลัมน์ที่ติ๊กไว้เป็นฟิลด์ด้วย: list, map หรือ struct เป็นข้อความ JSON แต่ละคอลัมน์ใช้หน่วยความจำทุกแถว ได้ไม่เกิน {n} คอลัมน์พร้อมกัน
+list	list
+struct	struct
+{n} files chosen for a project that was replaced weren't added: add them again.	ไม่ได้เพิ่ม {n} ไฟล์ที่เลือกไว้สำหรับโปรเจกต์ที่ถูกแทนที่: เพิ่มอีกครั้ง
+Map graticule	เส้นกริดพิกัดภูมิศาสตร์ของแผนที่
+The map's own graticule, where the map view has it on.	เส้นกริดพิกัดภูมิศาสตร์ของแผนที่เอง ในกรณีที่มุมมองแผนที่เปิดไว้
+Widens the outline by this much on the page, or narrows it when negative.	ขยายเส้นขอบบนหน้ากระดาษเท่านี้ หรือหดเมื่อเป็นค่าลบ
+A shape other than Rectangle is covered by the picture, centred and cut	รูปทรงอื่นที่ไม่ใช่สี่เหลี่ยมผืนผ้าจะถูกรูปภาพเติมเต็ม โดยจัดกึ่งกลางแล้วตัดขอบ
+A soft shadow under the element, along its shape, which moves with it.	เงานุ่มใต้องค์ประกอบ ตามรูปทรงขององค์ประกอบ และเคลื่อนตามองค์ประกอบ
+A text casts the shadow of its background: turn its Background on first.	ข้อความทอดเงาของพื้นหลัง: เปิดพื้นหลังของข้อความก่อน
+Shadow	เงา
+Projects, ArcGIS packages and JSON data (RustGIS, QGIS, ArcGIS, GeoLibre)	โปรเจกต์ แพ็กเกจ ArcGIS และข้อมูล JSON (ARutGIS, QGIS, ArcGIS, GeoLibre)
+This point is outside the coordinate range Center Map Here and Zoom In Here reach	จุดนี้อยู่นอกช่วงพิกัดที่ จัดแผนที่ให้อยู่กึ่งกลางที่นี่ และ ขยายที่นี่ ไปถึงได้
+3D layers still being drawn	ชั้นข้อมูล 3 มิติที่ยังวาดอยู่
+Area cannot be measured: the ring goes around a pole with two sides each about half the Earth, or winds around it more than 16 times · Perimeter {perimeter}	วัดพื้นที่ไม่ได้: วงล้อมรอบขั้วโลกโดยมีสองด้านที่แต่ละด้านยาวราวครึ่งโลก หรือพันรอบขั้วเกิน 16 รอบ · เส้นรอบรูป {perimeter}
+Labels were locked while these layers were still loading or couldn't be read ({count}): {layers}. Features that arrive later have no label; turn Lock off and on once they have loaded.	ป้ายถูกล็อกขณะที่ชั้นข้อมูลเหล่านี้ยังโหลดอยู่หรืออ่านไม่ได้ ({count}): {layers} ฟีเจอร์ที่มาทีหลังจะไม่มีป้าย ปิดแล้วเปิด ล็อก อีกครั้งเมื่อโหลดเสร็จ
+While Lock is on, a flat Web Mercator map draws no labels from these tile layers ({count}): {layers}. Turn Lock off to see them again, and Pause too if it is on.	ขณะเปิด ล็อก แผนที่ Web Mercator แบบแบนจะไม่วาดป้ายจากชั้นข้อมูลไทล์เหล่านี้ ({count}): {layers} ปิด ล็อก เพื่อดูอีกครั้ง และปิด หยุดชั่วคราว ด้วยถ้าเปิดอยู่
+A model file picked before another project opened wasn't imported: import it again.	ไม่ได้นำเข้าไฟล์โมเดลที่เลือกไว้ก่อนเปิดโปรเจกต์อื่น: นำเข้าอีกครั้ง
+{n} model files picked before another project opened weren't imported: import them again.	ไม่ได้นำเข้าไฟล์โมเดล {n} ไฟล์ที่เลือกไว้ก่อนเปิดโปรเจกต์อื่น: นำเข้าอีกครั้ง
+A local engineering drawing's map has no place on the globe to trace a river from	แผนที่แบบแปลนวิศวกรรมท้องถิ่นไม่มีตำแหน่งบนโลกให้ลากเส้นทางน้ำ
+A line, markers or hash marks along it, or an arrow	เส้น สัญลักษณ์หรือขีดตามแนวเส้น หรือลูกศร
+Another tool is running. Try again when it has finished.	มีเครื่องมืออื่นทำงานอยู่ ลองอีกครั้งเมื่อทำงานเสร็จ
+Bend the arrow along a circle through the line's vertices; otherwise it runs straight. The preview above draws it straight, on one segment	ดัดลูกศรตามวงกลมที่ผ่านจุดยอดของเส้น ไม่เช่นนั้นจะเป็นเส้นตรง ตัวอย่างด้านบนวาดเป็นเส้นตรงบนส่วนเดียว
+Couldn't scan the field range: {e}	สแกนช่วงค่าของฟิลด์ไม่ได้: {e}
+Draw the polygons of each class as one shape, without the outlines between neighbours; selection, labels and editing keep the features	วาดรูปปิดของแต่ละคลาสเป็นรูปทรงเดียว ไม่มีเส้นขอบระหว่างรูปที่ติดกัน การเลือก ป้าย และการแก้ไขยังใช้ฟีเจอร์เดิม
+Drawn	วาดแล้ว
+End width	ความกว้างปลาย
+Export QGIS Style…	ส่งออกสไตล์ QGIS…
+Fill outside	เติมด้านนอก
+Fill the map outside the polygons with each class's symbol, for a mask around a study area; with Merge features, outlined along the merged edges only	เติมแผนที่ด้านนอกรูปปิดด้วยสัญลักษณ์ของแต่ละคลาส เพื่อทำหน้ากากรอบพื้นที่ศึกษา เมื่อเปิด รวมฟีเจอร์ จะวาดเส้นขอบเฉพาะตามขอบที่รวมแล้ว
+Georeference…	อ้างอิงพิกัดภาพ…
+Head length	ความยาวหัวลูกศร
+Head thickness	ความหนาหัวลูกศร
+Heads	หัวลูกศร
+How far the head reaches from the line, on each side	ระยะที่หัวลูกศรยื่นออกจากเส้นในแต่ละด้าน
+How long the head is, along the line	ความยาวของหัวลูกศรตามแนวเส้น
+Join the lines of each class end to end where two meet, so dashes and markers run on; selection, labels and editing keep the features	ต่อเส้นของแต่ละคลาสเข้าด้วยกันที่ปลายที่บรรจบกัน เพื่อให้เส้นประและสัญลักษณ์ต่อเนื่อง การเลือก ป้าย และการแก้ไขยังใช้ฟีเจอร์เดิม
+Merge features	รวมฟีเจอร์
+Not filled outside on the globe: the flat map fills outside them	ไม่เติมด้านนอกบนลูกโลก: แผนที่แบบแบนจะเติมด้านนอก
+Not filled outside while features are styled one by one (by expression, by field or proportional) or extruded	ไม่เติมด้านนอกขณะที่กำหนดสไตล์ฟีเจอร์ทีละรายการ (ตามนิพจน์ ตามฟิลด์ หรือตามสัดส่วน) หรือยกเป็น 3 มิติ
+Not filled outside while read in place from its file: Load All Features fills outside them	ไม่เติมด้านนอกขณะที่อ่านจากไฟล์โดยตรง: โหลดฟีเจอร์ทั้งหมด จะเติมด้านนอก
+Not merged on the globe: the flat map merges them	ไม่รวมบนลูกโลก: แผนที่แบบแบนจะรวม
+Not merged while features are styled one by one (by expression, by field or proportional) or extruded	ไม่รวมขณะที่กำหนดสไตล์ฟีเจอร์ทีละรายการ (ตามนิพจน์ ตามฟิลด์ หรือตามสัดส่วน) หรือยกเป็น 3 มิติ
+Not merged while read in place from its file and on the globe: Load All Features and the flat map merge them	ไม่รวมขณะที่อ่านจากไฟล์โดยตรงและอยู่บนลูกโลก: โหลดฟีเจอร์ทั้งหมด และแผนที่แบบแบนจะรวม
+Not merged while read in place from its file: Load All Features merges them	ไม่รวมขณะที่อ่านจากไฟล์โดยตรง: โหลดฟีเจอร์ทั้งหมด จะรวม
+Not used with heads at both ends: the body is its end width throughout	ไม่ใช้เมื่อมีหัวลูกศรทั้งสองปลาย: ลำตัวจะกว้างเท่าความกว้างปลายตลอด
+One arrow per segment (curved, per two segments); otherwise one per part of the line, from its start to its end	ลูกศรหนึ่งอันต่อหนึ่งส่วนของเส้น (แบบโค้ง ต่อสองส่วน) ไม่เช่นนั้นหนึ่งอันต่อหนึ่งส่วนย่อยของเส้น จากต้นถึงปลาย
+Outline the arrow, as wide as the stroke	วาดเส้นขอบลูกศร กว้างเท่าเส้น
+Per segment	ต่อส่วนของเส้น
+Reading the file…	กำลังอ่านไฟล์…
+Save this layer's look as a QGIS layer style file (.qml)	บันทึกลักษณะของชั้นข้อมูลนี้เป็นไฟล์สไตล์ชั้นข้อมูล QGIS (.qml)
+Start width	ความกว้างต้น
+The arrow's width at its tail	ความกว้างของลูกศรที่ส่วนหาง
+The arrow's width where it meets the head	ความกว้างของลูกศรตรงที่ต่อกับหัวลูกศร
+The whole arrow, or only its half left or right of the line's direction	ลูกศรทั้งอัน หรือเฉพาะครึ่งซ้ายหรือขวาตามทิศทางของเส้น
+the input layer or table	ชั้นข้อมูลหรือตารางนำเข้า
+the project, map or tool form	โปรเจกต์ แผนที่ หรือฟอร์มของเครื่องมือ
+the project, map or tool	โปรเจกต์ แผนที่ หรือเครื่องมือ
+the tool form	ฟอร์มของเครื่องมือ
+{layer}: its style's {remembered} classes were asked for as {asked}, the most Graduated Colors takes	{layer}: ขอคลาสของสไตล์ {remembered} คลาสเป็น {asked} ซึ่งเป็นจำนวนมากที่สุดที่ ไล่ระดับสี รับได้
+the plugin dialog	หน้าต่างของปลั๊กอิน
+{plugin} asked to show its panel, but a panel opens only for a command that answers at once, not after waiting for the web: open it from its ribbon button.	{plugin} ขอแสดงแผงของตัวเอง แต่แผงจะเปิดเฉพาะกับคำสั่งที่ตอบกลับทันที ไม่ใช่หลังจากรอข้อมูลจากเว็บ: เปิดจากปุ่มบนริบบอน
+Points of 1/96 inch, 3/4 of a text point	พอยต์ขนาด 1/96 นิ้ว เท่ากับ 3/4 ของพอยต์ตัวอักษร
+No map graticule	ไม่มีเส้นกริดพิกัดภูมิศาสตร์ของแผนที่
+Data asked for while a project was opening wasn't added, as the project didn't open: add it again.	ไม่ได้เพิ่มข้อมูลที่ขอระหว่างเปิดโปรเจกต์ เพราะเปิดโปรเจกต์ไม่สำเร็จ: เพิ่มอีกครั้ง
+Label Report	รายงานป้าย
+another project was asked for	มีการขอโปรเจกต์อื่น
+the open project changed after the open was asked for; open it again to save those changes first	โปรเจกต์ที่เปิดอยู่เปลี่ยนไปหลังจากขอเปิด ให้เปิดอีกครั้งเพื่อบันทึกการเปลี่ยนแปลงเหล่านั้นก่อน
+{n} additions asked for while a project was opening weren't added, as the project didn't open: add them again.	ไม่ได้เพิ่มรายการ {n} รายการที่ขอระหว่างเปิดโปรเจกต์ เพราะเปิดโปรเจกต์ไม่สำเร็จ: เพิ่มอีกครั้ง
+the repair dialog	หน้าต่างซ่อมแซม
+1 scale	1 มาตราส่วน
+Block Diagram	แผนภาพบล็อก
+Block Extent	ขอบเขตบล็อก
+Colours: {ramp}	สี: {ramp}
+Current map view	มุมมองแผนที่ปัจจุบัน
+DEM extent	ขอบเขต DEM
+Engineering (local metres)	วิศวกรรม (เมตรท้องถิ่น)
+Needs a Web Mercator map and a view of at least {side} m inside the world; not for a block cut to polygons	ต้องใช้แผนที่ Web Mercator และมุมมองอย่างน้อย {side} ม. ภายในขอบเขตโลก ไม่ใช้กับบล็อกที่ตัดตามรูปปิด
+Not for elevation tiles or a block cut to polygons	ไม่ใช้กับไทล์ความสูงหรือบล็อกที่ตัดตามรูปปิด
+One scale a line, such as 1:1,000	บรรทัดละหนึ่งมาตราส่วน เช่น 1:1,000
+Over elevation tiles, a block needs a Web Mercator map and a view of at least {side} m inside the world	บนไทล์ความสูง บล็อกต้องใช้แผนที่ Web Mercator และมุมมองอย่างน้อย {side} ม. ภายในขอบเขตโลก
+Scale List	รายการมาตราส่วน
+Stretch the heights, or cut the relief into a block diagram with walls.	ยืดความสูง หรือตัดภูมิประเทศเป็นแผนภาพบล็อกที่มีผนัง
+Terrain options	ตัวเลือกภูมิประเทศ
+The map view doesn't overlap the DEM	มุมมองแผนที่ไม่ซ้อนทับกับ DEM
+Use Default	ใช้ค่าเริ่มต้น
+Wall Color	สีผนัง
+Weight: {field}	น้ำหนัก: {field}
+{name} (not in the map)	{name} (ไม่อยู่ในแผนที่)
+{n} scales	{n} มาตราส่วน
+Repeated scales left out of the scale list: {n}	ตัดมาตราส่วนที่ซ้ำออกจากรายการมาตราส่วน: {n}
+The saved scale list couldn't be read. Using the default scales.	อ่านรายการมาตราส่วนที่บันทึกไว้ไม่ได้ จึงใช้มาตราส่วนเริ่มต้น
+The saved scale list isn't supported by this version. Using the default scales.	เวอร์ชันนี้ไม่รองรับรายการมาตราส่วนที่บันทึกไว้ จึงใช้มาตราส่วนเริ่มต้น
+The scale list changed for this run. The saved list is kept because this version can't read it.	รายการมาตราส่วนเปลี่ยนเฉพาะการใช้งานครั้งนี้ ยังเก็บรายการที่บันทึกไว้ เพราะเวอร์ชันนี้อ่านไม่ได้
+The scale list holds at most {max} scales; this one has {n}.	รายการมาตราส่วนเก็บได้ไม่เกิน {max} มาตราส่วน รายการนี้มี {n}
+The scale list needs at least one scale; use null for the default list.	รายการมาตราส่วนต้องมีอย่างน้อยหนึ่งมาตราส่วน ใช้ null สำหรับรายการเริ่มต้น
+scales is a list of numbers, such as [500, 1000, 2500] for 1:500, 1:1,000 and 1:2,500, or null for the default list	scales เป็นรายการตัวเลข เช่น [500, 1000, 2500] สำหรับ 1:500, 1:1,000 และ 1:2,500 หรือ null สำหรับรายการเริ่มต้น
+{item} isn't a scale: each is a whole number from 1 to 1,000,000,000, such as 1000 for 1:1,000	{item} ไม่ใช่มาตราส่วน: แต่ละค่าเป็นจำนวนเต็มตั้งแต่ 1 ถึง 1,000,000,000 เช่น 1000 สำหรับ 1:1,000
+line layer	ชั้นข้อมูลเส้น
+The construction grid changed. Preview the conversion again.	กริดก่อสร้างเปลี่ยนไป แสดงตัวอย่างการแปลงอีกครั้ง
+Another copy of RustGIS changed saved shortcuts; Reset All before importing.	ARutGIS อีกหน้าต่างหนึ่งเปลี่ยนคีย์ลัดที่บันทึกไว้ ให้กด รีเซ็ตทั้งหมด ก่อนนำเข้า
+Settings are busy in another window; try importing again.	การตั้งค่ากำลังถูกใช้ในหน้าต่างอื่น ลองนำเข้าอีกครั้ง
+This shortcut file needs a newer RustGIS ({caps}).	ไฟล์คีย์ลัดนี้ต้องใช้ ARutGIS เวอร์ชันใหม่กว่า ({caps})
+Another copy of RustGIS changed saved shortcuts. Changes apply only to this session; Reset All replaces the saved shortcuts.	ARutGIS อีกหน้าต่างหนึ่งเปลี่ยนคีย์ลัดที่บันทึกไว้ การเปลี่ยนแปลงจะใช้ได้เฉพาะในเซสชันนี้ รีเซ็ตทั้งหมด จะแทนที่คีย์ลัดที่บันทึกไว้
+Reset All replaced shortcut changes saved by another copy of RustGIS.	รีเซ็ตทั้งหมด แทนที่การเปลี่ยนคีย์ลัดที่ ARutGIS อีกหน้าต่างหนึ่งบันทึกไว้แล้ว
+Saved shortcuts are from a newer RustGIS and cannot be replaced by this version. Changes apply only to this session.	คีย์ลัดที่บันทึกไว้มาจาก ARutGIS เวอร์ชันใหม่กว่า เวอร์ชันนี้แทนที่ไม่ได้ การเปลี่ยนแปลงจะใช้ได้เฉพาะในเซสชันนี้
+Saved shortcuts are unreadable or from a newer RustGIS. Changes apply only to this session; Reset All replaces the saved shortcuts.	คีย์ลัดที่บันทึกไว้อ่านไม่ได้หรือมาจาก ARutGIS เวอร์ชันใหม่กว่า การเปลี่ยนแปลงจะใช้ได้เฉพาะในเซสชันนี้ รีเซ็ตทั้งหมด จะแทนที่คีย์ลัดที่บันทึกไว้
+1 repeated result was shown once	ผลลัพธ์ที่ซ้ำ 1 รายการแสดงเพียงครั้งเดียว
+Download as mosaic ({n})…	ดาวน์โหลดเป็นโมเสก ({n})…
+Download as point cloud ({n})…	ดาวน์โหลดเป็นพอยต์คลาวด์ ({n})…
+Download selected ({n})…	ดาวน์โหลดที่เลือก ({n})…
+Save each selected item's asset to a folder	บันทึกไฟล์ของแต่ละรายการที่เลือกลงในโฟลเดอร์
+Save the files with a mosaic.json list, then add their GeoTIFF tiles to the map as one raster layer, read at the detail a screen needs	บันทึกไฟล์พร้อมรายการ mosaic.json แล้วเพิ่มไทล์ GeoTIFF ลงในแผนที่เป็นชั้นข้อมูลแรสเตอร์เดียว โดยอ่านในความละเอียดที่หน้าจอต้องการ
+Save the files with a points.vpc list (a virtual point cloud), then add their LAS, LAZ or COPC tiles to the map as one point cloud layer	บันทึกไฟล์พร้อมรายการ points.vpc (พอยต์คลาวด์เสมือน) แล้วเพิ่มไทล์ LAS, LAZ หรือ COPC ลงในแผนที่เป็นชั้นข้อมูลพอยต์คลาวด์เดียว
+Select all	เลือกทั้งหมด
+Select for download	เลือกเพื่อดาวน์โหลด
+Select none	ไม่เลือกเลย
+Select {id} for download	เลือก {id} เพื่อดาวน์โหลด
+The search area is still loading: clear or cancel it first	พื้นที่ค้นหายังโหลดอยู่: ล้างหรือยกเลิกก่อน
+This item is on a private network and has no address to read it from again: add it instead	รายการนี้อยู่บนเครือข่ายส่วนตัวและไม่มีที่อยู่ให้อ่านซ้ำ: ให้เพิ่มแทน
+Tick items whose chosen file is a LAS, LAZ or COPC point cloud, and only those	ติ๊กเฉพาะรายการที่ไฟล์ที่เลือกเป็นพอยต์คลาวด์ LAS, LAZ หรือ COPC เท่านั้น
+the chosen file	ไฟล์ที่เลือก
+the project or search area	โปรเจกต์หรือพื้นที่ค้นหา
+{d} repeated results were shown once	ผลลัพธ์ที่ซ้ำ {d} รายการแสดงเพียงครั้งเดียว
+Justify	จัดชิดสองข้าง
+Field: {field}	ฟิลด์: {field}
+A local engineering drawing's map has no place on the globe to pick a point on	แผนที่แบบแปลนวิศวกรรมท้องถิ่นไม่มีตำแหน่งบนโลกให้เลือกจุด
+the Zarr dialog	หน้าต่าง Zarr
+What was typed wasn't kept: the field was opened again while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์ไว้: ฟิลด์ถูกเปิดใหม่ระหว่างพิมพ์
+What was typed wasn't kept: the field was opened again, or another field was, while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์ไว้: ฟิลด์นี้หรือฟิลด์อื่นถูกเปิดใหม่ระหว่างพิมพ์
+snapped to a circle's center	สแนปไปที่จุดศูนย์กลางวงกลม
+snapped to a circle's quadrant point	สแนปไปที่จุดควอดแรนต์ของวงกลม
+snapped to a midpoint	สแนปไปที่จุดกึ่งกลาง
+snapped to a polygon's centroid	สแนปไปที่จุดเซนทรอยด์ของรูปปิด
+snapped to an intersection	สแนปไปที่จุดตัด
+Needs Attention	ต้องตรวจสอบ
+Needs attention	ต้องตรวจสอบ
+What was typed for {field} wasn't kept: the feature was saved while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์ไว้สำหรับ {field}: ฟีเจอร์ถูกบันทึกระหว่างพิมพ์
+Export QGIS Style	ส่งออกสไตล์ QGIS

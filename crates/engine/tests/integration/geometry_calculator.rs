@@ -108,8 +108,8 @@ fn thai_deed_area_writes_text() {
     let ds = &s.map().layer(id).unwrap().dataset;
     let fi = ds.field_index("โฉนด").unwrap();
     assert_eq!(ds.fields[fi].ty, FieldType::Text);
-    assert_eq!(ds.value(0, fi), &Value::Text(rustgis_engine::geom::format_rai_ngan_wa(m2)));
-    assert!(matches!(ds.value(0, fi), Value::Text(t) if t.starts_with("2-3-")));
+    assert_eq!(ds.value(0, fi).to_value(), Value::Text(rustgis_engine::geom::format_rai_ngan_wa(m2)));
+    assert!(matches!(ds.value(0, fi), rustgis_engine::data::ValueRef::Text(t) if t.starts_with("2-3-")));
     // A number field can't hold it, and the text field can't take a number unit.
     let numeric = json!({"layer":id,"field":"result","overwrite":true,"property":"area","unit":"rai_ngan_wa","scope":"all"});
     assert!(s.run("edit.calculateGeometry", &numeric).is_err());

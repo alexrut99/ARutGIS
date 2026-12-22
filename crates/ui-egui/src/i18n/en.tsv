@@ -124,3 +124,10 @@ This version of RustGIS can't check {file}, so your changes up to the last autos
 {count} sets of unsaved changes need a newer version of RustGIS.	{count} sets of unsaved changes need a newer version of ARutGIS.
 {newer} sets of unsaved changes need a newer version of RustGIS. One set of unsaved changes is damaged.	{newer} sets of unsaved changes need a newer version of ARutGIS. One set of unsaved changes is damaged.
 {newer} sets of unsaved changes need a newer version of RustGIS. {damaged} sets of unsaved changes are damaged.	{newer} sets of unsaved changes need a newer version of ARutGIS. {damaged} sets of unsaved changes are damaged.
+Projects, ArcGIS packages and JSON data (RustGIS, QGIS, ArcGIS, GeoLibre)	Projects, ArcGIS packages and JSON data (ARutGIS, QGIS, ArcGIS, GeoLibre)
+Another copy of RustGIS changed saved shortcuts; Reset All before importing.	Another copy of ARutGIS changed saved shortcuts; Reset All before importing.
+This shortcut file needs a newer RustGIS ({caps}).	This shortcut file needs a newer ARutGIS ({caps}).
+Another copy of RustGIS changed saved shortcuts. Changes apply only to this session; Reset All replaces the saved shortcuts.	Another copy of ARutGIS changed saved shortcuts. Changes apply only to this session; Reset All replaces the saved shortcuts.
+Reset All replaced shortcut changes saved by another copy of RustGIS.	Reset All replaced shortcut changes saved by another copy of ARutGIS.
+Saved shortcuts are from a newer RustGIS and cannot be replaced by this version. Changes apply only to this session.	Saved shortcuts are from a newer ARutGIS and cannot be replaced by this version. Changes apply only to this session.
+Saved shortcuts are unreadable or from a newer RustGIS. Changes apply only to this session; Reset All replaces the saved shortcuts.	Saved shortcuts are unreadable or from a newer ARutGIS. Changes apply only to this session; Reset All replaces the saved shortcuts.

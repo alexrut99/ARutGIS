@@ -188,7 +188,7 @@ pub(super) fn heights(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             out.features.len() - rows.len()
         ));
     }
-    Ok(ToolResult { output: Output::Layer(out), messages, losses })
+    Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
 }
 
 /// Convert Raster Heights: an elevation raster's band turned from one height to the other, cell
@@ -271,7 +271,12 @@ pub(super) fn raster(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
         });
     }
     let name = out.name.clone();
-    Ok(ToolResult { output: Output::Layers(vec![OutputLayer::Raster { file_name: format!("{name}.tif"), name, bytes }]), messages, losses })
+    Ok(ToolResult {
+        findings: None,
+        output: Output::Layers(vec![OutputLayer::Raster { file_name: format!("{name}.tif"), name, bytes }]),
+        messages,
+        losses,
+    })
 }
 
 /// Geoid Grid: the model's geoid heights over Thailand as a raster (longitude/latitude, one
@@ -338,6 +343,7 @@ pub(super) fn grid(_inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
         messages.push(format!("Geoid: {}", GeoidModel::Egm2008.credit()));
     }
     Ok(ToolResult {
+        findings: None,
         output: Output::Layers(vec![OutputLayer::Raster { file_name: format!("{name}.tif"), name, bytes }]),
         messages,
         losses: Vec::new(),
