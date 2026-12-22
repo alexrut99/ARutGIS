@@ -545,6 +545,10 @@ pub(super) fn draw_grid(pm: &mut Canvas, map: &Map, view: &View, g: &Grid, comma
 }
 
 pub(super) fn draw_one_grid(pm: &mut Canvas, map: &Map, view: &View, g: &Grid, comma: bool) -> (Vec<OutsideLabel>, Vec<(Edge, [f32; 4])>) {
+    // A local engineering drawing's frame shows no place on the Earth (#1971).
+    if map.projection == rustgis_map::Projection::Engineering {
+        return Default::default();
+    }
     let ppp = view.pixels_per_point as f32;
     // Its labels' size against the default (#2581): their room from the edge and between them,
     // and MGRS squares' names, follow in proportion, a point at the default being `unit` pixels.

@@ -449,7 +449,7 @@ pub(crate) fn copy_with(
             rustgis_data::progress::check().map_err(|e| e.to_string())?;
         }
         let Some(r) = src.features.row(*row) else { continue };
-        let mut attrs: Vec<Cell> = (0..kept).map(|fi| r.value(fi).clone()).collect();
+        let mut attrs: Vec<Cell> = (0..kept).map(|fi| r.value(fi).to_value()).collect();
         attrs.extend(values(k, *row));
         out.push(r.geometry().cloned(), attrs);
     }
@@ -594,7 +594,7 @@ fn from_fields(s: &mut Session, p: &Value) -> CmdResult {
     for (fi, name) in &columns {
         let numeric = matches!(ds.fields[*fi].ty, FieldType::Integer | FieldType::Double);
         if numeric {
-            let vals: Vec<f64> = ds.features.column(*fi).filter_map(Cell::as_f64).filter(|v| v.is_finite()).collect();
+            let vals: Vec<f64> = ds.features.column(*fi).filter_map(rustgis_data::ValueRef::as_f64).filter(|v| v.is_finite()).collect();
             if vals.len() < 2 {
                 dropped.push(format!("{name} (fewer than two values)"));
                 continue;
@@ -609,7 +609,7 @@ fn from_fields(s: &mut Session, p: &Value) -> CmdResult {
         } else {
             let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
             for v in ds.features.column(*fi) {
-                if !matches!(v, Cell::Null) {
+                if !v.is_null() {
                     *counts.entry(v.to_string()).or_default() += 1;
                 }
             }
@@ -644,7 +644,7 @@ fn from_fields(s: &mut Session, p: &Value) -> CmdResult {
                 }
                 Dim::Category { field, value } => {
                     let v = ds.features.value(row, *field);
-                    Cell::Float(if !matches!(v, Cell::Null) && v.to_string() == *value { weight } else { 0.0 })
+                    Cell::Float(if !v.is_null() && v.to_string() == *value { weight } else { 0.0 })
                 }
             })
             .collect()

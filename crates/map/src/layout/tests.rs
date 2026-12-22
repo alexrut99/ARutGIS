@@ -305,7 +305,7 @@ fn chart_bars_take_their_features_colours() {
     let by_name = |row: usize| Some(Rgba::rgb(row as u8, 0, 0));
     let region = ds.field_index("region").unwrap();
     let by_region = |row: usize| match ds.value(row, region) {
-        rustgis_data::Value::Text(t) if t == "N" => Some(Rgba::rgb(1, 0, 0)),
+        rustgis_data::ValueRef::Text("N") => Some(Rgba::rgb(1, 0, 0)),
         _ => Some(Rgba::rgb(2, 0, 0)),
     };
     let one = chart(serde_json::json!({"field": "people", "classes": true}));
@@ -540,8 +540,8 @@ fn stacked_bars_colour_their_key_by_classes() {
     let ki = ds.field_index("kind").unwrap();
     let (red, blue, green) = (Rgba::rgb(200, 0, 0), Rgba::rgb(0, 0, 200), Rgba::rgb(0, 200, 0));
     let by_kind = |row: usize| match ds.value(row, ki) {
-        rustgis_data::Value::Text(t) if t == "x" => Some(red),
-        rustgis_data::Value::Text(_) => Some(blue),
+        rustgis_data::ValueRef::Text("x") => Some(red),
+        rustgis_data::ValueRef::Text(_) => Some(blue),
         _ => Some(green),
     };
     let d = kind.chart_data_with(&ds, None, Some(&by_kind)).unwrap();
@@ -883,6 +883,8 @@ fn a_balanced_reliefs_colour_bar_is_its_flat_ground() {
             sun_color: None,
             shadow_color: None,
             adapt: 0.0,
+            z_adjust: None,
+            tones: None,
         };
         let Some(ColorScale::Ramp { lo, hi, colors }) = color_scale(&rl) else { panic!("a ramp") };
         let colorizer = Colorizer::new(&rl.style, &r, None);
@@ -951,6 +953,7 @@ fn lines_turn_to_any_angle_and_keep_their_length() {
 #[test]
 fn a_layout_file_is_one_older_versions_refuse() {
     let frame = |exclude: Vec<String>| ElementKind::MapFrame {
+        hide_graticule: false,
         grids: Vec::new(),
         extent_fill: None,
         map: "Map".into(),
@@ -1074,6 +1077,7 @@ fn elements_add_hit_and_remove_with_surrounds() {
             extent_fill: None,
             more_extents: Vec::new(),
             extent_numbers: false,
+            hide_graticule: false,
             border_color: FRAME_BORDER_COLOR,
             border_width: FRAME_BORDER_WIDTH,
             bearing: 0.0,
@@ -1334,6 +1338,20 @@ fn hostile_layouts_are_repaired() {
         }
         _ => panic!("frame expected"),
     }
+    // A buffer round a frame's polygons (#3457) is kept in range, and one past the widest is
+    // brought into it.
+    let buffered = |l: &mut Layout, buffer: f64| {
+        if let ElementKind::MapFrame { shape, .. } = &mut l.elements[0].kind {
+            *shape = FrameShape::Layer { layer: "A".into(), filter: None, buffer };
+        }
+    };
+    buffered(&mut l, -2.0);
+    assert!(l.clamp().is_empty(), "a buffer in range is no repair");
+    buffered(&mut l, -500.0);
+    assert_eq!(l.clamp().elements_adjusted, 1);
+    assert!(
+        matches!(&l.elements[0].kind, ElementKind::MapFrame { shape: FrameShape::Layer { buffer, .. }, .. } if *buffer == -MAX_FRAME_SHAPE_BUFFER)
+    );
     assert!(
         matches!(&l.elements[1].kind, ElementKind::Text { size, letter_spacing, .. } if *size <= 400.0 && *letter_spacing == MIN_LETTER_SPACING)
     );
@@ -1673,6 +1691,7 @@ fn mgrs_labels_need_a_wgs84_utm_zone() {
                 extent_fill: None,
                 more_extents: Vec::new(),
                 extent_numbers: false,
+                hide_graticule: false,
                 border_color: FRAME_BORDER_COLOR,
                 border_width: FRAME_BORDER_WIDTH,
                 bearing: 0.0,
@@ -1817,6 +1836,53 @@ fn grid_labels_follow_the_format() {
     assert_eq!(dms.label(12.0 + 1.0 / 120.0, false, 1.0 / 120.0), "12°00′30″N");
     // Rounding up a second carries into the minutes and degrees.
     assert_eq!(dms.label(12.999_999_9, false, 0.25), "13°00′N");
+}
+
+#[test]
+fn grid_labels_wrap_longitudes_across_the_antimeridian() {
+    let g = Grid::default();
+    assert_eq!(g.label(182.0, true, 2.0), "178°W");
+    assert_eq!(g.label(185.0, true, 5.0), "175°W");
+    assert_eq!(g.label(-185.0, true, 5.0), "175°E");
+    assert_eq!(g.label(180.0, true, 5.0), "180°");
+    assert_eq!(g.label(-180.0, true, 5.0), "180°");
+    assert_eq!(g.label(540.0, true, 5.0), "180°");
+    assert_eq!(g.label(0.0, true, 5.0), "0°");
+    assert_eq!(g.label(360.0, true, 5.0), "0°");
+    assert_eq!(g.label(170.0, true, 5.0), "170°E");
+    // Values that round to 180° or 0° stay unsigned, never 180°W/-180° or 0°W/-0°.
+    assert_eq!(g.label(179.999_999_9, true, 0.01), "180.00°");
+    assert_eq!(g.label(-179.999_999_9, true, 0.01), "180.00°");
+    assert_eq!(g.label(180.000_000_1, true, 0.01), "180.00°");
+    assert_eq!(g.label(359.999_999_9, true, 0.01), "0.00°");
+    let signed = Grid { hemisphere: false, ..Grid::default() };
+    assert_eq!(signed.label(185.0, true, 5.0), "-175°");
+    assert_eq!(signed.label(-185.0, true, 5.0), "175°");
+    assert_eq!(signed.label(179.999_999_9, true, 0.01), "180.00°");
+    assert_eq!(signed.label(180.000_000_1, true, 0.01), "180.00°");
+    assert_eq!(signed.label(540.0, true, 5.0), "180°");
+    assert_eq!(signed.label(360.0, true, 5.0), "0°");
+    let dms = Grid { format: CoordFormat::Dms, ..Grid::default() };
+    assert_eq!(dms.label(185.5, true, 0.5), "174°30′W");
+    assert_eq!(dms.label(179.999_999_9, true, 0.25), "180°00′");
+    assert_eq!(dms.label(180.000_000_1, true, 0.25), "180°00′");
+    // Whole turns are subtracted, so a wrapped longitude labels like the same meridian in range.
+    assert_eq!(dms.label(180.001_25, true, 0.001_25), dms.label(-179.998_75, true, 0.001_25));
+    // A huge longitude keeps its remainder: 1e20 is 280° past whole turns, so 80°W.
+    assert_eq!(g.label(1e20, true, 1.0), "80°W");
+    // Latitude labels are unchanged (not wrapped).
+    assert_eq!(g.label(45.0, false, 15.0), "45°N");
+    assert_eq!(g.label(-45.0, false, 15.0), "45°S");
+    assert_eq!(g.label(90.0, false, 15.0), "90°N");
+    assert_eq!(g.label(-90.0, false, 15.0), "90°S");
+    assert_eq!(signed.label(-45.0, false, 15.0), "-45°");
+    assert_eq!(signed.label(45.0, false, 15.0), "45°");
+    // A latitude that rounds to 0 keeps its letter or sign; only longitudes take the rounded-unsigned rule.
+    assert_eq!(g.label(0.001, false, 0.01), "0.00°N");
+    assert_eq!(g.label(-0.001, false, 0.01), "0.00°S");
+    assert_eq!(signed.label(-0.001, false, 0.01), "-0.00°");
+    // An in-range longitude is formatted as given, not round-tripped through the wrap.
+    assert_eq!(dms.label(0.00125, true, 0.00125), "0°00′05″E");
 }
 
 #[test]
@@ -2410,6 +2476,7 @@ fn a_profile_keeps_to_its_frames_side() {
             extent_fill: None,
             more_extents: Vec::new(),
             extent_numbers: false,
+            hide_graticule: false,
             border_color: FRAME_BORDER_COLOR,
             border_width: FRAME_BORDER_WIDTH,
             bearing: 0.0,
@@ -3047,15 +3114,15 @@ fn legend_hidden_classes_save_only_when_set_and_load_into_range() {
     assert_eq!((saved["a"].as_array().unwrap().len(), cut), (MAX_LEGEND_LABELS, 1));
 }
 
-/// A frame shaped by a layer's polygons (#3457) is saved by the layer's name and its filter, left
-/// out when it has none, and its outline is its box until it is drawn.
+/// A frame shaped by a layer's polygons (#3457) is saved by the layer's name, its filter and its
+/// buffer, each left out when it has none, and its outline is its box until it is drawn.
 #[test]
 fn a_frame_shape_from_a_layer_is_saved_by_name_and_filter() {
-    let shape = FrameShape::Layer { layer: "Maciço".into(), filter: Some("nome = 'Caparaó'".into()) };
+    let shape = FrameShape::Layer { layer: "Maciço".into(), filter: Some("nome = 'Caparaó'".into()), buffer: 2.5 };
     let text = serde_json::to_string(&shape).unwrap();
-    assert_eq!(text, r#"{"Layer":{"layer":"Maciço","where":"nome = 'Caparaó'"}}"#);
+    assert_eq!(text, r#"{"Layer":{"layer":"Maciço","where":"nome = 'Caparaó'","buffer":2.5}}"#);
     assert_eq!(serde_json::from_str::<FrameShape>(&text).unwrap(), shape);
-    let all = FrameShape::Layer { layer: "Maciço".into(), filter: None };
+    let all = FrameShape::Layer { layer: "Maciço".into(), filter: None, buffer: 0.0 };
     assert_eq!(serde_json::to_string(&all).unwrap(), r#"{"Layer":{"layer":"Maciço"}}"#);
     assert_eq!(serde_json::from_str::<FrameShape>(r#"{"Layer":{"layer":"Maciço"}}"#).unwrap(), all);
     assert_eq!(all.outline(), FrameShape::Rectangle.outline());
@@ -3082,6 +3149,21 @@ fn a_shadow_read_out_of_range_or_on_another_kind_is_repaired_and_counted() {
     assert_eq!(kept.elements[0].shadow, Some(Shadow::default()));
     let mut clean: Layout = serde_json::from_str(&page("null")).unwrap();
     assert!(clean.clamp().is_empty());
+}
+
+/// A text casts a shadow only with a background, a map frame and a picture always (#3458): read
+/// from a file, a text's shadow with a background is kept, and goes without one.
+#[test]
+fn a_texts_shadow_is_kept_only_with_a_background() {
+    let page = r#"{"name":"x","width":297,"height":210,"elements":[
+        {"id":1,"name":"boxed","x":0,"y":0,"w":50,"h":10,"kind":{"Text":{"text":"T","size":12,"color":[0,0,0,255]}},"background":{"fill":[255,255,255,255]},"shadow":{}},
+        {"id":2,"name":"bare","x":0,"y":20,"w":50,"h":10,"kind":{"Text":{"text":"T","size":12,"color":[0,0,0,255]}},"shadow":{}},
+        {"id":3,"name":"pic","x":0,"y":40,"w":50,"h":10,"kind":{"Picture":{"image":""}},"shadow":{}}]}"#;
+    let mut l: Layout = serde_json::from_str(page).unwrap();
+    assert_eq!(l.clamp().elements_adjusted, 1, "only the bare text's goes");
+    let shadows: Vec<_> = l.elements.iter().map(|e| e.shadow.is_some()).collect();
+    assert_eq!(shadows, [true, false, true]);
+    assert!(l.elements[0].casts_shadow() && !l.elements[1].casts_shadow() && l.elements[2].casts_shadow());
 }
 
 /// A file's `grids` without a `grid` are read as the frame's grids, the first one first (#4019).
@@ -3115,4 +3197,24 @@ fn a_frames_grids_past_the_limit_are_counted_as_cut() {
     };
     assert_eq!(cut(4), (0, 4));
     assert_eq!(cut(5), (1, 5));
+}
+
+/// Placing a frame on a map in a system whose datum needs a transformation (NAD27 / UTM zone 17N)
+/// only measures the map: its centre, its camera and the scale that fits an extent convert no
+/// data, so no conversion is noted; one that places data still is (#4903).
+#[test]
+fn placing_a_frame_notes_no_conversion() {
+    use rustgis_data::raster::crs::take_converted;
+    let mut map = Map::new("Map");
+    map.projection = crate::Projection::Custom("EPSG:26717".into());
+    let at = Coord::new(-81.0, 28.0);
+    let _ = take_converted();
+    assert!(frame_center_placed(&map, at));
+    let cam = frame_camera(&map, at, 100_000.0, 0.0, 0.0);
+    let fitted = fit_scale(&map, &rustgis_geom::Extent::new(-81.4, 27.9, -80.4, 28.4), 200.0, 150.0);
+    assert!(cam.res > 0.0 && fitted.is_some(), "{fitted:?}");
+    assert!(map.to_lonlat_unnoted(cam.center).is_some() && map.to_map_unnoted(at).is_some());
+    assert_eq!(take_converted(), Vec::<String>::new());
+    assert!(map.to_map(at).is_some());
+    assert!(!take_converted().is_empty(), "a conversion that places data is noted");
 }

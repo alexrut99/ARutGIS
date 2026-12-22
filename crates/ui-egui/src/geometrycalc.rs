@@ -51,7 +51,7 @@ impl Form {
 
 /// The engine's [`rounding_notice`](rustgis_engine::geometry_calc::rounding_notice) as a
 /// translatable template.
-const ROUNDED: &str = "Rounded {n} areas in {field} to 0.1 square wa (0.4 m²), as a title deed gives them";
+pub(crate) const ROUNDED: &str = "Rounded {n} areas in {field} to 0.1 square wa (0.4 m²), as a title deed gives them";
 
 /// A combo box over `choices` (`(key, label)` pairs) editing the key `value`; true when changed.
 fn choice(ui: &mut egui::Ui, id: &str, value: &mut String, choices: &[(&str, &str)], width: f32, label_id: egui::Id) -> bool {
@@ -121,7 +121,7 @@ pub fn show(app: &mut RustGisApp, ctx: &egui::Context) {
             {
                 egui::Grid::new("geometry_form").num_columns(2).min_col_width(72.0).spacing(egui::vec2(8.0, 8.0)).show(ui, |ui| {
                     ui.label(tl!("Layer"));
-                    ui.label(&name);
+                    ui.label(crate::i18n::shaped(&name));
                     ui.end_row();
                     let previous = (f.property.clone(), f.unit.clone());
                     let property_label = ui.label(tl!("Property"));
@@ -231,7 +231,7 @@ pub fn show(app: &mut RustGisApp, ctx: &egui::Context) {
                     ui.checkbox(&mut f.overwrite, tl!("Overwrite existing values"));
                 }
                 if let Some(error) = &f.error {
-                    ui.colored_label(t.red, error);
+                    crate::diagnosticlog::error_line(ui, error, |text| text.color(t.red));
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -251,19 +251,10 @@ pub fn show(app: &mut RustGisApp, ctx: &egui::Context) {
     if calculate && f.unit == "projected" && epsg.is_none() {
         f.error = Some(tl!("Enter an EPSG code as a number, such as 32650").to_string());
     } else if calculate {
-        match app.run("edit.calculateGeometry", params(&f, epsg)) {
-            Ok(result) => {
-                let rounded = result["rounded"].as_u64().unwrap_or(0);
-                if rounded > 0 {
-                    // The engine's notice, in the interface language.
-                    let said = rustgis_engine::geometry_calc::rounding_notice(rounded as usize, f.field.trim());
-                    if let Some(n) = app.session.notices.iter_mut().rev().find(|n| n.text == said) {
-                        n.text = crate::i18n::fmt(ROUNDED, &[("n", &rounded.to_string()), ("field", f.field.trim())]);
-                    }
-                }
-                app.session.notify(crate::i18n::fmt("Calculated {rows} features", &[("rows", &result["rows"].to_string())]), false);
-                close = true;
-            }
+        match app.run_by_user("edit.calculateGeometry", params(&f, epsg)) {
+            // The count is said when the measures are written: at once where they are made here,
+            // or as they land from the desktop's worker (#4568).
+            Ok(_) => close = true,
             Err(error) => f.error = Some(error),
         }
     }

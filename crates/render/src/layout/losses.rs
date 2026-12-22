@@ -69,7 +69,7 @@ pub fn text_losses_of(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, 
 }
 
 /// The texts cut off, of the whole page or of the element `only`. A text's lines are the ones the
-/// page draws ([`drawn_text`]), placed as [`text_block`] places them: its block shifted down its
+/// page draws ([`drawn_lines`]), placed as [`text_block`] places them: its block shifted down its
 /// box by its alignment and stepped by its spaced pitch. A block taller than its box starts at its
 /// top whatever its alignment, so the same trailing lines are left out and counted as for a text
 /// at the top.
@@ -113,6 +113,8 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
             }
             // A colorbar's labels left out for want of height, said with its title (#2638).
             let mut labels_cut = false;
+            // The lines a justified text spreads to its box's right edge (#5198), by index.
+            let mut spread = Vec::new();
             // `fits`: how many of its lines the element draws, when it decides that itself.
             let (s, size, face, align, spacing, rotation, title, broken, fits, block) = match &e.kind {
                 ElementKind::Text {
@@ -122,6 +124,7 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     bold,
                     italic,
                     align,
+                    justify,
                     letter_spacing,
                     font,
                     font_name,
@@ -134,15 +137,17 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     fill,
                     ..
                 } if rustgis_map::layout::text_shows(*color, *fill, *outline) => {
-                    let style =
-                        text_style(*bold, *italic, *font, font_name.as_deref(), *align, *letter_spacing).with_block(*valign, *line_spacing);
+                    let style = text_style(*bold, *italic, *font, font_name.as_deref(), *align, *letter_spacing)
+                        .with_block(*valign, *line_spacing)
+                        .justified(*justify);
                     // Its lines as they are drawn: in its case, a wrapped text's broken to its box.
-                    let s = drawn_text(expand(t, layout, info, first), *case, *wrap, e.w, *size, style);
+                    let s;
+                    (s, spread) = drawn_lines(expand(t, layout, info, first), *case, *wrap, e.w, *size, style);
                     (
                         s,
                         *size as f32,
                         style.face,
-                        *align,
+                        style.align,
                         *letter_spacing as f32,
                         *rotation as f32,
                         None,
@@ -175,15 +180,15 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     )
                 }
                 // A colorbar's title in the lines it is drawn in (#2493), when it draws one: its
-                // frame's map has a raster with a colour scale (else it draws a placeholder).
+                // frame's map has a raster with a colour scale, or the Graduated Colors layer it
+                // names has a class shown (else it draws a placeholder).
                 // Its labels, too, when they would spill out of the element (#2638), as the colorbar
                 // lays them out ([`colorbar_plan`]).
                 ElementKind::Colorbar { frame, layer, title, orientation, ticks, tick_side, reverse, text_size, decimals, .. } => {
                     let ElementKind::MapFrame { map, .. } = &layout.element(*frame)?.kind else { return None };
                     let m = maps.get(map_index(maps, map)?)?;
                     let scale = rustgis_map::layout::colorbar_layer(m, layer.as_deref(), layout.frame_exclude(*frame))
-                        .and_then(|l| l.raster.as_ref())
-                        .and_then(rustgis_map::layout::color_scale)?;
+                        .and_then(rustgis_map::layout::colorbar_scale)?;
                     let bar = Bar {
                         title,
                         orientation: *orientation,
@@ -263,6 +268,8 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     continue;
                 }
                 let ink = text::styled_bounds(line, px, face, spacing * 1.33 * ppp);
+                // A spread line's ink ends on its box's right edge.
+                let spreads = spread.get(i) == Some(&true) && spread_pieces(line, r.width(), px, face, spacing * 1.33 * ppp).is_some();
                 off_page |= ink.is_some_and(|ink| {
                     let left = match align {
                         TextAlign::Left if from_ink => r.x() - ink.left(),
@@ -270,7 +277,8 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                         TextAlign::Center => r.x() + (r.width() - ink.width()) / 2.0 - ink.left(),
                         TextAlign::Right => r.right() - ink.width() - ink.left(),
                     };
-                    let (l, rt, t, b) = (ink.left() - stroke, ink.right() + stroke, ink.top() - stroke, ink.bottom() + stroke);
+                    let right = if spreads { r.width() } else { ink.right() };
+                    let (l, rt, t, b) = (ink.left() - stroke, right + stroke, ink.top() - stroke, ink.bottom() + stroke);
                     let mut corners = [
                         tiny_skia::Point::from_xy(left + l, cy + t),
                         tiny_skia::Point::from_xy(left + rt, cy + t),
@@ -759,4 +767,35 @@ pub fn named_off_page_notice(named: Vec<String>) -> Option<String> {
     Some(format!(
         "{counted} past the page's edge, so an export cuts {they} there or leaves {they} out: {names}; move {they} inside the page, make {they} smaller or make the page larger"
     ))
+}
+
+/// What `layout`'s colorbars that name a vector layer say on the page (#5197): one drawn as an
+/// empty placeholder, its layer restyled (to a renderer a colorbar can't show, or as bins) or its
+/// classes all switched off since it was named, with why; and otherwise the class bounds one
+/// leaves unwritten, not being numbers; each with the colorbar's id. An export says them, as it
+/// says its other losses.
+pub fn colorbars_said(layout: &Layout, maps: &[Map]) -> Vec<(u32, String)> {
+    use rustgis_map::layout::{colorbar_bounds_unwritten, colorbar_refusal, colorbar_scale};
+    let mut said = Vec::new();
+    for e in &layout.elements {
+        let ElementKind::Colorbar { frame, layer: Some(name), .. } = &e.kind else { continue };
+        // A hidden colorbar isn't drawn, so it draws no placeholder and no bounds.
+        if !e.visible {
+            continue;
+        }
+        let Some(ElementKind::MapFrame { map, .. }) = layout.element(*frame).map(|f| &f.kind) else { continue };
+        let Some(l) = map_index(maps, map).and_then(|i| maps.get(i)).and_then(|m| m.layer_by_name(name)).filter(|l| !l.is_raster()) else {
+            continue;
+        };
+        let why = match colorbar_refusal(l) {
+            Some(why) => Some(why),
+            None if colorbar_scale(l).is_none() => Some(format!("every class of '{}' is switched off", l.name)),
+            None => None,
+        };
+        match why {
+            Some(why) => said.push((e.id, format!("the colorbar \"{}\" draws an empty placeholder: {why}", e.name))),
+            None => said.extend(colorbar_bounds_unwritten(l).map(|n| (e.id, n))),
+        }
+    }
+    said
 }

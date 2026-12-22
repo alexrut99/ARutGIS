@@ -147,6 +147,8 @@ pub(super) struct Tally {
     oversized: usize,
     polygon_fills: usize,
     joined_lines: usize,
+    /// Lines with an arrow line, drawn as their symbol's top layer.
+    arrow_lines: usize,
     unplaced: usize,
     over: usize,
     pixels: usize,
@@ -390,7 +392,12 @@ pub fn read_layouts(
     // Those read for no room and those not read, together.
     let past = tally.layouts_past + all.len().saturating_sub(MAX_LAYOUTS);
     if past > 0 {
-        report.skipped("", format!("its print layouts past the {MAX_LAYOUTS} layouts an import makes (a page a layout) ({past})"));
+        report.lost(
+            "",
+            NoteKind::Skipped,
+            LossCode::DroppedOverLimit,
+            format!("its print layouts past the {MAX_LAYOUTS} layouts an import makes (a page a layout) ({past})"),
+        );
     }
     if !names.is_empty() {
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -963,6 +970,7 @@ fn map_item(item: Node, place: &Placed, id: Option<String>, target: &mut Project
         extent_numbers: false,
         exclude: Vec::new(),
         frame_labels: Default::default(),
+        hide_graticule: false,
     };
     // Its background shows only where the map draws nothing: a frame draws its map's own.
     let white = Rgba::rgb(255, 255, 255);
@@ -1306,11 +1314,8 @@ fn picture_item(
         // centres it, which moves one whose aspect isn't its box's.
         notes.push("pictures fitted at a corner or side of their box, drawn centred in it");
     }
-    let element = target.layout.add(
-        name_or(id, "Picture"),
-        (place.x, place.y, place.w, place.h),
-        ElementKind::Picture { image: String::new(), source: None },
-    );
+    let element =
+        target.layout.add(name_or(id, "Picture"), (place.x, place.y, place.w, place.h), ElementKind::picture(String::new(), None));
     if let Some(e) = target.layout.element_mut(element) {
         e.background = backdrop(item, true, place.dpi, &fade);
     }
@@ -1391,7 +1396,10 @@ fn line_item(
         match item.children().find(|c| c.has_tag_name("symbol")) {
             Some(s) => {
                 let c = symbol::read_alone(s, "", &mut tally.notes);
-                let dash = c.strokes.first().and_then(|st| st.dash);
+                // The top layer's, as its colour and width are.
+                let dash = c.strokes.last().and_then(|st| st.dash);
+                // (A line is drawn as its symbol's top layer, an arrow as its body: said once.)
+                tally.arrow_lines += usize::from(c.strokes.iter().any(|st| st.arrow.is_some()));
                 (fade(c.symbol.stroke), f64::from(c.symbol.stroke_width), dash)
             }
             None => (fade(Rgba::rgb(0, 0, 0)), 0.3 * crate::layout::PT_PER_MM, None),
@@ -1530,7 +1538,6 @@ impl Tally {
             (self.pages_left, &format!("pages past the first {MAX_PAGES} of a layout, or whose size doesn't read")),
             (self.off_pages, "items on those pages"),
             (self.over, &format!("elements past the {MAX_ELEMENTS} a layout keeps")),
-            (self.pages_past, &format!("pages past the {MAX_LAYOUTS} layouts an import makes (a page a layout)")),
             (
                 self.titles_left,
                 &format!(
@@ -1570,6 +1577,11 @@ impl Tally {
             ),
             (self.table_rows, LossCode::DroppedFeature, "attribute tables' rows past the 500 RustGIS's table lists"),
             (
+                self.pages_past,
+                LossCode::DroppedOverLimit,
+                &format!("pages past the {MAX_LAYOUTS} layouts an import makes (a page a layout)"),
+            ),
+            (
                 self.table_columns,
                 LossCode::DroppedColumn,
                 &format!(
@@ -1582,6 +1594,17 @@ impl Tally {
             if n > 0 {
                 report.lost("", NoteKind::Skipped, code, format!("its print layouts' {what} ({n})"));
             }
+        }
+        if self.arrow_lines > 0 {
+            report.lost(
+                "",
+                NoteKind::Approximated,
+                LossCode::ApproximatedArrowLine,
+                format!(
+                    "its print layouts' lines with an arrow line, drawn as one line in their top layer's colour, width and dashes (an arrow as wide as its body), without heads, outline, offset, markers or the layers under it ({})",
+                    self.arrow_lines
+                ),
+            );
         }
         for (n, what) in skipped {
             if n > 0 {

@@ -14,6 +14,7 @@ fn thai_text(text: impl Into<String>, size: f64, bold: bool, align: TextAlign) -
         bold,
         italic: false,
         align,
+        justify: false,
         letter_spacing: 0.0,
         font: FontFamily::Sans,
         font_name: Some(THAI_FONT.to_string()),

@@ -179,6 +179,24 @@ pub(in crate::cmd::layout) const LINE_LENGTH_MM: (f64, f64) = (0.1, 5000.0);
 /// 1.3 mm or longer is always within it, a diagonal one is exact).
 const LINE_LENGTH_SLACK_MM: f64 = MIN_ELEMENT_MM / 2.0;
 
+type AngledLine = ((f64, f64, f64, f64), LineDir, LineHead);
+
+/// Adding and updating a line must both refuse a length the snapped box cannot draw.
+pub(in crate::cmd::layout) fn checked_line_at_angle(
+    center: (f64, f64),
+    length: f64,
+    angle: f64,
+    head: LineHead,
+) -> Result<AngledLine, String> {
+    let (rect, dir, head) = line_at_angle(center, length, angle, head);
+    if (line_length(rect, dir) - length).abs() > LINE_LENGTH_SLACK_MM {
+        // Turning an existing diagonal can supply a length above the limit even if both sides fit.
+        let size = if length > LINE_LENGTH_MM.1 { "long" } else { "short" };
+        return Err(format!("length {length} mm at {angle}° is too {size} to draw at that angle"));
+    }
+    Ok((rect, dir, head))
+}
+
 /// A diagonal line's default box is this much as high as it is wide.
 const DIAGONAL_ASPECT: f64 = 0.6;
 
@@ -260,8 +278,22 @@ pub(in crate::cmd::layout) enum ShadowParam {
     Set(Shadow),
 }
 
-/// Said when a shadow is given to a kind that doesn't draw one yet.
-pub(in crate::cmd::layout) const NO_SHADOW: &str = "only a rectangle or an ellipse casts a shadow so far";
+/// Said when a shadow is given to a kind that doesn't draw one.
+pub(in crate::cmd::layout) const NO_SHADOW: &str =
+    "only a rectangle, an ellipse, a map frame, a picture or a text with a background casts a shadow";
+
+/// Said when a shadow is given to a text without a background (#3458).
+pub(in crate::cmd::layout) const NO_TEXT_SHADOW: &str =
+    "a text casts the shadow of its background: give it a background first, or in the same call";
+
+/// Said when a text's background is taken away and its shadow with it (#3458).
+pub(in crate::cmd::layout) const SHADOW_TAKEN_WITH_BACKGROUND: &str =
+    "Layout element: its shadow was removed with its background, as a text casts the shadow of its background";
+
+/// Why an element of `kind` can't be given a shadow: a text needs a background first.
+pub(in crate::cmd::layout) fn no_shadow(kind: &ElementKind) -> &'static str {
+    if matches!(kind, ElementKind::Text { .. }) { NO_TEXT_SHADOW } else { NO_SHADOW }
+}
 
 /// An element's `shadow` from `p` (#3458): `null` for none, else `{"dx"?, "dy"?, "blur"?, "color"?,
 /// "opacity"?}` over `current`, the keys it doesn't give keeping theirs (a new one is 1.5 mm right,
@@ -368,6 +400,8 @@ pub(in crate::cmd::layout) enum Shape {
     Rectangle,
     Ellipse,
     Line,
+    /// A picture, whose `radius` rounds its corners when it is cut to a rounded rectangle (#5200).
+    Picture,
 }
 
 impl Shape {
@@ -376,6 +410,7 @@ impl Shape {
             ElementKind::Rectangle { .. } => Some(Shape::Rectangle),
             ElementKind::Ellipse { .. } => Some(Shape::Ellipse),
             ElementKind::Line { .. } => Some(Shape::Line),
+            ElementKind::Picture { .. } => Some(Shape::Picture),
             _ => None,
         }
     }
@@ -385,6 +420,7 @@ impl Shape {
             "rectangle" => Some(Shape::Rectangle),
             "ellipse" | "circle" => Some(Shape::Ellipse),
             "line" | "arrow" => Some(Shape::Line),
+            "picture" => Some(Shape::Picture),
             _ => None,
         }
     }
@@ -404,11 +440,11 @@ pub(in crate::cmd::layout) fn held_to_limits(p: &Value, shape: Option<Shape>) ->
         }
     };
     if let Some(shape) = shape {
-        if let Some(w) = f(p, "width") {
+        if let Some(w) = f(p, "width").filter(|_| shape != Shape::Picture) {
             let (least, most) = if shape == Shape::Line { LINE_WIDTH } else { SHAPE_WIDTH };
             hold("width", w, w.clamp(least, most), &format!("{least} to {most} points"));
         }
-        if shape == Shape::Rectangle
+        if matches!(shape, Shape::Rectangle | Shape::Picture)
             && let Some(r) = p.get("radius").and_then(Value::as_f64).filter(|r| r.is_finite() && *r >= 0.0)
         {
             hold("radius", r, r.min(MAX_CORNER_RADIUS), &format!("up to {MAX_CORNER_RADIUS} mm"));
@@ -566,8 +602,11 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if !matches!(kind, "text" | "dynamicText" | "northArrow" | "scaleBar") && gives_font(p) {
         return Err(ONLY_TEXT_FONT.into());
     }
-    if kind != "rectangle" && p.get("radius").is_some_and(|v| !v.is_null()) {
+    if !matches!(kind, "rectangle" | "picture") && p.get("radius").is_some_and(|v| !v.is_null()) {
         return Err(ONLY_RECTANGLE_RADIUS.into());
+    }
+    if kind != "picture" && gives(p, "clip") {
+        return Err(ONLY_PICTURE_CLIP.into());
     }
     // `null` too: on a line it means solid, so elsewhere it is refused rather than ignored.
     // (A grid's is how its lines are stroked: solid, dashed or dotted.)
@@ -638,6 +677,16 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if gives(p, "outline") && !shape && !text {
         return Err(ONLY_OUTLINE.into());
     }
+    // Its soft shadow (#3458), refused on a kind that casts none before its keys are: a text casts
+    // the shadow of the background the same call gives it.
+    let shadow = match element_shadow(p, None)? {
+        ShadowParam::Set(_) if matches!(kind, "text" | "dynamicText") && !gives(p, "background") => return Err(NO_TEXT_SHADOW.into()),
+        ShadowParam::Set(_) if !matches!(kind, "rectangle" | "ellipse" | "circle" | "picture" | "text" | "dynamicText") => {
+            return Err(NO_SHADOW.into());
+        }
+        ShadowParam::Set(sh) => Some(sh),
+        ShadowParam::Absent | ShadowParam::Remove => None,
+    };
     // A key the kind doesn't read is refused before anything is read or added (#3074), as a grid's
     // and an extent indicator's are (#2890).
     if let Some((what, keys)) = added_keys(kind) {
@@ -661,6 +710,9 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     };
     // A picture's image, read and checked to draw before anything is added.
     let picture = if kind == "picture" { Some(picture_given(p)?.ok_or(NO_PICTURE)?) } else { None };
+    // Its shape (#5200), checked before anything is added.
+    let unclipped = (rustgis_map::layout::PictureClip::Rectangle, 0.0);
+    let (clip, radius) = if kind == "picture" { picture_clip_param(p, unclipped)?.unwrap_or(unclipped) } else { unclipped };
     let unremembered = picture.as_ref().is_some_and(|g| g.unremembered);
     let l = s.project.layouts.get(i).ok_or("no layout")?;
     let (pw, ph) = (l.width, l.height);
@@ -737,7 +789,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
         }
         "colorbar" => {
             let frame = frame_of(l, p)?;
-            let named = given_layer_in(frame_map(s, l, frame)?, p, "a raster layer's name")?;
+            let named = given_layer_in(frame_map(s, l, frame)?, p, COLORBAR_LAYER_NAMES)?;
             let layer = colorbar_layer(s, l, frame, named)?;
             let title = match given_name(p, "title", "text")? {
                 Some(t) => crate::cmd::within("title", "a colorbar's title", t, 200)?,
@@ -770,7 +822,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 crate::cmd::within("text", "a text element's text", ps(p, "text").unwrap_or(default), rustgis_map::layout::MAX_TEXT_CHARS)?;
             let fonts = rustgis_map::graphics::FONT_SIZE;
             let size = f(p, "size").unwrap_or(12.0).clamp(*fonts.start(), *fonts.end());
-            let (italic, align, letter_spacing) = text_style(p, false, TextAlign::Left, 0.0)?;
+            let (italic, (align, justify), letter_spacing) = text_style(p, false, (TextAlign::Left, Some(false)), 0.0)?;
             let (font, font_name) = text_font(p, (FontFamily::Sans, None))?;
             // (A text's own turn is only read from a layout RustGIS saved: the element's turns it.)
             let rotation = 0.0;
@@ -785,6 +837,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 bold: b(p, "bold").unwrap_or(false),
                 italic,
                 align,
+                justify,
                 letter_spacing,
                 font,
                 font_name,
@@ -801,7 +854,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
         }
         "picture" => {
             let GivenPicture { image, source, .. } = picture.ok_or(NO_PICTURE)?;
-            ("Picture", place(p, l, (pw - 60.0, ph - 50.0, 45.0, 35.0))?, ElementKind::Picture { image, source })
+            ("Picture", place(p, l, (pw - 60.0, ph - 50.0, 45.0, 35.0))?, ElementKind::Picture { image, source, clip, radius })
         }
         "table" => {
             let frame = frame_of(l, p)?;
@@ -942,11 +995,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                     }
                     // The box is exact for the angle and length: place() would resize it.
                     let length = given_length.unwrap_or(len);
-                    let ((x, y, w, h), dir, head) = line_at_angle((pw / 2.0, ph / 2.0), length, angle, head);
-                    // A short line at an angle the snap to level or upright changes isn't drawn as asked.
-                    if (line_length((x, y, w, h), dir) - length).abs() > LINE_LENGTH_SLACK_MM {
-                        return Err(format!("length {length} mm at {angle}° is too short to draw at that angle"));
-                    }
+                    let ((x, y, w, h), dir, head) = checked_line_at_angle((pw / 2.0, ph / 2.0), length, angle, head)?;
                     let (x, y) = (f(p, "x").unwrap_or(x), f(p, "y").unwrap_or(y));
                     if x.abs() > 5000.0 || y.abs() > 5000.0 {
                         return Err("element positions are up to 5000 mm".into());
@@ -1069,6 +1118,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if let Some(e) = l.element_mut(id) {
         e.background = background;
         e.anchor = anchor;
+        e.shadow = shadow;
     }
     if l.element(id).is_some_and(|e| tells_legend_fit(&e.kind, p)) {
         say_legend_fit(s, i, id);
@@ -1090,6 +1140,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     {
         say_text_fit(s, i, id, true);
     }
+    super::text::say_justify_unwrapped(s, i, id, p);
     say_fit_unread(s, i, id, p);
     // An element placed past the page's edge, which an export cuts (#3389).
     say_off_page(s, i, id);
@@ -1097,6 +1148,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if let Some(said) = empty_colorbar {
         s.warn(said);
     }
+    say_colorbar_classes_off(s, i, id);
     if unremembered {
         s.notify(picture_unremembered(), false);
     }
@@ -1338,9 +1390,9 @@ pub(in crate::cmd::layout) fn element_dash(p: &Value) -> Result<Option<Option<Da
     }
 }
 
-/// Rounded corners are a rectangle's: refused elsewhere, as a family is, so a script doesn't take
-/// them as applied.
-pub(in crate::cmd::layout) const ONLY_RECTANGLE_RADIUS: &str = "only a rectangle rounds its corners";
+/// Rounded corners are a rectangle's, and a picture's cut to a rounded rectangle (#5200): refused
+/// elsewhere, as a family is, so a script doesn't take them as applied.
+pub(in crate::cmd::layout) const ONLY_RECTANGLE_RADIUS: &str = "only a rectangle or a picture rounds its corners";
 
 /// Colours are refused for the elements that don't draw them, as a family is, so a script doesn't
 /// take them as applied: "color" is a text's, a line's, an arrow's, a scale bar's or a shape's
@@ -1675,10 +1727,12 @@ const ADD_TEXT_KEYS: &[&str] = &[
     "haloWidth",
     "outline",
     "fill",
+    "shadow",
 ];
 
 /// Keys read by `layout.addElement` for a picture (#3074).
-const ADD_PICTURE_KEYS: &[&str] = &["layout", "kind", "x", "y", "w", "h", "background", "rotation", "image", "path"];
+const ADD_PICTURE_KEYS: &[&str] =
+    &["layout", "kind", "x", "y", "w", "h", "background", "rotation", "image", "path", "clip", "radius", "shadow"];
 
 /// Keys read by `layout.addElement` for a table (#3074).
 const ADD_TABLE_KEYS: &[&str] = &[
@@ -1741,11 +1795,11 @@ const ADD_CHART_KEYS: &[&str] = &[
 
 /// Keys read by `layout.addElement` for a rectangle (#3074).
 const ADD_RECTANGLE_KEYS: &[&str] =
-    &["layout", "kind", "x", "y", "w", "h", "background", "rotation", "fill", "outline", "color", "width", "radius", "dash"];
+    &["layout", "kind", "x", "y", "w", "h", "background", "rotation", "fill", "outline", "color", "width", "radius", "dash", "shadow"];
 
 /// Keys read by `layout.addElement` for an ellipse or a circle (#3074).
 const ADD_ELLIPSE_KEYS: &[&str] =
-    &["layout", "kind", "x", "y", "w", "h", "background", "rotation", "fill", "outline", "color", "width", "dash"];
+    &["layout", "kind", "x", "y", "w", "h", "background", "rotation", "fill", "outline", "color", "width", "dash", "shadow"];
 
 /// Keys read by `layout.addElement` for a line or an arrow (#3074).
 const ADD_LINE_KEYS: &[&str] =
@@ -2142,7 +2196,7 @@ mod tests {
         let err = s.run("layout.addElement", &json!({"kind": "rectangle", "angle": 30})).unwrap_err();
         assert_eq!(
             err,
-            "layout.addElement: a rectangle takes no \"angle\" (it reads layout, kind, x, y, w, h, background, rotation, fill, outline, color, width, radius, dash)"
+            "layout.addElement: a rectangle takes no \"angle\" (it reads layout, kind, x, y, w, h, background, rotation, fill, outline, color, width, radius, dash, shadow)"
         );
 
         // A picture's file is not read for a call that is refused anyway.

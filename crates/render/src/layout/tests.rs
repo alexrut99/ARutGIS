@@ -1,6 +1,8 @@
 use super::*;
 
+mod colorbar_classes;
 mod colorbar_labels;
+mod element_shadow_kinds;
 mod extent_fill;
 mod frame_shape_layer;
 mod grid_fine_step;
@@ -8,10 +10,12 @@ mod grid_step_y;
 mod legend_breaks;
 mod legend_effects;
 mod legend_hidden;
+mod map_graticule;
 mod multi_grid;
 mod statistic_passes;
 mod text_halo;
 mod text_hatch;
+mod text_justify;
 mod text_outline;
 
 thread_local! {
@@ -3674,9 +3678,14 @@ fn legends_leave_out_what_the_frame_does_not_draw() {
 }
 
 /// A layout with one map frame on `map` and a colorbar of its first raster, by name (one drawn by
-/// classes isn't a colorbar's by default, #1679), at 10–90 × 10–30 mm (a vertical one at 10–30 ×
-/// 10–90 mm), drawn at 96 dpi.
+/// classes isn't a colorbar's by default, #1679), or of its first layer when it has no raster
+/// (#5197), at 10–90 × 10–30 mm (a vertical one at 10–30 × 10–90 mm), drawn at 96 dpi.
 fn colorbar_page(map: &Map, orientation: Orientation, reverse: bool, title: &str) -> Pixmap {
+    render(&colorbar_layout(map, orientation, reverse, title), &mut [map.clone()], 96.0, &PageInfo::default()).unwrap()
+}
+
+/// The layout [`colorbar_page`] draws.
+fn colorbar_layout(map: &Map, orientation: Orientation, reverse: bool, title: &str) -> Layout {
     let mut l = Layout::new("Layout", 100.0, 100.0);
     let frame = l.add(
         "Map",
@@ -3695,6 +3704,7 @@ fn colorbar_page(map: &Map, orientation: Orientation, reverse: bool, title: &str
             extent_fill: None,
             more_extents: Vec::new(),
             extent_numbers: false,
+            hide_graticule: false,
             border_color: rustgis_map::layout::FRAME_BORDER_COLOR,
             border_width: rustgis_map::layout::FRAME_BORDER_WIDTH,
             bearing: 0.0,
@@ -3704,7 +3714,7 @@ fn colorbar_page(map: &Map, orientation: Orientation, reverse: bool, title: &str
         },
     );
     let rect = if orientation == Orientation::Vertical { (10.0, 10.0, 20.0, 80.0) } else { (10.0, 10.0, 80.0, 20.0) };
-    let layer = map.layers.iter().find(|l| l.is_raster()).map(|l| l.name.clone());
+    let layer = map.layers.iter().find(|l| l.is_raster()).or_else(|| map.layers.first()).map(|l| l.name.clone());
     let kind = ElementKind::Colorbar {
         frame,
         layer,
@@ -3718,7 +3728,7 @@ fn colorbar_page(map: &Map, orientation: Orientation, reverse: bool, title: &str
         decimals: None,
     };
     l.add("Colorbar", rect, kind);
-    render(&l, &mut [map.clone()], 96.0, &PageInfo::default()).unwrap()
+    l
 }
 
 /// A page whose frame draws a layer without its cast shadows says why, named by the layer; one
@@ -3726,6 +3736,8 @@ fn colorbar_page(map: &Map, orientation: Orientation, reverse: bool, title: &str
 #[test]
 fn a_page_says_why_a_frame_drew_no_cast_shadows() {
     let relief = |shadow| rustgis_map::raster::RasterRenderer::ShadedRelief {
+        tones: Default::default(),
+        z_adjust: Default::default(),
         band: 0,
         ramp: None,
         azimuth: 315.0,
@@ -3898,6 +3910,8 @@ fn page_settles_with_suns(suns: &[f64]) {
         let name = format!("m{i}");
         let mut copy = rl.clone();
         copy.style.renderer = rustgis_map::raster::RasterRenderer::ShadedRelief {
+            tones: Default::default(),
+            z_adjust: Default::default(),
             band: 0,
             ramp: None,
             azimuth: *azimuth,
@@ -3923,6 +3937,7 @@ fn page_settles_with_suns(suns: &[f64]) {
         assert_eq!(m.add_raster("dem", copy), 1);
         maps.push(m);
         let frame = ElementKind::MapFrame {
+            hide_graticule: false,
             map: name.clone(),
             center: Coord::new(0.0, 0.0),
             scale: 1e7,
@@ -3983,6 +3998,8 @@ fn a_reliefs_shadow_softness_changes_its_page_only_off_the_default() {
     let page = |softness: Option<f64>| {
         let mut rl = rustgis_map::raster::RasterLayer::from_path(dem.clone(), "dem.tif");
         rl.style.renderer = rustgis_map::raster::RasterRenderer::ShadedRelief {
+            tones: Default::default(),
+            z_adjust: Default::default(),
             band: 0,
             ramp: None,
             azimuth: 315.0,
@@ -4009,6 +4026,7 @@ fn a_reliefs_shadow_softness_changes_its_page_only_off_the_default() {
         assert_eq!(m.add_raster("dem", rl), 1);
         let mut l = Layout::new("Layout", 100.0, 100.0);
         let frame = ElementKind::MapFrame {
+            hide_graticule: false,
             exclude: Vec::new(),
             frame_labels: Default::default(),
             map: "m".into(),
@@ -4052,6 +4070,8 @@ fn a_reliefs_shadow_softness_changes_its_page_only_off_the_default() {
 fn a_reliefs_aerial_perspective_lightens_its_page() {
     let page = |aerial| {
         let relief = rustgis_map::raster::RasterRenderer::ShadedRelief {
+            tones: Default::default(),
+            z_adjust: Default::default(),
             band: 0,
             ramp: Some(rustgis_map::Ramp::Terrain),
             azimuth: 315.0,
@@ -4095,6 +4115,8 @@ fn a_reliefs_terrain_type_changes_its_frames_contrast_not_its_colour_bar() {
     let page = |terrain_type: f64| {
         let mut rl = rustgis_map::raster::RasterLayer::from_path(dem.clone(), "dem.tif");
         rl.style.renderer = rustgis_map::raster::RasterRenderer::ShadedRelief {
+            tones: Default::default(),
+            z_adjust: Default::default(),
             band: 0,
             ramp: Some(rustgis_map::Ramp::Terrain),
             azimuth: 315.0,
@@ -4120,6 +4142,7 @@ fn a_reliefs_terrain_type_changes_its_frames_contrast_not_its_colour_bar() {
         assert_eq!(m.add_raster("dem", rl), 1);
         let mut l = Layout::new("Layout", 100.0, 100.0);
         let frame = ElementKind::MapFrame {
+            hide_graticule: false,
             exclude: Vec::new(),
             frame_labels: Default::default(),
             map: "m".into(),
@@ -4303,6 +4326,7 @@ fn a_drawn_legend_fills_a_raster_class_with_its_colour() {
 fn indicator_page(color: Rgba, width: f64) -> Pixmap {
     let map = Map::new("m");
     let frame = |center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: "m".into(),
         center,
         scale,
@@ -4350,6 +4374,7 @@ fn a_map_frame_leaves_out_the_layers_it_is_told_to() {
         }
     }
     let frame = |exclude: &[&str]| ElementKind::MapFrame {
+        hide_graticule: false,
         map: "m".into(),
         center: Coord::new(0.0, 0.0),
         scale: 2e8,
@@ -4429,6 +4454,7 @@ fn a_map_frame_labels_the_layers_it_is_told_to() {
         l.labels.default.color = Rgba::rgb(0, 0, 0);
     }
     let frame = |labels: &[(&str, bool)]| ElementKind::MapFrame {
+        hide_graticule: false,
         map: "m".into(),
         center: Coord::new(0.0, 0.0),
         scale: 2e8,
@@ -4498,7 +4524,9 @@ fn styled_line(style: TextStyle) -> Pixmap {
     let mut pm = Pixmap::new(400, 60).unwrap();
     pm.fill(tiny_skia::Color::WHITE);
     let r = Rect::from_xywh(0.0, 0.0, 400.0, 60.0).unwrap();
-    crate::canvas::with_canvas(&mut pm, |c| text_block(c, r, "Oceano Atlântico", 20.0, Rgba::rgb(0, 0, 0), Default::default(), style, 1.0));
+    crate::canvas::with_canvas(&mut pm, |c| {
+        text_block(c, r, "Oceano Atlântico", &[], 20.0, Rgba::rgb(0, 0, 0), Default::default(), style, 1.0)
+    });
     pm
 }
 
@@ -5053,7 +5081,14 @@ fn the_cut_off_notice_suggests_wrapping_a_text_not_wrapped() {
 /// an image export and a print break a text alike.
 #[test]
 fn a_wrapped_text_breaks_alike_at_every_resolution() {
-    let style = TextStyle { face: text::Face::default(), align: TextAlign::Left, spacing: 0.0, valign: TextVAlign::Top, line_spacing: 1.0 };
+    let style = TextStyle {
+        face: text::Face::default(),
+        align: TextAlign::Left,
+        spacing: 0.0,
+        valign: TextVAlign::Top,
+        line_spacing: 1.0,
+        justify: false,
+    };
     let lines = wrapped(NOTE, 40.0, 12.0, style);
     assert!(lines.lines().count() > 3, "{lines}");
     assert!(lines.lines().all(|l| !l.starts_with(' ') && !l.ends_with(' ')), "{lines:?}");
@@ -5113,9 +5148,16 @@ fn a_quarter_turned_text_is_as_sharp_as_upright() {
 #[test]
 fn a_turned_texts_picture_covers_its_lines() {
     let r = Rect::from_xywh(0.0, 0.0, 2000.0, 1000.0).unwrap();
-    let plain = TextStyle { face: text::Face::default(), align: TextAlign::Left, spacing: 0.0, valign: TextVAlign::Top, line_spacing: 1.0 };
+    let plain = TextStyle {
+        face: text::Face::default(),
+        align: TextAlign::Left,
+        spacing: 0.0,
+        valign: TextVAlign::Top,
+        line_spacing: 1.0,
+        justify: false,
+    };
     let px = 14.0 * 1.33;
-    let area = |align| text_area(r, "Fonte: IBGE", 14.0, TextStyle { align, ..plain }, 1.0).unwrap();
+    let area = |align| text_area(r, "Fonte: IBGE", &[], 14.0, TextStyle { align, ..plain }, 1.0).unwrap();
     let left = area(TextAlign::Left);
     assert!(left.width() < 200.0 && left.height() < 4.0 * px, "{left:?}");
     assert!(left.left() < 0.0 && left.top() < 0.0, "a line's height of room: {left:?}");
@@ -5128,13 +5170,14 @@ fn a_turned_texts_picture_covers_its_lines() {
         r,
         "Fonte: IBGE
 Elaboração: RustGIS",
+        &[],
         14.0,
         plain,
         1.0,
     )
     .unwrap();
     assert!((two.height() - left.height() - px * 1.25).abs() < 0.01);
-    assert!(text_area(r, "", 14.0, plain, 1.0).is_none());
+    assert!(text_area(r, "", &[], 14.0, plain, 1.0).is_none());
 }
 
 /// A turned box past the page's budget is still drawn turned, at a lower resolution, not
@@ -5188,7 +5231,14 @@ fn a_turned_text_is_kept_turned_as_vectors() {
 /// as before.
 #[test]
 fn text_takes_italic_alignment_and_letter_spacing() {
-    let plain = TextStyle { face: text::Face::default(), align: TextAlign::Left, spacing: 0.0, valign: TextVAlign::Top, line_spacing: 1.0 };
+    let plain = TextStyle {
+        face: text::Face::default(),
+        align: TextAlign::Left,
+        spacing: 0.0,
+        valign: TextVAlign::Top,
+        line_spacing: 1.0,
+        justify: false,
+    };
     let base = styled_line(plain);
     let (l, r, ..) = text_ink(&base);
     assert!(l < 4, "left-aligned starts at the left: {l}");
@@ -5221,6 +5271,7 @@ fn text_takes_italic_alignment_and_letter_spacing() {
                 c,
                 r,
                 "l",
+                &[],
                 60.0,
                 Rgba::rgb(0, 0, 0),
                 Default::default(),
@@ -5243,7 +5294,7 @@ fn text_takes_italic_alignment_and_letter_spacing() {
         pm.fill(tiny_skia::Color::WHITE);
         let r = Rect::from_xywh(0.0, 0.0, 300.0, 60.0).unwrap();
         crate::canvas::with_canvas(&mut pm, |c| {
-            text_block(c, r, "Oceano Atlântico", 20.0, Rgba::rgb(0, 0, 0), Default::default(), style, 1.0)
+            text_block(c, r, "Oceano Atlântico", &[], 20.0, Rgba::rgb(0, 0, 0), Default::default(), style, 1.0)
         });
         let (l, r, ..) = text_ink(&pm);
         assert!((296..=300).contains(&r) && l < r, "inked {l}..{r} in a 300 px box");
@@ -5257,6 +5308,7 @@ fn text_takes_italic_alignment_and_letter_spacing() {
             c,
             r,
             "MMMM",
+            &[],
             2.0,
             Rgba::rgb(0, 0, 0),
             Default::default(),
@@ -5417,9 +5469,9 @@ fn case_applies_after_the_tokens_and_before_the_wrap() {
     assert_eq!(draw("PAGE {page} OF {pages}", TextCase::Lower).data(), draw("page 2 of 3", TextCase::None).data());
     let style = text_style(false, false, rustgis_map::layout::FontFamily::Sans, None, TextAlign::Left, 0.0);
     let s = "boundaries simplified for print from the census".to_string();
-    let lines = |c| drawn_text(s.clone(), c, true, 40.0, 12.0, style).lines().count();
+    let lines = |c| drawn_lines(s.clone(), c, true, 40.0, 12.0, style).0.lines().count();
     assert!(lines(TextCase::Upper) > lines(TextCase::Lower), "{} {}", lines(TextCase::Upper), lines(TextCase::Lower));
-    assert_eq!(drawn_text(s.clone(), TextCase::None, false, 40.0, 12.0, style), s, "unwrapped and as typed: unchanged");
+    assert_eq!(drawn_lines(s.clone(), TextCase::None, false, 40.0, 12.0, style).0, s, "unwrapped and as typed: unchanged");
 }
 
 /// A turned text's picture covers its lines where its block alignment and spacing put them.
@@ -5559,6 +5611,7 @@ fn a_map_frame_border_takes_its_colour_and_width_or_none() {
             "Frame",
             (20.0, 20.0, 60.0, 60.0),
             ElementKind::MapFrame {
+                hide_graticule: false,
                 map: "m".into(),
                 center: Coord::new(0.0, 0.0),
                 scale: 1e7,
@@ -5628,6 +5681,7 @@ fn an_extent_indicator_on_a_globe_lands_on_the_area() {
     globe.set_projection(rustgis_map::Projection::Globe);
     let maps = || [Map::new("m"), globe.clone()];
     let frame = |map: &str, center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: map.into(),
         center,
         scale,
@@ -5684,6 +5738,7 @@ fn a_frame_on_the_globe_is_outlined_by_what_it_shows() {
     let mut globe = Map::new("g");
     globe.set_projection(rustgis_map::Projection::Globe);
     let frame = |center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: "g".into(),
         center,
         scale,
@@ -5745,6 +5800,7 @@ fn a_frame_partly_off_the_globe_is_outlined_without_a_chord() {
     let mut globe = Map::new("g");
     globe.set_projection(rustgis_map::Projection::Globe);
     let frame = |center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: "g".into(),
         center,
         scale,
@@ -5827,6 +5883,7 @@ fn a_globe_frame_across_the_antimeridian_is_outlined_in_one_piece() {
     let mut globe = Map::new("g");
     globe.set_projection(rustgis_map::Projection::Globe);
     let frame = |map: &str, center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: map.into(),
         center,
         scale,
@@ -5878,6 +5935,7 @@ fn a_globe_frame_across_the_antimeridian_is_outlined_in_one_piece() {
 fn outline_on(map: Map, source: (Coord, f64, f64, f64), locator: Map, view: (Coord, f64)) -> Vec<(f64, f64)> {
     use rustgis_map::layout::{INDICATOR_COLOR, INDICATOR_WIDTH};
     let frame = |map: &str, center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: map.into(),
         center,
         scale,
@@ -6135,6 +6193,7 @@ fn a_cut_outline_is_filled_whole() {
 fn a_flat_frame_wider_than_the_world_is_outlined_where_it_is() {
     use rustgis_map::layout::{INDICATOR_COLOR, INDICATOR_WIDTH};
     let frame = |center, scale, extent_of| ElementKind::MapFrame {
+        hide_graticule: false,
         map: "m".into(),
         center,
         scale,
@@ -6529,6 +6588,7 @@ fn colorbars_draw_the_raster_colour_scale() {
         "Map",
         (95.0, 95.0, 4.0, 4.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             map: "m".into(),
             center: Coord::new(0.0, 0.0),
             scale: 1e8,
@@ -6660,6 +6720,7 @@ fn grid_page(grid: rustgis_map::layout::Grid) -> Pixmap {
         "Map",
         (10.0, 10.0, 80.0, 80.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             map: "m".into(),
             center: Coord::new(0.0, 0.0),
             scale: 2e8,
@@ -6708,6 +6769,7 @@ fn winterthur_page(grid: rustgis_map::layout::Grid, projection: rustgis_map::Pro
         "Map",
         (10.0, 10.0, 80.0, 80.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             map: "m".into(),
             center: Coord::new(8.73, 47.5),
             scale: 25_000.0,
@@ -6973,6 +7035,7 @@ fn a_measured_grid_on_the_globe_seen_whole_is_drawn() {
         "Map",
         (10.0, 10.0, 80.0, 80.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             map: "m".into(),
             center: Coord::new(9.0, 45.0),
             scale: 2e8,
@@ -7013,6 +7076,7 @@ fn a_grid_on_the_globe_is_drawn_on_it() {
         "Map",
         (10.0, 10.0, 80.0, 80.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             map: "m".into(),
             center: Coord::new(0.0, 0.0),
             // A globe about 64 mm across, in the middle of the 80 mm frame.
@@ -8359,6 +8423,7 @@ fn colour_test_page() -> (Vec<Map>, Layout, u32) {
         "Map",
         (5.0, 35.0, 90.0, 20.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             exclude: Vec::new(),
             frame_labels: Default::default(),
             map: "m".into(),
@@ -9996,6 +10061,7 @@ fn section_lines_are_drawn_over_their_frame() {
         (map.basemap, map.graticule) = (rustgis_map::Basemap::Blank, false);
         let mut l = Layout::new("Layout", 100.0, 100.0);
         let kind = ElementKind::MapFrame {
+            hide_graticule: false,
             exclude: Vec::new(),
             frame_labels: Default::default(),
             map: "m".into(),
@@ -10965,7 +11031,7 @@ fn a_huge_rectangles_shadow_is_worked_out_round_the_page_only() {
     e.shadow = Some(Shadow { dx: -2.0, dy: -2.0, ..Shadow::default() });
     let k = 300.0 / 25.4;
     let page = tiny_skia::IntRect::from_xywh(0, 0, (100.0 * k) as u32, (50.0 * k) as u32).unwrap();
-    match element_shadow(&l.elements[0], k, (page, k)) {
+    match element_shadow((&l, &[]), &l.elements[0], k, (page, k)) {
         crate::shadow::Cast::Shadow { pixmap, .. } => {
             assert!(pixmap.width() <= page.width() && pixmap.height() <= page.height(), "{} × {}", pixmap.width(), pixmap.height());
         }
@@ -10990,7 +11056,7 @@ fn a_turned_rectangles_mitred_corners_cast_their_shadow() {
     e.shadow = Some(Shadow { dx: 0.0, dy: 0.0, blur: 0.0, color: black, opacity: 1.0 });
     let k = 300.0 / 25.4;
     let page = tiny_skia::IntRect::from_xywh(0, 0, (100.0 * k) as u32, (50.0 * k) as u32).unwrap();
-    let crate::shadow::Cast::Shadow { pixmap, x, y } = element_shadow(&l.elements[0], k, (page, k)) else { panic!("no shadow") };
+    let crate::shadow::Cast::Shadow { pixmap, x, y } = element_shadow((&l, &[]), &l.elements[0], k, (page, k)) else { panic!("no shadow") };
     // The right corner is half the diagonal right of the centre (50, 25) mm; the outline's half
     // width, 20 points, reaches √2 times that past it at the miter's tip. Most of the way out there
     // the outline still covers the axis, and so does its shadow.
@@ -11326,4 +11392,129 @@ fn a_tilted_frame_takes_a_line_running_behind_its_camera_where_it_lies() {
     let layer = rustgis_map::Layer::new(1, ds);
     let shown = rows_in_frame(&map, &layer, &camera, (400.0, 400.0), &rustgis_map::layout::FrameShape::Rectangle, &Env::default());
     assert_eq!(shown, [false, true]);
+}
+
+/// A layout export with `z_adjust` draws a Shaded Relief at each frame's scale (#4000): the
+/// coarser frame uses a larger Z factor and shows stronger slope shading, while cast shadows keep
+/// the configured `z_factor` at both scales.
+#[test]
+fn a_reliefs_adjusted_z_factor_grows_with_layout_frame_scale_while_cast_shadows_stay() {
+    use rustgis_data::raster::{ColorHint, Crs, GeoTransform, Raster};
+    use rustgis_map::raster::ZAdjust;
+    // Uniform east-facing gentle slope (100 m cells, 5 m drop per column) plus a tall ridge near
+    // the west edge that casts a shadow across the middle when `shadow > 0`.
+    let (w, h) = (64usize, 64usize);
+    let mut heights = vec![0.0f32; w * h];
+    for row in 0..h {
+        for col in 0..w {
+            let slope_h = (w - col) as f32 * 5.0;
+            let wall = if (8..=12).contains(&col) { 600.0 } else { 0.0 };
+            heights[row * w + col] = slope_h + wall;
+        }
+    }
+    let gt = GeoTransform { origin_x: -3200.0, origin_y: 3200.0, pixel_width: 100.0, pixel_height: -100.0 };
+    let dem = Raster::new("dem", w as u32, h as u32, vec![heights], gt, Crs::WebMercator, None, ColorHint::Gray, "Float32").unwrap();
+    let render_frame_grey = |scale: f64, z_factor: f64, z_adjust: Option<ZAdjust>, shadow: f64| {
+        let mut rl = rustgis_map::raster::RasterLayer::from_path(dem.clone(), "dem.tif");
+        rl.style.resampling = rustgis_map::raster::Resampling::Nearest;
+        rl.style.renderer = rustgis_map::raster::RasterRenderer::ShadedRelief {
+            band: 0,
+            ramp: None,
+            azimuth: 270.0,
+            altitude: 45.0,
+            z_factor,
+            shadow,
+            sky: 0.0,
+            texture: 0.0,
+            fill: 0.0,
+            rock: None,
+            ambient: None,
+            balanced: false,
+            shadow_softness: None,
+            aerial: 0.0,
+            terrain_type: 0.0,
+            flats: None,
+            generalize: 0.0,
+            sun_color: None,
+            shadow_color: None,
+            adapt: 0.0,
+            z_adjust,
+            tones: None,
+        };
+        let shadows = rl.cast_shadows(true, (0, 0), || {});
+        let mut m = Map::new("m");
+        assert_eq!(m.add_raster("dem", rl), 1);
+        let mut l = Layout::new("Layout", 100.0, 100.0);
+        let frame = ElementKind::MapFrame {
+            map: "m".into(),
+            center: Coord::new(0.0, 0.0),
+            scale,
+            shape: FrameShape::Rectangle,
+            grid: None,
+            grids: Vec::new(),
+            sections: Vec::new(),
+            extent_of: None,
+            extent_color: rustgis_map::layout::INDICATOR_COLOR,
+            extent_width: rustgis_map::layout::INDICATOR_WIDTH,
+            extent_fill: None,
+            more_extents: Vec::new(),
+            extent_numbers: false,
+            hide_graticule: false,
+            border_color: rustgis_map::layout::FRAME_BORDER_COLOR,
+            border_width: rustgis_map::layout::FRAME_BORDER_WIDTH,
+            bearing: 0.0,
+            pitch: 0.0,
+            exclude: Vec::new(),
+            frame_labels: Default::default(),
+        };
+        l.add("m", (10.0, 10.0, 80.0, 80.0), frame);
+        let drawn = render(&l, &mut [m], 72.0, &PageInfo::default()).unwrap();
+        // Sample the middle of the frame (which sits on the uniform east-facing slope past the wall).
+        let (cx, cy) = (drawn.width() / 2, drawn.height() / 2);
+        let p = drawn.pixel(cx, cy).unwrap();
+        let shadow_bytes = match shadows {
+            rustgis_map::raster::CastShadows::Ready(g) => Some(g),
+            _ => None,
+        };
+        ([p.red(), p.green(), p.blue()], shadow_bytes)
+    };
+    let adjust = ZAdjust::DEFAULT;
+    // Two frame scales: 1:1,000,000 (~265 m/px) vs 1:10,000,000 (~2646 m/px).
+    let (s_fine, s_coarse) = (1.0e6, 1.0e7);
+    let (fine_adj, fine_sh) = render_frame_grey(s_fine, 1.0, Some(adjust), 1.0);
+    let (coarse_adj, coarse_sh) = render_frame_grey(s_coarse, 1.0, Some(adjust), 1.0);
+    let (fine_fixed, fixed_sh) = render_frame_grey(s_fine, 1.0, None, 1.0);
+    let (coarse_fixed, _) = render_frame_grey(s_coarse, 1.0, None, 1.0);
+    // Unadjusted: the uniform slope shades the same at both scales.
+    assert_eq!(fine_fixed, coarse_fixed, "without z_adjust both scales draw the same Z");
+    // Adjusted: the coarser scale draws a stronger Z, changing the slope's brightness.
+    assert_ne!(fine_adj, coarse_adj, "adjusted Z differs across layout frame scales");
+    assert_ne!(coarse_adj, coarse_fixed, "coarser scale diverges from the unadjusted Z");
+    // Without cast shadows, each layout scale matches the manual adjusted Z for `scale * PAPER_M_PER_PT`.
+    let (fine_adj_nosh, _) = render_frame_grey(s_fine, 1.0, Some(adjust), 0.0);
+    let (coarse_adj_nosh, _) = render_frame_grey(s_coarse, 1.0, Some(adjust), 0.0);
+    let (manual_fine, _) = render_frame_grey(s_fine, adjust.z_factor(1.0, s_fine * rustgis_map::layout::PAPER_M_PER_PT), None, 0.0);
+    let (manual_coarse, _) = render_frame_grey(s_coarse, adjust.z_factor(1.0, s_coarse * rustgis_map::layout::PAPER_M_PER_PT), None, 0.0);
+    assert_eq!(fine_adj_nosh, manual_fine, "fine layout scale matches its manual adjusted Z");
+    assert_eq!(coarse_adj_nosh, manual_coarse, "coarse layout scale matches its manual adjusted Z");
+    // Cast shadows keep the base z_factor at both scales: the 600 m wall casts ~600 m (6 cells)
+    // at z_factor=1 (leaving the centre at 2000 m lit), whereas manual_coarse with z~5.5 casts
+    // ~3300 m and darkens the centre.
+    let (manual_coarse_sh, _) =
+        render_frame_grey(s_coarse, adjust.z_factor(1.0, s_coarse * rustgis_map::layout::PAPER_M_PER_PT), None, 1.0);
+    assert_eq!(coarse_adj, coarse_adj_nosh, "centre stays outside the base-Z cast shadow");
+    assert!(manual_coarse_sh[0] < coarse_adj[0], "higher shadow Z would darken centre: {manual_coarse_sh:?} vs {coarse_adj:?}");
+    assert!(fine_sh.is_some() && fine_sh == coarse_sh && fine_sh == fixed_sh, "cast shadows stay at the base Z");
+}
+
+/// The alpha of a cast shadow at `(x, y)` in its grid's pixels, 0 where none or off the picture.
+fn shadow_alpha(cast: &crate::shadow::Cast, (x, y): (i32, i32)) -> u8 {
+    let crate::shadow::Cast::Shadow { pixmap, x: ox, y: oy } = cast else { return 0 };
+    let (cx, cy) = (x - ox, y - oy);
+    u32::try_from(cx)
+        .ok()
+        .zip(u32::try_from(cy).ok())
+        .filter(|(c, r)| *c < pixmap.width() && *r < pixmap.height())
+        .and_then(|(c, r)| pixmap.pixel(c, r))
+        .map_or(0, |p| p.alpha())
 }

@@ -385,6 +385,7 @@ fn counts_page(all_classes: bool) -> rustgis_map::layout::Layout {
         "Frame",
         (5.0, 5.0, 50.0, 50.0),
         ElementKind::MapFrame {
+            hide_graticule: false,
             exclude: Vec::new(),
             frame_labels: Default::default(),
             map: "m".into(),
