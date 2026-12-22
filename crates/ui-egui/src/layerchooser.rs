@@ -43,7 +43,8 @@ impl Chooser {
     }
 }
 
-#[cfg(test)]
+// Only the layout reach test (Linux only) builds one.
+#[cfg(all(test, target_os = "linux"))]
 impl Chooser {
     /// A chooser whose listing (`listing`) has landed, for the project `opened`, as the layout
     /// test shows it.
