@@ -6086,3 +6086,19 @@ fn an_interval_being_typed_stays_when_its_grid_is_left_alone() {
     let kind = &h.state().session.project.layouts[li].element(frame).unwrap().kind;
     assert_eq!(kind.grid_list().map(|g| g.step).collect::<Vec<_>>(), [500.0]);
 }
+
+/// What is typed for a frame's second grid's coordinate system stays while the grid is there: its
+/// box is keyed by the frame's id with `SECOND_GRID` set, and the grid isn't in the frame's list.
+#[test]
+fn a_crs_typed_for_a_second_grid_stays_while_it_is_typed() {
+    let (mut app, li, frame) = frame_with_grid_and_sections();
+    app.run("layout.update", json!({"layout": li, "element": frame, "grid": {"second": true}})).unwrap();
+    let second = match &app.session.project.layouts[li].element(frame).unwrap().kind {
+        super::ElementKind::MapFrame { grid: Some(g), .. } => g.second.as_ref().unwrap().instance.id(),
+        k => panic!("{k:?}"),
+    };
+    let key = (li, frame | super::format::SECOND_GRID, super::format::Field::Grid(second));
+    app.layout.typing.insert(key.clone(), "EPSG:4326".into());
+    super::follow_project(&mut app);
+    assert_eq!(app.layout.typing.get(&key).map(String::as_str), Some("EPSG:4326"));
+}

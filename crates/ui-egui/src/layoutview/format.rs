@@ -100,6 +100,11 @@ pub(super) fn grid_at(kind: &ElementKind, instance: u64) -> Option<(usize, &rust
     kind.grid_list().enumerate().find(|(_, g)| g.instance.id() == instance)
 }
 
+/// Whether a frame has a grid with that instance, among its grids or as one's second grid.
+pub(super) fn has_grid(kind: &ElementKind, instance: u64) -> bool {
+    kind.grid_list().any(|g| g.instance.id() == instance || g.second.as_ref().is_some_and(|s| s.instance.id() == instance))
+}
+
 /// A frame's section line with that instance, while it has that name.
 pub(super) fn section_of<'a>(kind: &'a ElementKind, instance: u64, name: &str) -> Option<&'a rustgis_engine::map::layout::Section> {
     let ElementKind::MapFrame { sections, .. } = kind else { return None };

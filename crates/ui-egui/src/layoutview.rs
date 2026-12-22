@@ -411,7 +411,10 @@ pub(crate) fn follow_project(app: &mut RustGisApp) {
     let still_there = |(l, id, field): &format::DraftKey| {
         let kind = || layouts.get(*l).and_then(|x| x.element(*id)).map(|e| &e.kind);
         match field {
-            format::Field::Grid(g) => kind().is_some_and(|k| format::grid_at(k, *g).is_some()),
+            // A second grid's box is keyed by its frame's id with SECOND_GRID set.
+            format::Field::Grid(g) => {
+                layouts.get(*l).and_then(|x| x.element(*id & !format::SECOND_GRID)).is_some_and(|e| format::has_grid(&e.kind, *g))
+            }
             format::Field::Section(s, name) => kind().is_some_and(|k| format::section_of(k, *s, name).is_some()),
             _ => true,
         }
