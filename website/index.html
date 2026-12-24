@@ -64,16 +64,12 @@ nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999p
 .btn:hover{transform:translateY(-2px)}
 .btn:focus-visible,nav a:focus-visible{outline:3px solid var(--sky);outline-offset:3px}
 .meta{color:#7f93b2;font-size:14px}
-.stage{perspective:1600px;margin-top:clamp(36px,5vw,64px)}
-.frame{margin:0 auto;max-width:1120px;border-radius:16px;padding:8px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.03));box-shadow:0 -10px 80px -10px rgba(56,189,248,.35),0 40px 80px -30px #000;transform:rotateX(14deg);transform-origin:50% 100%}
-.frame .bar{display:flex;gap:6px;padding:6px 8px 10px}
-.frame .bar b{width:10px;height:10px;border-radius:50%;background:#2a3a5c}
-.frame img{display:block;width:100%;height:auto;border-radius:10px}
-.chip{position:absolute;z-index:2;background:rgba(11,19,36,.85);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:10px 14px;font-size:14px;color:var(--ink);text-align:left;box-shadow:0 12px 30px -10px #000}
-.chip small{display:block;color:var(--mute);font-size:13px}
-.c1{left:2%;top:30%}.c2{right:2%;top:16%}.c3{right:6%;bottom:10%}
-@media(max-width:900px){.chip{display:none}.frame{transform:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn,.tile{transition:none}}
+
+.scene{position:relative;margin:clamp(-90px,-5vw,-30px) calc(50% - 50vw) 0;pointer-events:none}
+.scene img{display:block;width:100%;height:clamp(430px,62vw,980px);object-fit:cover;object-position:50% 0;-webkit-mask-image:linear-gradient(transparent,#000 12%,#000 62%,transparent 98%);mask-image:linear-gradient(transparent,#000 12%,#000 62%,transparent 98%)}
+.scene+.stats{position:relative;margin-top:clamp(-150px,-9vw,-60px)}
+.hero .btns,.hero .meta{position:relative;z-index:2}
 
 /* stats */
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin-top:clamp(40px,6vw,80px)}
@@ -166,12 +162,7 @@ footer a{color:var(--mute)}
       <a class="btn s" href="#download">ดาวน์โหลดลงเครื่อง</a>
     </div>
     <p class="meta">ฟรีและโอเพนซอร์ส (Apache-2.0) · ไม่ต้องสมัครสมาชิก</p>
-    <div class="stage" style="position:relative">
-      <div class="chip c1">น้ำท่วม +3 ม.<small>101 ตร.กม. · 63,285 ไร่</small></div>
-      <div class="chip c2">ระบบพิกัด<small>UTM 47N · 48N · Indian 1975</small></div>
-      <div class="chip c3">ภูมิประเทศ 3 มิติ<small>จากไฟล์ DEM ของคุณ</small></div>
-      <figure class="frame"><div class="bar"><b></b><b></b><b></b></div><img src="img/hero.webp" width="1400" height="787" alt="หน้าจอ ARutGIS ภาษาไทย แสดงผลจำลองน้ำท่วมสีฟ้าตามหุบเขาแม่น้ำน่านบนภูมิประเทศ 3 มิติ"></figure>
-    </div>
+    <div class="scene"><img src="img/globe.webp" width="1600" height="1000" alt="ลูกโลกมองจากอวกาศ มีประเทศไทยเรืองแสงสีฟ้าอยู่กลางภาพ"></div>
     <div class="stats">
       <div><b>100%</b><span>เมนูภาษาไทย</span></div>
       <div><b>4</b><span>Windows · Mac · Linux · เว็บ</span></div>
@@ -213,7 +204,7 @@ footer a{color:var(--mute)}
       <article class="tile w2"><img src="img/extrude.webp" width="1100" height="618" loading="lazy" decoding="async" alt="แผนที่สถิติ 3 มิติ"><div class="t"><h3>แผนที่สถิติ 3 มิติ</h3><p>ยกแต่ละพื้นที่ขึ้นตามค่าในตาราง</p></div></article>
       <article class="tile w2"><img src="img/emb.webp" width="1100" height="618" loading="lazy" decoding="async" alt="ภาพดาวเทียมพร้อมแผงเครื่องมือเอ็มเบดดิง"><div class="t"><h3>หาพื้นที่คล้ายกันด้วย AI</h3><p>เอ็มเบดดิงจากภาพดาวเทียม AlphaEarth</p></div></article>
     </div>
-    <p class="note">ข้อมูลในภาพ: แผนที่ฐาน Natural Earth · ความสูงจาก <a href="https://registry.opendata.aws/terrain-tiles">Terrain Tiles</a> (Mapzen บน AWS Open Data, SRTM) · ขอบเขตจังหวัดจากกรมการปกครอง ผ่าน <a href="https://github.com/chingchai/OpenGISData-Thailand">OpenGISData-Thailand</a> (CC BY 4.0) · Satellite Embedding ของ AlphaEarth Foundations โดย Google และ Google DeepMind (CC BY 4.0) · จุดความร้อนและแปลงเป็นข้อมูลสมมติ</p>
+    <p class="note">ภาพลูกโลกด้านบน: NASA (Blue Marble และแสงไฟกลางคืน) เส้นขอบประเทศจาก Natural Earth · ข้อมูลในภาพ: แผนที่ฐาน Natural Earth · ความสูงจาก <a href="https://registry.opendata.aws/terrain-tiles">Terrain Tiles</a> (Mapzen บน AWS Open Data, SRTM) · ขอบเขตจังหวัดจากกรมการปกครอง ผ่าน <a href="https://github.com/chingchai/OpenGISData-Thailand">OpenGISData-Thailand</a> (CC BY 4.0) · Satellite Embedding ของ AlphaEarth Foundations โดย Google และ Google DeepMind (CC BY 4.0) · จุดความร้อนและแปลงเป็นข้อมูลสมมติ</p>
   </div>
 </section>
 
