@@ -126,10 +126,10 @@ nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999p
 .chips li{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 15px;font-size:15px;color:#d6e2f5}
 
 /* the live globe over the still one */
-.scene canvas{display:none}
+.scene canvas{position:absolute;inset:0}
 .scene.live{pointer-events:auto;touch-action:pan-y;cursor:grab}
 .scene.live canvas{display:block;width:100%;height:clamp(430px,62vw,980px);-webkit-mask-image:linear-gradient(transparent,#000 9%,#000 66%,transparent 98%);mask-image:linear-gradient(transparent,#000 9%,#000 66%,transparent 98%);animation:come 1.2s both}
-.scene.live img{display:none}
+.scene.live img{opacity:0;transition:opacity 1s}
 @keyframes come{from{opacity:0}}
 .scene+.stats{z-index:1}
 

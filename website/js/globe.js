@@ -74,10 +74,8 @@ async function start() {
   canvas.setAttribute("aria-hidden", "true");
   const gl = context(canvas, { alpha: true, antialias: false, powerPreference: "low-power" });
   if (!gl) return;
-  scene.classList.add("live");
-  // The picture comes back if the globe isn't drawing within four seconds.
-  const late = setTimeout(() => scene.classList.remove("live"), 4000);
-  const giveUp = () => { clearTimeout(late); scene.classList.remove("live"); canvas.remove(); };
+  // The still picture shows, and holds the space, until the globe can draw over it.
+  const giveUp = () => { scene.classList.remove("live"); canvas.remove(); };
   let prog, ims;
   try {
     prog = program(gl, VERTEX, FRAGMENT);
@@ -91,7 +89,6 @@ async function start() {
   gl.bindVertexArray(gl.createVertexArray());
   ims.forEach((im, i) => { gl.activeTexture(gl.TEXTURE0 + i); texture(gl, im, i < 2); });
   gl.uniform1i(prog.u.day, 0); gl.uniform1i(prog.u.nc, 1); gl.uniform1i(prog.u.thai, 2);
-  clearTimeout(late);
   scene.classList.add("live");
   still.before(canvas);
   canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); stopped = true; giveUp(); });
