@@ -67,7 +67,7 @@ jobs:
           test -f index.html && ls *_bg.wasm >/dev/null
           test -f fonts/NotoSansThai-Regular.ttf && test -f fonts/NotoSansThai-Bold.ttf && test -f fonts/OFL.txt
           test -f icons/logo.svg && test -f sw.js && test -f manifest.webmanifest
-          test -f home/index.html && test -f home/img/hero.webp && test -f home/img/social.jpg
+          test -f home/index.html && test -f home/img/hero.webp && test -f home/img/social-globe.jpg
           touch .nojekyll
           echo "Built site: $(du -sh . | cut -f1)"
 
