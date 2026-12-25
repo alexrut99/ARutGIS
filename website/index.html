@@ -125,6 +125,30 @@ nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999p
 .note{color:#7f93b2;font-size:13px;margin:18px 0 0;max-width:none}
 .chips li{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 15px;font-size:15px;color:#d6e2f5}
 
+/* clips from the YouTube channel */
+.watch{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:clamp(22px,3vw,44px);align-items:center;margin-top:30px}
+@media(max-width:860px){.watch{grid-template-columns:minmax(0,1fr)}}
+.tube{position:relative;aspect-ratio:16/9;border-radius:22px;overflow:hidden;border:1px solid #23406e;background:#081225}
+.tube a{position:absolute;inset:0;display:block;color:#fff;text-decoration:none}
+.tube a:focus-visible{outline:3px solid var(--sky);outline-offset:-3px}
+.tube img,.tube iframe{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
+.tube a::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(rgba(6,11,22,.25),rgba(6,11,22,.8))}
+.tube i{position:absolute;z-index:2;left:50%;top:50%;width:84px;height:84px;margin:-42px;border-radius:50%;background:#fff;box-shadow:0 10px 34px rgba(0,0,0,.55);transition:transform .15s}
+.tube i::after{content:"";position:absolute;left:33px;top:25px;border:solid transparent;border-width:17px 0 17px 27px;border-left-color:var(--deep)}
+.tube a:hover i{transform:scale(1.07)}
+.tube span{position:absolute;z-index:2;left:18px;right:18px;bottom:14px;font-weight:500}
+@media(max-width:600px){.tube i{scale:.72}.tube span{font-size:15px;left:14px;bottom:10px}}
+.watch h3{font-size:clamp(22px,2.2vw,28px);line-height:1.25}
+.watch p{color:var(--mute)}
+.watch .btns,.share .btns{justify-content:flex-start;margin:0}
+
+/* share */
+.share .in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 40px}
+.share h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:.25em}
+.share p{color:var(--mute);margin:0}
+.btn.line{background:#06c755;color:#04210f}
+.btn.fb{background:#1666d8;color:#fff}
+
 /* the live globe over the still one */
 .scene canvas{position:absolute;inset:0}
 .scene.live{pointer-events:auto;touch-action:pan-y;cursor:grab}
@@ -444,15 +468,35 @@ footer a{color:var(--mute)}
 <section class="band alt" id="learn">
   <div class="in">
     <span class="kick">เรียนรู้</span>
-    <h2>คลิปสอนภาษาไทย ตอนละ 1–2 นาที</h2>
-    <p class="lead">กว่า 45 ตอน ตัวอย่างหัวข้อ</p>
-    <ul class="chips">
-      <li>ทำให้แผนที่สแกนมีพิกัด</li><li>ความลาดชันและภาพเงา</li><li>ภาพตัดขวางความสูง</li><li>เปิดเส้นทาง GPX</li>
-      <li>แผนที่สถิติ 3 มิติ</li><li>แผนที่เทียบก่อน-หลัง</li><li>ภาพนูนต่ำแบบสำเร็จรูป</li><li>แผนที่ความร้อน</li>
-      <li>หน้าแผนที่แบบโมเสก</li><li>แผนภูมิ treemap</li><li>ป้ายชื่อไม่ทับกัน</li><li>ความหนาเส้นตามค่า</li>
-      <li>หน้าต่างเขียนสคริปต์</li><li>ตั้งค่าผู้ช่วย AI</li><li>จำลองน้ำท่วม</li><li>พื้นที่มองเห็น</li>
-      <li>แผนที่ตามเวลา</li><li>วิดีโอบินรอบ 3 มิติ</li><li>หาพื้นที่คล้ายกันด้วย AI</li>
+    <h2>คลิปสอนภาษาไทย ตอนละราว 1 นาที</h2>
+    <p class="lead">เริ่มจากศูนย์ได้เลย ทำตามทีละขั้นจากหน้าจอโปรแกรมจริง</p>
+    <div class="watch">
+      <div class="tube"><a href="https://www.youtube.com/@arutgis_th" data-list="UUZn0LaD1yW62Q1LoLtH8s4Q"><img src="img/hero.webp" loading="lazy" decoding="async" alt=""><i></i><span>เล่นคลิปล่าสุดจากช่อง ARutGIS</span></a></div>
+      <div>
+        <h3>คลิปใหม่ทยอยลงที่ช่อง YouTube</h3>
+        <p>กดติดตามไว้ จะได้ไม่พลาดตอนต่อไป</p>
+        <div class="btns">
+          <a class="btn p" href="https://www.youtube.com/@arutgis_th?sub_confirmation=1">ติดตามช่อง</a>
+          <a class="btn s" href="https://www.youtube.com/@arutgis_th">ดูคลิปทั้งหมด</a>
+        </div>
+      </div>
+    </div>
+    <p class="lead" style="margin:34px 0 0">หัวข้อในระดับ 1: เริ่มต้นใช้งาน</p>
+    <ul class="chips" style="margin-top:14px">
+      <li>ARutGIS คืออะไร เริ่มใช้ยังไง</li><li>รู้จักหน้าจอใน 1 นาที</li><li>เปิดข้อมูลครั้งแรก</li><li>คลิกดูข้อมูล และเปิดตาราง</li>
+      <li>เปลี่ยนแผนที่ฐาน</li><li>วัดระยะทางและพื้นที่</li><li>บันทึกงาน และส่งออกเป็นภาพ</li>
     </ul>
+  </div>
+</section>
+
+<section class="band share" id="share" style="padding-block:clamp(36px,4vw,56px)">
+  <div class="in">
+    <div><h2>รู้จักคนที่ต้องทำแผนที่ไหม</h2><p>ส่ง ARutGIS ให้เพื่อนได้เลย ใช้ฟรี ไม่ต้องสมัครสมาชิก</p></div>
+    <!-- ?v=3: LINE keeps an old picture for the plain address. Raise it when the link picture changes. -->
+    <div class="btns">
+      <a class="btn line" target="_blank" rel="noopener" href="https://social-plugins.line.me/lineit/share?url=https%3A%2F%2Falexrut99.github.io%2FARutGIS%2Fhome%2F%3Fv%3D3">แชร์ทาง LINE</a>
+      <a class="btn fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Falexrut99.github.io%2FARutGIS%2Fhome%2F%3Fv%3D3">แชร์ทาง Facebook</a>
+    </div>
   </div>
 </section>
 
@@ -519,6 +563,25 @@ footer a{color:var(--mute)}
     })
     .catch(function () {});
 })();
+</script>
+<script>
+// The player loads from YouTube only once it is asked for. It plays the channel's own list of
+// uploads (its id is the channel's with UU for UC), so new clips appear without a change here.
+document.querySelectorAll(".tube a[data-list]").forEach(function (a) {
+  a.addEventListener("click", function (e) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    var f = document.createElement("iframe");
+    f.src = "https://www.youtube-nocookie.com/embed/videoseries?listType=playlist&list=" + a.getAttribute("data-list") + "&autoplay=1&playsinline=1&rel=0&hl=th";
+    f.title = "คลิปสอน ARutGIS บน YouTube";
+    f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    f.allowFullscreen = true;
+    // YouTube refuses to play (error 153) when the page doesn't say where it is.
+    f.referrerPolicy = "strict-origin-when-cross-origin";
+    a.replaceWith(f);
+    f.focus();
+  });
+});
 </script>
 <script type="module" src="js/globe.js"></script>
 <script type="module" src="js/terrain.js"></script>
