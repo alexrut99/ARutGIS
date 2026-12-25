@@ -33,6 +33,8 @@ p{margin:0 0 1em}
 a{color:var(--sky)}
 .band{padding-block:clamp(48px,7vw,110px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
 .in{max-width:1240px;margin:0 auto}
+/* phrases that stay on one line: browsers break Thai in the middle of them */
+.k{white-space:nowrap}
 .lead{color:var(--mute);font-size:clamp(17px,1.5vw,19px);max-width:60ch}
 .kick{display:inline-block;color:var(--sky);font-weight:500;font-size:15px;margin-bottom:12px}
 
@@ -45,7 +47,19 @@ nav{display:flex;align-items:center;gap:22px;max-width:1240px;margin:0 auto;min-
 nav a.l{color:var(--mute);text-decoration:none;font-size:15px;padding:10px 0}
 nav a.l:hover{color:var(--ink)}
 nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999px;font-weight:500;text-decoration:none;font-size:15px}
-@media(max-width:720px){nav a.l{display:none}}
+.links{display:contents}
+.more{display:none}
+@media(max-width:720px){
+nav{gap:10px}
+.more{display:grid;place-items:center;width:46px;height:46px;padding:0;order:3;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:none;color:var(--ink);cursor:pointer}
+.more:focus-visible{outline:3px solid var(--sky);outline-offset:3px}
+.more svg{width:24px;height:24px}
+.more .x,.more[aria-expanded=true] .o{display:none}
+.more[aria-expanded=true] .x{display:block}
+.links{display:none;position:absolute;left:0;right:0;top:100%;padding:6px max(5vw,16px) 14px;background:#0a1326;border-bottom:1px solid var(--line);box-shadow:0 24px 40px rgba(0,0,0,.5);max-height:calc(100dvh - 64px);overflow:auto}
+.more[aria-expanded=true]+.links{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}
+.links a.l{color:var(--ink);font-size:17px;padding:12px 2px;border-bottom:1px solid var(--line)}
+}
 
 /* hero */
 .hero{position:relative;overflow:hidden;text-align:center;padding-top:clamp(56px,8vw,120px);padding-bottom:0}
@@ -55,7 +69,7 @@ nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999p
 .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(56,189,248,.35);background:rgba(56,189,248,.08);color:#cdeefe;border-radius:999px;padding:6px 14px;font-size:14px;text-decoration:none}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--sky);box-shadow:0 0 12px var(--sky)}
 .hero h1{font-size:clamp(40px,6.4vw,76px);margin:22px auto 18px;max-width:16ch;letter-spacing:-.01em}
-.hero h1 span{background:linear-gradient(90deg,#7dd3fc,#3b82f6);-webkit-background-clip:text;background-clip:text;color:transparent}
+@media(max-width:440px){.hero h1{font-size:min(40px,9.6vw)}}
 .hero .lead{margin:0 auto}
 .btns{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:30px 0 14px}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:10px 26px;border-radius:14px;font-weight:500;text-decoration:none;font-size:17px;transition:transform .15s,box-shadow .15s}
@@ -254,6 +268,8 @@ footer a{color:var(--mute)}
       <svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="bl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient></defs><rect x="16" y="16" width="480" height="480" rx="110" fill="url(#bl)"/><g stroke="#fff" stroke-width="42" stroke-linecap="round"><path d="M232 210 L136 418"/><path d="M280 210 L376 418"/></g><path d="M176 336 L336 336" stroke="#0B1220" stroke-width="20" stroke-linecap="round" stroke-dasharray="2 30"/><path d="M256 262 C230 228 186 204 186 160 A70 70 0 1 1 326 160 C326 204 282 228 256 262 Z" fill="#fff"/><circle cx="256" cy="160" r="26" fill="#0B1220"/></svg>
       ARutGIS
     </a>
+    <button class="more" type="button" aria-expanded="false" aria-controls="links" aria-label="เมนู"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path class="o" d="M4 7h16M4 12h16M4 17h16"/><path class="x" d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="links" id="links">
     <a class="l" href="#map3d">แผนที่ 3 มิติ</a>
     <a class="l" href="#advanced">GIS ขั้นสูง</a>
     <a class="l" href="#thai">ภาษาไทย</a>
@@ -261,6 +277,7 @@ footer a{color:var(--mute)}
     <a class="l" href="#features">ความสามารถ</a>
     <a class="l" href="#learn">คลิปสอน</a>
     <a class="l" href="https://github.com/alexrut99/ARutGIS">GitHub</a>
+    </div>
     <a class="cta" href="#download">ดาวน์โหลด</a>
   </nav>
 </header>
@@ -269,7 +286,7 @@ footer a{color:var(--mute)}
 <section class="band hero">
   <div class="in">
     <a class="pill" href="#download"><i></i><span data-version="รุ่น {v} พร้อมให้ดาวน์โหลด">รุ่นล่าสุดพร้อมให้ดาวน์โหลด</span></a>
-    <h1>ทำแผนที่เป็นภาษาไทย ฟรี ทุกเครื่อง</h1>
+    <h1><span class="k">ทำแผนที่เป็นภาษาไทย</span> <span class="k">ฟรี ทุกเครื่อง</span></h1>
     <p class="lead">ARutGIS โปรแกรม GIS โอเพนซอร์ส เมนูภาษาไทยทั้งโปรแกรม ทำแผนที่ วิเคราะห์ และแบ่งปันข้อมูลเชิงพื้นที่ บน Windows, macOS, Linux และในเว็บเบราว์เซอร์</p>
     <div class="btns">
       <a class="btn p" href="../?lang=th">เปิดใช้บนเว็บ ไม่ต้องติดตั้ง</a>
@@ -281,7 +298,7 @@ footer a{color:var(--mute)}
       <div><b>100%</b><span>เมนูภาษาไทย</span></div>
       <div><b>4</b><span>Windows · Mac · Linux · เว็บ</span></div>
       <div><b>1,000+</b><span>เครื่องมือเสริมวิเคราะห์</span></div>
-      <div><b>45+</b><span>คลิปสอนภาษาไทย</span></div>
+      <div><b>1 นาที</b><span>ต่อตอน คลิปสอนภาษาไทย</span></div>
     </div>
   </div>
 </section>
@@ -289,7 +306,7 @@ footer a{color:var(--mute)}
 <section class="band alt" id="map3d">
   <div class="in">
     <div class="head">
-      <div><span class="kick">ลองจับดูได้เลย</span><h2>ดอยอินทนนท์ 3 มิติ จากข้อมูลจริง</h2></div>
+      <div><span class="kick">ลองจับดูได้เลย</span><h2><span class="k">ดอยอินทนนท์ 3 มิติ</span> <span class="k">จากข้อมูลจริง</span></h2></div>
       <p class="lead">พื้นที่ 36 × 36 กม. ภาพดาวเทียม Sentinel-2 วางบนข้อมูลความสูงจริง เปลี่ยนเป็นสีตามความสูง ความลาดชัน หรือเปิดเส้นชั้นความสูงได้ แตะตรงไหนก็อ่านความสูงและพิกัด</p>
     </div>
     <div class="map3d" id="terrain" data-legend="sat">
@@ -353,7 +370,7 @@ footer a{color:var(--mute)}
 
     <div class="big">
       <div>
-        <h3>น้ำท่วมจริงจากดาวเทียม ปราจีนบุรี</h3>
+        <h3>น้ำท่วมจริง<wbr><span class="k">จากดาวเทียม</span> <span class="k">ปราจีนบุรี</span></h3>
         <p>เลื่อนเทียบวันที่ 5 ม.ค. กับ 2 ต.ค. 2569 ภาพอินฟราเรดคลื่นสั้นทำให้น้ำเป็นสีน้ำเงินเข้ม เห็นชัดกว่าสีธรรมชาติ</p>
         <span class="fact">134,900 ไร่</span>
         <p>น้ำที่เพิ่มขึ้นใน อ.บ้านสร้าง โดยประมาณ คำนวณใน ARutGIS จากดัชนีน้ำ MNDWI แล้วแยกพื้นที่รายอำเภอ</p>
@@ -405,7 +422,7 @@ footer a{color:var(--mute)}
 <section class="band" id="gallery">
   <div class="in">
     <span class="kick">ภาพจากโปรแกรมจริง</span>
-    <h2>ทำอะไรได้บ้าง ดูจากหน้าจอจริง</h2>
+    <h2><span class="k">ทำอะไรได้บ้าง</span> <span class="k">ดูจากหน้าจอจริง</span></h2>
     <p class="lead">ทุกภาพเป็นหน้าจอของ ARutGIS ที่ถ่ายระหว่างทำคลิปสอน</p>
     <div class="bento">
       <article class="tile w4"><img src="img/terrain.webp" width="1100" height="618" loading="lazy" decoding="async" alt="ภูมิประเทศ 3 มิติของดอยอินทนนท์ ระบายสีตามความสูงพร้อมเงาภูเขา"><div class="t"><h3>ภูมิประเทศ 3 มิติ</h3><p>ยกแผนที่เป็นภูเขาจากไฟล์ความสูง แล้วส่งออกภาพหมุนรอบ 360°</p></div></article>
@@ -468,7 +485,7 @@ footer a{color:var(--mute)}
 <section class="band alt" id="learn">
   <div class="in">
     <span class="kick">เรียนรู้</span>
-    <h2>คลิปสอนภาษาไทย ตอนละราว 1 นาที</h2>
+    <h2><span class="k">คลิปสอนภาษาไทย</span> <span class="k">ตอนละราว 1 นาที</span></h2>
     <p class="lead">เริ่มจากศูนย์ได้เลย ทำตามทีละขั้นจากหน้าจอโปรแกรมจริง</p>
     <div class="watch">
       <div class="tube"><a href="https://www.youtube.com/@arutgis_th" data-list="UUZn0LaD1yW62Q1LoLtH8s4Q"><img src="img/hero.webp" loading="lazy" decoding="async" alt=""><i></i><span>เล่นคลิปล่าสุดจากช่อง ARutGIS</span></a></div>
@@ -562,6 +579,19 @@ footer a{color:var(--mute)}
       }
     })
     .catch(function () {});
+})();
+</script>
+<script>
+// The menu on phones: it closes after a choice, a tap outside it, or Escape.
+(function () {
+  var b = document.querySelector(".more"), links = document.getElementById("links");
+  function open(on) { b.setAttribute("aria-expanded", on ? "true" : "false"); }
+  b.addEventListener("click", function () { open(b.getAttribute("aria-expanded") !== "true"); });
+  links.addEventListener("click", function (e) { if (e.target.closest("a")) open(false); });
+  document.addEventListener("click", function (e) { if (!e.target.closest("nav")) open(false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && b.getAttribute("aria-expanded") === "true") { open(false); b.focus(); }
+  });
 })();
 </script>
 <script>
