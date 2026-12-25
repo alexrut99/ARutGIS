@@ -125,6 +125,94 @@ nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999p
 .note{color:#7f93b2;font-size:13px;margin:18px 0 0;max-width:none}
 .chips li{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 15px;font-size:15px;color:#d6e2f5}
 
+/* the live globe over the still one */
+.scene canvas{position:absolute;inset:0}
+.scene.live{pointer-events:auto;touch-action:pan-y;cursor:grab}
+.scene.live canvas{display:block;width:100%;height:clamp(430px,62vw,980px);-webkit-mask-image:linear-gradient(transparent,#000 9%,#000 66%,transparent 98%);mask-image:linear-gradient(transparent,#000 9%,#000 66%,transparent 98%);animation:come 1.2s both}
+.scene.live img{opacity:0;transition:opacity 1s}
+@keyframes come{from{opacity:0}}
+.scene+.stats{z-index:1}
+
+/* 3D terrain */
+.head{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:8px 48px;align-items:end;margin-bottom:26px}
+.head h2,.head .lead{margin-bottom:0}
+h2,.big h3{text-wrap:balance}
+@media(max-width:860px){.head{grid-template-columns:minmax(0,1fr)}}
+.map3d{position:relative;display:flex;flex-direction:column;border:1px solid #23406e;border-radius:24px;overflow:hidden;background:radial-gradient(90% 80% at 50% 30%,#1b3a68,#0b1a33 60%,#081225)}
+.stage{position:relative;height:clamp(420px,58vw,680px);overflow:hidden;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.stage:active{cursor:grabbing}
+.stage:focus-visible{outline:3px solid var(--sky);outline-offset:-3px}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.stage .flatpic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ready .flatpic{display:none}
+.flat .wait,.flat .side,.flat .bar,.flat .read{display:none}
+.wait{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);background:rgba(6,11,22,.8);border-radius:999px;padding:8px 18px;font-size:15px;white-space:nowrap}
+[hidden]{display:none!important}
+.tag{position:absolute;left:0;top:0;width:0;height:0;font-size:14px;white-space:nowrap;pointer-events:none;transition:opacity .2s;opacity:0;text-shadow:0 1px 3px #000,0 0 10px #000}
+.tag b{font-weight:500}
+.tag em{position:absolute;left:0;bottom:10px;transform:translateX(-50%);font-style:normal;line-height:1.4}
+.tag::before{content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(6,11,22,.7)}
+.tag.peak{font-size:16px}
+.tag.peak::before{border-radius:0;width:14px;height:12px;left:-7px;top:-8px;background:#ffd166;clip-path:polygon(50% 0,100% 100%,0 100%);box-shadow:none}
+.pin{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}
+.pin::after{content:"";position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%;border:3px solid #ff5c7a;background:rgba(255,255,255,.9);box-shadow:0 2px 8px rgba(0,0,0,.6)}
+.read{position:absolute;left:14px;top:14px;display:flex;flex-direction:column;background:rgba(6,11,22,.78);border-radius:12px;padding:9px 14px;font-size:14px;line-height:1.45;color:#cfdcf2;pointer-events:none;max-width:calc(100% - 90px);font-variant-numeric:tabular-nums}
+.read b{color:#fff;font:600 18px/1.35 Anuphan,sans-serif}
+.side{position:absolute;right:12px;top:12px;display:grid;gap:8px}
+.map3d .side button{width:44px;height:44px;padding:0;border-radius:12px;font-size:26px;line-height:1;display:grid;place-items:center}
+.side svg{width:22px;height:22px}
+.north i{display:block;width:12px;height:28px;background:linear-gradient(#ff5c7a 50%,#dfe9fb 50%);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.map3d button,.seg button{color:var(--ink);background:rgba(10,20,40,.82);border:1px solid rgba(255,255,255,.18);font:500 15px "IBM Plex Sans Thai",sans-serif;cursor:pointer}
+.map3d button:hover,.seg button:hover{border-color:var(--sky)}
+.map3d button:focus-visible,.seg button:focus-visible,.map3d input:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.map3d button[aria-pressed=true],.seg button[aria-pressed=true]{background:#e6f1ff;color:#0a1730;border-color:#e6f1ff}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 14px;background:#0a1529;border-top:1px solid #1d3558}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.bar button,.seg button{min-height:44px;padding:0 15px;border-radius:11px}
+.rise{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:15px;min-height:44px}
+.rise input{width:110px;accent-color:var(--sky)}
+.rise output{color:var(--ink);min-width:3ch}
+.bar [data-full]{margin-left:auto}
+@media(max-width:600px){.rise,.legend{order:1}}
+.legend{display:none;align-items:center;gap:8px;font-size:14px;color:var(--mute);flex-basis:100%}
+.legend i{height:10px;width:min(240px,40vw);border-radius:5px}
+[data-legend=elev] .l-elev,[data-legend=slope] .l-slope{display:flex}
+.l-elev i{background:linear-gradient(90deg,#1f6f5c,#5fa463 12%,#c9cf7d 27%,#dba75a 44%,#b06f45 62%,#8e6a62 79%,#f8efe2)}
+.l-slope i{background:linear-gradient(90deg,#12305c,#1f78b4 16%,#56c1b0 32%,#f4e27a 50%,#f08a3c 70%,#c4232f)}
+.how{color:var(--mute);font-size:15px;margin:14px 0 0}
+.how .t{display:none}
+@media(pointer:coarse){.how .t{display:inline}.how .m{display:none}}
+.map3d.full{position:fixed;inset:0;z-index:50;border-radius:0;border:0;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+.full .stage{flex:1;height:auto;touch-action:none}
+.held,.held body{overflow:hidden}
+
+/* advanced GIS */
+.big{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:clamp(22px,4vw,60px);align-items:center;margin-top:clamp(44px,6vw,84px)}
+.big h3{font-size:clamp(24px,2.6vw,32px);line-height:1.2;font-weight:700}
+.big p{color:var(--mute)}
+.big .fact{display:block;font:700 clamp(34px,4.4vw,54px)/1.1 Anuphan,sans-serif;color:var(--ink);margin:18px 0 2px}
+.big.geo{grid-template-columns:minmax(0,460px) minmax(0,1fr)}
+@media(max-width:860px){.big,.big.geo{grid-template-columns:minmax(0,1fr)}.big.geo .geoid{order:2}}
+.cmp,.geoid{position:relative;border-radius:22px;overflow:hidden;border:1px solid #23406e;background:#081225}
+.cmp img{display:block;width:100%;height:auto}
+.cmp .over{position:absolute;inset:0;clip-path:inset(0 0 0 var(--at,50%))}
+.cmp .cut{position:absolute;top:0;bottom:0;left:var(--at,50%);width:3px;margin-left:-1.5px;background:#fff;pointer-events:none}
+.cmp .cut::after{content:"";position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230a1730' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 7l-5 5 5 5M16 7l5 5-5 5'/%3E%3C/svg%3E") center/26px no-repeat;box-shadow:0 3px 14px rgba(0,0,0,.5)}
+.cmp input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+.cmp:focus-within{outline:3px solid var(--sky);outline-offset:3px}
+.cmp span{position:absolute;bottom:12px;background:rgba(6,11,22,.8);border-radius:9px;padding:4px 12px;font-size:15px;pointer-events:none}
+.cmp .a{left:12px}.cmp .b{right:12px}
+.geoid{aspect-ratio:540/960;touch-action:pan-y;cursor:crosshair}
+.geoid img{position:absolute;left:0;top:0;width:100%;height:auto}
+.geoid .pin{left:var(--x,38.89%);top:var(--y,45.31%)}
+.tell{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin:22px 0 16px;font-variant-numeric:tabular-nums}
+.tell div{background:var(--card);padding:14px 16px}
+.tell small{display:block;color:var(--mute);font-size:14px}
+.tell b{font:700 clamp(21px,2.3vw,28px)/1.3 Anuphan,sans-serif}
+.keys{display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:0 0 1em;list-style:none;font-size:15px;color:var(--mute)}
+.keys i{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:7px;vertical-align:-1px}
+@media(prefers-reduced-motion:reduce){.scene.live canvas,.tag{animation:none;transition:none}}
+
 /* credits + footer */
 .cred{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px}
 .cred p{color:var(--mute);font-size:16px}
@@ -142,6 +230,8 @@ footer a{color:var(--mute)}
       <svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="bl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient></defs><rect x="16" y="16" width="480" height="480" rx="110" fill="url(#bl)"/><g stroke="#fff" stroke-width="42" stroke-linecap="round"><path d="M232 210 L136 418"/><path d="M280 210 L376 418"/></g><path d="M176 336 L336 336" stroke="#0B1220" stroke-width="20" stroke-linecap="round" stroke-dasharray="2 30"/><path d="M256 262 C230 228 186 204 186 160 A70 70 0 1 1 326 160 C326 204 282 228 256 262 Z" fill="#fff"/><circle cx="256" cy="160" r="26" fill="#0B1220"/></svg>
       ARutGIS
     </a>
+    <a class="l" href="#map3d">แผนที่ 3 มิติ</a>
+    <a class="l" href="#advanced">GIS ขั้นสูง</a>
     <a class="l" href="#thai">ภาษาไทย</a>
     <a class="l" href="#gallery">ผลงาน</a>
     <a class="l" href="#features">ความสามารถ</a>
@@ -172,7 +262,107 @@ footer a{color:var(--mute)}
   </div>
 </section>
 
-<section class="band" id="thai">
+<section class="band alt" id="map3d">
+  <div class="in">
+    <div class="head">
+      <div><span class="kick">ลองจับดูได้เลย</span><h2>ดอยอินทนนท์ 3 มิติ จากข้อมูลจริง</h2></div>
+      <p class="lead">พื้นที่ 36 × 36 กม. ภาพดาวเทียม Sentinel-2 วางบนข้อมูลความสูงจริง เปลี่ยนเป็นสีตามความสูง ความลาดชัน หรือเปิดเส้นชั้นความสูงได้ แตะตรงไหนก็อ่านความสูงและพิกัด</p>
+    </div>
+    <div class="map3d" id="terrain" data-legend="sat">
+      <div class="stage" tabindex="0" role="group" aria-label="แผนที่ 3 มิติดอยอินทนนท์ ใช้ปุ่มลูกศรหมุน ปุ่มบวกลบซูม">
+        <img class="flatpic" src="img/3d/inthanon-still.webp" width="1400" height="800" loading="lazy" decoding="async" alt="ภูมิประเทศ 3 มิติของดอยอินทนนท์จากภาพดาวเทียมและข้อมูลความสูง">
+        <div class="wait">กำลังโหลดแผนที่ 3 มิติ…</div>
+        <div class="read" aria-live="polite"><span>แตะบนแผนที่เพื่ออ่านความสูงและพิกัด</span></div>
+        <div class="side">
+          <button type="button" data-do="in" aria-label="ซูมเข้า">+</button>
+          <button type="button" data-do="out" aria-label="ซูมออก">−</button>
+          <button type="button" data-do="tilt" aria-label="สลับมุมเอียงกับมองจากด้านบน"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg></button>
+          <button type="button" class="north" data-do="north" aria-label="หันทิศเหนือขึ้น"><i></i></button>
+          <button type="button" data-do="home" aria-label="กลับมุมเริ่มต้น"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.6 4"/></svg></button>
+        </div>
+      </div>
+      <div class="bar">
+        <div class="seg" role="group" aria-label="ภาพบนภูเขา">
+          <button type="button" data-pic="sat" aria-pressed="true">ดาวเทียม</button>
+          <button type="button" data-pic="elev" aria-pressed="false">ความสูง</button>
+          <button type="button" data-pic="slope" aria-pressed="false">ความลาดชัน</button>
+        </div>
+        <button type="button" data-lines aria-pressed="false">เส้นชั้นความสูง 100 ม.</button>
+        <label class="rise" for="rise">ยกความสูง <input id="rise" type="range" min="1" max="3" step="0.1" value="1.6"><output for="rise">1.6×</output></label>
+        <button type="button" data-full aria-pressed="false">เต็มจอ</button>
+        <div class="legend l-elev">280 ม. <i></i> 2,570 ม.</div>
+        <div class="legend l-slope">0° <i></i> 50°</div>
+      </div>
+    </div>
+    <p class="how"><span class="t">ลากซ้าย-ขวาเพื่อหมุน กางสองนิ้วเพื่อซูม กด “เต็มจอ” แล้วใช้นิ้วเดียวเอียงมุมได้ด้วย</span><span class="m">ลากเพื่อหมุนและเอียง ล้อเมาส์เพื่อซูม (คลิกที่แผนที่ก่อน) กด Shift แล้วลากเพื่อเลื่อน</span></p>
+  </div>
+</section>
+
+<section class="band" id="advanced">
+  <div class="in">
+    <div class="head">
+      <div><span class="kick">GIS ขั้นสูง</span><h2>ลึกกว่าการวาดแผนที่ ใช้กับงานจริงได้</h2></div>
+      <p class="lead">จีออยด์สำหรับงานสำรวจ แผนที่น้ำท่วมจากดาวเทียม และ AI แยกการใช้ที่ดิน ทำได้ใน ARutGIS ทั้งหมด</p>
+    </div>
+
+    <div class="big geo">
+      <div class="geoid" id="geoid">
+        <img src="img/3d/geoid-n.webp" width="1080" height="1920" loading="lazy" decoding="async" alt="แผนที่ความสูงจีออยด์ของประเทศไทย ค่าต่ำสุดทางตะวันตกเฉียงเหนือ สูงขึ้นไปทางใต้">
+        <i class="pin"></i>
+      </div>
+      <div>
+        <h3>แปลงความสูง GNSS เป็นความสูงเหนือระดับทะเล</h3>
+        <p>เครื่อง GNSS วัดความสูงจากทรงรี ไม่ใช่จากระดับทะเล ในไทยสองค่านี้ต่างกันหลายสิบเมตร ARutGIS 0.12 มีแบบจำลองจีออยด์ WHU-CASM-UGM2025 ของประเทศไทยในตัว ละเอียดทุก 1 ลิปดา (ราว 1.85 กม.)</p>
+        <div class="seg" role="group" aria-label="แผนที่จีออยด์">
+          <button type="button" data-geo="n" aria-pressed="true">ความสูงจีออยด์</button>
+          <button type="button" data-geo="d" aria-pressed="false">ต่างจาก EGM2008</button>
+        </div>
+        <div class="tell" aria-live="polite">
+          <div><small>ตำแหน่งที่แตะ</small><b id="g-at">13.75°N 100.50°E</b></div>
+          <div><small>ความสูงจีออยด์ N</small><b id="g-n">−31.41 ม.</b></div>
+          <div><small>ต่างจาก EGM2008</small><b id="g-d">+0.07 ม.</b></div>
+          <div><small>GNSS อ่านได้ 100 ม. = เหนือทะเล</small><b id="g-h">131.41 ม.</b></div>
+        </div>
+        <p>แตะบนแผนที่เพื่ออ่านค่าแต่ละที่ ค่าบนหน้านี้ย่อจากกริดในโปรแกรม อาจคลาดได้ราว 0.1 ม. งานจริงใช้เครื่องมือในโปรแกรม แปลงได้ทั้งจุดสำรวจและราสเตอร์</p>
+      </div>
+    </div>
+
+    <div class="big">
+      <div>
+        <h3>น้ำท่วมจริงจากดาวเทียม ปราจีนบุรี</h3>
+        <p>เลื่อนเทียบวันที่ 5 ม.ค. กับ 2 ต.ค. 2569 ภาพอินฟราเรดคลื่นสั้นทำให้น้ำเป็นสีน้ำเงินเข้ม เห็นชัดกว่าสีธรรมชาติ</p>
+        <span class="fact">134,900 ไร่</span>
+        <p>น้ำที่เพิ่มขึ้นใน อ.บ้านสร้าง โดยประมาณ คำนวณใน ARutGIS จากดัชนีน้ำ MNDWI แล้วแยกพื้นที่รายอำเภอ</p>
+        <p>ยังไม่ท่วมก็ลองก่อนได้ เครื่องมือ “จำลองน้ำท่วม” แสดงว่าน้ำขึ้นกี่เมตรแล้วจะไปถึงไหน</p>
+      </div>
+      <div class="cmp">
+        <img src="img/3d/flood-before.webp" srcset="img/3d/flood-before-s.webp 900w, img/3d/flood-before.webp 1600w" sizes="(max-width:860px) 92vw, 800px" width="1600" height="900" loading="lazy" decoding="async" alt="ทุ่งนาบ้านสร้าง ปราจีนบุรี ก่อนน้ำท่วม 5 มกราคม 2569">
+        <img class="over" src="img/3d/flood-after.webp" srcset="img/3d/flood-after-s.webp 900w, img/3d/flood-after.webp 1600w" sizes="(max-width:860px) 92vw, 800px" width="1600" height="900" loading="lazy" decoding="async" alt="พื้นที่เดียวกันถูกน้ำท่วมเกือบทั้งทุ่ง 2 ตุลาคม 2569">
+        <i class="cut"></i><span class="a">5 ม.ค. 2569</span><span class="b">2 ต.ค. 2569</span>
+        <input type="range" min="0" max="100" value="50" aria-label="เลื่อนเทียบก่อนและหลังน้ำท่วม">
+      </div>
+    </div>
+
+    <div class="big">
+      <div>
+        <h3>สอน AI แยกน้ำ บ้านเรือน และพืช</h3>
+        <p>วาดตัวอย่างไม่กี่รูปบนภาพดาวเทียม แล้วให้โครงข่ายประสาทเทียมในโปรแกรมระบายสีทั้งภาพ ตัวอย่างนี้คือบางกะเจ้า</p>
+        <span class="fact">92%</span>
+        <p>ความแม่นยำที่โปรแกรมรายงานหลังฝึก</p>
+        <ul class="keys"><li><i style="background:#3f7ee0"></i>น้ำ 11 ตร.กม.</li><li><i style="background:#ea783c"></i>บ้านเรือน 115 ตร.กม.</li><li><i style="background:#48b078"></i>พืช 47 ตร.กม.</li></ul>
+      </div>
+      <div class="cmp">
+        <img src="img/3d/ai-before.webp" width="1066" height="600" loading="lazy" decoding="async" alt="ภาพดาวเทียมบางกะเจ้าและแม่น้ำเจ้าพระยา">
+        <img class="over" src="img/3d/ai-after.webp" width="1066" height="600" loading="lazy" decoding="async" alt="ผลจำแนกของ AI น้ำสีน้ำเงิน บ้านเรือนสีส้ม พืชสีเขียว">
+        <i class="cut"></i><span class="a">ภาพดาวเทียม</span><span class="b">ผลจาก AI</span>
+        <input type="range" min="0" max="100" value="50" aria-label="เลื่อนเทียบภาพดาวเทียมกับผลจาก AI">
+      </div>
+    </div>
+    <p class="note">ดอยอินทนนท์ ปราจีนบุรี และบางกะเจ้า: มีข้อมูล Copernicus Sentinel ที่ดัดแปลงแล้ว ปี 2025–2026 · ความสูงจาก <a href="https://registry.opendata.aws/terrain-tiles">Terrain Tiles</a> (Mapzen, SRTM) · จีออยด์ <a href="https://doi.org/10.5880/icgem.2026.002">WHU-CASM-UGM2025</a> โดย Liu, Wang และ Jiang (CC BY 4.0) และ EGM2008 (NGA) · เส้นขอบประเทศ Natural Earth</p>
+  </div>
+</section>
+
+<section class="band alt" id="thai">
   <div class="in">
     <span class="kick">ทำมาเพื่อคนไทย</span>
     <h2>สิ่งที่งานแผนที่ในไทยต้องใช้ มีครบในตัว</h2>
@@ -188,7 +378,7 @@ footer a{color:var(--mute)}
   </div>
 </section>
 
-<section class="band alt" id="gallery">
+<section class="band" id="gallery">
   <div class="in">
     <span class="kick">ภาพจากโปรแกรมจริง</span>
     <h2>ทำอะไรได้บ้าง ดูจากหน้าจอจริง</h2>
@@ -208,7 +398,7 @@ footer a{color:var(--mute)}
   </div>
 </section>
 
-<section class="band" id="features">
+<section class="band alt" id="features">
   <div class="in">
     <span class="kick">ความสามารถหลัก</span>
     <h2>ครบตั้งแต่เปิดข้อมูลจนพิมพ์แผนที่</h2>
@@ -330,5 +520,8 @@ footer a{color:var(--mute)}
     .catch(function () {});
 })();
 </script>
+<script type="module" src="js/globe.js"></script>
+<script type="module" src="js/terrain.js"></script>
+<script type="module" src="js/advanced.js"></script>
 </body>
 </html>
