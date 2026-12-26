@@ -136,9 +136,7 @@ nav{gap:10px}
 @media(max-width:560px){.plat{grid-template-columns:minmax(0,1fr)}}
 
 /* lessons */
-.chips{display:flex;flex-wrap:wrap;gap:10px;margin:26px 0 0;padding:0;list-style:none}
 .note{color:#7f93b2;font-size:13px;margin:18px 0 0;max-width:none}
-.chips li{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 15px;font-size:15px;color:#d6e2f5}
 
 /* clips from the YouTube channel */
 .watch{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:clamp(22px,3vw,44px);align-items:center;margin-top:30px}
@@ -162,6 +160,24 @@ nav{gap:10px}
 .watch h3{font-size:clamp(22px,2.2vw,28px);line-height:1.25}
 .watch p{color:var(--mute)}
 .watch .btns,.share .btns{justify-content:flex-start;margin:0}
+
+/* the row of lessons */
+.lhead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 20px;margin-top:38px}
+.lhead h3{font-size:clamp(22px,2.2vw,28px);line-height:1.25;margin:0}
+.lhead a{padding:8px 0}
+.lrow{display:flex;gap:18px;margin:12px calc(-1*max(5vw,16px)) 0;padding:4px max(5vw,16px) 14px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 max(5vw,16px);scrollbar-color:#2f4a7a transparent}
+.lrow .c{flex:0 0 min(250px,68vw);display:grid;gap:10px;align-content:start;scroll-snap-align:start;color:var(--ink);text-decoration:none}
+.lrow .c:focus-visible{outline:3px solid var(--sky);outline-offset:3px;border-radius:14px}
+.lrow .pic{position:relative;border-radius:14px;overflow:hidden;aspect-ratio:16/9;background:var(--card)}
+.lrow img{display:block;width:100%;height:100%;object-fit:cover}
+.lrow .soon img{opacity:.55}
+.lrow .tag{position:absolute;left:8px;bottom:8px;background:rgba(6,11,22,.9);color:#fff;border-radius:8px;padding:2px 10px;font-size:14px}
+.lrow .pl{position:absolute;right:8px;bottom:8px;width:36px;height:36px;border-radius:50%;background:#fff}
+.lrow .pl::after{content:"";position:absolute;left:39%;top:29%;width:32%;height:42%;background:var(--deep);clip-path:polygon(0 0,100% 50%,0 100%)}
+.lrow small{color:#7dd3fc;font-size:15px}
+.lrow h3{font-size:18px;line-height:1.3;margin:0}
+.lrow p{color:var(--mute);font-size:15px;line-height:1.5;margin:0}
+.lrow .c:hover h3{color:#7dd3fc}
 
 /* sample data */
 .try{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(22px,3vw,44px);align-items:center;margin-top:30px}
@@ -531,11 +547,25 @@ footer a{color:var(--mute)}
         </div>
       </div>
     </div>
-    <p class="lead" style="margin:34px 0 0">หัวข้อในระดับ 1: เริ่มต้นใช้งาน</p>
-    <ul class="chips" style="margin-top:14px">
-      <li>ARutGIS คืออะไร เริ่มใช้ยังไง</li><li>รู้จักหน้าจอใน 1 นาที</li><li>เปิดข้อมูลครั้งแรก</li><li>คลิกดูข้อมูล และเปิดตาราง</li>
-      <li>เปลี่ยนแผนที่ฐาน</li><li>วัดระยะทางและพื้นที่</li><li>บันทึกงาน และส่งออกเป็นภาพ</li>
-    </ul>
+    <div class="lhead"><h3>เรียนทีละตอน พร้อมขั้นตอนและไฟล์ฝึก</h3><a href="lessons/">ดูครบทั้ง 14 ตอน</a></div>
+    <div class="lrow">
+      <!-- lessons: written by lessons/build.py -->
+      <a class="c" href="lessons/1/"><div class="pic"><img src="lessons/img/c1.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="pl"></span></div><div><small>ตอนที่ 1</small><h3>ARutGIS คืออะไร เริ่มใช้ยังไง</h3><p>โปรแกรมทำแผนที่ภาษาไทย ใช้ฟรี</p></div></a>
+      <a class="c" href="lessons/2/"><div class="pic"><img src="lessons/img/c2.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="pl"></span></div><div><small>ตอนที่ 2</small><h3>รู้จักหน้าจอใน 1 นาที</h3><p>แถบเครื่องมือ รายการชั้นข้อมูล และแผนที่</p></div></a>
+      <a class="c" href="lessons/3/"><div class="pic"><img src="lessons/img/c3.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="pl"></span></div><div><small>ตอนที่ 3</small><h3>เปิดข้อมูลครั้งแรก</h3><p>เอาไฟล์แผนที่ของเราขึ้นจอ</p></div></a>
+      <a class="c" href="lessons/4/"><div class="pic"><img src="lessons/img/c4.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="pl"></span></div><div><small>ตอนที่ 4</small><h3>คลิกดูข้อมูล และเปิดตาราง</h3><p>หาจังหวัดที่ใหญ่ที่สุดในไม่กี่คลิก</p></div></a>
+      <a class="c" href="lessons/5/"><div class="pic"><img src="lessons/img/c5.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="pl"></span></div><div><small>ตอนที่ 5</small><h3>เปลี่ยนแผนที่ฐาน</h3><p>พื้นหลังสีเข้ม ภาพดาวเทียม และแผนที่ถนน</p></div></a>
+      <a class="c" href="lessons/6/"><div class="pic"><img src="lessons/img/c6.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="pl"></span></div><div><small>ตอนที่ 6</small><h3>วัดระยะทางและพื้นที่</h3><p>วัดเป็นกิโลเมตร และเป็นไร่</p></div></a>
+      <a class="c soon" href="lessons/7/"><div class="pic"><img src="lessons/img/c7.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 7</small><h3>บันทึกงาน และส่งออกเป็นภาพ</h3><p>เก็บไว้ทำต่อ และเอาภาพไปใช้</p></div></a>
+      <a class="c soon" href="lessons/8/"><div class="pic"><img src="lessons/img/c8.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 8</small><h3>แบ่งสีตามประเภท</h3><p>ลงสีจังหวัดตามภาค</p></div></a>
+      <a class="c soon" href="lessons/9/"><div class="pic"><img src="lessons/img/c9.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 9</small><h3>ไล่ระดับสีตามตัวเลข</h3><p>จังหวัดไหนคนอยู่หนาแน่น ดูจากสีได้ทันที</p></div></a>
+      <a class="c soon" href="lessons/10/"><div class="pic"><img src="lessons/img/c10.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 10</small><h3>ใส่ป้ายชื่อไม่ให้ทับกัน</h3><p>ชื่อจังหวัดเล็ก ๆ ก็ขึ้นครบ</p></div></a>
+      <a class="c soon" href="lessons/11/"><div class="pic"><img src="lessons/img/c11.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 11</small><h3>เส้นหนาตามค่า และลูกศรตามเส้น</h3><p>เห็นปริมาณรถและทิศทางในเส้นเดียว</p></div></a>
+      <a class="c soon" href="lessons/12/"><div class="pic"><img src="lessons/img/c12.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 12</small><h3>แผนที่ความร้อน</h3><p>หาย่านที่ร้านกาแฟหนาแน่นที่สุดในเชียงใหม่</p></div></a>
+      <a class="c soon" href="lessons/13/"><div class="pic"><img src="lessons/img/c13.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 13</small><h3>จัดหน้าพิมพ์แผ่นแรก</h3><p>จากแผนที่บนจอ เป็นไฟล์ PDF ขนาด A4</p></div></a>
+      <a class="c soon" href="lessons/14/"><div class="pic"><img src="lessons/img/c14.webp" width="1080" height="608" loading="lazy" decoding="async" alt=""><span class="tag">เร็ว ๆ นี้</span></div><div><small>ตอนที่ 14</small><h3>หน้าพิมพ์แบบมืออาชีพ</h3><p>ใส่แผนที่ย่อย แผนภูมิ และเงานุ่ม</p></div></a>
+      <!-- /lessons -->
+    </div>
   </div>
 </section>
 
