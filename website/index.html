@@ -43,13 +43,14 @@ body::before{content:"";position:fixed;inset:0 0 auto 0;height:env(safe-area-ins
 header{position:sticky;top:env(safe-area-inset-top,0px);z-index:10;background:rgba(6,11,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.06);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
 nav{display:flex;align-items:center;gap:22px;max-width:1240px;margin:0 auto;min-height:64px}
 .brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font:700 20px Anuphan,sans-serif;margin-right:auto}
-.brand svg{width:34px;height:34px}
+.brand svg{width:34px;height:34px;flex:none}
+nav a{white-space:nowrap}
 nav a.l{color:var(--mute);text-decoration:none;font-size:15px;padding:10px 0}
 nav a.l:hover{color:var(--ink)}
 nav .cta{color:#06101f;background:var(--ink);padding:9px 16px;border-radius:999px;font-weight:500;text-decoration:none;font-size:15px}
 .links{display:contents}
 .more{display:none}
-@media(max-width:720px){
+@media(max-width:1000px){
 nav{gap:10px}
 .more{display:grid;place-items:center;width:46px;height:46px;padding:0;order:3;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:none;color:var(--ink);cursor:pointer}
 .more:focus-visible{outline:3px solid var(--sky);outline-offset:3px}
@@ -296,9 +297,9 @@ footer a{color:var(--mute)}
     <div class="scene"><img src="img/globe.webp" width="1600" height="1000" alt="ลูกโลกมองจากอวกาศ มีประเทศไทยเรืองแสงสีฟ้าอยู่กลางภาพ"></div>
     <div class="stats">
       <div><b>100%</b><span>เมนูภาษาไทย</span></div>
-      <div><b>4</b><span>Windows · Mac · Linux · เว็บ</span></div>
-      <div><b>1,000+</b><span>เครื่องมือเสริมวิเคราะห์</span></div>
-      <div><b>1 นาที</b><span>ต่อตอน คลิปสอนภาษาไทย</span></div>
+      <div><b>4</b><span><span class="k">Windows · Mac</span> · <span class="k">Linux · เว็บ</span></span></div>
+      <div><b>1,000+</b><span>เครื่องมือเสริม<wbr><span class="k">วิเคราะห์</span></span></div>
+      <div><b>1 นาที</b><span>ต่อตอน <span class="k">คลิปสอนภาษาไทย</span></span></div>
     </div>
   </div>
 </section>
@@ -582,7 +583,7 @@ footer a{color:var(--mute)}
 })();
 </script>
 <script>
-// The menu on phones: it closes after a choice, a tap outside it, or Escape.
+// The menu on phones and tablets: it closes after a choice, a tap outside it, or Escape.
 (function () {
   var b = document.querySelector(".more"), links = document.getElementById("links");
   function open(on) { b.setAttribute("aria-expanded", on ? "true" : "false"); }
