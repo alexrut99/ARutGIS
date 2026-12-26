@@ -163,6 +163,19 @@ nav{gap:10px}
 .watch p{color:var(--mute)}
 .watch .btns,.share .btns{justify-content:flex-start;margin:0}
 
+/* sample data */
+.try{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(22px,3vw,44px);align-items:center;margin-top:30px}
+.try .pic{display:block;border:1px solid #23406e;border-radius:18px;overflow:hidden}
+.try .pic:focus-visible{outline:3px solid var(--sky);outline-offset:3px}
+.try .pic img{display:block;width:100%;height:auto}
+.try h3{font-size:clamp(22px,2.2vw,28px);line-height:1.25}
+.try p{color:var(--mute)}
+.try .btns{justify-content:flex-start;margin:0}
+@media(max-width:860px){.try{grid-template-columns:minmax(0,1fr)}}
+.sets{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sets p{color:var(--mute);font-size:15px;margin:0 0 12px}
+@media(max-width:860px){.sets{grid-template-columns:minmax(0,1fr)}}
+
 /* share */
 .share .in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 40px}
 .share h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:.25em}
@@ -283,6 +296,7 @@ footer a{color:var(--mute)}
     <a class="l" href="#gallery">ผลงาน</a>
     <a class="l" href="#features">ความสามารถ</a>
     <a class="l" href="#learn">คลิปสอน</a>
+    <a class="l" href="#data">ข้อมูลตัวอย่าง</a>
     <a class="l" href="https://github.com/alexrut99/ARutGIS">GitHub</a>
     </div>
     <a class="cta" href="#download">ดาวน์โหลด</a>
@@ -512,6 +526,38 @@ footer a{color:var(--mute)}
       <li>ARutGIS คืออะไร เริ่มใช้ยังไง</li><li>รู้จักหน้าจอใน 1 นาที</li><li>เปิดข้อมูลครั้งแรก</li><li>คลิกดูข้อมูล และเปิดตาราง</li>
       <li>เปลี่ยนแผนที่ฐาน</li><li>วัดระยะทางและพื้นที่</li><li>บันทึกงาน และส่งออกเป็นภาพ</li>
     </ul>
+  </div>
+</section>
+
+<section class="band" id="data">
+  <div class="in">
+    <span class="kick">ข้อมูลตัวอย่าง</span>
+    <h2><span class="k">ไม่มีข้อมูล</span> <span class="k">ก็ลองใช้ได้เลย</span></h2>
+    <p class="lead">ข้อมูลประเทศไทยจากแหล่งจริง พร้อมชื่อภาษาไทย มีทั้ง Shapefile และ GeoJSON โหลดฟรี ใช้กับโปรแกรม GIS อื่นได้ด้วย</p>
+    <div class="try">
+      <a class="pic" href="../?lang=th&amp;project=https://alexrut99.github.io/ARutGIS/home/data/thailand.rgis"><img src="img/sample.webp" width="1280" height="800" loading="lazy" decoding="async" alt="แผนที่ตัวอย่างในโปรแกรม ARutGIS ลงสีจังหวัดตามภาค พร้อมแม่น้ำและชื่อเมือง"></a>
+      <div>
+        <h3>เปิดแผนที่ตัวอย่างในคลิกเดียว</h3>
+        <p>จังหวัดลงสีตามภาค มีแม่น้ำและชื่อเมืองให้พร้อม เปิดแล้วลองเปลี่ยนสี คลิกดูข้อมูล หรือวัดระยะทางได้ทันที</p>
+        <div class="btns"><a class="btn p" href="../?lang=th&amp;project=https://alexrut99.github.io/ARutGIS/home/data/thailand.rgis">เปิดแผนที่ตัวอย่าง</a></div>
+      </div>
+    </div>
+    <div class="plat sets">
+      <div><h3>จังหวัด</h3><p>รูปพื้นที่ 77 จังหวัด มีชื่อไทย ชื่ออังกฤษ ภาค และขนาดพื้นที่</p>
+        <a href="data/thailand-provinces-shp.zip" download>Shapefile (.zip)</a>
+        <a href="data/thailand-provinces.geojson" download>GeoJSON</a>
+        <a class="web" href="../?lang=th&amp;blank&amp;data=https://alexrut99.github.io/ARutGIS/home/data/thailand-provinces.geojson">เปิดในโปรแกรมบนเว็บ</a></div>
+      <div><h3>เมืองสำคัญ</h3><p>จุด 79 เมือง มีชื่อเมือง จังหวัด และประเภทเมือง</p>
+        <a href="data/thailand-cities-shp.zip" download>Shapefile (.zip)</a>
+        <a href="data/thailand-cities.geojson" download>GeoJSON</a>
+        <a class="web" href="../?lang=th&amp;blank&amp;data=https://alexrut99.github.io/ARutGIS/home/data/thailand-cities.geojson">เปิดในโปรแกรมบนเว็บ</a></div>
+      <div><h3>แม่น้ำสายหลัก</h3><p>เส้นแม่น้ำ 9 สาย เช่น เจ้าพระยา ปิง น่าน มูล ชี โขง</p>
+        <a href="data/thailand-rivers-shp.zip" download>Shapefile (.zip)</a>
+        <a href="data/thailand-rivers.geojson" download>GeoJSON</a>
+        <a class="web" href="../?lang=th&amp;blank&amp;data=https://alexrut99.github.io/ARutGIS/home/data/thailand-rivers.geojson">เปิดในโปรแกรมบนเว็บ</a></div>
+    </div>
+    <p class="how">โหลดทั้งสามชุดในไฟล์เดียว: <a href="data/thailand-all-shp.zip" download>Shapefile</a> หรือ <a href="data/thailand-all-geojson.zip" download>GeoJSON</a> แล้วลากไฟล์ไปวางบนแผนที่ได้เลย ไม่ต้องแตก zip</p>
+    <p class="note">ขอบเขตจังหวัด: กรมแผนที่ทหาร เผยแพร่โดย <a href="https://data.humdata.org/dataset/cod-ab-tha">OCHA ผ่าน HDX</a> สัญญาอนุญาต <a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a> ลดรายละเอียดเส้นและเพิ่มคอลัมน์ภาคแล้ว · เมืองและแม่น้ำ: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (สาธารณสมบัติ) เพิ่มชื่อไทยและแก้ชื่อแม่น้ำที่ผิดแล้ว มีเท่าที่ต้นทางมี ไม่ครบทุกแห่ง · ใช้ฝึกและทำแผนที่ทั่วไป ไม่ใช่แนวเขตทางกฎหมาย · <a href="data/README.txt">รายละเอียดคอลัมน์</a></p>
   </div>
 </section>
 
