@@ -176,6 +176,16 @@ nav{gap:10px}
 .sets p{color:var(--mute);font-size:15px;margin:0 0 12px}
 @media(max-width:860px){.sets{grid-template-columns:minmax(0,1fr)}}
 
+.kit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:22px clamp(22px,3vw,44px);align-items:center;margin-top:28px;border:1px solid #23406e;border-radius:18px;padding:clamp(20px,2.6vw,32px);background:linear-gradient(135deg,#0f1f3f,#0b1324)}
+.kit h3{font-size:clamp(22px,2.2vw,28px);line-height:1.25}
+.kit p{color:var(--mute)}
+.kit .btns{justify-content:flex-start;margin:0}
+.kit ul{list-style:none;margin:0;padding:0}
+.kit li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 16px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.kit li:first-child{border-top:0}
+.kit li span{color:var(--mute)}
+@media(max-width:860px){.kit{grid-template-columns:minmax(0,1fr)}}
+
 /* share */
 .share .in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 40px}
 .share h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:.25em}
@@ -507,7 +517,7 @@ footer a{color:var(--mute)}
   <div class="in">
     <span class="kick">เรียนรู้</span>
     <h2><span class="k">คลิปสอนภาษาไทย</span> <span class="k">ตอนละราว 1 นาที</span></h2>
-    <p class="lead">เริ่มจากศูนย์ได้เลย ทำตามทีละขั้นจากหน้าจอโปรแกรมจริง</p>
+    <p class="lead">เริ่มจากศูนย์ได้เลย ทำตามทีละขั้นจากหน้าจอโปรแกรมจริง <a href="#lesson-files">โหลดไฟล์ที่ใช้ในคลิป</a></p>
     <div class="watch">
       <div class="tube"><a href="https://www.youtube.com/@arutgis_th" data-list="UUZn0LaD1yW62Q1LoLtH8s4Q"><img src="img/globe.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="">
         <span class="say"><small><svg viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="110" fill="url(#bl)"/><g stroke="#fff" stroke-width="42" stroke-linecap="round"><path d="M232 210 L136 418"/><path d="M280 210 L376 418"/></g><path d="M176 336 L336 336" stroke="#0B1220" stroke-width="20" stroke-linecap="round" stroke-dasharray="2 30"/><path d="M256 262 C230 228 186 204 186 160 A70 70 0 1 1 326 160 C326 204 282 228 256 262 Z" fill="#fff"/><circle cx="256" cy="160" r="26" fill="#0B1220"/></svg>สอนใช้ ARutGIS</small><b>เรียนทำแผนที่<br><em>ตอนละ 1 นาที</em></b></span>
@@ -542,8 +552,22 @@ footer a{color:var(--mute)}
         <div class="btns"><a class="btn p" href="../?lang=th&amp;project=https://alexrut99.github.io/ARutGIS/home/data/thailand.rgis">เปิดแผนที่ตัวอย่าง</a></div>
       </div>
     </div>
-    <div class="plat sets">
-      <div><h3>จังหวัด</h3><p>รูปพื้นที่ 77 จังหวัด มีชื่อไทย ชื่ออังกฤษ ภาค และขนาดพื้นที่</p>
+    <div class="kit" id="lesson-files">
+      <div>
+        <h3>ไฟล์ชุดเดียวกับในคลิปสอน</h3>
+        <p>ชื่อไฟล์และคอลัมน์ตรงกับที่เห็นในคลิป แตก zip แล้วเปิดตามได้เลย</p>
+        <div class="btns"><a class="btn p" href="data/lesson-data.zip" download>โหลดไฟล์ตามคลิป (.zip)</a></div>
+      </div>
+      <ul>
+        <li>จังหวัด.shp<span>ตอนที่ 3–5, 7–10, 13, 14</span></li>
+        <li>เมือง.geojson<span>ตอนที่ 3, 7</span></li>
+        <li>ถนนทางเดียว.geojson<span>ตอนที่ 11 · จำนวนรถเป็นตัวเลขสมมติ</span></li>
+        <li>ร้านกาแฟ.geojson<span>ตอนที่ 12</span></li>
+      </ul>
+    </div>
+    <h3 style="margin:34px 0 0">ข้อมูลประเทศไทย แยกโหลดทีละชุด</h3>
+    <div class="plat sets" style="margin-top:14px">
+      <div><h3>จังหวัด</h3><p>รูปพื้นที่ 77 จังหวัด มีชื่อ ภาค พื้นที่ ประชากร และความหนาแน่น</p>
         <a href="data/thailand-provinces-shp.zip" download>Shapefile (.zip)</a>
         <a href="data/thailand-provinces.geojson" download>GeoJSON</a>
         <a class="web" href="../?lang=th&amp;blank&amp;data=https://alexrut99.github.io/ARutGIS/home/data/thailand-provinces.geojson">เปิดในโปรแกรมบนเว็บ</a></div>
@@ -557,7 +581,7 @@ footer a{color:var(--mute)}
         <a class="web" href="../?lang=th&amp;blank&amp;data=https://alexrut99.github.io/ARutGIS/home/data/thailand-rivers.geojson">เปิดในโปรแกรมบนเว็บ</a></div>
     </div>
     <p class="how">โหลดทั้งสามชุดในไฟล์เดียว: <a href="data/thailand-all-shp.zip" download>Shapefile</a> หรือ <a href="data/thailand-all-geojson.zip" download>GeoJSON</a> แล้วลากไฟล์ไปวางบนแผนที่ได้เลย ไม่ต้องแตก zip</p>
-    <p class="note">ขอบเขตจังหวัด: กรมแผนที่ทหาร เผยแพร่โดย <a href="https://data.humdata.org/dataset/cod-ab-tha">OCHA ผ่าน HDX</a> สัญญาอนุญาต <a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a> ลดรายละเอียดเส้นและเพิ่มคอลัมน์ภาคแล้ว · เมืองและแม่น้ำ: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (สาธารณสมบัติ) เพิ่มชื่อไทยและแก้ชื่อแม่น้ำที่ผิดแล้ว มีเท่าที่ต้นทางมี ไม่ครบทุกแห่ง · ใช้ฝึกและทำแผนที่ทั่วไป ไม่ใช่แนวเขตทางกฎหมาย · <a href="data/README.txt">รายละเอียดคอลัมน์</a></p>
+    <p class="note">ขอบเขตจังหวัด: กรมแผนที่ทหาร เผยแพร่โดย <a href="https://data.humdata.org/dataset/cod-ab-tha">OCHA ผ่าน HDX</a> สัญญาอนุญาต <a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a> ลดรายละเอียดเส้นและเพิ่มคอลัมน์ภาคแล้ว · เมืองและแม่น้ำ: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (สาธารณสมบัติ) เพิ่มชื่อไทยและแก้ชื่อแม่น้ำที่ผิดแล้ว มีเท่าที่ต้นทางมี ไม่ครบทุกแห่ง · ประชากร: กรมการปกครอง ณ 31 ธันวาคม 2567 · ถนนในไฟล์ตามคลิป: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> ผ่าน Overture Maps (ODbL) · ร้านกาแฟ: <a href="https://docs.overturemaps.org/attribution">Overture Maps Foundation</a> (Meta, Foursquare, AllThePlaces) · พื้นที่ในไฟล์ตามคลิปต่างจากชุดแยกเล็กน้อย เพราะเส้นขอบเขตมาจากคนละแหล่ง · ใช้ฝึกและทำแผนที่ทั่วไป ไม่ใช่แนวเขตทางกฎหมาย · <a href="data/README.txt">รายละเอียดคอลัมน์</a></p>
   </div>
 </section>
 

@@ -68,7 +68,7 @@ jobs:
           test -f fonts/NotoSansThai-Regular.ttf && test -f fonts/NotoSansThai-Bold.ttf && test -f fonts/OFL.txt
           test -f icons/logo.svg && test -f sw.js && test -f manifest.webmanifest
           test -f home/index.html && test -f home/img/hero.webp && test -f home/img/social-globe.jpg
-          test -f home/data/thailand.rgis && test -f home/data/thailand-provinces-shp.zip
+          test -f home/data/thailand.rgis && test -f home/data/thailand-provinces-shp.zip && test -f home/data/lesson-data.zip
           touch .nojekyll
           echo "Built site: $(du -sh . | cut -f1)"
 
