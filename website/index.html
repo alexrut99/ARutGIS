@@ -260,7 +260,11 @@ h2,.big h3{text-wrap:balance}
 @media(max-width:600px){.rise,.legend{order:1}}
 .legend{display:none;align-items:center;gap:8px;font-size:14px;color:var(--mute);flex-basis:100%}
 .legend i{height:10px;width:min(240px,40vw);border-radius:5px}
-[data-legend=elev] .l-elev,[data-legend=slope] .l-slope{display:flex}
+[data-legend=elev] .l-elev,[data-legend=slope] .l-slope,[data-legend=tall] .l-tall{display:flex}
+.l-tall i{background:linear-gradient(90deg,#1f4d8c,#1a9eb3 7%,#f2d966 25%,#f57338 56%,#ed2961)}
+.tag.area::before{display:none}.tag.area em{color:#dbeafe}
+#skyline .tag em{background:rgba(6,11,22,.66);border-radius:8px;padding:1px 9px}
+#skyline output{min-width:7.5ch;font-variant-numeric:tabular-nums}
 .l-elev i{background:linear-gradient(90deg,#1f6f5c,#5fa463 12%,#c9cf7d 27%,#dba75a 44%,#b06f45 62%,#8e6a62 79%,#f8efe2)}
 .l-slope i{background:linear-gradient(90deg,#12305c,#1f78b4 16%,#56c1b0 32%,#f4e27a 50%,#f08a3c 70%,#c4232f)}
 .how{color:var(--mute);font-size:15px;margin:14px 0 0}
@@ -316,7 +320,7 @@ footer a{color:var(--mute)}
     </a>
     <button class="more" type="button" aria-expanded="false" aria-controls="links" aria-label="เมนู"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path class="o" d="M4 7h16M4 12h16M4 17h16"/><path class="x" d="M6 6l12 12M18 6L6 18"/></svg></button>
     <div class="links" id="links">
-    <a class="l" href="#map3d">แผนที่ 3 มิติ</a>
+    <a class="l" href="#city">แผนที่ 3 มิติ</a>
     <a class="l" href="#advanced">GIS ขั้นสูง</a>
     <a class="l" href="#thai">ภาษาไทย</a>
     <a class="l" href="#gallery">ผลงาน</a>
@@ -347,6 +351,41 @@ footer a{color:var(--mute)}
       <div><b>1,000+</b><span>เครื่องมือเสริม<wbr><span class="k">วิเคราะห์</span></span></div>
       <div><b>1 นาที</b><span>ต่อตอน <span class="k">คลิปสอนภาษาไทย</span></span></div>
     </div>
+  </div>
+</section>
+
+<section class="band" id="city">
+  <div class="in">
+    <div class="head">
+      <div><span class="kick">เมือง 3 มิติ</span><h2><span class="k">กลางกรุงเทพฯ</span> <span class="k">ตึกจากข้อมูลจริง</span></h2></div>
+      <p class="lead">อาคารราว 30,000 หลังในพื้นที่ 4.4 × 4.4 กม. ตั้งแต่ริมเจ้าพระยาถึงสวนลุมพินี เลื่อนเวลาดูแดดกับเงาตึกตามดวงอาทิตย์ของวันนี้ พอค่ำไฟในตึกก็เปิด แตะตึกไหนก็ดูความสูงได้ ใน ARutGIS ก็ยกตึกในพื้นที่ของคุณเองได้ด้วยเครื่องมือ “อาคาร 3 มิติ”</p>
+    </div>
+    <div class="map3d" id="skyline" data-legend="sun">
+      <div class="stage" tabindex="0" role="group" aria-label="แผนที่ตึก 3 มิติกลางกรุงเทพฯ ใช้ปุ่มลูกศรหมุน ปุ่มบวกลบซูม">
+        <img class="flatpic" src="img/3d/city-still.webp" width="1400" height="800" loading="lazy" decoding="async" alt="ตึก 3 มิติกลางกรุงเทพฯ ยามค่ำ ริมแม่น้ำเจ้าพระยา">
+        <div class="wait">กำลังโหลดเมือง 3 มิติ…</div>
+        <div class="read" aria-live="polite"><span>แตะที่ตึกเพื่อดูความสูง</span></div>
+        <div class="side">
+          <button type="button" data-do="in" aria-label="ซูมเข้า">+</button>
+          <button type="button" data-do="out" aria-label="ซูมออก">−</button>
+          <button type="button" data-do="tilt" aria-label="สลับมุมเอียงกับมองจากด้านบน"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg></button>
+          <button type="button" class="north" data-do="north" aria-label="หันทิศเหนือขึ้น"><i></i></button>
+          <button type="button" data-do="home" aria-label="กลับมุมเริ่มต้น"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.6 4"/></svg></button>
+        </div>
+      </div>
+      <div class="bar">
+        <div class="seg" role="group" aria-label="สีของตึก">
+          <button type="button" data-look="sun" aria-pressed="true">แดดและเงา</button>
+          <button type="button" data-look="tall" aria-pressed="false">สีตามความสูง</button>
+        </div>
+        <label class="rise" for="hour">เวลา <input id="hour" type="range" min="6" max="22" step="0.05" value="18.2"><output for="hour">18:12 น.</output></label>
+        <button type="button" data-play aria-pressed="false">เล่นทั้งวัน</button>
+        <button type="button" data-full aria-pressed="false">เต็มจอ</button>
+        <div class="legend l-tall">5 ม. <i></i> 300 ม.</div>
+      </div>
+    </div>
+    <p class="how"><span class="t">ลากซ้าย-ขวาเพื่อหมุน กางสองนิ้วเพื่อซูม กด “เต็มจอ” แล้วใช้นิ้วเดียวเอียงมุมได้ด้วย</span><span class="m">ลากเพื่อหมุนและเอียง ล้อเมาส์เพื่อซูม (คลิกที่แผนที่ก่อน) กด Shift แล้วลากเพื่อเลื่อน</span></p>
+    <p class="note">รูปอาคาร ถนน และแม่น้ำ: <a href="https://overturemaps.org">Overture Maps Foundation</a> รุ่น 2026-12-16.0 · © <a href="https://www.openstreetmap.org/copyright">ผู้ร่วมสร้าง OpenStreetMap</a> (ODbL) · Microsoft · Google Open Buildings (CC BY 4.0) · ความสูงมาจากข้อมูลอาคารหรือจำนวนชั้น 6,142 หลัง จากภาพดาวเทียมโดย Google Open Buildings 2.5D (CC BY 4.0) 23,158 หลัง อีก 839 หลังไม่มีข้อมูล จึงใช้ค่าประมาณ · สีตึกและไฟในหน้าต่างเป็นภาพจำลอง</p>
   </div>
 </section>
 
@@ -723,6 +762,7 @@ document.querySelectorAll(".tube a[data-list]").forEach(function (a) {
 });
 </script>
 <script type="module" src="js/globe.js"></script>
+<script type="module" src="js/city.js"></script>
 <script type="module" src="js/terrain.js"></script>
 <script type="module" src="js/advanced.js"></script>
 </body>
