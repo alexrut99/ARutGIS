@@ -8,7 +8,7 @@ import { LAMPS } from "./spans.js";
 // north-west corner, x to the east and y to the south.
 const SIDE = 4400, UNIT = SIDE * 10;
 const LAT = 13.74, LON = 100.51;
-// The two parts of the city. `flight` goes on from `home`, once round and back.
+// The parts of the city to look at; two of them share their data. `flight` goes on from `home`, once round and back.
 const SCENES = {
   sathon: {
     file: "city", west: 662782, south: 1515856, bridges: () => import("./bridge.js"),
@@ -47,6 +47,78 @@ const SCENES = {
       { yaw: 3.4, pitch: 0.2, dist: 0.24, x: 0, y: -0.14 },
       { yaw: 4.6, pitch: 0.24, dist: 0.27, x: 0, y: -0.13 },
       { yaw: 5.8, pitch: 0.18, dist: 0.27, x: 0, y: -0.13 },
+    ],
+  },
+  bhumibol: {
+    file: "bhumibol", west: 663169, south: 1509497, bridges: () => import("./bhumibol.js"),
+    places: [
+      { name: "ภูมิพล 1", e: 666385, n: 1511499, h: 166 },
+      { name: "ภูมิพล 2", e: 666554, n: 1510527, h: 175 },
+      { name: "พระราม 9", e: 663994, n: 1512935, h: 134 },
+      { name: "ทศมราชัน", e: 664311, n: 1513277, h: 134 },
+      { name: "แม่น้ำเจ้าพระยา", e: 665469, n: 1511747, h: 0, area: true },
+      { name: "บางกะเจ้า", e: 667069, n: 1511397, h: 0, area: true },
+    ],
+    home: { yaw: -0.9, pitch: 0.2, dist: 0.3, x: 0.24, y: 0.11 },
+    flight: [
+      { yaw: 0.1, pitch: 0.2, dist: 0.32, x: 0.25, y: 0.12 },
+      { yaw: 1.2, pitch: 0.24, dist: 0.34, x: 0.24, y: 0.12 },
+      { yaw: 2.4, pitch: 0.2, dist: 0.3, x: 0.24, y: 0.1 },
+      { yaw: 3.6, pitch: 0.26, dist: 0.34, x: 0.24, y: 0.12 },
+      { yaw: 4.5, pitch: 0.22, dist: 0.34, x: 0.24, y: 0.11 },
+    ],
+  },
+  rama9: {
+    file: "bhumibol", west: 663169, south: 1509497, bridges: () => import("./bhumibol.js"),
+    places: [
+      { name: "พระราม 9", e: 663994, n: 1512935, h: 134 },
+      { name: "ทศมราชัน", e: 664311, n: 1513277, h: 134 },
+      { name: "ภูมิพล 1", e: 666385, n: 1511499, h: 166 },
+      { name: "ภูมิพล 2", e: 666554, n: 1510527, h: 175 },
+      { name: "แม่น้ำเจ้าพระยา", e: 665469, n: 1511747, h: 0, area: true },
+      { name: "บางกะเจ้า", e: 667069, n: 1511397, h: 0, area: true },
+    ],
+    home: { yaw: -0.2, pitch: 0.14, dist: 0.23, x: -0.27, y: -0.315 },
+    flight: [
+      { yaw: 0.9, pitch: 0.16, dist: 0.2, x: -0.276, y: -0.32 },
+      { yaw: 2.0, pitch: 0.16, dist: 0.22, x: -0.276, y: -0.32 },
+      { yaw: 3.1, pitch: 0.2, dist: 0.24, x: -0.27, y: -0.31 },
+      { yaw: 4.1, pitch: 0.18, dist: 0.24, x: -0.27, y: -0.31 },
+      { yaw: 5.1, pitch: 0.15, dist: 0.24, x: -0.27, y: -0.32 },
+    ],
+  },
+  kanchana: {
+    file: "kanchana", west: 664166, south: 1505797, bridges: () => import("./kanchana.js"),
+    places: [
+      { name: "กาญจนาภิเษก", note: "187.6 ม.", e: 666196, n: 1507604, h: 189 },
+      { name: "แม่น้ำเจ้าพระยา", e: 666466, n: 1507297, h: 0, area: true },
+    ],
+    home: { yaw: -0.9, pitch: 0.12, dist: 0.2, x: 0.008, y: 0.066 },
+    flight: [
+      { yaw: 1.2, pitch: 0.16, dist: 0.24, x: 0.008, y: 0.066 },
+      { yaw: 2.3, pitch: 0.16, dist: 0.26, x: 0.008, y: 0.066 },
+      { yaw: 3.3, pitch: 0.2, dist: 0.28, x: 0.008, y: 0.066 },
+      { yaw: 4.4, pitch: 0.2, dist: 0.28, x: 0.008, y: 0.066 },
+      { yaw: 5.5, pitch: 0.15, dist: 0.26, x: 0.008, y: 0.066 },
+    ],
+  },
+  phut: {
+    file: "phut", west: 659766, south: 1517441, bridges: () => import("./phut.js"),
+    places: [
+      { name: "สะพานพุทธ", e: 661921, n: 1519395, h: 20 },
+      { name: "พระปกเกล้า", e: 662022, n: 1519361, h: 16 },
+      { name: "วัดอรุณ", e: 660981, n: 1519878, h: 0, area: true },
+      { name: "พระบรมมหาราชวัง", e: 661309, n: 1520611, h: 0, area: true },
+      { name: "เยาวราช", e: 662866, n: 1519491, h: 0, area: true },
+      { name: "แม่น้ำเจ้าพระยา", e: 661516, n: 1519541, h: 0, area: true },
+    ],
+    home: { yaw: 0.3, pitch: 0.15, dist: 0.085, x: -0.006, y: 0.052 },
+    flight: [
+      { yaw: 1.5, pitch: 0.17, dist: 0.1, x: 0.0, y: 0.055 },
+      { yaw: 2.6, pitch: 0.22, dist: 0.18, x: 0, y: 0.05 },
+      { yaw: 3.7, pitch: 0.2, dist: 0.14, x: -0.005, y: 0.055 },
+      { yaw: 4.7, pitch: 0.18, dist: 0.13, x: -0.005, y: 0.055 },
+      { yaw: 5.7, pitch: 0.18, dist: 0.17, x: 0, y: 0.05 },
     ],
   },
 };
@@ -187,7 +259,7 @@ void main() {
   }
   if (track > .5) c = vec3(.40, .39, .38) - .2 * line(abs(abs(way.x) - 2.) - .72, .06);
   bool gold = kind > 4.5 && kind < 5.5, tower = kind > 5.5 && kind < 6.5;
-  if (kind > 3.5) c = gold ? vec3(.86, .62, .20) : tower ? vec3(.82, .80, .75) : kind > 6.5 ? vec3(.36, .50, .43) : vec3(.42, .44, .46);
+  if (kind > 3.5) c = gold ? vec3(.86, .62, .20) : tower ? vec3(.82, .80, .75) : kind > 8.5 ? vec3(.88, .70, .18) : kind > 7.5 ? vec3(.17, .36, .16) : kind > 6.5 ? vec3(.36, .50, .43) : vec3(.42, .44, .46);
   c = mix(c, vec3(.42, .47, .55) * (1. - .45 * road), tall * .7);
   vec3 light = skylight * (.68 + .32 * m.y) + sunlight * max(dot(m, sun), 0.) * lit(at + m * .0005);
   light += tall * night * vec3(.5, .54, .62) * (.7 + .3 * m.y);
@@ -200,7 +272,9 @@ void main() {
   float up = at.y * ${SIDE}.;
   if (tower) col += vec3(1., .80, .52) * night * (.30 + .55 * exp(-up / 70.)) * (.75 + .25 * m.x);
   if (gold) col += vec3(1., .70, .22) * night * .85;
-  if (kind > 6.5) col += vec3(.75, .85, .62) * night * .22;
+  if (kind > 6.5 && kind < 7.5) col += vec3(.75, .85, .62) * night * .22;
+  if (kind > 7.5 && kind < 8.5) col += vec3(.45, .55, .25) * night * .2;
+  if (kind > 8.5) col += vec3(1., .74, .22) * night * (.25 + .5 * exp(-max(up - 45., 0.) / 60.));
   col = mix(col, vec3(.25, .85, 1.) * .8, chosen * .6);
   o = vec4(haze(col, at), 1.);
 }`;
@@ -525,7 +599,7 @@ async function start(box) {
       const tallness = Math.round(b.top / 10).toLocaleString("en-US");
       say.replaceChildren(el("b", "", b.name || "อาคาร"), el("span", "", b.how === 0 ? `สูง ${tallness} ม.` : `สูงประมาณ ${tallness} ม.`),
         el("span", "", ["จากข้อมูลความสูงของอาคาร", "คิดจากจำนวนชั้น", "Google วัดจากภาพดาวเทียม ปี 2023", "ไม่มีข้อมูลความสูง ใช้ค่าประมาณ"][b.how]));
-    } else say.replaceChildren(el("span", "", "แตะที่ตึกเพื่อดูความสูง"));
+    } else say.replaceChildren(el("span", "", "แตะที่ตึกหรือสะพานเพื่อดูข้อมูล"));
     next();
   }
 
@@ -585,11 +659,12 @@ async function start(box) {
   const visit = async (b) => {
     const to = SCENES[b.dataset.scene]; if (wanted === to || (!wanted && scene === to)) return;
     wanted = to; wait.hidden = false; let fresh;
-    try { fresh = await load(to); } catch (e) { console.warn(e); if (wanted === to) { wanted = null; wait.hidden = true; } return; }
-    if (wanted !== to) { fresh.drop(); return; }
-    city.drop(); city = fresh; scene = to; wanted = null; mark = -1; castAt = null; wait.hidden = true;
+    try { fresh = to.file === scene.file ? city : await load(to); } catch (e) { console.warn(e); if (wanted === to) { wanted = null; wait.hidden = true; } return; }
+    if (wanted !== to) { if (fresh !== city) fresh.drop(); return; }
+    if (fresh !== city) { city.drop(); city = fresh; } scene = to; wanted = null; mark = -1; castAt = null; wait.hidden = true;
     legs = [scene.home, ...scene.flight]; Object.assign(cam, scene.home); Object.assign(goal, scene.home); flown = 0;
     box.querySelectorAll("[data-scene]").forEach((o) => o.setAttribute("aria-pressed", o === b));
+    b.parentElement.scrollLeft = b.offsetLeft - (b.parentElement.clientWidth - b.offsetWidth) / 2;
     say.replaceChildren(el("span", "", "แตะที่ตึกหรือสะพานเพื่อดูข้อมูล"));
     label(); next();
   };
@@ -606,7 +681,7 @@ async function start(box) {
   new IntersectionObserver((es) => { shown = es[es.length - 1].isIntersecting; if (shown) next(); }).observe(stage);
   document.addEventListener("visibilitychange", next);
   // for tests
-  window.arutCity = { goal, cam, draw, read, sunAt, get info() { return city.info; }, stop: () => soar(false), flight: (t) => flight(legs, t), at: (h) => { hour = h; light(); } };
+  window.arutCity = { goal, cam, draw, read, sunAt, get info() { return city.info; }, get size() { return (city.count + city.parts) / 3; }, stop: () => soar(false), flight: (t) => flight(legs, t), at: (h) => { hour = h; light(); } };
 }
 
 const box = document.querySelector("#skyline");

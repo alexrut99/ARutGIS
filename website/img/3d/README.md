@@ -44,3 +44,34 @@ the distance to where each meets the ground. The bridges are built in `js/rama8.
   26.6 m wide and 11.5 m clear; six steel trusses of 366 m together, 7.5 m clear.
 - Estimated: where the cables are fixed, where the pylon's legs meet, the outline of the trusses,
   the width of Krung Thon Bridge, girders, piers and lamps.
+
+## The scenes round the other bridges
+
+`bhumibol`, `kanchana` and `phut` are three more areas of 4.4 × 4.4 km in the same form and from the
+same sources. `*-roads.json` also has the centre lines of the big bridges as `main`.
+
+`js/bhumibol.js`:
+
+- Bhumibol 1 and 2: [river spans of 326 and 398 m, 582 and 702 m
+  together](https://www.thansettakij.com/property/107581); [diamond-shaped pylons of 173 and 164 m,
+  seven lanes, 50 m above the water](https://en.wikipedia.org/wiki/Bhumibol_Bridge). That the taller
+  pylons are those of the longer bridge is assumed.
+- Rama IX: [782 m with a span of 450 m, 33 m wide, 41 m clear, pylons of 87 m and four sets of 17
+  cables](https://www.lib.ru.ac.th/journal2/?p=18449).
+- Thotsamarachan: [the same span and clearance, 42 m wide, eight lanes, pylons of 87 m in
+  pairs](https://www.thaipbs.or.th/now/content/2176).
+- Estimated: the number of cables of Bhumibol and Thotsamarachan, the width of Bhumibol, how the
+  pylons' legs lean, spires, piers and lamps.
+
+`js/kanchana.js`: Kanchanaphisek has [a span of 500 m, a width of 36.7 m, A-shaped pylons of 187.6 m
+and 168 cables](https://www.researchgate.net/publication/233494043_Kanchanapisek_Bridge_Over_the_Chao_Phraya_River_Thailand).
+Estimated: the spread of the legs, cross-beams, the spires' shape, the cables' colour, and piers.
+
+`js/phut.js`:
+
+- Memorial Bridge: [229.76 m long, 16.68 m wide, 7.3 m
+  clear](https://museumlinks.museumsiam.org/view-resource.php?l_id=73), with a longest span of 78 m.
+- Phra Pok Klao: [two bridges 13.2 m wide and 15 m apart, 56 + 100 + 56 m, 8.9 m
+  clear](https://www.lib.ru.ac.th/journal2/?p=18449).
+- Estimated: the outline and colour of the trusses, the pier houses, the ramps, and the garden
+  between the two bridges.

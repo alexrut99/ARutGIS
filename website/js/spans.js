@@ -4,7 +4,7 @@
 export const LAMPS = 28; // metres between street lamps
 export const LANE = 3.25;
 // What a face is made of. A road's number also tells how many lanes it has.
-export const CONCRETE = 0, FOOT = 2, TRACK = 3, METAL = 4, GOLD = 5, LIT = 6, STEEL = 7;
+export const CONCRETE = 0, FOOT = 2, TRACK = 3, METAL = 4, GOLD = 5, LIT = 6, STEEL = 7, GREEN = 8, YELLOW = 9;
 export const road = (lanes) => 1 + lanes * 0.05;
 
 /** From 0 to 1 and level at both ends. */
@@ -12,7 +12,7 @@ export const slope = (v) => { const t = Math.min(1, Math.max(0, v)); return t * 
 
 /**
  * A line that can be asked for the point and the direction at any distance along it. `middle` is
- * how far east its middle is; `shift` moves it sideways, to the right of its way.
+ * how far east its middle is, or a place [x, y] it is nearest to; `shift` moves it sideways, to the right of its way.
  */
 export function path(flat, middle = -1, shift = 0) {
   const p = [], at = [0];
@@ -29,7 +29,9 @@ export function path(flat, middle = -1, shift = 0) {
     const dx = (b[0] - a[0]) / l, dy = (b[1] - a[1]) / l, c = raw(s);
     return { x: c[0] - dy * shift, y: c[1] + dx * shift, dx, dy };
   };
-  let mid = 0; while (mid < long && raw(mid)[0] < middle) mid += 0.5;
+  let mid = 0;
+  if (Array.isArray(middle)) { let best = 1e9; for (let s = 0; s <= long; s += 0.5) { const [x, y] = raw(s), d = Math.hypot(x - middle[0], y - middle[1]); if (d < best) { best = d; mid = s; } } }
+  else while (mid < long && raw(mid)[0] < middle) mid += 0.5;
   return { long, mid, point };
 }
 
@@ -133,6 +135,13 @@ export function workshop(side) {
     const d = q.map((v, i) => v - p[i]), l = Math.hypot(...d), z = d.map((v) => v / l);
     for (const [e, w] of [[p, -1], [p, 1], [q, -1], [q, -1], [p, 1], [q, 1]]) stays.push(...e, ...z, w);
   }
+  /**
+   * A fan of `n` cables from a pylon at `s` to the deck on one side (`way` -1 or 1): fixed to the
+   * deck `t` across, from `near` to `far` from the pylon, and to the pylon `u` across, from `low` to `high`.
+   */
+  function fan(line, s, way, n, [t, near, far], [u, low, high], height) {
+    for (let k = 0; k < n; k++) { const f = k / (n - 1), d = s + way * (near + (far - near) * f); stay(line, [d, t, height(d)], [s + way, u, low + (high - low) * f]); }
+  }
   const done = (about) => ({ V: new Float32Array(V), I: new Uint32Array(I), lamps: new Float32Array(lamps), stays: new Float32Array(stays), about });
-  return { sweep, block, solid, outline, bar, turned, lights, stay, stops, done };
+  return { sweep, block, solid, outline, bar, turned, lights, stay, fan, stops, done };
 }
