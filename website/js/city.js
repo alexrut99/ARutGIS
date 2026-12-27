@@ -15,6 +15,17 @@ const PLACES = [
   { name: "สวนลุมพินี", e: 666678, n: 1518454, h: 0, area: true },
 ];
 const HOME = { yaw: -1.2, pitch: 0.2, dist: 0.5, x: -0.14, y: 0.06 };
+// The flight over the city, once round: across the river, about Mahanakhon, over Lumphini and back.
+const FLIGHT = [
+  HOME,
+  { yaw: -1.0, pitch: 0.14, dist: 0.3, x: -0.2, y: 0.12 },
+  { yaw: -0.6, pitch: 0.16, dist: 0.26, x: 0.03, y: 0.09 },
+  { yaw: 0.5, pitch: 0.2, dist: 0.28, x: 0.06, y: 0.08 },
+  { yaw: 1.5, pitch: 0.3, dist: 0.44, x: 0.12, y: 0.02 },
+  { yaw: 2.9, pitch: 0.27, dist: 0.46, x: 0, y: 0.06 },
+  { yaw: 4.1, pitch: 0.22, dist: 0.5, x: -0.1, y: 0.06 },
+];
+const LEG = 7000; // milliseconds from one to the next
 
 const LIGHT = `
 uniform vec3 sun, sunlight, skylight, low, high, glow, eye; uniform float night;
@@ -222,6 +233,17 @@ async function build() {
   return { V: new Uint8Array(V.buffer, 0, vert * 20), I: new Uint32Array(I), info, corners };
 }
 
+/** Where the flight is after `t` legs: a smooth curve through its points, turning one way. */
+function flight(t) {
+  const n = FLIGHT.length, i = Math.floor(t), f = t - i, out = {};
+  const at = (j, k) => FLIGHT[((j % n) + n) % n][k] + (k === "yaw" ? Math.floor(j / n) * 2 * Math.PI : 0);
+  for (const k in HOME) {
+    const [a, b, c, d] = [-1, 0, 1, 2].map((o) => at(i + o, k));
+    out[k] = b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  }
+  return out;
+}
+
 async function start(box) {
   const stage = box.querySelector(".stage"), say = box.querySelector(".read"), wait = box.querySelector(".wait");
   const canvas = el("canvas"), gl = context(canvas, { antialias: true, alpha: false });
@@ -251,10 +273,10 @@ async function start(box) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.activeTexture(gl.TEXTURE0); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
 
-  const range = box.querySelector("#hour"), clock = box.querySelector("output"), play = box.querySelector("[data-play]");
+  const range = box.querySelector("#hour"), clock = box.querySelector("output"), play = box.querySelector("[data-play]"), fly = box.querySelector("[data-fly]");
   const cam = { ...HOME }, goal = { ...HOME };
   let W = 1, H = 1, vw = 1, vh = 1, m, eye, axes, half, sky, castAt = null, tall = 0, mark = -1;
-  let turning = !calm.matches, playing = false, shown = false, queued = 0, before = 0;
+  let flying = !calm.matches, flown = 0, away = 0, playing = false, shown = false, queued = 0, before = 0;
   // Opens a little after today's sunset, when the lamps come on.
   let hour = 16; while (hour < 20 && sunAt(hour)[1] > -0.075) hour += 0.05;
 
@@ -291,8 +313,8 @@ async function start(box) {
   // A narrow screen steps back a little, so more than one tower fits.
   const narrow = () => Math.max(1, 1.15 / Math.max(0.9, vw / vh));
   function aim() {
-    const target = [cam.x, 0.022, cam.y], back = cam.dist * narrow();
-    eye = [target[0] + back * Math.cos(cam.pitch) * Math.sin(cam.yaw), Math.max(0.006, target[1] + back * Math.sin(cam.pitch)), target[2] + back * Math.cos(cam.pitch) * Math.cos(cam.yaw)];
+    const target = [cam.x, 0.022, cam.y], back = cam.dist * narrow() * (1 + 0.8 * away), pitch = Math.min(1.5, cam.pitch + 0.3 * away);
+    eye = [target[0] + back * Math.cos(pitch) * Math.sin(cam.yaw), Math.max(0.006, target[1] + back * Math.sin(pitch)), target[2] + back * Math.cos(pitch) * Math.cos(cam.yaw)];
     const z = unit(sub(eye, target)), x = unit(cross([0, 1, 0], z)), y = cross(z, x);
     axes = { x, y, z }; half = Math.tan((36 * Math.PI) / 360);
     const f = 1 / half, n = 0.004, r = 8, A = (r + n) / (n - r), B = (2 * r * n) / (n - r), s = f / (vw / vh);
@@ -336,9 +358,9 @@ async function start(box) {
     queued = 0;
     if (!shown || document.hidden) { before = 0; return; }
     const dt = before ? Math.min(60, now - before) : 16; before = now;
-    if (turning) goal.yaw += dt * 0.00005;
+    if (flying) { flown += dt / LEG; Object.assign(goal, flight(flown)); }
     if (playing) { hour += dt * 0.0009; if (hour > +range.max) hour = +range.min; light(); }
-    const k = 1 - Math.exp(-dt / 90); let moving = turning || playing;
+    const k = 1 - Math.exp(-dt / 90); let moving = flying || playing;
     for (const n in cam) { const d = goal[n] - cam[n]; if (Math.abs(d) > 1e-4) { cam[n] += d * (calm.matches ? 1 : k); moving = true; } else cam[n] = goal[n]; }
     draw();
     if (moving) next(); else before = 0;
@@ -351,7 +373,21 @@ async function start(box) {
     gl.viewport(0, 0, W, H); draw(); next();
   }
   const limit = () => { goal.pitch = clamp(goal.pitch, 0.07, 1.5); goal.dist = clamp(goal.dist, 0.09, 1.3); goal.x = clamp(goal.x, -0.46, 0.46); goal.y = clamp(goal.y, -0.46, 0.46); };
-  const change = () => { turning = false; limit(); next(); };
+  const change = () => { if (flying) soar(false); limit(); next(); };
+  /** Starts or stops the flight; it goes on from the point on its way nearest to the camera. */
+  function soar(on) {
+    if (on) {
+      const turn = 2 * Math.PI, n = FLIGHT.length; let best = 9;
+      for (let t = 0; t < n; t += 0.1) { const p = flight(t), w = p.yaw - goal.yaw, d = Math.hypot(p.x - goal.x, p.y - goal.y) + Math.abs(w - Math.round(w / turn) * turn) * 0.3; if (d < best) { best = d; flown = t; } }
+      const w = Math.round((flight(flown).yaw - cam.yaw) / turn) * turn; cam.yaw += w; goal.yaw += w;
+    }
+    flying = on; fly.setAttribute("aria-pressed", on); fly.textContent = on ? "หยุดบิน" : "บินชมเมือง"; next();
+  }
+  // Scrolling down to the city brings the camera in from afar.
+  function approach() {
+    const r = stage.getBoundingClientRect(), v = calm.matches || box.classList.contains("full") ? 0 : ease(0.12, 0.95, r.top / innerHeight);
+    if (v !== away) { away = v; next(); }
+  }
   function pan(dx, dy) {
     const k = (goal.dist * 0.65 * narrow()) / vh, c = Math.cos(cam.yaw), s = Math.sin(cam.yaw);
     goal.x -= (dx * c + dy * s) * k; goal.y -= (-dx * s + dy * c) * k;
@@ -393,7 +429,7 @@ async function start(box) {
     }
     change();
   });
-  const drop = (e) => { const was = held.get(e.pointerId); held.delete(e.pointerId); from = null; if (was && e.type === "pointerup" && gone < 6) { turning = false; read(...was); } };
+  const drop = (e) => { const was = held.get(e.pointerId); held.delete(e.pointerId); from = null; if (was && e.type === "pointerup" && gone < 6) { if (flying) soar(false); read(...was); } };
   stage.addEventListener("pointerup", drop); stage.addEventListener("pointercancel", drop);
   stage.addEventListener("pointerleave", () => { if (!held.size) wheel = false; });
   stage.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -414,7 +450,7 @@ async function start(box) {
   };
   box.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => { acts[b.dataset.do](); change(); }));
   const full = box.querySelector("[data-full]");
-  const wide = (on) => { box.classList.toggle("full", on); document.documentElement.classList.toggle("held", on); full.setAttribute("aria-pressed", on); full.textContent = on ? "ปิดเต็มจอ" : "เต็มจอ"; };
+  const wide = (on) => { box.classList.toggle("full", on); document.documentElement.classList.toggle("held", on); full.setAttribute("aria-pressed", on); full.textContent = on ? "ปิดเต็มจอ" : "เต็มจอ"; approach(); };
   full.addEventListener("click", () => wide(!box.classList.contains("full")));
   addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("full")) { wide(false); full.focus(); } });
   box.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => {
@@ -423,9 +459,12 @@ async function start(box) {
   }));
   const run = (on) => { playing = on; play.setAttribute("aria-pressed", on); play.textContent = on ? "หยุด" : "เล่นทั้งวัน"; next(); };
   play.addEventListener("click", () => run(!playing));
+  fly.addEventListener("click", () => soar(!flying));
+  addEventListener("scroll", approach, { passive: true });
   range.addEventListener("input", () => { if (playing) run(false); hour = +range.value; light(); next(); });
 
-  light(); hour = +range.value;
+  light(); hour = +range.value; approach();
+  if (flying) soar(true);
   stage.prepend(canvas); wait.hidden = true; box.classList.add("ready");
   canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); shown = false; box.classList.remove("ready"); box.classList.add("flat"); });
   fit();
@@ -433,7 +472,7 @@ async function start(box) {
   new IntersectionObserver((es) => { shown = es[es.length - 1].isIntersecting; if (shown) next(); }).observe(stage);
   document.addEventListener("visibilitychange", next);
   // for tests
-  window.arutCity = { goal, cam, draw, read, sunAt, info: city.info, stop: () => { turning = false; }, at: (h) => { hour = h; light(); } };
+  window.arutCity = { goal, cam, draw, read, sunAt, info: city.info, stop: () => soar(false), flight, at: (h) => { hour = h; light(); } };
 }
 
 const box = document.querySelector("#skyline");
