@@ -1,7 +1,8 @@
 // Central Bangkok in 3D: 4.4 × 4.4 km of real buildings under the sun of the hour chosen, with
-// their shadows, and their windows lit after dark. Loaded only when the page comes near it, and
+// their shadows, and their windows lit after dark, with Taksin Bridge over the river. Loaded only when the page comes near it, and
 // drawn only when something changes. How the data was made: ../img/3d/README.md.
 import { context, program, image, texture, small, calm } from "./gl.js";
+import { bridge, BRIDGE, TRAIN, LAMPS } from "./bridge.js";
 
 // The square, in metres of WGS 84 / UTM zone 47N. Positions in city.bin are decimetres from its
 // north-west corner, x to the east and y to the south.
@@ -11,14 +12,15 @@ const PLACES = [
   { name: "มหานคร", note: "314 ม.", e: 665245, n: 1517648, h: 314 },
   { name: "ไอคอนสยาม", e: 663295, n: 1518012, h: 45 },
   { name: "สเตททาวเวอร์", e: 664029, n: 1517438, h: 247 },
-  { name: "แม่น้ำเจ้าพระยา", e: 663478, n: 1517248, h: 0, area: true },
+  { name: "สะพานตากสิน", e: 663494, n: 1517206, h: 24 },
+  { name: "แม่น้ำเจ้าพระยา", e: 663568, n: 1517730, h: 0, area: true },
   { name: "สวนลุมพินี", e: 666678, n: 1518454, h: 0, area: true },
 ];
 const HOME = { yaw: -1.2, pitch: 0.2, dist: 0.5, x: -0.14, y: 0.06 };
-// The flight over the city, once round: across the river, about Mahanakhon, over Lumphini and back.
+// The flight over the city, once round: over Taksin Bridge, about Mahanakhon, over Lumphini and back.
 const FLIGHT = [
   HOME,
-  { yaw: -1.0, pitch: 0.14, dist: 0.3, x: -0.2, y: 0.12 },
+  { yaw: -0.6, pitch: 0.18, dist: 0.2, x: -0.32, y: 0.18 },
   { yaw: -0.6, pitch: 0.16, dist: 0.26, x: 0.03, y: 0.09 },
   { yaw: 0.5, pitch: 0.2, dist: 0.28, x: 0.06, y: 0.08 },
   { yaw: 1.5, pitch: 0.3, dist: 0.44, x: 0.12, y: 0.02 },
@@ -143,6 +145,46 @@ void main() {
   col = mix(col, vec3(.25, .85, 1.) * (.55 + .45 * face + .25 * float(roof)), chosen * .72);
   o = vec4(haze(col, at), 1.);
 }`;
+// The bridge and the railway: concrete, road, footway, track or metal, and lamplight on the road.
+const SPAN_V = `
+layout(location=0) in vec3 a; layout(location=1) in vec3 b; layout(location=2) in vec4 c;
+uniform mat4 view; uniform float mark; out vec3 at, n; out vec2 way; flat out float kind, chosen, who;
+void main() { at = a; n = b; way = c.xy; kind = c.z; who = c.w; chosen = c.w == mark ? 1. : 0.; gl_Position = view * vec4(a, 1.); }`;
+const SPAN_F = LIGHT + `
+in vec3 at, n; in vec2 way; flat in float kind, chosen; out vec4 o; uniform float tall;
+float line(float d, float wide) { float w = max(fwidth(d), .001); return clamp((wide - abs(d)) / w + .5, 0., 1.) * min(1., 2. * wide / w); }
+void main() {
+  vec3 m = normalize(n), c = vec3(.66, .65, .62);
+  float road = step(.5, kind) * step(kind, 1.5), track = step(2.5, kind) * step(kind, 3.5);
+  if (road > .5) {
+    // Three lanes of 3.25 m.
+    float t = abs(way.x);
+    float dash = smoothstep(.0, .1, abs(fract(way.y / 9.) - .5) - .16);
+    c = vec3(.25, .25, .26) + .5 * (line(t - 1.625, .08) * dash + line(t - 4.8, .08));
+  }
+  if (track > .5) c = vec3(.40, .39, .38) - .2 * line(abs(abs(way.x) - 2.) - .72, .06);
+  if (kind > 3.5) c = vec3(.42, .44, .46);
+  c = mix(c, vec3(.42, .47, .55) * (1. - .45 * road), tall * .7);
+  vec3 light = skylight * (.68 + .32 * m.y) + sunlight * max(dot(m, sun), 0.) * lit(at + m * .0005);
+  light += tall * night * vec3(.5, .54, .62) * (.7 + .3 * m.y);
+  vec3 col = c * light;
+  // On the road, a pool of light below each lamp.
+  float far = (fract(way.y / ${LAMPS}. + .5) - .5) * ${LAMPS}.;
+  float pool = mix(.5, .34 + .5 * exp(-far * far / 60.), 1. - smoothstep(.5, 5., fwidth(way.y)));
+  col += vec3(1., .60, .26) * night * pool * (kind > .5 && kind < 2.5 ? .75 : kind < .5 ? .10 + .05 * m.y : 0.);
+  col = mix(col, vec3(.25, .85, 1.) * .8, chosen * .6);
+  o = vec4(haze(col, at), 1.);
+}`;
+const SPAN_PICK_F = `flat in float who; out vec4 o; void main() { o = vec4(mod(who, 256.), floor(who / 256.), 255., 255.) / 255.; }`;
+const LAMP_V = LIGHT + `
+layout(location=0) in vec3 a; uniform mat4 view; uniform float zoom, least; out float k;
+void main() {
+  gl_Position = view * vec4(a, 1.); float size = zoom / gl_Position.w;
+  gl_PointSize = max(size, least); k = min(1., size / least + .25) * exp(-pow(distance(a, eye) * .92, 2.6)) * night;
+}`;
+const LAMP_F = `
+in float k; out vec4 o;
+void main() { float d = length(gl_PointCoord - .5) * 2.; o = vec4(vec3(1., .72, .40) * k * (pow(max(0., 1. - d), 2.) * .8 + smoothstep(.3, .1, d)), 1.); }`;
 const CAST_F = "void main() {}";
 const PICK_F = `flat in float who; out vec4 o; void main() { o = vec4(mod(who, 256.), floor(who / 256.), 255., 255.) / 255.; }`;
 const PICK_V = `
@@ -250,7 +292,8 @@ async function start(box) {
   if (!gl) { box.classList.add("flat"); return; }
   let city, plan, P;
   try {
-    P = { sky: program(gl, SKY_V, SKY_F), ground: program(gl, GROUND_V, GROUND_F), house: program(gl, HOUSE_V, HOUSE_F), cast: program(gl, PICK_V, CAST_F), pick: program(gl, PICK_V, PICK_F) };
+    P = { sky: program(gl, SKY_V, SKY_F), ground: program(gl, GROUND_V, GROUND_F), house: program(gl, HOUSE_V, HOUSE_F), cast: program(gl, PICK_V, CAST_F), pick: program(gl, PICK_V, PICK_F),
+      span: program(gl, SPAN_V, SPAN_F), spanCast: program(gl, SPAN_V, CAST_F), spanPick: program(gl, SPAN_V, SPAN_PICK_F), lamp: program(gl, LAMP_V, LAMP_F) };
     [city, plan] = await Promise.all([build(), image(`img/3d/city-ground${small ? "-s" : ""}.webp`).then((im) => texture(gl, im))]);
   } catch (e) { console.warn(e); box.classList.add("flat"); return; }
   const count = city.I.length, none = gl.createVertexArray(), houses = gl.createVertexArray();
@@ -260,6 +303,18 @@ async function start(box) {
   gl.vertexAttribPointer(0, 4, gl.UNSIGNED_SHORT, false, 20, 0); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 20, 8); gl.vertexAttribPointer(2, 2, gl.UNSIGNED_SHORT, false, 20, 12);
   for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i);
   city.V = city.I = null;
+  const made = bridge(SIDE), spans = gl.createVertexArray(), lamps = gl.createVertexArray(), parts = made.I.length, bulbs = made.lamps.length / 3;
+  gl.bindVertexArray(spans);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.V, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, made.I, gl.STATIC_DRAW);
+  [[3, 0], [3, 12], [4, 24]].forEach(([n, o], i) => { gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); gl.enableVertexAttribArray(i); });
+  gl.bindVertexArray(lamps);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.lamps, gl.STATIC_DRAW);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.enableVertexAttribArray(0);
+  city.info.set(BRIDGE, { name: "สะพานตากสิน", about: ["ช่วงข้ามแม่น้ำ 224 ม. ช่วงกลาง 92 ม.", "ใต้สะพานสูงพ้นน้ำ 12 ม."] });
+  city.info.set(TRAIN, { name: "รถไฟฟ้าบีทีเอส สายสีลม", about: ["แนวเส้นทางจากข้อมูลจริง ความสูงเป็นค่าประมาณ"] });
+  /** Draws the bridge and railway with one of their three programs. */
+  const span = (p, view) => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.view, false, view); gl.bindVertexArray(spans); gl.drawElements(gl.TRIANGLES, parts, gl.UNSIGNED_INT, 0); };
 
   // The sun's own view of the city, for the shadows.
   const S = Math.min(small ? 2048 : 3072, gl.getParameter(gl.MAX_TEXTURE_SIZE)), dark = gl.createTexture(), under = gl.createFramebuffer();
@@ -308,6 +363,7 @@ async function start(box) {
     gl.useProgram(P.cast.p); gl.uniformMatrix4fv(P.cast.u.view, false, castAt); gl.bindVertexArray(houses);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 4);
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    span(P.spanCast, castAt);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
   }
   // A narrow screen steps back a little, so more than one tower fits.
@@ -352,6 +408,13 @@ async function start(box) {
     gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
     use(P.ground); gl.drawArrays(gl.TRIANGLES, 0, 6);
     use(P.house); gl.bindVertexArray(houses); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    use(P.span); span(P.span, m);
+    if (sky.night > 0.02) {
+      const l = use(P.lamp); gl.uniform1f(l.zoom, ((5 / SIDE) * H) / (2 * half)); gl.uniform1f(l.least, 2.2 * Math.max(1, H / vh));
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+      gl.bindVertexArray(lamps); gl.drawArrays(gl.POINTS, 0, bulbs);
+      gl.depthMask(true); gl.disable(gl.BLEND);
+    }
     names(); needle.style.transform = `rotate(${cam.yaw}rad)`;
   }
   function frame(now) {
@@ -397,11 +460,13 @@ async function start(box) {
     gl.viewport(-Math.floor((x / vw) * W), -Math.floor((1 - y / vh) * H), W, H);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(P.pick.p); gl.uniformMatrix4fv(P.pick.u.view, false, m); gl.bindVertexArray(houses); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    span(P.spanPick, m);
     const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     const who = px[3] ? px[0] + px[1] * 256 : -1, b = city.info.get(who);
     mark = b ? who : -1;
-    if (b) {
+    if (b && b.about) say.replaceChildren(el("b", "", b.name), ...b.about.map((t) => el("span", "", t)));
+    else if (b) {
       const tallness = Math.round(b.top / 10).toLocaleString("en-US");
       say.replaceChildren(el("b", "", b.name || "อาคาร"), el("span", "", b.how === 0 ? `สูง ${tallness} ม.` : `สูงประมาณ ${tallness} ม.`),
         el("span", "", ["จากข้อมูลความสูงของอาคาร", "คิดจากจำนวนชั้น", "Google วัดจากภาพดาวเทียม ปี 2023", "ไม่มีข้อมูลความสูง ใช้ค่าประมาณ"][b.how]));
