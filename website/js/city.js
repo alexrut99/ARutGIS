@@ -1,32 +1,55 @@
 // Central Bangkok in 3D: 4.4 × 4.4 km of real buildings under the sun of the hour chosen, with
-// their shadows, and their windows lit after dark, with Taksin Bridge over the river. Loaded only when the page comes near it, and
-// drawn only when something changes. How the data was made: ../img/3d/README.md.
+// their shadows, their windows lit after dark, and the bridges over the river. Loaded only when the
+// page comes near it, and drawn only when something changes. How the data was made: ../img/3d/README.md.
 import { context, program, image, texture, small, calm } from "./gl.js";
-import { bridge, BRIDGE, TRAIN, LAMPS } from "./bridge.js";
+import { LAMPS } from "./spans.js";
 
 // The square, in metres of WGS 84 / UTM zone 47N. Positions in city.bin are decimetres from its
 // north-west corner, x to the east and y to the south.
-const WEST = 662782, SOUTH = 1515856, SIDE = 4400, UNIT = SIDE * 10;
-const LAT = 13.727, LON = 100.5258;
-const PLACES = [
-  { name: "มหานคร", note: "314 ม.", e: 665245, n: 1517648, h: 314 },
-  { name: "ไอคอนสยาม", e: 663295, n: 1518012, h: 45 },
-  { name: "สเตททาวเวอร์", e: 664029, n: 1517438, h: 247 },
-  { name: "สะพานตากสิน", e: 663494, n: 1517206, h: 24 },
-  { name: "แม่น้ำเจ้าพระยา", e: 663568, n: 1517730, h: 0, area: true },
-  { name: "สวนลุมพินี", e: 666678, n: 1518454, h: 0, area: true },
-];
-const HOME = { yaw: -1.2, pitch: 0.2, dist: 0.5, x: -0.14, y: 0.06 };
-// The flight over the city, once round: over Taksin Bridge, about Mahanakhon, over Lumphini and back.
-const FLIGHT = [
-  HOME,
-  { yaw: -0.6, pitch: 0.18, dist: 0.2, x: -0.32, y: 0.18 },
-  { yaw: -0.6, pitch: 0.16, dist: 0.26, x: 0.03, y: 0.09 },
-  { yaw: 0.5, pitch: 0.2, dist: 0.28, x: 0.06, y: 0.08 },
-  { yaw: 1.5, pitch: 0.3, dist: 0.44, x: 0.12, y: 0.02 },
-  { yaw: 2.9, pitch: 0.27, dist: 0.46, x: 0, y: 0.06 },
-  { yaw: 4.1, pitch: 0.22, dist: 0.5, x: -0.1, y: 0.06 },
-];
+const SIDE = 4400, UNIT = SIDE * 10;
+const LAT = 13.74, LON = 100.51;
+// The two parts of the city. `flight` goes on from `home`, once round and back.
+const SCENES = {
+  sathon: {
+    file: "city", west: 662782, south: 1515856, bridges: () => import("./bridge.js"),
+    places: [
+      { name: "มหานคร", note: "314 ม.", e: 665245, n: 1517648, h: 314 },
+      { name: "ไอคอนสยาม", e: 663295, n: 1518012, h: 45 },
+      { name: "สเตททาวเวอร์", e: 664029, n: 1517438, h: 247 },
+      { name: "สะพานตากสิน", e: 663494, n: 1517206, h: 24 },
+      { name: "แม่น้ำเจ้าพระยา", e: 663568, n: 1517730, h: 0, area: true },
+      { name: "สวนลุมพินี", e: 666678, n: 1518454, h: 0, area: true },
+    ],
+    home: { yaw: -1.2, pitch: 0.2, dist: 0.5, x: -0.14, y: 0.06 },
+    // Over Taksin Bridge, about Mahanakhon, over Lumphini and back.
+    flight: [
+      { yaw: -0.6, pitch: 0.18, dist: 0.2, x: -0.32, y: 0.18 },
+      { yaw: -0.6, pitch: 0.16, dist: 0.26, x: 0.03, y: 0.09 },
+      { yaw: 0.5, pitch: 0.2, dist: 0.28, x: 0.06, y: 0.08 },
+      { yaw: 1.5, pitch: 0.3, dist: 0.44, x: 0.12, y: 0.02 },
+      { yaw: 2.9, pitch: 0.27, dist: 0.46, x: 0, y: 0.06 },
+      { yaw: 4.1, pitch: 0.22, dist: 0.5, x: -0.1, y: 0.06 },
+    ],
+  },
+  rama8: {
+    file: "rama8", west: 659589, south: 1519818, bridges: () => import("./rama8.js"),
+    places: [
+      { name: "สะพานพระราม 8", note: "160 ม.", e: 661712, n: 1522763, h: 160 },
+      { name: "สะพานพระปิ่นเกล้า", e: 661181, n: 1521911, h: 24 },
+      { name: "สะพานกรุงธน", e: 662421, n: 1524020, h: 26 },
+      { name: "พระบรมมหาราชวัง", e: 661309, n: 1520618, h: 0, area: true },
+      { name: "แม่น้ำเจ้าพระยา", e: 661489, n: 1522268, h: 0, area: true },
+    ],
+    home: { yaw: 0.5, pitch: 0.12, dist: 0.2, x: 0, y: -0.16 },
+    flight: [
+      { yaw: 1.3, pitch: 0.16, dist: 0.17, x: 0, y: -0.16 },
+      { yaw: 2.3, pitch: 0.2, dist: 0.24, x: 0.01, y: -0.15 },
+      { yaw: 3.4, pitch: 0.2, dist: 0.24, x: 0, y: -0.14 },
+      { yaw: 4.6, pitch: 0.24, dist: 0.27, x: 0, y: -0.13 },
+      { yaw: 5.8, pitch: 0.18, dist: 0.27, x: 0, y: -0.13 },
+    ],
+  },
+};
 const LEG = 7000; // milliseconds from one to the next
 
 const LIGHT = `
@@ -48,7 +71,7 @@ vec3 haze(vec3 c, vec3 at) {
 uniform highp sampler2DShadow dark; uniform mat4 toSun; uniform float shade;
 float lit(vec3 at) {
   vec3 p = (toSun * vec4(at, 1.)).xyz * .5 + .5;
-  if (p.x < 0. || p.y < 0. || p.x > 1. || p.y > 1.) return 1.;
+  if (p.x < 0. || p.y < 0. || p.x > 1. || p.y > 1. || p.z > 1.) return 1.;
   vec2 t = 1. / vec2(textureSize(dark, 0)); float s = 0.;
   for (int i = 0; i < 4; i++) s += texture(dark, vec3(p.xy + t * (vec2(i & 1, i >> 1) - .5) * 1.4, p.z));
   return mix(1., s * .25, shade);
@@ -157,13 +180,14 @@ void main() {
   vec3 m = normalize(n), c = vec3(.66, .65, .62);
   float road = step(.5, kind) * step(kind, 1.5), track = step(2.5, kind) * step(kind, 3.5);
   if (road > .5) {
-    // Three lanes of 3.25 m.
-    float t = abs(way.x);
+    // Lanes of 3.25 m, as many as the number says.
+    float n = floor((kind - 1.) * 20. + .5), t = way.x / 3.25 + n * .5, d = (abs(fract(t + .5) - .5)) * 3.25, w = max(fwidth(way.x), .001);
     float dash = smoothstep(.0, .1, abs(fract(way.y / 9.) - .5) - .16);
-    c = vec3(.25, .25, .26) + .5 * (line(t - 1.625, .08) * dash + line(t - 4.8, .08));
+    c = vec3(.25, .25, .26) + .5 * clamp((.08 - d) / w + .5, 0., 1.) * min(1., .16 / w) * (t > .5 && t < n - .5 ? dash : 1.) * step(-.1, t) * step(t, n + .1);
   }
   if (track > .5) c = vec3(.40, .39, .38) - .2 * line(abs(abs(way.x) - 2.) - .72, .06);
-  if (kind > 3.5) c = vec3(.42, .44, .46);
+  bool gold = kind > 4.5 && kind < 5.5, tower = kind > 5.5 && kind < 6.5;
+  if (kind > 3.5) c = gold ? vec3(.86, .62, .20) : tower ? vec3(.82, .80, .75) : kind > 6.5 ? vec3(.36, .50, .43) : vec3(.42, .44, .46);
   c = mix(c, vec3(.42, .47, .55) * (1. - .45 * road), tall * .7);
   vec3 light = skylight * (.68 + .32 * m.y) + sunlight * max(dot(m, sun), 0.) * lit(at + m * .0005);
   light += tall * night * vec3(.5, .54, .62) * (.7 + .3 * m.y);
@@ -172,6 +196,11 @@ void main() {
   float far = (fract(way.y / ${LAMPS}. + .5) - .5) * ${LAMPS}.;
   float pool = mix(.5, .34 + .5 * exp(-far * far / 60.), 1. - smoothstep(.5, 5., fwidth(way.y)));
   col += vec3(1., .60, .26) * night * pool * (kind > .5 && kind < 2.5 ? .75 : kind < .5 ? .10 + .05 * m.y : 0.);
+  // The pylon is floodlit from below, its gold brightest; steel trusses catch the road's light.
+  float up = at.y * ${SIDE}.;
+  if (tower) col += vec3(1., .80, .52) * night * (.30 + .55 * exp(-up / 70.)) * (.75 + .25 * m.x);
+  if (gold) col += vec3(1., .70, .22) * night * .85;
+  if (kind > 6.5) col += vec3(.75, .85, .62) * night * .22;
   col = mix(col, vec3(.25, .85, 1.) * .8, chosen * .6);
   o = vec4(haze(col, at), 1.);
 }`;
@@ -182,6 +211,19 @@ void main() {
   gl_Position = view * vec4(a, 1.); float size = zoom / gl_Position.w;
   gl_PointSize = max(size, least); k = min(1., size / least + .25) * exp(-pow(distance(a, eye) * .92, 2.6)) * night;
 }`;
+// Cables: ribbons that face the camera and never get thinner than about a pixel, only fainter.
+const STAY_V = LIGHT + `
+layout(location=0) in vec3 a; layout(location=1) in vec3 b; layout(location=2) in float edge;
+uniform mat4 view; uniform vec2 px; uniform float zoom, least; out vec4 c;
+void main() {
+  vec4 p = view * vec4(a, 1.), q = view * vec4(a + b * .002, 1.);
+  vec2 d = (q.xy / q.w - p.xy / p.w) * px; d /= max(length(d), 1e-6);
+  float real = zoom / p.w, w = max(real, least);
+  p.xy += vec2(-d.y, d.x) * edge * w / px * p.w; gl_Position = p;
+  vec3 col = vec3(.90, .68, .26) * (skylight + sunlight * .7) + vec3(1., .70, .26) * night * (.45 + .5 * exp(-a.y * ${SIDE}. / 60.));
+  c = vec4(haze(col, a), clamp(real / least, .4, 1.));
+}`;
+const STAY_F = "in vec4 c; out vec4 o; void main() { o = c; }";
 const LAMP_F = `
 in float k; out vec4 o;
 void main() { float d = length(gl_PointCoord - .5) * 2.; o = vec4(vec3(1., .72, .40) * k * (pow(max(0., 1. - d), 2.) * .8 + smoothstep(.3, .1, d)), 1.); }`;
@@ -233,13 +275,13 @@ function ears(x, y, n, out) {
   out.push(v[0], v[1], v[2]);
 }
 
-/** Unpacks city.bin and stands the buildings up. */
-async function build() {
-  const [r, names] = await Promise.all([fetch("img/3d/city.bin"), fetch("img/3d/city-names.json").then((r) => r.json())]);
+/** Unpacks a scene's buildings and stands the buildings up. */
+async function build(file) {
+  const [r, names] = await Promise.all([fetch(`img/3d/${file}.bin`), fetch(`img/3d/${file}-names.json`).then((r) => r.json())]);
   if (!r.ok) throw new Error("can't load the buildings");
   const buf = await new Response(r.body.pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
   const [n, steps] = new Uint32Array(buf, 0, 2), b = new Uint8Array(buf, 8), all = 7 * n + 2 * steps;
-  if (b.length !== all * 2) throw new Error("city.bin has the wrong size");
+  if (b.length !== all * 2) throw new Error(`${file}.bin has the wrong size`);
   const get = (i) => b[i] | (b[all + i] << 8);
   const corners = steps + n, V = new DataView(new ArrayBuffer((steps + n) * 5 * 20)), I = [];
   const info = new Map(), roof = [], X = [], Y = [];
@@ -276,10 +318,10 @@ async function build() {
 }
 
 /** Where the flight is after `t` legs: a smooth curve through its points, turning one way. */
-function flight(t) {
-  const n = FLIGHT.length, i = Math.floor(t), f = t - i, out = {};
-  const at = (j, k) => FLIGHT[((j % n) + n) % n][k] + (k === "yaw" ? Math.floor(j / n) * 2 * Math.PI : 0);
-  for (const k in HOME) {
+function flight(legs, t) {
+  const n = legs.length, i = Math.floor(t), f = t - i, out = {};
+  const at = (j, k) => legs[((j % n) + n) % n][k] + (k === "yaw" ? Math.floor(j / n) * 2 * Math.PI : 0);
+  for (const k in legs[0]) {
     const [a, b, c, d] = [-1, 0, 1, 2].map((o) => at(i + o, k));
     out[k] = b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
   }
@@ -290,31 +332,36 @@ async function start(box) {
   const stage = box.querySelector(".stage"), say = box.querySelector(".read"), wait = box.querySelector(".wait");
   const canvas = el("canvas"), gl = context(canvas, { antialias: true, alpha: false });
   if (!gl) { box.classList.add("flat"); return; }
-  let city, plan, P;
+  let P, city, scene = SCENES[box.dataset.scene] || SCENES.sathon;
   try {
     P = { sky: program(gl, SKY_V, SKY_F), ground: program(gl, GROUND_V, GROUND_F), house: program(gl, HOUSE_V, HOUSE_F), cast: program(gl, PICK_V, CAST_F), pick: program(gl, PICK_V, PICK_F),
-      span: program(gl, SPAN_V, SPAN_F), spanCast: program(gl, SPAN_V, CAST_F), spanPick: program(gl, SPAN_V, SPAN_PICK_F), lamp: program(gl, LAMP_V, LAMP_F) };
-    [city, plan] = await Promise.all([build(), image(`img/3d/city-ground${small ? "-s" : ""}.webp`).then((im) => texture(gl, im))]);
+      span: program(gl, SPAN_V, SPAN_F), spanCast: program(gl, SPAN_V, CAST_F), spanPick: program(gl, SPAN_V, SPAN_PICK_F), lamp: program(gl, LAMP_V, LAMP_F), stay: program(gl, STAY_V, STAY_F) };
+    city = await load(scene);
   } catch (e) { console.warn(e); box.classList.add("flat"); return; }
-  const count = city.I.length, none = gl.createVertexArray(), houses = gl.createVertexArray();
-  gl.bindVertexArray(houses);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, city.V, gl.STATIC_DRAW);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, city.I, gl.STATIC_DRAW);
-  gl.vertexAttribPointer(0, 4, gl.UNSIGNED_SHORT, false, 20, 0); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 20, 8); gl.vertexAttribPointer(2, 2, gl.UNSIGNED_SHORT, false, 20, 12);
-  for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i);
-  city.V = city.I = null;
-  const made = bridge(SIDE), spans = gl.createVertexArray(), lamps = gl.createVertexArray(), parts = made.I.length, bulbs = made.lamps.length / 3;
-  gl.bindVertexArray(spans);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.V, gl.STATIC_DRAW);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, made.I, gl.STATIC_DRAW);
-  [[3, 0], [3, 12], [4, 24]].forEach(([n, o], i) => { gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); gl.enableVertexAttribArray(i); });
-  gl.bindVertexArray(lamps);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.lamps, gl.STATIC_DRAW);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.enableVertexAttribArray(0);
-  city.info.set(BRIDGE, { name: "สะพานตากสิน", about: ["ช่วงข้ามแม่น้ำ 224 ม. ช่วงกลาง 92 ม.", "ใต้สะพานสูงพ้นน้ำ 12 ม."] });
-  city.info.set(TRAIN, { name: "รถไฟฟ้าบีทีเอส สายสีลม", about: ["แนวเส้นทางจากข้อมูลจริง ความสูงเป็นค่าประมาณ"] });
-  /** Draws the bridge and railway with one of their three programs. */
-  const span = (p, view) => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.view, false, view); gl.bindVertexArray(spans); gl.drawElements(gl.TRIANGLES, parts, gl.UNSIGNED_INT, 0); };
+  const none = gl.createVertexArray();
+
+  /** Fetches a scene, builds it and hands it to the graphics card. */
+  async function load(scene) {
+    const [houses, plan, made] = await Promise.all([build(scene.file), image(`img/3d/${scene.file}-ground${small ? "-s" : ""}.webp`), scene.bridges().then((m) => m.make(SIDE))]);
+    const kept = [], c = { info: houses.info, count: houses.I.length, parts: made.I.length, bulbs: made.lamps.length / 3, cables: made.stays.length / 7 };
+    const array = (parts, type, size, index) => {
+      const v = gl.createVertexArray(); gl.bindVertexArray(v); kept.push(() => gl.deleteVertexArray(v));
+      for (const [target, data] of [[gl.ARRAY_BUFFER, parts], [gl.ELEMENT_ARRAY_BUFFER, index]]) if (data) { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); kept.push(() => gl.deleteBuffer(b)); }
+      type.forEach(([n, kind, whole, at], i) => { gl.vertexAttribPointer(i, n, kind, whole, size, at); gl.enableVertexAttribArray(i); });
+      return v;
+    };
+    c.houses = array(houses.V, [[4, gl.UNSIGNED_SHORT, false, 0], [4, gl.BYTE, true, 8], [2, gl.UNSIGNED_SHORT, false, 12]], 20, houses.I);
+    c.spans = array(made.V, [[3, gl.FLOAT, false, 0], [3, gl.FLOAT, false, 12], [4, gl.FLOAT, false, 24]], 40, made.I);
+    c.lamps = array(made.lamps, [[3, gl.FLOAT, false, 0]], 12);
+    c.stays = array(made.stays, [[3, gl.FLOAT, false, 0], [3, gl.FLOAT, false, 12], [1, gl.FLOAT, false, 24]], 28);
+    gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE0); c.plan = texture(gl, plan); kept.push(() => gl.deleteTexture(c.plan));
+    for (const [who, name, ...about] of made.about) c.info.set(who, { name, about });
+    c.drop = () => kept.forEach((f) => f());
+    return c;
+  }
+  /** Draws the bridges and railway with one of their three programs. */
+  const span = (p, view) => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.view, false, view); gl.bindVertexArray(city.spans); gl.drawElements(gl.TRIANGLES, city.parts, gl.UNSIGNED_INT, 0); };
 
   // The sun's own view of the city, for the shadows.
   const S = Math.min(small ? 2048 : 3072, gl.getParameter(gl.MAX_TEXTURE_SIZE)), dark = gl.createTexture(), under = gl.createFramebuffer();
@@ -329,7 +376,8 @@ async function start(box) {
   gl.activeTexture(gl.TEXTURE0); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
 
   const range = box.querySelector("#hour"), clock = box.querySelector("output"), play = box.querySelector("[data-play]"), fly = box.querySelector("[data-fly]");
-  const cam = { ...HOME }, goal = { ...HOME };
+  const cam = { ...scene.home }, goal = { ...scene.home };
+  let legs = [scene.home, ...scene.flight];
   let W = 1, H = 1, vw = 1, vh = 1, m, eye, axes, half, sky, castAt = null, tall = 0, mark = -1;
   let flying = !calm.matches, flown = 0, away = 0, playing = false, shown = false, queued = 0, before = 0;
   // Opens a little after today's sunset, when the lamps come on.
@@ -360,9 +408,9 @@ async function start(box) {
     castAt = [x[0] * s[0], y[0] * s[1], z[0] * s[2], 0, x[1] * s[0], y[1] * s[1], z[1] * s[2], 0, x[2] * s[0], y[2] * s[1], z[2] * s[2], 0, t[0], t[1], t[2], 1];
     if (!sky.shade) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, under); gl.viewport(0, 0, S, S); gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(P.cast.p); gl.uniformMatrix4fv(P.cast.u.view, false, castAt); gl.bindVertexArray(houses);
+    gl.useProgram(P.cast.p); gl.uniformMatrix4fv(P.cast.u.view, false, castAt); gl.bindVertexArray(city.houses);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 4);
-    gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, city.count, gl.UNSIGNED_INT, 0);
     span(P.spanCast, castAt);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
   }
@@ -377,10 +425,12 @@ async function start(box) {
     const t = [-dot(x, eye), -dot(y, eye), -dot(z, eye)];
     m = [x[0] * s, y[0] * f, z[0] * A, -z[0], x[1] * s, y[1] * f, z[1] * A, -z[1], x[2] * s, y[2] * f, z[2] * A, -z[2], t[0] * s, t[1] * f, t[2] * A + B, -t[2]];
   }
-  const tags = PLACES.map((s) => {
+  let tags = [];
+  const label = () => { tags.forEach((g) => g.t.remove()); tags = scene.places.map((s) => {
     const t = el("span", s.area ? "tag area" : "tag"), w = el("em"); w.append(el("b", "", s.name)); if (s.note) w.append(" " + s.note); t.append(w); stage.append(t);
-    return { t, w: [(s.e - WEST) / SIDE - 0.5, s.h / SIDE + 0.002, 0.5 - (s.n - SOUTH) / SIDE], wide: 0 };
-  });
+    return { t, w: [(s.e - scene.west) / SIDE - 0.5, s.h / SIDE + 0.002, 0.5 - (s.n - scene.south) / SIDE], wide: 0 };
+  }); };
+  label();
   function names() {
     const taken = [];
     for (const g of tags) {
@@ -407,21 +457,26 @@ async function start(box) {
     const u = use(P.sky); gl.uniform3fv(u.ax, axes.x); gl.uniform3fv(u.ay, axes.y); gl.uniform3fv(u.az, axes.z); gl.uniform2f(u.half_, half * (vw / vh), half);
     gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
     use(P.ground); gl.drawArrays(gl.TRIANGLES, 0, 6);
-    use(P.house); gl.bindVertexArray(houses); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    use(P.house); gl.bindVertexArray(city.houses); gl.drawElements(gl.TRIANGLES, city.count, gl.UNSIGNED_INT, 0);
     use(P.span); span(P.span, m);
+    gl.enable(gl.BLEND); gl.depthMask(false);
+    if (city.cables) {
+      const l = use(P.stay); gl.uniform2f(l.px, W / 2, H / 2); gl.uniform1f(l.zoom, ((0.12 / SIDE) * H) / (2 * half)); gl.uniform1f(l.least, 0.6 * Math.max(1, H / vh));
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(city.stays); gl.drawArrays(gl.TRIANGLES, 0, city.cables);
+    }
     if (sky.night > 0.02) {
       const l = use(P.lamp); gl.uniform1f(l.zoom, ((5 / SIDE) * H) / (2 * half)); gl.uniform1f(l.least, 2.2 * Math.max(1, H / vh));
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
-      gl.bindVertexArray(lamps); gl.drawArrays(gl.POINTS, 0, bulbs);
-      gl.depthMask(true); gl.disable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.bindVertexArray(city.lamps); gl.drawArrays(gl.POINTS, 0, city.bulbs);
     }
+    gl.depthMask(true); gl.disable(gl.BLEND);
     names(); needle.style.transform = `rotate(${cam.yaw}rad)`;
   }
   function frame(now) {
     queued = 0;
     if (!shown || document.hidden) { before = 0; return; }
     const dt = before ? Math.min(60, now - before) : 16; before = now;
-    if (flying) { flown += dt / LEG; Object.assign(goal, flight(flown)); }
+    if (flying) { flown += dt / LEG; Object.assign(goal, flight(legs, flown)); }
     if (playing) { hour += dt * 0.0009; if (hour > +range.max) hour = +range.min; light(); }
     const k = 1 - Math.exp(-dt / 90); let moving = flying || playing;
     for (const n in cam) { const d = goal[n] - cam[n]; if (Math.abs(d) > 1e-4) { cam[n] += d * (calm.matches ? 1 : k); moving = true; } else cam[n] = goal[n]; }
@@ -440,9 +495,9 @@ async function start(box) {
   /** Starts or stops the flight; it goes on from the point on its way nearest to the camera. */
   function soar(on) {
     if (on) {
-      const turn = 2 * Math.PI, n = FLIGHT.length; let best = 9;
-      for (let t = 0; t < n; t += 0.1) { const p = flight(t), w = p.yaw - goal.yaw, d = Math.hypot(p.x - goal.x, p.y - goal.y) + Math.abs(w - Math.round(w / turn) * turn) * 0.3; if (d < best) { best = d; flown = t; } }
-      const w = Math.round((flight(flown).yaw - cam.yaw) / turn) * turn; cam.yaw += w; goal.yaw += w;
+      const turn = 2 * Math.PI, n = legs.length; let best = 9;
+      for (let t = 0; t < n; t += 0.1) { const p = flight(legs, t), w = p.yaw - goal.yaw, d = Math.hypot(p.x - goal.x, p.y - goal.y) + Math.abs(w - Math.round(w / turn) * turn) * 0.3; if (d < best) { best = d; flown = t; } }
+      const w = Math.round((flight(legs, flown).yaw - cam.yaw) / turn) * turn; cam.yaw += w; goal.yaw += w;
     }
     flying = on; fly.setAttribute("aria-pressed", on); fly.textContent = on ? "หยุดบิน" : "บินชมเมือง"; next();
   }
@@ -459,7 +514,7 @@ async function start(box) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, one);
     gl.viewport(-Math.floor((x / vw) * W), -Math.floor((1 - y / vh) * H), W, H);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(P.pick.p); gl.uniformMatrix4fv(P.pick.u.view, false, m); gl.bindVertexArray(houses); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    gl.useProgram(P.pick.p); gl.uniformMatrix4fv(P.pick.u.view, false, m); gl.bindVertexArray(city.houses); gl.drawElements(gl.TRIANGLES, city.count, gl.UNSIGNED_INT, 0);
     span(P.spanPick, m);
     const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
@@ -509,9 +564,9 @@ async function start(box) {
   const needle = box.querySelector(".north i"), turn = 2 * Math.PI;
   const acts = {
     in: () => (goal.dist *= 0.75), out: () => (goal.dist /= 0.75),
-    tilt: () => (goal.pitch = goal.pitch > 1.1 ? HOME.pitch : 1.5),
+    tilt: () => (goal.pitch = goal.pitch > 1.1 ? scene.home.pitch : 1.5),
     north: () => (goal.yaw = Math.round(goal.yaw / turn) * turn),
-    home: () => Object.assign(goal, HOME, { yaw: HOME.yaw + Math.round((goal.yaw - HOME.yaw) / turn) * turn }),
+    home: () => Object.assign(goal, scene.home, { yaw: scene.home.yaw + Math.round((goal.yaw - scene.home.yaw) / turn) * turn }),
   };
   box.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => { acts[b.dataset.do](); change(); }));
   const full = box.querySelector("[data-full]");
@@ -525,6 +580,20 @@ async function start(box) {
   const run = (on) => { playing = on; play.setAttribute("aria-pressed", on); play.textContent = on ? "หยุด" : "เล่นทั้งวัน"; next(); };
   play.addEventListener("click", () => run(!playing));
   fly.addEventListener("click", () => soar(!flying));
+  // The other part of the city takes this one's place once it is ready.
+  let wanted = null;
+  const visit = async (b) => {
+    const to = SCENES[b.dataset.scene]; if (wanted === to || (!wanted && scene === to)) return;
+    wanted = to; wait.hidden = false; let fresh;
+    try { fresh = await load(to); } catch (e) { console.warn(e); if (wanted === to) { wanted = null; wait.hidden = true; } return; }
+    if (wanted !== to) { fresh.drop(); return; }
+    city.drop(); city = fresh; scene = to; wanted = null; mark = -1; castAt = null; wait.hidden = true;
+    legs = [scene.home, ...scene.flight]; Object.assign(cam, scene.home); Object.assign(goal, scene.home); flown = 0;
+    box.querySelectorAll("[data-scene]").forEach((o) => o.setAttribute("aria-pressed", o === b));
+    say.replaceChildren(el("span", "", "แตะที่ตึกหรือสะพานเพื่อดูข้อมูล"));
+    label(); next();
+  };
+  box.querySelectorAll("button[data-scene]").forEach((b) => b.addEventListener("click", () => visit(b)));
   addEventListener("scroll", approach, { passive: true });
   range.addEventListener("input", () => { if (playing) run(false); hour = +range.value; light(); next(); });
 
@@ -537,7 +606,7 @@ async function start(box) {
   new IntersectionObserver((es) => { shown = es[es.length - 1].isIntersecting; if (shown) next(); }).observe(stage);
   document.addEventListener("visibilitychange", next);
   // for tests
-  window.arutCity = { goal, cam, draw, read, sunAt, info: city.info, stop: () => soar(false), flight, at: (h) => { hour = h; light(); } };
+  window.arutCity = { goal, cam, draw, read, sunAt, get info() { return city.info; }, stop: () => soar(false), flight: (t) => flight(legs, t), at: (h) => { hour = h; light(); } };
 }
 
 const box = document.querySelector("#skyline");

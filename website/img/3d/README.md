@@ -27,3 +27,20 @@ Taksin Bridge and the BTS Silom Line are built in `js/bridge.js`:
   3.25 m and a footway of 1.6 m, and 12 m clear above the water.
 - Estimated: the depth and curve of the girders, the shape of the piers, the spacing of those on
   land, the street lamps, and the railway's height, width and piers.
+
+## The scene round Rama VIII Bridge
+
+`rama8.bin`, `rama8-names.json` and `rama8-ground*.webp` are the same, 4.4 × 4.4 km further up the
+river, from the same sources. 987 buildings there have a guessed height. `rama8-roads.json` has the
+raised roads and the MRT Blue Line as [name, lanes, then x, y and height of each point], in metres
+from the north-west corner; where they run is from the map data, and the heights are estimated from
+the distance to where each meets the ground. The bridges are built in `js/rama8.js`:
+
+- Rama VIII: [475 m long, a river span of 300 m, an upside-down Y of 160 m, 28 pairs of cables over
+  the river and 28 behind, 10.4 m clear](https://en.wikipedia.org/wiki/Rama_VIII_Bridge); [29.2 m
+  wide with 5.3 m footways, and a golden lotus bud on
+  top](https://www.roadsbridges.com/bridges/article/10583098/soaring-on-the-feet-of-an-elephant).
+- [Phra Pin-klao and Krung Thon](https://www.lib.ru.ac.th/journal2/?p=18449): 83 + 110 + 83 m,
+  26.6 m wide and 11.5 m clear; six steel trusses of 366 m together, 7.5 m clear.
+- Estimated: where the cables are fixed, where the pylon's legs meet, the outline of the trusses,
+  the width of Krung Thon Bridge, girders, piers and lamps.
