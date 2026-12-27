@@ -527,6 +527,8 @@ async function start(box) {
   }
   function draw() {
     aim(); if (!castAt) shadows();
+    // Loading another area, even one then left, changes what is bound.
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, city.plan);
     gl.clear(gl.DEPTH_BUFFER_BIT); gl.bindVertexArray(none);
     const u = use(P.sky); gl.uniform3fv(u.ax, axes.x); gl.uniform3fv(u.ay, axes.y); gl.uniform3fv(u.az, axes.z); gl.uniform2f(u.half_, half * (vw / vh), half);
     gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
