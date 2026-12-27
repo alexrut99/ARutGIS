@@ -252,6 +252,8 @@ h2,.big h3{text-wrap:balance}
 .map3d button[aria-pressed=true],.seg button[aria-pressed=true]{background:#e6f1ff;color:#0a1730;border-color:#e6f1ff}
 .bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 14px;background:#0a1529;border-top:1px solid #1d3558}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
+.pick{position:relative;display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#0a1529;border-bottom:1px solid #1d3558}
+.pick button{flex:none;min-height:44px;padding:0 15px;border-radius:11px}
 .bar button,.seg button{min-height:44px;padding:0 15px;border-radius:11px}
 .rise{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:15px;min-height:44px}
 .rise input{width:110px;accent-color:var(--sky)}
@@ -357,14 +359,22 @@ footer a{color:var(--mute)}
 <section class="band" id="city">
   <div class="in">
     <div class="head">
-      <div><span class="kick">เมือง 3 มิติ</span><h2><span class="k">กลางกรุงเทพฯ</span> <span class="k">ตึกจากข้อมูลจริง</span></h2></div>
-      <p class="lead">อาคารราว 30,000 หลังในพื้นที่ 4.4 × 4.4 กม. ตั้งแต่ริมเจ้าพระยาถึงสวนลุมพินี เลื่อนเวลาดูแดดกับเงาตึกตามดวงอาทิตย์ของวันนี้ พอค่ำไฟในตึกก็เปิด แตะตึกไหนก็ดูความสูงได้ ใน ARutGIS ก็ยกตึกในพื้นที่ของคุณเองได้ด้วยเครื่องมือ “อาคาร 3 มิติ” (แดดตามเวลาและไฟกลางคืนมีเฉพาะบนหน้านี้ ยังไม่มีในโปรแกรม)</p>
+      <div><span class="kick">เมือง 3 มิติ</span><h2><span class="k">สะพานข้ามเจ้าพระยา</span> <span class="k">ในเมืองจากข้อมูลจริง</span></h2></div>
+      <p class="lead">เลือกสะพานแล้วบินชมรอบ ๆ ได้เลย แต่ละย่านกว้าง 4.4 × 4.4 กม. มีอาคารนับหมื่นหลัง เลื่อนเวลาดูแดดกับเงาตามดวงอาทิตย์ของวันนี้ พอค่ำไฟก็เปิด แตะที่สะพานหรือตึกเพื่อดูข้อมูล ใน ARutGIS ก็ยกตึกในพื้นที่ของคุณเองได้ด้วยเครื่องมือ “อาคาร 3 มิติ” (แดดตามเวลาและไฟกลางคืนมีเฉพาะบนหน้านี้ ยังไม่มีในโปรแกรม)</p>
     </div>
     <div class="map3d" id="skyline" data-legend="sun">
-      <div class="stage" tabindex="0" role="group" aria-label="แผนที่ตึก 3 มิติกลางกรุงเทพฯ ใช้ปุ่มลูกศรหมุน ปุ่มบวกลบซูม">
+      <div class="pick" role="group" aria-label="เลือกสะพาน">
+        <button type="button" data-scene="sathon" aria-pressed="true">ตากสิน</button>
+        <button type="button" data-scene="rama8" aria-pressed="false">พระราม 8</button>
+        <button type="button" data-scene="bhumibol" aria-pressed="false">ภูมิพล</button>
+        <button type="button" data-scene="rama9" aria-pressed="false">พระราม 9</button>
+        <button type="button" data-scene="kanchana" aria-pressed="false">กาญจนาภิเษก</button>
+        <button type="button" data-scene="phut" aria-pressed="false">สะพานพุทธ</button>
+      </div>
+      <div class="stage" tabindex="0" role="group" aria-label="แผนที่ 3 มิติของตึกและสะพานริมเจ้าพระยา ใช้ปุ่มลูกศรหมุน ปุ่มบวกลบซูม">
         <img class="flatpic" src="img/3d/city-still.webp" width="1400" height="800" loading="lazy" decoding="async" alt="ตึก 3 มิติกลางกรุงเทพฯ ยามค่ำ ริมแม่น้ำเจ้าพระยา">
         <div class="wait">กำลังโหลดเมือง 3 มิติ…</div>
-        <div class="read" aria-live="polite"><span>แตะที่ตึกเพื่อดูความสูง</span></div>
+        <div class="read" aria-live="polite"><span>แตะที่ตึกหรือสะพานเพื่อดูข้อมูล</span></div>
         <div class="side">
           <button type="button" data-do="in" aria-label="ซูมเข้า">+</button>
           <button type="button" data-do="out" aria-label="ซูมออก">−</button>
@@ -386,7 +396,7 @@ footer a{color:var(--mute)}
       </div>
     </div>
     <p class="how"><span class="t">ลากซ้าย-ขวาเพื่อหมุน กางสองนิ้วเพื่อซูม กด “เต็มจอ” แล้วใช้นิ้วเดียวเอียงมุมได้ด้วย</span><span class="m">ลากเพื่อหมุนและเอียง ล้อเมาส์เพื่อซูม (คลิกที่แผนที่ก่อน) กด Shift แล้วลากเพื่อเลื่อน</span></p>
-    <p class="note">รูปอาคาร ถนน และแม่น้ำ: <a href="https://overturemaps.org">Overture Maps Foundation</a> รุ่น 2026-12-16.0 · © <a href="https://www.openstreetmap.org/copyright">ผู้ร่วมสร้าง OpenStreetMap</a> (ODbL) · Microsoft · Google Open Buildings (CC BY 4.0) · ความสูงมาจากข้อมูลอาคารหรือจำนวนชั้น 6,142 หลัง จากภาพดาวเทียมโดย Google Open Buildings 2.5D (CC BY 4.0) 23,158 หลัง อีก 839 หลังไม่มีข้อมูล จึงใช้ค่าประมาณ · สะพานตากสินสร้างตามแนวจริงและ<a href="https://www.lib.ru.ac.th/journal/bangkok/kingtaksin.html">ขนาดที่เผยแพร่</a> ส่วนรูปทรงตอม่อ เสาไฟ และความสูงทางรถไฟฟ้าเป็นค่าประมาณ · สีตึกและไฟเป็นภาพจำลอง</p>
+    <p class="note">รูปอาคาร ถนน และแม่น้ำ: <a href="https://overturemaps.org">Overture Maps Foundation</a> รุ่น 2026-12-16.0 · © <a href="https://www.openstreetmap.org/copyright">ผู้ร่วมสร้าง OpenStreetMap</a> (ODbL) · Microsoft · Google Open Buildings (CC BY 4.0) · ความสูงอาคารส่วนใหญ่จาก Google Open Buildings 2.5D (CC BY 4.0) บางหลังเป็นค่าประมาณ แตะที่ตึกเพื่อดูที่มา · ขนาดสะพาน: <a href="https://www.lib.ru.ac.th/journal/bangkok/kingtaksin.html">ตากสิน</a>, <a href="https://en.wikipedia.org/wiki/Rama_VIII_Bridge">พระราม 8</a>, <a href="https://www.lib.ru.ac.th/journal2/?p=18449">พระปิ่นเกล้า กรุงธน พระปกเกล้า และพระราม 9</a>, <a href="https://www.thansettakij.com/property/107581">ภูมิพล</a>, <a href="https://www.thaipbs.or.th/now/content/2176">ทศมราชัน</a>, <a href="https://www.researchgate.net/publication/233494043_Kanchanapisek_Bridge_Over_the_Chao_Phraya_River_Thailand">กาญจนาภิเษก</a>, <a href="https://museumlinks.museumsiam.org/view-resource.php?l_id=73">สะพานพุทธ</a> · รูปทรงเสาและตอม่อ โครงเหล็ก จุดยึดสายเคเบิล เสาไฟ และความสูงทางยกระดับเป็นค่าประมาณ · สีตึกและไฟเป็นภาพจำลอง</p>
   </div>
 </section>
 
