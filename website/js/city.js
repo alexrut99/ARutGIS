@@ -121,6 +121,61 @@ const SCENES = {
       { yaw: 5.7, pitch: 0.18, dist: 0.17, x: 0, y: 0.05 },
     ],
   },
+  arun: {
+    file: "phut", up: 0.0085, near: 0.03, west: 659766, south: 1517441, bridges: () => import("./phut.js"),
+    places: [
+      { name: "วัดอรุณ", note: "81.85 ม.", e: 660981, n: 1519878, h: 84 },
+      { name: "วัดโพธิ์", e: 661358, n: 1520161, h: 44 },
+      { name: "วัดพระแก้ว", e: 661366, n: 1520756, h: 42 },
+      { name: "สะพานพุทธ", e: 661921, n: 1519395, h: 20 },
+      { name: "แม่น้ำเจ้าพระยา", e: 661096, n: 1520141, h: 0, area: true },
+    ],
+    home: { yaw: 1.15, pitch: 0.13, dist: 0.055, x: -0.224, y: -0.054 },
+    flight: [
+      { yaw: 1.9, pitch: 0.2, dist: 0.05, x: -0.224, y: -0.054 },
+      { yaw: 2.8, pitch: 0.3, dist: 0.055, x: -0.224, y: -0.054 },
+      { yaw: 3.9, pitch: 0.24, dist: 0.05, x: -0.224, y: -0.054 },
+      { yaw: 5.0, pitch: 0.2, dist: 0.055, x: -0.224, y: -0.054 },
+      { yaw: 6.3, pitch: 0.18, dist: 0.06, x: -0.222, y: -0.056 },
+    ],
+  },
+  kaew: {
+    file: "phut", up: 0.004, near: 0.03, west: 659766, south: 1517441, bridges: () => import("./phut.js"),
+    places: [
+      { name: "วัดพระแก้ว", e: 661366, n: 1520756, h: 42 },
+      { name: "พระที่นั่งจักรี", e: 661233, n: 1520584, h: 48 },
+      { name: "วัดโพธิ์", e: 661358, n: 1520161, h: 44 },
+      { name: "วัดอรุณ", note: "81.85 ม.", e: 660981, n: 1519878, h: 84 },
+      { name: "แม่น้ำเจ้าพระยา", e: 661096, n: 1520141, h: 0, area: true },
+    ],
+    home: { yaw: -0.55, pitch: 0.36, dist: 0.05, x: -0.136, y: -0.248 },
+    flight: [
+      { yaw: 0.4, pitch: 0.36, dist: 0.05, x: -0.136, y: -0.248 },
+      { yaw: 1.1, pitch: 0.36, dist: 0.09, x: -0.15, y: -0.22 },
+      { yaw: 2.2, pitch: 0.36, dist: 0.075, x: -0.135, y: -0.13 },
+      { yaw: 3.3, pitch: 0.36, dist: 0.055, x: -0.135, y: -0.125 },
+      { yaw: 4.5, pitch: 0.45, dist: 0.11, x: -0.14, y: -0.19 },
+    ],
+  },
+  thong: {
+    file: "phut", up: 0.006, near: 0.03, west: 659766, south: 1517441, bridges: () => import("./phut.js"),
+    places: [
+      { name: "ภูเขาทอง", note: "76.5 ม.", e: 662898, n: 1521013, h: 79 },
+      { name: "โลหะปราสาท", note: "36 ม.", e: 662628, n: 1521121, h: 38 },
+      { name: "เสาชิงช้า", e: 662310, n: 1520787, h: 23 },
+      { name: "วัดสุทัศน์", e: 662291, n: 1520700, h: 32 },
+      { name: "วัดพระแก้ว", e: 661366, n: 1520756, h: 42 },
+    ],
+    home: { yaw: 0.9, pitch: 0.2, dist: 0.05, x: 0.212, y: -0.312 },
+    flight: [
+      { yaw: 1.9, pitch: 0.24, dist: 0.05, x: 0.205, y: -0.316 },
+      { yaw: 2.7, pitch: 0.36, dist: 0.07, x: 0.18, y: -0.325 },
+      { yaw: 3.7, pitch: 0.38, dist: 0.05, x: 0.15, y: -0.333 },
+      { yaw: 4.6, pitch: 0.38, dist: 0.09, x: 0.1, y: -0.28 },
+      { yaw: 5.5, pitch: 0.32, dist: 0.045, x: 0.077, y: -0.256 },
+      { yaw: 6.4, pitch: 0.34, dist: 0.11, x: 0.15, y: -0.29 },
+    ],
+  },
 };
 const LEG = 7000; // milliseconds from one to the next
 
@@ -260,6 +315,14 @@ void main() {
   if (track > .5) c = vec3(.40, .39, .38) - .2 * line(abs(abs(way.x) - 2.) - .72, .06);
   bool gold = kind > 4.5 && kind < 5.5, tower = kind > 5.5 && kind < 6.5;
   if (kind > 3.5) c = gold ? vec3(.86, .62, .20) : tower ? vec3(.82, .80, .75) : kind > 8.5 ? vec3(.88, .70, .18) : kind > 7.5 ? vec3(.17, .36, .16) : kind > 6.5 ? vec3(.36, .50, .43) : vec3(.42, .44, .46);
+  bool painted = kind > 99.;
+  if (painted) {
+    // Temples: three numbers of 0 to 31, and whether it is set with small tiles.
+    float k = kind - 100., tile = step(32768., k); k -= tile * 32768.;
+    c = pow(vec3(floor(k / 1024.), mod(floor(k / 32.), 32.), mod(k, 32.)) / 31., vec3(1.25));
+    vec2 q = way / .45; float sharp = clamp(1.6 - length(fwidth(q)), 0., 1.);
+    c *= 1. + tile * sharp * (hash(floor(q)) - .5) * .32;
+  }
   c = mix(c, vec3(.42, .47, .55) * (1. - .45 * road), tall * .7);
   vec3 light = skylight * (.68 + .32 * m.y) + sunlight * max(dot(m, sun), 0.) * lit(at + m * .0005);
   light += tall * night * vec3(.5, .54, .62) * (.7 + .3 * m.y);
@@ -271,10 +334,11 @@ void main() {
   // The pylon is floodlit from below, its gold brightest; steel trusses catch the road's light.
   float up = at.y * ${SIDE}.;
   if (tower) col += vec3(1., .80, .52) * night * (.30 + .55 * exp(-up / 70.)) * (.75 + .25 * m.x);
+  if (painted) col += c * vec3(1., .74, .44) * night * (.5 + .5 * exp(-up / 60.)) * (.85 + .15 * m.x) * (1. - .45 * max(m.y, 0.));
   if (gold) col += vec3(1., .70, .22) * night * .85;
   if (kind > 6.5 && kind < 7.5) col += vec3(.75, .85, .62) * night * .22;
   if (kind > 7.5 && kind < 8.5) col += vec3(.45, .55, .25) * night * .2;
-  if (kind > 8.5) col += vec3(1., .74, .22) * night * (.25 + .5 * exp(-max(up - 45., 0.) / 60.));
+  if (kind > 8.5 && !painted) col += vec3(1., .74, .22) * night * (.25 + .5 * exp(-max(up - 45., 0.) / 60.));
   col = mix(col, vec3(.25, .85, 1.) * .8, chosen * .6);
   o = vec4(haze(col, at), 1.);
 }`;
@@ -491,7 +555,7 @@ async function start(box) {
   // A narrow screen steps back a little, so more than one tower fits.
   const narrow = () => Math.max(1, 1.15 / Math.max(0.9, vw / vh));
   function aim() {
-    const target = [cam.x, 0.022, cam.y], back = cam.dist * narrow() * (1 + 0.8 * away), pitch = Math.min(1.5, cam.pitch + 0.3 * away);
+    const target = [cam.x, scene.up ?? 0.022, cam.y], back = cam.dist * narrow() * (1 + 0.8 * away), pitch = Math.min(1.5, cam.pitch + 0.3 * away);
     eye = [target[0] + back * Math.cos(pitch) * Math.sin(cam.yaw), Math.max(0.006, target[1] + back * Math.sin(pitch)), target[2] + back * Math.cos(pitch) * Math.cos(cam.yaw)];
     const z = unit(sub(eye, target)), x = unit(cross([0, 1, 0], z)), y = cross(z, x);
     axes = { x, y, z }; half = Math.tan((36 * Math.PI) / 360);
@@ -564,7 +628,7 @@ async function start(box) {
     W = canvas.width = Math.round(vw * d); H = canvas.height = Math.round(vh * d);
     gl.viewport(0, 0, W, H); draw(); next();
   }
-  const limit = () => { goal.pitch = clamp(goal.pitch, 0.07, 1.5); goal.dist = clamp(goal.dist, 0.09, 1.3); goal.x = clamp(goal.x, -0.46, 0.46); goal.y = clamp(goal.y, -0.46, 0.46); };
+  const limit = () => { goal.pitch = clamp(goal.pitch, 0.07, 1.5); goal.dist = clamp(goal.dist, scene.near ?? 0.09, 1.3); goal.x = clamp(goal.x, -0.46, 0.46); goal.y = clamp(goal.y, -0.46, 0.46); };
   const change = () => { if (flying) soar(false); limit(); next(); };
   /** Starts or stops the flight; it goes on from the point on its way nearest to the camera. */
   function soar(on) {

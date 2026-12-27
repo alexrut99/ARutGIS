@@ -2,6 +2,7 @@
 // the 3D city. Which sizes are published and which estimated: ../img/3d/README.md.
 import { path, girder, slope, CONCRETE, FOOT, STEEL, GREEN } from "./spans.js";
 import { scene, deck, ROUGH } from "./roads.js";
+import { temples } from "./temples.js";
 
 const PHUT = 65001, POKKLAO = 65002, GARDEN = 65003, RAIL = 65004, ROADS = 65010; // when tapped
 
@@ -52,7 +53,9 @@ export async function make(side) {
     sweep(line, at, () => [[-4.2, top, -1.3, top, GREEN], [-1.3, top, 1.3, top, FOOT], [1.3, top, 4.2, top, GREEN], [-4.2, top + 1, -4.2, top, CONCRETE], [-4.4, top - 1.6, -4.4, top + 1, CONCRETE], [4.2, top, 4.2, top + 1, CONCRETE], [4.4, top + 1, 4.4, top - 1.6, CONCRETE], [4.4, top - 1.6, -4.4, top - 1.6, CONCRETE]], who);
     for (const d of [-106, -50, 50, 106]) block(line, line.mid + d, 1.3, -2, 2, 0, top - 1.5, CONCRETE, who);
   }
+  const old = await temples(kit);
   return kit.done([
+    ...old,
     [PHUT, "สะพานพระพุทธยอดฟ้า (สะพานพุทธ)", "โครงเหล็กยาว 229.76 ม. กว้าง 16.68 ม.", "ใต้สะพานสูงพ้นน้ำ 7.3 ม."],
     [POKKLAO, "สะพานพระปกเกล้า", "ช่วงข้ามแม่น้ำ 56 + 100 + 56 ม.", "ใต้สะพานสูงพ้นน้ำ 8.9 ม."],
     [GARDEN, "สวนลอยฟ้าเจ้าพระยา", ROUGH], [RAIL, "ทางรถไฟฟ้า", ROUGH],
