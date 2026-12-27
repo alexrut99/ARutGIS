@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Writes the lesson pages, and the row of lessons on the front page, from lessons.json.
 
-When a clip goes up on YouTube, put its video id in that lesson's "youtube" and run
-`python3 website/lessons/build.py`, then commit what changed.
+Run `python3 website/lessons/build.py` after a change to lessons.json, then commit what changed.
+
+Clips appear by themselves: `--published` first fills each empty "youtube" with the channel's
+public clip whose title says "สอน ARutGIS ตอนที่ N". The Pages workflow builds the site that way,
+and `--new` tells lesson-clips.yml whether there is a clip the live site doesn't have yet. An id
+written in lessons.json is never replaced.
 """
 import json
 import pathlib
 import re
+import sys
+import urllib.request
 from html import escape as h
 
 HERE = pathlib.Path(__file__).resolve().parent
 HOME = HERE.parent / "index.html"
 SITE = "https://alexrut99.github.io/ARutGIS/home/"
 CHANNEL = "https://www.youtube.com/@arutgis_th"
+UPLOADS = "UUZn0LaD1yW62Q1LoLtH8s4Q"  # the channel's list of public videos
 LEVELS = [("ระดับ 1 เริ่มต้นใช้งาน", 1, 7), ("ระดับ 2 ทำแผนที่ให้สวย", 8, 14)]
 
 LESSONS = json.loads((HERE / "lessons.json").read_text(encoding="utf-8"))
@@ -151,7 +158,50 @@ def lesson(l):
 <section class="band"><div class="in nx">{near}</div></section>"""
 
 
-def main():
+def fetch(url):
+    ask = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": SITE})
+    with urllib.request.urlopen(ask, timeout=30) as answer:
+        return answer.read(5_000_000).decode("utf-8", "replace")
+
+
+def clips_in(text):
+    """{lesson: video id} from the player page of a YouTube list, its first clip of each lesson."""
+    text = text.replace('\\"', '"')
+    found = {}
+    pairs = r'"title":\{"runs":\[\{"text":"([^"]*)"(?:(?!"title":).)*?"videoId":"([\w-]{11})"'
+    for title, video in re.findall(pairs, text, re.S):
+        n = re.search(r"สอน(?:ใช้)?\s*ARutGIS\s*ตอนที่\s*(\d+)(?!\d)", title)
+        if n:
+            found.setdefault(int(n[1]), video)
+    return found
+
+
+def on_youtube():
+    return clips_in(fetch(f"https://www.youtube-nocookie.com/embed/videoseries?listType=playlist&list={UPLOADS}"))
+
+
+def on_site():
+    return {l["n"]: l["youtube"] for l in json.loads(fetch(SITE + "lessons/lessons.json")) if l["youtube"]}
+
+
+def fill_in(lessons, *sources):
+    """Fills the empty ids from the first source that has them; a source that fails is skipped."""
+    for source in sources:
+        try:
+            clips = source()
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"::warning::{source.__name__}: {e}")
+            continue
+        if not clips:
+            print(f"::warning::{source.__name__}: no lesson clips found")
+        for l in lessons:
+            video = clips.get(l["n"], "")
+            if not l["youtube"] and re.fullmatch(r"[\w-]{11}", video):
+                l["youtube"] = video
+                print(f"lesson {l['n']}: {video} ({source.__name__})")
+
+
+def write():
     about = "คลิปสอนทำแผนที่ด้วย ARutGIS ภาษาไทย ตอนละราว 1 นาที มีขั้นตอนพร้อมภาพและไฟล์ฝึกให้โหลดฟรี"
     (HERE / "index.html").write_text(page("คลิปสอนทำแผนที่ภาษาไทย · ARutGIS", about, "lessons/", "../", all_lessons()), encoding="utf-8")
     for l in LESSONS:
@@ -170,5 +220,25 @@ def main():
     HOME.write_text(front, encoding="utf-8")
 
 
+def main(args):
+    if args == ["--new"]:
+        try:
+            live, clips = on_site(), on_youtube()
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"::warning::couldn't look for new clips: {e}", file=sys.stderr)
+            live, clips = {}, {}
+        print(" ".join(["new:"] + [str(n) for n in sorted(clips) if n <= len(LESSONS) and n not in live]))
+    elif args == ["--published"]:
+        # The live site second, so a clip stays up when YouTube doesn't answer.
+        fill_in(LESSONS, on_youtube, on_site)
+        text = json.dumps(LESSONS, ensure_ascii=False, indent=1) + "\n"
+        (HERE / "lessons.json").write_text(text, encoding="utf-8")
+        write()
+    elif not args:
+        write()
+    else:
+        raise SystemExit(__doc__)
+
+
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

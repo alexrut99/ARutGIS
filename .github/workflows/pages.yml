@@ -51,6 +51,11 @@ jobs:
       - name: Add the service worker
         run: cargo xtask web-pwa dist/web
 
+      - name: Put new lesson clips on their pages
+        # Clips that went public on YouTube since lessons.json was written. Never fails the deploy.
+        continue-on-error: true
+        run: python3 website/lessons/build.py --published
+
       - name: Add the website
         # The page that introduces ARutGIS (website/), served beside the app at /ARutGIS/home/.
         # After the service worker is written, so the app's worker doesn't cache it: it answers

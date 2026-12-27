@@ -1,0 +1,43 @@
+# Publishes the website again when a lesson clip has gone public on YouTube, so its page plays it
+# instead of saying "coming soon". Clips go up at 19:00 in Thailand (12:00 UTC). GitHub often
+# starts scheduled runs hours late, hence the many tries; each takes seconds when nothing is new.
+name: Look for new lesson clips
+
+on:
+  schedule:
+    - cron: "7,37 11-20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lesson-clips
+
+jobs:
+  look:
+    name: Look for new clips
+    if: github.repository == 'alexrut99/ARutGIS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # starts pages.yml
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Publish the site if there is one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          new="$(python3 website/lessons/build.py --new)"
+          echo "$new"
+          [ "$new" != "new:" ] || exit 0
+          # A deploy under way picks the clip up or is followed by the next try; don't cancel it.
+          for state in queued in_progress; do
+            busy="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?status=$state" --jq .total_count)"
+            if [ "$busy" != 0 ]; then echo "A deploy is $state."; exit 0; fi
+          done
+          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
