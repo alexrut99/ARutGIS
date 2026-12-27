@@ -75,18 +75,3 @@ Estimated: the spread of the legs, cross-beams, the spires' shape, the cables' c
   clear](https://www.lib.ru.ac.th/journal2/?p=18449).
 - Estimated: the outline and colour of the trusses, the pier houses, the ramps, and the garden
   between the two bridges.
-
-`js/temples.js` builds the temples and palaces of the old town in the `phut` scene. The generic
-buildings they stand in for are left out of `phut.bin`. `phut-temples.json` has where each stands as
-[x, y, length, width, angle], from the map data, and the outlines of the palace wall, the cloister
-and the Golden Mount.
-
-- Published heights: [Wat Arun's great prang 81.85 m](https://mgronline.com/travel/detail/9660000012697);
-  [Wat Pho's four great chedis 42 m each, in green, white, yellow and dark
-  blue](https://www.watpho.com/en/architecture/detail/262); [the Golden Mount 76.5 m with 344
-  steps](https://www.thaizer.com/golden-mount-and-wat-saket-bangkok/), where others give 77 to 80;
-  [Loha Prasat 36 m with 24, 12 and 1 spires](https://en.wikipedia.org/wiki/Wat_Ratchanatdaram);
-  [the Giant Swing 21.15 m](https://en.wikipedia.org/wiki/Giant_Swing); Phra Suwannachedi 16 m.
-- [The colours of the eight prangs, the gold chedi and the ubosot's
-  roof](https://en.wikipedia.org/wiki/Wat_Phra_Kaew) are as described there.
-- Estimated: every other height, the shape of each storey, roofs, colours and ornament.

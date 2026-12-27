@@ -7,9 +7,6 @@ export const LANE = 3.25;
 export const CONCRETE = 0, FOOT = 2, TRACK = 3, METAL = 4, GOLD = 5, LIT = 6, STEEL = 7, GREEN = 8, YELLOW = 9;
 export const road = (lanes) => 1 + lanes * 0.05;
 
-/** A colour from three numbers of 0 to 31; `tiled` breaks it up into small tiles. */
-export const paint = (red, green, blue, tiled = true) => 100 + red * 1024 + green * 32 + blue + (tiled ? 32768 : 0);
-
 /** From 0 to 1 and level at both ends. */
 export const slope = (v) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
 
@@ -145,28 +142,6 @@ export function workshop(side) {
   function fan(line, s, way, n, [t, near, far], [u, low, high], height) {
     for (let k = 0; k < n; k++) { const f = k / (n - 1), d = s + way * (near + (far - near) * f); stay(line, [d, t, height(d)], [s + way, u, low + (high - low) * f]); }
   }
-  /**
-   * A tower at a place [x, y]: `plan` is the outline of one storey, [a, b] in units of its half
-   * width and turned by `turn`, and `rings` are [half width, up, kind] from the foot, the kind being
-   * that of what leads up to the ring.
-   */
-  function loft([x, y], turn, plan, rings, who) {
-    const c = Math.cos(turn), d = Math.sin(turn), n = plan.length, at = ([a, b], r) => [x + (a * c - b * d) * r, y + (a * d + b * c) * r];
-    for (let k = 1; k < rings.length; k++) {
-      const [r0, u0] = rings[k - 1], [r1, u1, kind] = rings[k];
-      for (let i = 0, along = 0; i < n; i++) {
-        const j = (i + 1) % n, e = [plan[j][0] - plan[i][0], plan[j][1] - plan[i][1]], l = Math.hypot(...e), o = [e[1] / l, -e[0] / l];
-        const lean = (r0 - r1) * (plan[i][0] * o[0] + plan[i][1] * o[1]), m = Math.hypot(u1 - u0, lean) || 1, f = (u1 - u0) / m;
-        const w = [(o[0] * c - o[1] * d) * f, lean / m, (o[0] * d + o[1] * c) * f], a = along, b = (along += l * Math.max(r0, r1));
-        quad(...[[i, r0, u0, a], [j, r0, u0, b], [i, r1, u1, a], [j, r1, u1, b]].map(([q, r, u, t]) => { const p = at(plan[q], r); return put(p[0], u, p[1], w, t, f ? u : r, kind, who); }));
-      }
-    }
-  }
-  /** A flat face across a line at `s`, from corners [across, up], looking `way` along it. */
-  function gable(line, s, way, corners, kind, who) {
-    const p = line.point(s), v = corners.map(([t, u]) => put(p.x - p.dy * t, u, p.y + p.dx * t, [p.dx * way, 0, p.dy * way], t, u, kind, who));
-    for (let i = 2; i < v.length; i++) I.push(v[0], v[i - 1], v[i]);
-  }
   const done = (about) => ({ V: new Float32Array(V), I: new Uint32Array(I), lamps: new Float32Array(lamps), stays: new Float32Array(stays), about });
-  return { sweep, block, solid, outline, bar, turned, lights, stay, fan, loft, gable, stops, done };
+  return { sweep, block, solid, outline, bar, turned, lights, stay, fan, stops, done };
 }
