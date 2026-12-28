@@ -253,7 +253,7 @@ pub fn start() {
                 Ok(()) => el.remove(),
                 Err(e) => {
                     el.set_text_content(None);
-                    for line in [format!("RustGIS failed to start: {e:?}"), "A browser with WebGPU or WebGL2 is required.".into()] {
+                    for line in [format!("ARutGIS failed to start: {e:?}"), "A browser with WebGPU or WebGL2 is required.".into()] {
                         if let Ok(p) = document.create_element("p") {
                             p.set_text_content(Some(&line));
                             let _ = el.append_child(&p);

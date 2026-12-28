@@ -749,12 +749,12 @@ try {
     ` }, session);
     await pageLoad(() => send("Page.navigate", { url: `${origin}/?embed&blank` }, session));
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: added.identifier }, session);
-    await until(`document.getElementById("rustgis_loading")?.textContent.includes("RustGIS failed to start:")`, "the app's start-failure message");
+    await until(`document.getElementById("rustgis_loading")?.textContent.includes("ARutGIS failed to start:")`, "the app's start-failure message");
     const state = JSON.parse(await js(`JSON.stringify({
       text: document.getElementById("rustgis_loading").innerText,
       failureHidden: document.getElementById("rustgis_load_failed").hidden,
     })`));
-    if (!state.text.includes("RustGIS failed to start:") || !state.text.includes("A browser with WebGPU or WebGL2 is required.")) {
+    if (!state.text.includes("ARutGIS failed to start:") || !state.text.includes("A browser with WebGPU or WebGL2 is required.")) {
       failures.push(`the app's start-failure message changed: ${state.text}`);
     }
     if (!state.failureHidden) failures.push("the load-failure notice covered the app's start-failure message");
@@ -808,7 +808,7 @@ try {
     if (!failure.text.includes("code or WebAssembly") || !failure.text.includes("missing or blocked")) {
       failures.push(`the load-failure message doesn't cover import/init failures: ${failure.text}`);
     }
-    if (failure.button !== "Reload") failures.push(`the load-failure button is ${failure.button}, not Reload`);
+    if (failure.button !== "Reload · โหลดใหม่") failures.push(`the load-failure button is ${failure.button}, not Reload · โหลดใหม่`);
     if (!failure.focused) failures.push("the load-failure message didn't focus its Reload button");
     // Reload once while the Wasm still fails: the cache-busting marker replaces itself, and a
     // literal trailing # stays a bare fragment while the fresh page is requested by query.
