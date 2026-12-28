@@ -507,9 +507,11 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
             field(&sl.elevation)?,
             field(&sl.height)?,
             field(&sl.label)?,
+            field(&sl.from)?,
+            [field(&sl.bottom)?, field(&sl.top_end)?, field(&sl.bottom_end)?],
         ))
     })();
-    let (depth, top, water, elevation, height, label) = match fields {
+    let (depth, top, water, elevation, height, label, from, [bottom, top_end, bottom_end]) = match fields {
         Ok(f) => f,
         Err(e) => {
             notes.push(e);
@@ -580,11 +582,23 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
                         // Down from its head: through the relief stretched as it is, below the
                         // lowest ground in true metres.
                         let top_m = number(row, top).unwrap_or(ground / ex.max(1e-9));
-                        let (head, bottom) = (b.z_of(top_m), b.z_of(top_m - d));
+                        // One interval of a borehole starts where the one above it ends.
+                        let start = match from {
+                            None => 0.0,
+                            Some(_) => match number(row, from).filter(|s| (0.0..d).contains(s)) {
+                                Some(s) => s,
+                                None => {
+                                    missing += 1;
+                                    continue;
+                                }
+                            },
+                        };
+                        let (head, bottom) = (b.z_of(top_m - start), b.z_of(top_m - d));
                         let r = size / 2.0;
                         // Its casing stands a little above the head, to show where it is from above.
-                        tube(&mut b.solids, at, head + r, bottom, r, color, 14);
-                        if let Some(w) = number(row, water).filter(|w| *w >= 0.0 && *w <= d) {
+                        let casing = if start > 0.0 { 0.0 } else { r };
+                        tube(&mut b.solids, at, head + casing, bottom, r, color, 14);
+                        if let Some(w) = number(row, water).filter(|w| *w >= start && *w <= d) {
                             let z = b.z_of(top_m - w);
                             tube(&mut b.solids, at, z + r * 0.6, z - r * 0.6, r * 1.7, WATER, 14);
                         }
@@ -616,6 +630,34 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
                         placed = Some([at.0, at.1, z + size]);
                     }
                     shown += 1;
+                }
+            }
+            (SceneKind::Panel, Geometry::Line(parts)) => {
+                let (Some(t0), Some(b0)) = (number(row, top), number(row, bottom)) else {
+                    missing += 1;
+                    continue;
+                };
+                // An end's own field with no number in it is a missing height, not the start's.
+                let end = |f: Option<usize>, start: f64| if f.is_some() { number(row, f) } else { Some(start) };
+                let (Some(t1), Some(b1)) = (end(top_end, t0), end(bottom_end, b0)) else {
+                    missing += 1;
+                    continue;
+                };
+                let deepest = rustgis_map::scene::MAX_HEIGHT;
+                if [t0, b0, t1, b1].iter().any(|h| h.abs() > deepest) || t0 < b0 || t1 < b1 {
+                    missing += 1;
+                    continue;
+                }
+                for part in parts {
+                    if shown >= MAX_FEATURES {
+                        over += 1;
+                        continue;
+                    }
+                    let line: Vec<(f64, f64)> = part.iter().map(|c| local(*c)).collect();
+                    if let Some(at) = hung(b, &line, (t0, b0), (t1, b1), color) {
+                        placed = Some(at);
+                        shown += 1;
+                    }
                 }
             }
             (SceneKind::Extrude, Geometry::Polygon(polys)) => {
@@ -672,10 +714,13 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
         SceneKind::Well => "wells",
         SceneKind::Point => "points",
         SceneKind::Extrude => "polygons",
+        SceneKind::Panel => "panels",
     };
     if missing > 0 {
         let why = match sl.kind {
+            SceneKind::Well if from.is_some() => "no depths from and to (or some out of range)",
             SceneKind::Well => "no depth (or one out of range)",
+            SceneKind::Panel => "no top and bottom heights (or a top under its bottom)",
             SceneKind::Point => "no height",
             SceneKind::Extrude => "no height",
         };
@@ -797,6 +842,74 @@ fn ball(m: &mut Mesh, at: [f64; 3], r: f64, color: [f32; 3]) {
         m.col.push(lit(color, *n));
     }
     m.tris.extend(tris.into_iter().map(|t| t.map(|i| first + i as u32)));
+}
+
+/// A panel hung along `line` (the box's metres), between a top and a bottom height above sea level
+/// at its start and at its end, straight between them, the parts of it inside the box. Where a
+/// height crosses the lowest ground, under which heights are stretched otherwise, it is bent
+/// there. Its middle, to label it at; `None` when none of it is inside.
+fn hung(b: &mut Built, line: &[(f64, f64)], start: (f64, f64), end: (f64, f64), color: [f32; 3]) -> Option<[f64; 3]> {
+    let length: f64 = line.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let (hw, hh) = b.half;
+    let mix = |a: f64, c: f64, t: f64| a + (c - a) * t;
+    let (mut run, mut middle, mut longest) = (0.0, None, 0.0);
+    for w in line.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+        let len = dx.hypot(dy);
+        let from = run;
+        run += len;
+        // The stretch of it inside the box (Liang and Barsky's clipping).
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (d, lo, hi) in [(dx, -hw - p.0, hw - p.0), (dy, -hh - p.1, hh - p.1)] {
+            if d.abs() < 1e-12 {
+                if lo > 0.0 || hi < 0.0 {
+                    t1 = -1.0;
+                }
+            } else {
+                let (a, c) = (lo / d, hi / d);
+                (t0, t1) = (t0.max(a.min(c)), t1.min(a.max(c)));
+            }
+        }
+        if t1 - t0 <= 1e-12 {
+            continue;
+        }
+        let heights = |t: f64| {
+            let u = (from + len * t) / length;
+            (mix(start.0, end.0, u), mix(start.1, end.1, u))
+        };
+        let mut stops = vec![t0, t1];
+        let (h0, h1) = (heights(t0), heights(t1));
+        for (a, c) in [(h0.0, h1.0), (h0.1, h1.1)] {
+            if (a - b.datum) * (c - b.datum) < 0.0 {
+                stops.push(mix(t0, t1, (b.datum - a) / (c - a)));
+            }
+        }
+        stops.sort_by(f64::total_cmp);
+        // Lit as from both sides: which way a line runs doesn't darken its panel.
+        let n = if dx.abs() > dy.abs() { [dy, -dx, 0.0] } else { [-dy, dx, 0.0] };
+        let n = if n[0] * LIGHT[0] + n[1] * LIGHT[1] < 0.0 { n.map(|v| -v) } else { n };
+        for s in stops.windows(2) {
+            let corner = |t: f64| {
+                let (top, bottom) = heights(t);
+                ((p.0 + dx * t, p.1 + dy * t), b.z_of(top), b.z_of(bottom))
+            };
+            let ((a, at, ab), (c, ct, cb)) = (corner(s[0]), corner(s[1]));
+            b.solids.quad([[a.0, a.1, at], [a.0, a.1, ab], [c.0, c.1, cb], [c.0, c.1, ct]], n, color);
+            b.z_range.0 = b.z_range.0.min(ab).min(cb);
+            b.z_range.1 = b.z_range.1.max(at).max(ct);
+        }
+        if (t1 - t0) * len > longest {
+            longest = (t1 - t0) * len;
+            let t = (t0 + t1) / 2.0;
+            let (top, bottom) = heights(t);
+            middle = Some([p.0 + dx * t, p.1 + dy * t, (b.z_of(top) + b.z_of(bottom)) / 2.0]);
+        }
+    }
+    middle
 }
 
 /// A polygon raised from `z0` to `z1`: its roof and its walls. `false` when the roof couldn't be

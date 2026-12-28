@@ -16,7 +16,7 @@ pub fn commands() -> Vec<C> {
             r##"{"extent"?: "dem" (the DEM's extent; the default with a DEM) | "view" (the map's view; the default without one) | [xmin, ymin, xmax, ymax] in Web Mercator metres, "bbox"?: [west, south, east, north] in degrees, "extentOf"?: a layer whose extent the scene takes, "dem"?: a raster layer of heights in metres, or null for flat ground, "exaggeration"?: how much the relief over the area's lowest ground is stretched, above 0, at most 50 (default 1), "depthExaggeration"?: how much what is below the lowest ground (the block, deeper wells and points) is stretched, above 0, at most 50 (default 1: true metres; heights read off the scene are true metres either way), "groundOpacity"?: 0 (clear) to 1 (solid, the default), "depth"?: true metres from the lowest ground or deepest well to the base (drawn stretched by depthExaggeration), or null (a quarter of the ground's relief as drawn, at least 50 m), "walls"?: "#RRGGBB", "ruler"?: false hides the ruler of heights up the block's corner nearest the eye (shown by default), "rulerStep"?: true metres between its marks, 0.1 to 20000 (only every few numbered when numbers don't fit), or null (a round step that fits, the default), "rulerMin"?: the height its foot stands at, metres above sea level, -20000 to 20000 (below the block's base too), or null (the base, the default), "rulerMax"?: the height of its top, above rulerMin (above the ground too), or null (the ground at its corner, the default), "rulerFrom"?: the height its marks are counted from (a mark there and every step up and down), or null (0 m, the default), "grid"?: true draws a grid of eastings, northings and heights (UTM metres in the WGS 84 zone of the scene's middle, metres above sea level) on the box's far walls, the block's near sides, its base and over the ground, numbered along its near edges (off by default), "gridStep"?: metres between its eastings and northings, 1 to 2000000, or null (a round step that fits, the default), "gridZStep"?: true metres between its heights, 0.1 to 20000, or null (a round step that fits, the default), "layers"?: [layers as scene.layer takes them] (replaces them all), "camera"?: as scene.camera takes it}"##,
         ),
         C::new("scene.layer", "Scene Layer", "View › Scene", layer).roles(&[]).effects(crate::policy::Effects::NONE).params(
-            r##"{"layer": a layer of the map, "kind"?: "well" (points as tubes down to their depth) | "point" (points as balls at their height) | "extrude" (polygons raised from the ground) (default: well for points, extrude for polygons), "depth"?: field of a well's depth below its head (metres; needed for wells), "top"?: field of a wellhead's height above sea level (default: the ground's), "water"?: field of a well's water level, its depth below the head, "elevation"?: field of a point's height above sea level (default: the ground's), "height"?: field of a polygon's height, "heightM"?: metres a polygon is raised where no field gives it (default 10), "offset"?: metres above the ground a point or polygon starts, "size"?: a well's or point's width in metres (default: to show at the area's scale), "color"?: "#RRGGBB" (default: the layer's symbology), "label"?: field written beside each, "remove"?: true (takes the layer out of the scene)}"##,
+            r##"{"layer": a layer of the map, "kind"?: "well" (points as tubes down to their depth) | "point" (points as balls at their height) | "extrude" (polygons raised from the ground) | "panel" (lines as upright panels, a geologic section's) (default: well for points, extrude for polygons, panel for lines), "depth"?: field of a well's depth below its head (metres; needed for wells), "from"?: field of the depth a well's tube starts at, for a layer with a point for each logged interval of a borehole (default: the head), "top"?: field of a wellhead's height above sea level (default: the ground's), or of a panel's top where its line starts (metres above sea level; needed for panels), "bottom"?: field of a panel's bottom there (needed for panels), "topEnd"?, "bottomEnd"?: fields of a panel's top and bottom where its line ends (default: as at its start), "water"?: field of a well's water level, its depth below the head, "elevation"?: field of a point's height above sea level (default: the ground's), "height"?: field of a polygon's height, "heightM"?: metres a polygon is raised where no field gives it (default 10), "offset"?: metres above the ground a point or polygon starts, "size"?: a well's or point's width in metres (default: to show at the area's scale), "color"?: "#RRGGBB" (default: the layer's symbology), "label"?: field written beside each, "remove"?: true (takes the layer out of the scene)}"##,
         ),
         C::new("scene.camera", "Scene Camera", "View › Scene", camera).roles(&[]).effects(crate::policy::Effects::NONE).view().params(
             r#"{"heading"?: degrees clockwise from north the eye looks, "turn"?: degrees added to the heading, "tilt"?: degrees from looking straight down, 0 to 175 (90 looks level; past it, up from below the ground), "zoom"?: the eye's distance as a share of the area's diagonal, 0.02 to 20, "target"?: [east, north, up] metres from the middle of the ground the view turns about, "reset"?: true}"#,
@@ -255,31 +255,54 @@ fn described(scene: &Scene) -> Value {
 /// one), its layer and fields checked against the map's.
 fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLayer, String> {
     let o = p.as_object().ok_or("a scene layer is an object")?;
-    const KEYS: &[&str] =
-        &["layer", "kind", "depth", "top", "water", "elevation", "height", "heightM", "offset", "size", "color", "label", "remove"];
+    const KEYS: &[&str] = &[
+        "layer",
+        "kind",
+        "depth",
+        "from",
+        "top",
+        "bottom",
+        "topEnd",
+        "bottomEnd",
+        "water",
+        "elevation",
+        "height",
+        "heightM",
+        "offset",
+        "size",
+        "color",
+        "label",
+        "remove",
+    ];
     if let Some(k) = o.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(format!("a scene layer has no '{k}' ({})", KEYS.join(", ")));
     }
     let name = ps(p, "layer").ok_or("layer is required")?;
     let l = map.layer_by_name(name).ok_or_else(|| format!("'{name}' isn't a layer of the map"))?;
     if l.raster.is_some() {
-        return Err(format!("{name} is a raster: a scene stands up points and polygons (a DEM is its ground: dem)"));
+        return Err(format!("{name} is a raster: a scene stands up points, lines and polygons (a DEM is its ground: dem)"));
     }
     let gt = l.dataset.geometry_type;
     let kind = match ps(p, "kind") {
-        Some(k) => SceneKind::from_code(k).ok_or_else(|| format!("unknown kind '{k}' (well, point, extrude)"))?,
+        Some(k) => SceneKind::from_code(k).ok_or_else(|| format!("unknown kind '{k}' (well, point, extrude, panel)"))?,
         None => match was {
             Some(w) => w.kind,
             None if gt == rustgis_data::GeometryType::Polygon => SceneKind::Extrude,
+            None if gt == rustgis_data::GeometryType::Polyline => SceneKind::Panel,
             None => SceneKind::Well,
         },
     };
     let fits = match kind {
         SceneKind::Well | SceneKind::Point => gt == rustgis_data::GeometryType::Point,
         SceneKind::Extrude => gt == rustgis_data::GeometryType::Polygon,
+        SceneKind::Panel => gt == rustgis_data::GeometryType::Polyline,
     };
     if !fits {
-        let wants = if kind == SceneKind::Extrude { "polygons" } else { "points" };
+        let wants = match kind {
+            SceneKind::Extrude => "polygons",
+            SceneKind::Panel => "lines",
+            SceneKind::Well | SceneKind::Point => "points",
+        };
         return Err(format!("{name}: a {} layer is of {wants}", kind.code()));
     }
     let mut sl = was.cloned().filter(|w| w.kind == kind).unwrap_or_else(|| SceneLayer::new(&l.name, kind));
@@ -304,7 +327,11 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
         }
     };
     field("depth", &mut sl.depth)?;
+    field("from", &mut sl.from)?;
     field("top", &mut sl.top)?;
+    field("bottom", &mut sl.bottom)?;
+    field("topEnd", &mut sl.top_end)?;
+    field("bottomEnd", &mut sl.bottom_end)?;
     field("water", &mut sl.water)?;
     field("elevation", &mut sl.elevation)?;
     field("height", &mut sl.height)?;
@@ -330,6 +357,9 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
     }
     if kind == SceneKind::Well && sl.depth.is_none() {
         return Err(format!("{name}: a well layer needs its depth field (depth)"));
+    }
+    if kind == SceneKind::Panel && (sl.top.is_none() || sl.bottom.is_none()) {
+        return Err(format!("{name}: a panel layer needs the fields of its top and bottom heights (top, bottom)"));
     }
     Ok(sl)
 }

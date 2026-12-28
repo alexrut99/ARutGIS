@@ -124,7 +124,9 @@ fn a_saved_scene_is_read_back() {
     let p = crate::Project::from_json(include_str!("../../../../schema/fixtures/scene_3d.rgis")).unwrap();
     let scene = p.maps[0].scene.clone().unwrap();
     assert_eq!((scene.dem.as_deref(), scene.exaggeration, scene.ground_opacity, scene.depth), (Some("dem"), 2.0, 0.5, Some(120.0)));
-    assert_eq!(scene.layers.iter().map(|l| l.kind.code()).collect::<Vec<_>>(), ["well", "extrude", "point"]);
+    assert_eq!(scene.layers.iter().map(|l| l.kind.code()).collect::<Vec<_>>(), ["well", "extrude", "point", "well", "panel"]);
+    assert_eq!(scene.layers[3].from.as_deref(), Some("FROM_M"), "a borehole by its intervals");
+    assert_eq!(scene.layers[4].bottom_end.as_deref(), Some("BOT_B"), "a section's panels");
     assert_eq!(scene.camera.tilt, 110.0);
     assert!(!scene.ruler, "its ruler turned off");
     assert_eq!(scene.depth_exaggeration, 3.0, "what is under the ground stretched");
@@ -433,4 +435,77 @@ fn the_scenes_grid_is_set_kept_and_exported() {
     let (text, _) = s.project.saved_text(None).unwrap();
     assert!(!text.contains("gridStep") && !text.contains("\"grid\"") && !requires(&mut s).contains(&"scene-grid".to_string()));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Two wells about 1.6 km apart on the DEM, their logs and a section line past them, and what the
+/// groundwater tools make of them.
+fn with_logs() -> (Session, String) {
+    let (mut s, dem) = with_wells();
+    let wells = json!({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"id": 1, "z": 100.0, "swl": 12.0}, "geometry": {"type": "Point", "coordinates": [10.01, 45.02]}},
+        {"type": "Feature", "properties": {"id": 2, "z": 110.0, "swl": 20.0}, "geometry": {"type": "Point", "coordinates": [10.03, 45.02]}}]});
+    s.run("layer.addDataText", &json!({"fileName": "bores.geojson", "text": wells.to_string()})).unwrap();
+    let logs = "id,from,to,unit\n1,0,20,clay\n1,20,60,sand\n2,0,30,clay\n2,30,45,gravel\n2,45,80,sand\n";
+    s.run("layer.addDataText", &json!({"fileName": "logs.csv", "text": logs})).unwrap();
+    let line = json!({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[10.005, 45.02], [10.035, 45.02]]}}]});
+    s.run("layer.addDataText", &json!({"fileName": "line.geojson", "text": line.to_string()})).unwrap();
+    let mut p = json!({"wells": "bores", "wells_id": "id", "wells_top": "z", "wells_water": "swl", "logs": "logs", "logs_id": "id",
+        "logs_from": "from", "logs_to": "to", "logs_unit": "unit", "output": "Bore"});
+    s.run("gp.run", &json!({"tool": "boreLines", "params": p})).unwrap();
+    p.as_object_mut().unwrap().remove("wells_water");
+    p["line"] = json!("line");
+    p["output"] = json!("Section");
+    s.run("gp.run", &json!({"tool": "geologicSection", "params": p})).unwrap();
+    (s, dem)
+}
+
+#[test]
+fn boreholes_by_interval_and_a_section_stand_in_the_scene() {
+    let (mut s, dem) = with_logs();
+    s.run("scene.set", &json!({"dem": dem})).unwrap();
+    let requires = |s: &mut Session| {
+        let (text, _) = s.project.saved_text(None).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        (doc["requires"].as_array().unwrap().iter().any(|r| r == "scene-sections"), text)
+    };
+    s.run("scene.layer", &json!({"layer": "Bore", "depth": "TO_M", "top": "HEAD_ELEV"})).unwrap();
+    assert!(!requires(&mut s).0, "wells from their heads are what older versions know");
+    let v = s.run("scene.layer", &json!({"layer": "Bore", "from": "FROM_M", "water": "WATER_M"})).unwrap();
+    assert_eq!((v["layers"][0]["from"].as_str(), v["layers"][0]["depth"].as_str()), (Some("FROM_M"), Some("TO_M")));
+    assert!(requires(&mut s).0);
+    // A line layer hangs as panels, and needs their heights.
+    assert!(s.run("scene.layer", &json!({"layer": "Section"})).unwrap_err().contains("top and bottom"));
+    assert!(s.run("scene.layer", &json!({"layer": "Section", "kind": "well", "depth": "TOP_A"})).unwrap_err().contains("of points"));
+    let panels = json!({"layer": "Section", "top": "TOP_A", "bottom": "BOT_A", "topEnd": "TOP_B", "bottomEnd": "BOT_B"});
+    let v = s.run("scene.layer", &panels).unwrap();
+    assert_eq!(v["layers"][1]["kind"], "panel");
+    // Saved and opened, the scene is the same.
+    let (_, text) = requires(&mut s);
+    let scene = s.map().scene.clone();
+    let mut t = Session::new(crate::Project::default());
+    t.run("project.openText", &json!({"text": text})).unwrap();
+    assert_eq!(t.map().scene, scene);
+    // All of it is drawn: nothing left out.
+    let b = rustgis_render::scene3d::build(
+        s.map().detached(),
+        scene.as_ref().unwrap(),
+        rustgis_render::scene3d::Detail { drape_px: 64, cells: 16 },
+    )
+    .unwrap();
+    assert!(!b.notes.iter().any(|n| n.contains("left out")), "{:?}", b.notes);
+    // The deepest is the second well's foot, 30 m above sea level.
+    let foot = b.height_of(b.z_range.0) + b.depth;
+    assert!(foot <= 30.0 + 1e-6, "{foot}");
+}
+
+#[test]
+fn a_section_drawing_lands_on_a_map_of_its_own() {
+    let (mut s, _) = with_logs();
+    let maps = s.project.maps.len();
+    s.run("gp.run", &json!({"tool": "sectionDrawing", "params": {"input": "Section"}})).unwrap();
+    assert_eq!(s.project.maps.len(), maps + 1);
+    let drawing = s.project.maps.iter().find(|m| m.projection == rustgis_map::Projection::Engineering).unwrap();
+    let names: Vec<&str> = drawing.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names.len(), 3, "{names:?}");
 }

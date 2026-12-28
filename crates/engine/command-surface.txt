@@ -567,7 +567,7 @@ s3.list url? bucket? prefix? connection? limit?
 scene.camera heading? turn? tilt? zoom? target? reset?
 scene.export path width? height? smooth?
 scene.exportOrbit path frames? turn? width? height? speed?
-scene.layer layer kind? depth? top? water? elevation? height? heightM? offset? size? color? label? remove?
+scene.layer layer kind? depth? from? top? bottom? topEnd? bottomEnd? water? elevation? height? heightM? offset? size? color? label? remove?
 scene.remove
 scene.set extent? bbox? extentOf? dem? exaggeration? depthExaggeration? groundOpacity? depth? walls? ruler? rulerStep? rulerMin? rulerMax? rulerFrom? grid? gridStep? gridZStep? layers? camera?
 script.run script

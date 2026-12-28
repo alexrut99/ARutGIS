@@ -572,6 +572,10 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Geoid Heights | `geoidHeights` | Data Management › Geoid |
 | Convert Raster Heights | `geoidRaster` | Data Management › Geoid |
 | Geoid Grid | `geoidGrid` | Data Management › Geoid |
+| Bore Lines | `boreLines` | Analysis › Groundwater |
+| Geologic Section | `geologicSection` | Analysis › Groundwater |
+| Section Drawing | `sectionDrawing` | Analysis › Groundwater |
+| Groundwater Flow | `groundwaterFlow` | Analysis › Groundwater |
 | Kernel Density | `kernelDensity` | Analysis › Density |
 
 **Raster to PMTiles** (`rasterToPmtiles`) writes Web Mercator PNG tiles using the raster's current
@@ -3294,6 +3298,45 @@ background with progress and Cancel.
 
 A Shaded Relief layer can draw the same texture as one more light, with no raster written: see
 **Texture** under [Rasters](data.md#rasters).
+
+## Groundwater
+
+Four tools (ARutGIS) make a picture of the ground under a set of wells from their borehole logs,
+and of the water's way through it. They read a point layer of wells and a table of logs with a row
+for each interval: the well's ID, the depths it lies between (metres below the wellhead) and its
+unit, a rock, a soil or an aquifer.
+
+**Bore Lines** (`boreLines`) makes a point at its well for each interval, with its unit, depths
+(`FROM_M`, `TO_M`), heights above sea level (`TOP_ELEV`, `BOT_ELEV`) and thickness. In a
+[3D Scene](maps.md#3d-scene-arutgis), add the layer as wells: each borehole stands under the ground
+coloured by its units, as the layer's symbology colours them.
+
+**Geologic Section** (`geologicSection`) takes the wells within `distance` metres of a section line,
+in order along it, and makes a panel for each unit between each two neighbours, straight from well
+to well. The units both wells show in the same order are joined (as much of the logs' thickness as
+can be, a longest common subsequence); a unit only one shows thins to nothing at the other. `STATUS`
+says how each panel was made: `correlated`, `pinches out`, or `inferred`, below the last unit the
+two wells share, where one of them often ends before the other. The panels are drawn from the logs
+alone: a fault, a fold or a channel between two wells isn't in them, so a geologist should read a
+section before it is used. Add the layer to a 3D Scene as section panels.
+
+**Section Drawing** (`sectionDrawing`) lays a section's panels out flat, distance across and height
+up, on a map of its own in metres, with the wells and a grid whose labels give true heights and
+distances. Heights are drawn `exaggeration` times as tall.
+
+**Groundwater Flow** (`groundwaterFlow`) draws arrows down the slope of a raster of water levels
+(heights above sea level, as Ordinary Kriging makes from water levels in wells), with the hydraulic
+gradient in `GRADIENT` and the way it runs in `AZIMUTH`. With a hydraulic `conductivity` in metres a
+day it adds Darcy's flux, `FLUX_M_DAY`, and with an effective `porosity` too the water's own speed,
+`SPEED_M_DAY`. It takes the ground as the same in every direction. It isn't a flow model: it has no
+recharge, pumping or time.
+
+```json
+{"tool":"boreLines","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"UNIT","output":"Bores"}}
+{"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"UNIT","line":"Section line","distance":1000,"output":"Section"}}
+{"tool":"sectionDrawing","params":{"input":"Section"}}
+{"tool":"groundwaterFlow","params":{"input":"Water level","conductivity":20,"porosity":0.2}}
+```
 
 ## Geoid heights over Thailand
 

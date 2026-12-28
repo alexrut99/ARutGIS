@@ -133,6 +133,9 @@ pub enum SceneKind {
     Point,
     /// Polygons raised from the ground.
     Extrude,
+    /// Lines as upright panels hung between a top and a bottom height at each of their ends: a
+    /// geologic section under the ground.
+    Panel,
 }
 
 impl SceneKind {
@@ -141,6 +144,7 @@ impl SceneKind {
             SceneKind::Well => "well",
             SceneKind::Point => "point",
             SceneKind::Extrude => "extrude",
+            SceneKind::Panel => "panel",
         }
     }
 
@@ -149,14 +153,23 @@ impl SceneKind {
             "well" => Some(SceneKind::Well),
             "point" => Some(SceneKind::Point),
             "extrude" => Some(SceneKind::Extrude),
+            "panel" => Some(SceneKind::Panel),
             _ => None,
         }
     }
 }
 
+impl Scene {
+    /// Whether it stands up what readers from before geologic sections don't know: panels, or
+    /// wells that start below their head.
+    pub fn has_sections(&self) -> bool {
+        self.layers.iter().any(|l| l.kind == SceneKind::Panel || l.from.is_some())
+    }
+}
+
 /// A layer stood up in a scene, its fields named (as the layer has them). Which apply depends on
-/// its kind: a well's `depth`, `top` and `water`; a point's `elevation` and `offset`; a raised
-/// polygon's `height` and `offset`.
+/// its kind: a well's `depth`, `from`, `top` and `water`; a point's `elevation` and `offset`; a
+/// raised polygon's `height` and `offset`; a panel's `top`, `bottom`, `top_end` and `bottom_end`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneLayer {
@@ -166,9 +179,24 @@ pub struct SceneLayer {
     /// A well's depth below its head (metres), a field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<String>,
+    /// The depth below the head (metres) a well's tube starts at, a field, for a feature that is
+    /// one logged interval of a borehole, `depth` its end. None: the head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// A well's head: its height above sea level (metres), a field. None: the ground's height.
+    /// A panel's top where its line starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<String>,
+    /// A panel's bottom where its line starts: its height above sea level (metres), a field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<String>,
+    /// A panel's top where its line ends (metres above sea level), a field. None: as at its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_end: Option<String>,
+    /// A panel's bottom where its line ends (metres above sea level), a field. None: as at its
+    /// start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_end: Option<String>,
     /// A well's water level: its depth below the head (metres), a field, marked by a ring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<String>,
@@ -211,7 +239,11 @@ impl SceneLayer {
             layer: layer.into(),
             kind,
             depth: None,
+            from: None,
             top: None,
+            bottom: None,
+            top_end: None,
+            bottom_end: None,
             water: None,
             elevation: None,
             height: None,
@@ -227,7 +259,11 @@ impl SceneLayer {
     pub fn fields(&self) -> Vec<(&'static str, &str)> {
         let named = [
             ("depth", &self.depth),
+            ("from", &self.from),
             ("top", &self.top),
+            ("bottom", &self.bottom),
+            ("topEnd", &self.top_end),
+            ("bottomEnd", &self.bottom_end),
             ("water", &self.water),
             ("elevation", &self.elevation),
             ("height", &self.height),
@@ -414,6 +450,9 @@ impl SceneLayer {
         let who = &self.layer;
         if self.kind == SceneKind::Well && self.depth.is_none() {
             return Err(format!("{who}: a well layer needs its depth field"));
+        }
+        if self.kind == SceneKind::Panel && (self.top.is_none() || self.bottom.is_none()) {
+            return Err(format!("{who}: a panel layer needs its top and bottom fields"));
         }
         if !(self.height_m.is_finite() && (0.0..=MAX_HEIGHT).contains(&self.height_m)) {
             return Err(format!("{who}: heightM is metres, 0 to {MAX_HEIGHT}"));

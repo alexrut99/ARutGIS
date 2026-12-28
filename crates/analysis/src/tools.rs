@@ -10,6 +10,7 @@ mod dissolve_lines;
 mod flowpath;
 mod geoid;
 mod geometry;
+mod groundwater;
 mod lidar;
 mod network_analysis;
 mod repair_geometry;
@@ -1752,6 +1753,246 @@ pub static TOOLS: &[ToolSpec] = &[
             P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "Output raster name." },
         ],
         run: geoid::grid,
+    },
+    ToolSpec {
+        id: "boreLines",
+        name: "Bore Lines",
+        toolbox: "Analysis › Groundwater",
+        summary: "Makes a point at its well for each logged interval of a table of borehole logs, with its unit, depths, heights above sea level and thickness, for the 3D scene to stand up as a coloured borehole.",
+        params: &[
+            P {
+                name: "wells",
+                label: "Wells",
+                kind: K::PointLayer,
+                required: true,
+                default: "",
+                help: "A point for each well. Only the selected wells when some are selected.",
+            },
+            P {
+                name: "wells_id",
+                label: "Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field that names each well, as the logs do.",
+            },
+            P {
+                name: "wells_top",
+                label: "Wellhead Height Field",
+                kind: K::NumericField,
+                required: false,
+                default: "",
+                help: "The wellhead's height above sea level, in metres. Left out, every head is at 0 m and heights are depths below the ground.",
+            },
+            P {
+                name: "wells_water",
+                label: "Water Level Field",
+                kind: K::NumericField,
+                required: false,
+                default: "",
+                help: "The depth of the water below the wellhead, in metres, kept in WATER_M for the 3D scene.",
+            },
+            P {
+                name: "logs",
+                label: "Borehole Logs",
+                kind: K::Layer,
+                required: true,
+                default: "",
+                help: "A table with a row for each interval of each well's log.",
+            },
+            P {
+                name: "logs_id",
+                label: "Log Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field of the logs that names the well.",
+            },
+            P {
+                name: "logs_from",
+                label: "From Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth an interval starts at, in metres below the wellhead.",
+            },
+            P {
+                name: "logs_to",
+                label: "To Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth an interval ends at, in metres below the wellhead.",
+            },
+            P {
+                name: "logs_unit",
+                label: "Unit Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The interval's rock, soil or aquifer.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::bore_lines,
+    },
+    ToolSpec {
+        id: "geologicSection",
+        name: "Geologic Section",
+        toolbox: "Analysis › Groundwater",
+        summary: "Joins the borehole logs along a section line from well to well: a panel for each unit between each two neighbouring wells, for the 3D scene to hang under the ground. A unit found at one well only thins to nothing at the other.",
+        params: &[
+            P {
+                name: "wells",
+                label: "Wells",
+                kind: K::PointLayer,
+                required: true,
+                default: "",
+                help: "A point for each well. Only the selected wells when some are selected.",
+            },
+            P {
+                name: "wells_id",
+                label: "Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field that names each well, as the logs do.",
+            },
+            P {
+                name: "wells_top",
+                label: "Wellhead Height Field",
+                kind: K::NumericField,
+                required: false,
+                default: "",
+                help: "The wellhead's height above sea level, in metres. Left out, every head is at 0 m and heights are depths below the ground.",
+            },
+            P {
+                name: "logs",
+                label: "Borehole Logs",
+                kind: K::Layer,
+                required: true,
+                default: "",
+                help: "A table with a row for each interval of each well's log.",
+            },
+            P {
+                name: "logs_id",
+                label: "Log Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field of the logs that names the well.",
+            },
+            P {
+                name: "logs_from",
+                label: "From Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth an interval starts at, in metres below the wellhead.",
+            },
+            P {
+                name: "logs_to",
+                label: "To Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth an interval ends at, in metres below the wellhead.",
+            },
+            P {
+                name: "logs_unit",
+                label: "Unit Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The interval's rock, soil or aquifer.",
+            },
+            P {
+                name: "line",
+                label: "Section Line",
+                kind: K::LineLayer,
+                required: true,
+                default: "",
+                help: "A line past the wells; each line makes a section. Only the selected lines when some are selected.",
+            },
+            P {
+                name: "distance",
+                label: "Largest Distance (m)",
+                kind: K::Number,
+                required: false,
+                default: "1000",
+                help: "Wells within this many metres of the line are on the section, in order along it. The panels run straight from well to well.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::section,
+    },
+    ToolSpec {
+        id: "sectionDrawing",
+        name: "Section Drawing",
+        toolbox: "Analysis › Groundwater",
+        summary: "Lays the panels of a Geologic Section out flat, distance across and height up, as a drawing in metres on a map of its own, with its wells and a grid of heights and distances.",
+        params: &[
+            P {
+                name: "input",
+                label: "Geologic Section",
+                kind: K::LineLayer,
+                required: true,
+                default: "",
+                help: "The panels Geologic Section made.",
+            },
+            P {
+                name: "exaggeration",
+                label: "Vertical Exaggeration",
+                kind: K::Number,
+                required: false,
+                default: "0",
+                help: "How many times as tall as distances heights are drawn, up to 1000. 0 works out a round number that suits the section.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::drawing,
+    },
+    ToolSpec {
+        id: "groundwaterFlow",
+        name: "Groundwater Flow",
+        toolbox: "Analysis › Groundwater",
+        summary: "Draws arrows down the slope of a water level surface, such as one Kriging or IDW makes from water levels in wells, with the hydraulic gradient, and from a hydraulic conductivity and a porosity the water's speed by Darcy's law.",
+        params: &[
+            P {
+                name: "input",
+                label: "Water Level Raster",
+                kind: K::RasterLayer,
+                required: true,
+                default: "",
+                help: "Water levels as heights above sea level, in metres: not depths below the ground.",
+            },
+            P {
+                name: "spacing",
+                label: "Arrow Spacing (m)",
+                kind: K::Number,
+                required: false,
+                default: "",
+                help: "Metres between arrows. Left out, a round number that gives about 25 along the longer side.",
+            },
+            P {
+                name: "conductivity",
+                label: "Hydraulic Conductivity (m/day)",
+                kind: K::Number,
+                required: false,
+                default: "",
+                help: "Adds FLUX_M_DAY, the conductivity times the gradient.",
+            },
+            P {
+                name: "porosity",
+                label: "Effective Porosity",
+                kind: K::Number,
+                required: false,
+                default: "",
+                help: "A share above 0 and at most 1. With the conductivity, adds SPEED_M_DAY, the water's own speed.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::flow,
     },
     ToolSpec {
         id: "zonalStats",
@@ -16799,11 +17040,20 @@ mod tests {
             // hold, so they stop before they make anything: they are still run, to write nothing,
             // but aren't counted among those expected to run (with them, fewer than half would).
             // Flowpath Characteristics also needs an elevation raster, so it stops there too, as
-            // does Convert Raster Heights; Geoid Heights needs points in Thailand, which `inputs()`
-            // doesn't hold either.
+            // does Convert Raster Heights; Geoid Heights needs points in Thailand, and the
+            // groundwater tools borehole logs, which `inputs()` doesn't hold either.
             tested += usize::from(!matches!(
                 spec.id,
-                "checkDem" | "contour" | "flowpathCharacteristics" | "textureShading" | "geoidRaster" | "geoidHeights"
+                "checkDem"
+                    | "contour"
+                    | "flowpathCharacteristics"
+                    | "textureShading"
+                    | "geoidRaster"
+                    | "geoidHeights"
+                    | "boreLines"
+                    | "geologicSection"
+                    | "sectionDrawing"
+                    | "groundwaterFlow"
             ));
             let mut p = serde_json::Map::new();
             for param in spec.params {

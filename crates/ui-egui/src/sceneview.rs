@@ -1240,22 +1240,26 @@ fn layers_pane(app: &mut RustGisApp, ui: &mut Ui, scene: &Scene, t: &Tokens) {
     ui.label(egui::RichText::new(tl!("Layers in the Scene")).font(semibold(13.0)));
     ui.add_space(4.0);
     let map = app.session.map();
-    let addable: Vec<(String, bool)> = map
+    let addable: Vec<(String, rustgis_engine::data::GeometryType)> = map
         .layers
         .iter()
         .filter(|l| l.raster.is_none() && !scene.layers.iter().any(|s| s.layer.eq_ignore_ascii_case(&l.name)))
         .filter_map(|l| match l.dataset.geometry_type {
-            rustgis_engine::data::GeometryType::Point => Some((l.name.clone(), true)),
-            rustgis_engine::data::GeometryType::Polygon => Some((l.name.clone(), false)),
-            _ => None,
+            rustgis_engine::data::GeometryType::None => None,
+            kind => Some((l.name.clone(), kind)),
         })
         .collect();
     ui.menu_button(format!("➕ {}", tl!("Add a Layer")), |ui| {
         if addable.is_empty() {
-            ui.label(tl!("No point or polygon layer to add"));
+            ui.label(tl!("No layer to add"));
         }
-        for (n, points) in addable {
-            if points {
+        for (n, kind) in addable {
+            if kind == rustgis_engine::data::GeometryType::Polyline {
+                if ui.button(format!("{n} · {}", tl!("Section panels"))).clicked() {
+                    add_panels(app, &n);
+                    ui.close();
+                }
+            } else if kind == rustgis_engine::data::GeometryType::Point {
                 ui.menu_button(&n, |ui| {
                     if ui.button(tl!("As Wells (down to their depth)")).clicked() {
                         add_wells(app, &n);
@@ -1284,6 +1288,7 @@ fn layers_pane(app: &mut RustGisApp, ui: &mut Ui, scene: &Scene, t: &Tokens) {
                     SceneKind::Well => tl!("Wells"),
                     SceneKind::Point => tl!("Points"),
                     SceneKind::Extrude => tl!("Raised"),
+                    SceneKind::Panel => tl!("Section panels"),
                 };
                 ui.label(egui::RichText::new(&sl.layer).font(semibold(12.5)));
                 ui.label(egui::RichText::new(kind).color(t.text_dim).small());
@@ -1298,11 +1303,18 @@ fn layers_pane(app: &mut RustGisApp, ui: &mut Ui, scene: &Scene, t: &Tokens) {
             match sl.kind {
                 SceneKind::Well => {
                     field_row(app, ui, &sl.layer, "Depth", "depth", &sl.depth, "", &fields);
+                    field_row(app, ui, &sl.layer, "Interval start", "from", &sl.from, "The wellhead", &fields);
                     field_row(app, ui, &sl.layer, "Wellhead height", "top", &sl.top, "The ground's", &fields);
                     field_row(app, ui, &sl.layer, "Water level", "water", &sl.water, "None", &fields);
                 }
                 SceneKind::Point => {
                     field_row(app, ui, &sl.layer, "Height", "elevation", &sl.elevation, "On the ground", &fields);
+                }
+                SceneKind::Panel => {
+                    field_row(app, ui, &sl.layer, "Top at start", "top", &sl.top, "", &fields);
+                    field_row(app, ui, &sl.layer, "Bottom at start", "bottom", &sl.bottom, "", &fields);
+                    field_row(app, ui, &sl.layer, "Top at end", "topEnd", &sl.top_end, "As at the start", &fields);
+                    field_row(app, ui, &sl.layer, "Bottom at end", "bottomEnd", &sl.bottom_end, "As at the start", &fields);
                 }
                 SceneKind::Extrude => {
                     field_row(app, ui, &sl.layer, "Height", "height", &sl.height, "Fixed", &fields);
@@ -1318,7 +1330,7 @@ fn layers_pane(app: &mut RustGisApp, ui: &mut Ui, scene: &Scene, t: &Tokens) {
                 }
             }
             field_row(app, ui, &sl.layer, "Label", "label", &sl.label, "None", &all);
-            if sl.kind != SceneKind::Extrude {
+            if matches!(sl.kind, SceneKind::Well | SceneKind::Point) {
                 ui.horizontal(|ui| {
                     ui.label(tl!("Width (m)"));
                     let auto = sl.size.is_none();
@@ -1393,6 +1405,15 @@ fn b_auto(scene: &Scene) -> f64 {
 /// Adds a point layer as wells, its depth the field most like one.
 fn add_wells(app: &mut RustGisApp, layer: &str) {
     let fields = numeric_fields(app, layer);
+    // What Bore Lines made: a borehole by its logged intervals.
+    if ["FROM_M", "TO_M", "HEAD_ELEV"].iter().all(|n| fields.iter().any(|f| f == n)) {
+        let mut p = json!({"layer": layer, "kind": "well", "from": "FROM_M", "depth": "TO_M", "top": "HEAD_ELEV"});
+        if fields.iter().any(|f| f == "WATER_M") {
+            p["water"] = json!("WATER_M");
+        }
+        run(app, "scene.layer", p);
+        return;
+    }
     let like = |words: &[&str]| fields.iter().find(|f| words.iter().any(|w| f.to_lowercase().contains(w))).cloned();
     let Some(depth) = like(&["depth", "ลึก", "deep"]).or_else(|| fields.first().cloned()) else {
         app.scene3d.message = Some((tl!("Wells need a field of their depth (a number): this layer has none").to_string(), true));
@@ -1407,6 +1428,23 @@ fn add_wells(app: &mut RustGisApp, layer: &str) {
         p["label"] = json!(n);
     }
     run(app, "scene.layer", p);
+}
+
+/// Hangs a line layer's panels in the scene: by the fields Geologic Section gives them, or for
+/// another layer by its first two number fields, to be chosen after.
+fn add_panels(app: &mut RustGisApp, layer: &str) {
+    let fields = numeric_fields(app, layer);
+    if ["TOP_A", "BOT_A", "TOP_B", "BOT_B"].iter().all(|n| fields.iter().any(|f| f == n)) {
+        let p = json!({"layer": layer, "kind": "panel", "top": "TOP_A", "bottom": "BOT_A", "topEnd": "TOP_B", "bottomEnd": "BOT_B"});
+        run(app, "scene.layer", p);
+        return;
+    }
+    let [top, bottom, ..] = fields.as_slice() else {
+        let why = tl!("Section panels need two fields of heights (their top and bottom): this layer has fewer");
+        app.scene3d.message = Some((why.to_string(), true));
+        return;
+    };
+    run(app, "scene.layer", json!({"layer": layer, "kind": "panel", "top": top, "bottom": bottom}));
 }
 
 fn numeric_fields(app: &RustGisApp, layer: &str) -> Vec<String> {

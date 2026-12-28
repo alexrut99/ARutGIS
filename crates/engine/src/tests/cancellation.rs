@@ -82,6 +82,18 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     let survey = json!({"type": "FeatureCollection", "features": (0..20).map(|i| json!({"type": "Feature", "properties": {"h": i},
         "geometry": {"type": "Point", "coordinates": [100.4 + f64::from(i) * 0.01, 13.7]}})).collect::<Vec<_>>()});
     s.run("layer.addDataText", &json!({"fileName": "thai_survey.geojson", "text": survey.to_string()})).unwrap();
+    // The survey points as wells: their logs, a section line past them and the section it makes.
+    let logs: String = (0..20).map(|i| format!("{i},0,{},clay\n{i},{},60,sand\n", 10 + i, 10 + i)).collect();
+    s.run("layer.addDataText", &json!({"fileName": "thai_logs.csv", "text": format!("h,a,b,unit\n{logs}")})).unwrap();
+    let line = json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+        "geometry": {"type": "LineString", "coordinates": [[100.39, 13.7], [100.6, 13.7]]}}]});
+    s.run("layer.addDataText", &json!({"fileName": "thai_line.geojson", "text": line.to_string()})).unwrap();
+    s.run(
+        "gp.run",
+        &json!({"tool": "geologicSection", "params": {"wells": "thai_survey", "wells_id": "h", "logs": "thai_logs", "logs_id": "h",
+            "logs_from": "a", "logs_to": "b", "logs_unit": "unit", "line": "thai_line", "output": "thai_section"}}),
+    )
+    .unwrap();
     s.run("imagery.workspace", &json!({"kind": "ortho", "name": "Valley", "images": [dem, "dem_later"]})).unwrap();
     s.run("imagery.workspaceOptions", &json!({"name": "Valley", "cellSize": 0.002})).unwrap();
     s.run("layer.addDataBytes", &json!({"fileName": "scene.tif", "data": if boundaries { tiny_raster(true) } else { two_class_b64() }}))
@@ -791,6 +803,17 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("textureShading", json!({"input": dem})),
         ("geoidRaster", json!({"input": "thai_dem"})),
         ("geoidHeights", json!({"input": "thai_survey", "heightField": "h"})),
+        (
+            "boreLines",
+            json!({"wells": "thai_survey", "wells_id": "h", "logs": "thai_logs", "logs_id": "h", "logs_from": "a", "logs_to": "b", "logs_unit": "unit"}),
+        ),
+        (
+            "geologicSection",
+            json!({"wells": "thai_survey", "wells_id": "h", "logs": "thai_logs", "logs_id": "h", "logs_from": "a", "logs_to": "b",
+                "logs_unit": "unit", "line": "thai_line"}),
+        ),
+        ("sectionDrawing", json!({"input": "thai_section"})),
+        ("groundwaterFlow", json!({"input": "thai_dem"})),
         ("contour", json!({"input": dem, "interval": 20})),
         ("contour", json!({"input": dem, "interval": 20, "outputType": "Polygons"})),
         ("contour", json!({"input": dem, "interval": 20, "outputType": "Shells"})),

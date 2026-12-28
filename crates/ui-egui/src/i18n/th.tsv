@@ -8338,3 +8338,54 @@ Zoom To Flagged Feature	ซูมไปที่ฟีเจอร์ที่�
 {n} other files weren't opened: open them again once you've answered about the control points.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องจุดควบคุมแล้ว
 {n} other files weren't opened: open them again once you've answered about the unsaved changes.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
 {tool} is still running: wait for it, or cancel it, before stopping recording.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อนหยุดการบันทึก
+Bore Lines	ชั้นดินในหลุมเจาะ
+Geologic Section	ภาพตัดชั้นดินระหว่างบ่อ
+Section Drawing	แบบภาพตัดชั้นดิน 2 มิติ
+Groundwater Flow	ทิศทางการไหลของน้ำบาดาล
+Groundwater	น้ำบาดาล
+Makes a point at its well for each logged interval of a table of borehole logs, with its unit, depths, heights above sea level and thickness, for the 3D scene to stand up as a coloured borehole.	สร้างจุดที่ตำแหน่งบ่อให้แต่ละช่วงชั้นดินในตารางบันทึกหลุมเจาะ พร้อมชื่อชั้น ความลึก ระดับความสูงเหนือน้ำทะเล และความหนา เพื่อให้ฉาก 3 มิติแสดงเป็นหลุมเจาะแยกสีตามชั้นดิน
+Joins the borehole logs along a section line from well to well: a panel for each unit between each two neighbouring wells, for the 3D scene to hang under the ground. A unit found at one well only thins to nothing at the other.	เชื่อมชั้นดินในหลุมเจาะตามแนวเส้นตัดจากบ่อหนึ่งไปอีกบ่อหนึ่ง ได้แผ่นภาพตัดของแต่ละชั้นระหว่างบ่อที่อยู่ติดกัน ให้ฉาก 3 มิติแสดงใต้ดิน ชั้นที่พบเพียงบ่อเดียวจะบางลงจนหมดไปที่อีกบ่อ
+Lays the panels of a Geologic Section out flat, distance across and height up, as a drawing in metres on a map of its own, with its wells and a grid of heights and distances.	คลี่แผ่นภาพตัดชั้นดินเป็นแบบ 2 มิติ แนวนอนเป็นระยะทาง แนวตั้งเป็นระดับความสูง หน่วยเมตร อยู่ในแผนที่ของตัวเอง พร้อมแนวบ่อและเส้นกริดบอกระดับกับระยะทาง
+Draws arrows down the slope of a water level surface, such as one Kriging or IDW makes from water levels in wells, with the hydraulic gradient, and from a hydraulic conductivity and a porosity the water's speed by Darcy's law.	วาดลูกศรตามความลาดของผิวระดับน้ำบาดาล เช่น ผิวที่ได้จาก Kriging หรือ IDW ของระดับน้ำในบ่อ พร้อมค่าความลาดชลศาสตร์ และถ้าใส่ค่าสัมประสิทธิ์การซึมผ่านกับความพรุน จะคำนวณความเร็วของน้ำตามกฎของดาร์ซีด้วย
+A point for each well. Only the selected wells when some are selected.	จุดของแต่ละบ่อ ถ้าเลือกบ่อไว้ จะใช้เฉพาะบ่อที่เลือก
+Well ID Field	ฟิลด์รหัสบ่อ
+The field that names each well, as the logs do.	ฟิลด์ที่ใช้ระบุบ่อ ซึ่งต้องตรงกับในตารางบันทึกหลุมเจาะ
+Wellhead Height Field	ฟิลด์ระดับปากบ่อ
+The wellhead's height above sea level, in metres. Left out, every head is at 0 m and heights are depths below the ground.	ความสูงของปากบ่อเหนือระดับน้ำทะเล หน่วยเมตร ถ้าไม่ใส่ จะถือว่าปากบ่ออยู่ที่ 0 เมตรทุกบ่อ และระดับคือความลึกจากผิวดิน
+Water Level Field	ฟิลด์ระดับน้ำ
+The depth of the water below the wellhead, in metres, kept in WATER_M for the 3D scene.	ความลึกของน้ำจากปากบ่อ หน่วยเมตร เก็บไว้ในฟิลด์ WATER_M ให้ฉาก 3 มิติใช้
+Borehole Logs	บันทึกหลุมเจาะ
+A table with a row for each interval of each well's log.	ตารางที่มีหนึ่งแถวต่อหนึ่งช่วงชั้นดินของแต่ละบ่อ
+Log Well ID Field	ฟิลด์รหัสบ่อในบันทึก
+The field of the logs that names the well.	ฟิลด์ในตารางบันทึกที่ระบุว่าเป็นของบ่อไหน
+From Depth Field	ฟิลด์ความลึกเริ่ม
+The depth an interval starts at, in metres below the wellhead.	ความลึกที่ช่วงชั้นดินเริ่ม หน่วยเมตรจากปากบ่อ
+To Depth Field	ฟิลด์ความลึกสิ้นสุด
+The depth an interval ends at, in metres below the wellhead.	ความลึกที่ช่วงชั้นดินสิ้นสุด หน่วยเมตรจากปากบ่อ
+Unit Field	ฟิลด์ชื่อชั้น
+The interval's rock, soil or aquifer.	ชนิดหิน ดิน หรือชั้นน้ำบาดาลของช่วงนั้น
+Section Line	แนวเส้นตัด
+A line past the wells; each line makes a section. Only the selected lines when some are selected.	เส้นที่ลากผ่านบ่อ แต่ละเส้นได้หนึ่งภาพตัด ถ้าเลือกเส้นไว้ จะใช้เฉพาะเส้นที่เลือก
+Largest Distance (m)	ระยะห่างมากที่สุด (ม.)
+Wells within this many metres of the line are on the section, in order along it. The panels run straight from well to well.	บ่อที่ห่างจากเส้นไม่เกินระยะนี้จะอยู่ในภาพตัด เรียงตามแนวเส้น แผ่นภาพตัดลากตรงจากบ่อถึงบ่อ
+The panels Geologic Section made.	แผ่นภาพตัดที่ได้จากเครื่องมือภาพตัดชั้นดินระหว่างบ่อ
+How many times as tall as distances heights are drawn, up to 1000. 0 works out a round number that suits the section.	ขยายแนวตั้งกี่เท่าของแนวนอน ไม่เกิน 1000 ใส่ 0 ให้โปรแกรมเลือกตัวเลขกลม ๆ ที่เหมาะกับภาพตัด
+Water Level Raster	ราสเตอร์ระดับน้ำ
+Water levels as heights above sea level, in metres: not depths below the ground.	ระดับน้ำเป็นความสูงเหนือระดับน้ำทะเล หน่วยเมตร ไม่ใช่ความลึกจากผิวดิน
+Arrow Spacing (m)	ระยะห่างลูกศร (ม.)
+Metres between arrows. Left out, a round number that gives about 25 along the longer side.	ระยะห่างระหว่างลูกศรเป็นเมตร ถ้าไม่ใส่ จะเลือกตัวเลขกลม ๆ ที่ได้ราว 25 ลูกศรตามด้านยาว
+Hydraulic Conductivity (m/day)	สัมประสิทธิ์การซึมผ่าน (ม./วัน)
+Adds FLUX_M_DAY, the conductivity times the gradient.	เพิ่มฟิลด์ FLUX_M_DAY คือสัมประสิทธิ์การซึมผ่านคูณความลาดชลศาสตร์
+Effective Porosity	ความพรุนประสิทธิผล
+A share above 0 and at most 1. With the conductivity, adds SPEED_M_DAY, the water's own speed.	สัดส่วนมากกว่า 0 ไม่เกิน 1 เมื่อใส่คู่กับสัมประสิทธิ์การซึมผ่าน จะเพิ่มฟิลด์ SPEED_M_DAY คือความเร็วจริงของน้ำ
+Vertical Exaggeration	ขยายแนวตั้ง
+Section panels	แผ่นภาพตัด
+No layer to add	ไม่มีชั้นข้อมูลให้เพิ่ม
+Interval start	ความลึกเริ่มของช่วง
+The wellhead	ปากบ่อ
+Top at start	ระดับบนที่ต้นเส้น
+Bottom at start	ระดับล่างที่ต้นเส้น
+Top at end	ระดับบนที่ปลายเส้น
+Bottom at end	ระดับล่างที่ปลายเส้น
+As at the start	เท่ากับต้นเส้น
+Section panels need two fields of heights (their top and bottom): this layer has fewer	แผ่นภาพตัดต้องมีฟิลด์ระดับความสูงสองฟิลด์ (บนและล่าง) แต่ชั้นข้อมูลนี้มีไม่ครบ

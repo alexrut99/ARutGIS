@@ -365,7 +365,13 @@ the map's first) as its ground and that raster's extent, or the map's view witho
   metres below the head; `"top"`, a field of the head's height above sea level, else the
   ground's; `"water"`, a field of the water level's depth below the head, marked by a blue ring),
   as **points** (`"elevation"`, a field of heights above sea level, else on the ground raised by
-  `"offset"`), or a polygon layer **raised** (`"height"`, a field, else `"heightM"`). Each is
+  `"offset"`), a polygon layer **raised** (`"height"`, a field, else `"heightM"`), or a line layer
+  as **section panels** hung upright under it between two heights above sea level (`"top"` and
+  `"bottom"`, fields of them where a line starts; `"topEnd"` and `"bottomEnd"`, where it ends, else
+  as at its start). A well layer with a point for each logged interval of a borehole gives
+  `"from"`, a field of the depth each starts at, `"depth"` then where it ends: Bore Lines and
+  Geologic Section ([Groundwater](analysis.md#groundwater)) make both kinds, and adding their
+  layers here fills these in. Each is
   coloured by its layer's symbology (or `"color"`), may be labelled by a field (`"label"`), and
   wells and points are `"size"` metres wide (by default, the area's diagonal over 250). Only the
   features the map draws stand up (its definition query, the time slider's window, its display
@@ -416,7 +422,8 @@ it; one whose ruler is off also requires `scene-ruler`, which ARutGIS 0.7.1 does
 stretched below the lowest ground `scene-depth-exaggeration`, which 0.7.2 doesn't, and one whose
 ruler has a step of its own `scene-ruler-step`, which 0.7.3 doesn't, and one whose ruler has
 heights of its own `scene-ruler-range`, which 0.7.4 doesn't, and one with its grid on or a
-step set for it `scene-grid`, which 0.8.0 doesn't). A layer renamed is followed; one removed is left out of the scene, said.
+step set for it `scene-grid`, which 0.8.0 doesn't, and one with section panels or boreholes by
+interval `scene-sections`, which 0.12.0 doesn't). A layer renamed is followed; one removed is left out of the scene, said.
 
 **Export Image…** (`scene.export`, desktop) writes the scene from its camera as a PNG
 (`"width"` × `"height"` pixels, default 1600 × 1000, each pixel smoothed from `"smooth"`²

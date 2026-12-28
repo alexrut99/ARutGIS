@@ -226,6 +226,7 @@ pub const CAPABILITIES: &[&str] = &[
     "scene-ruler-step",
     "scene-ruler-range",
     "scene-grid",
+    "scene-sections",
     "frame-labels",
     "label-obstacles",
     LINE_WIDTH_BY_CAPABILITY,

@@ -3672,6 +3672,7 @@ fn map_capabilities<'a>(maps: impl IntoIterator<Item = &'a Map>) -> Vec<&'static
         (false, false, false, false, false, false, false, false);
     // ARutGIS's 3D scene.
     let (mut scene, mut ruler, mut deep, mut step, mut range, mut grid) = (false, false, false, false, false, false);
+    let mut sections = false;
     let mut style_file = false;
     let mut tile_mask = false;
     let mut ascii_crs = false;
@@ -3745,6 +3746,9 @@ fn map_capabilities<'a>(maps: impl IntoIterator<Item = &'a Map>) -> Vec<&'static
         // Its grid of eastings, northings and heights (0.8.1): a reader from before would save
         // the scene without it.
         grid |= map.scene.as_ref().is_some_and(|s| s.grid || s.grid_step.is_some() || s.grid_z_step.is_some());
+        // Boreholes by interval and geologic sections in it: a reader of scenes from before
+        // knows no panels, and would stand every interval up from its well's head.
+        sections |= map.scene.as_ref().is_some_and(rustgis_map::scene::Scene::has_sections);
         // A snapping target saved other than as it starts (#4876), which an older reader would save away.
         snap_modes |= map.editing.snapping.modes_changed();
         if let Some(t) = &map.view.terrain {
@@ -3891,6 +3895,7 @@ fn map_capabilities<'a>(maps: impl IntoIterator<Item = &'a Map>) -> Vec<&'static
         (step, "scene-ruler-step"),
         (range, "scene-ruler-range"),
         (grid, "scene-grid"),
+        (sections, "scene-sections"),
         (snap_modes, "snapping-modes"),
         (shared, "raster-shared-files"),
         (ascii_crs, "ascii-grid-crs"),
