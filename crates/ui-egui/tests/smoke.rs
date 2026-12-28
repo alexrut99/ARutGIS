@@ -3599,7 +3599,7 @@ fn data_sources_left_to_save_are_saved_at_exit() {
     app.run("sources.favourite", json!({"kind": "file", "address": "/late.csv"})).unwrap();
     app.save_prefs_at_exit(std::time::Duration::from_millis(1500));
     let said: Vec<_> = app.session.notices_since(0).iter().map(|n| n.text.clone()).collect();
-    assert!(said.iter().any(|t| t.contains("weren't saved as RustGIS closed")), "{said:?}");
+    assert!(said.iter().any(|t| t.contains("weren't saved as ARutGIS closed")), "{said:?}");
     assert!(!stored_favorites(&store).contains(&"/late.csv".to_string()));
 }
 
@@ -3615,7 +3615,7 @@ fn refusals_after_a_save_and_why_at_exit_are_said() {
     let outcomes = PrefOutcomes::default();
     let mut app = window_over(&store, &outcomes);
     let refusals =
-        |app: &RustGisApp| app.session.notices_since(0).iter().filter(|n| n.text.contains("a newer RustGIS saved them in a form")).count();
+        |app: &RustGisApp| app.session.notices_since(0).iter().filter(|n| n.text.contains("a newer ARutGIS saved them in a form")).count();
     outcomes.lock().unwrap().push_back(PrefUpdate::Refused);
     app.run("sources.favourite", json!({"kind": "file", "address": "/one.csv"})).unwrap();
     assert_eq!(refusals(&app), 1);
@@ -3632,9 +3632,9 @@ fn refusals_after_a_save_and_why_at_exit_are_said() {
     app.run("sources.favourite", json!({"kind": "file", "address": "/x.csv"})).unwrap();
     app.save_prefs_at_exit(std::time::Duration::from_millis(100));
     let said: Vec<_> = app.session.notices_since(0).iter().map(|n| n.text.clone()).collect();
-    assert!(said.iter().any(|t| t.contains("weren't saved as RustGIS closed: the stored sources couldn't be read")), "{said:?}");
+    assert!(said.iter().any(|t| t.contains("weren't saved as ARutGIS closed: the stored sources couldn't be read")), "{said:?}");
     assert!(
-        said.iter().any(|t| t.contains("Some settings changed in this session weren't saved as RustGIS closed: they couldn't be written")),
+        said.iter().any(|t| t.contains("Some settings changed in this session weren't saved as ARutGIS closed: they couldn't be written")),
         "{said:?}"
     );
 }
@@ -3774,7 +3774,7 @@ fn a_refused_data_sources_save_is_not_retried() {
     app.run("sources.list", json!({})).unwrap();
     assert!(stored_favorites(&store).is_empty());
     let said: Vec<_> = app.session.notices_since(0).iter().map(|n| n.text.clone()).collect();
-    assert_eq!(said.iter().filter(|t| t.contains("a newer RustGIS saved them")).count(), 1, "{said:?}");
+    assert_eq!(said.iter().filter(|t| t.contains("a newer ARutGIS saved them")).count(), 1, "{said:?}");
     // Another change here tries again.
     app.run("sources.favourite", json!({"kind": "file", "address": "/b.csv"})).unwrap();
     assert_eq!(stored_favorites(&store), ["/a.csv", "/b.csv"]);
@@ -5951,7 +5951,7 @@ fn letting_agents_control_rustgis_starts_the_relay_and_shows_how_to_connect() {
     h.step();
     assert!(h.state().relay.is_none(), "turning it off stops the relay");
     assert_eq!(last("agents_control").as_deref(), Some("off"));
-    assert!(h.query_by_label("Let your Agents Control RustGIS").is_some(), "the yes is asked for again");
+    assert!(h.query_by_label("Let your Agents Control ARutGIS").is_some(), "the yes is asked for again");
 }
 
 /// Agents on this computer: the switch and its override can be ticked, and stick.
