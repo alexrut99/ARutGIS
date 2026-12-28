@@ -8698,15 +8698,15 @@ Zoom To Flagged Feature	ซูมไปที่ฟีเจอร์ที่�
 {n} other files weren't opened: open them again once you've answered about the control points.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องจุดควบคุมแล้ว
 {n} other files weren't opened: open them again once you've answered about the unsaved changes.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
 {tool} is still running: wait for it, or cancel it, before stopping recording.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อนหยุดการบันทึก
-. Choose Publish as New to give this layer a dataset of its own	. Choose Publish as New to give this layer a dataset of its own
-. To publish to that dataset, give this layer the item's name and choose Update Existing Dataset	. To publish to that dataset, give this layer the item's name and choose Update Existing Dataset
-Publish asks before it updates that dataset from this project, and Publish as New makes another one	Publish asks before it updates that dataset from this project, and Publish as New makes another one
-analyze 	analyze 
-analyze again	analyze again
-analyze it	analyze it
-choose Update Existing Dataset where the pane offers it, or Publish as New	choose Update Existing Dataset where the pane offers it, or Publish as New
+. Choose Publish as New to give this layer a dataset of its own	 เลือก เผยแพร่เป็นรายการใหม่ เพื่อให้ชั้นข้อมูลนี้มีชุดข้อมูลของตัวเอง
+. To publish to that dataset, give this layer the item's name and choose Update Existing Dataset	 หากต้องการเผยแพร่ไปยังชุดข้อมูลนั้น ให้ตั้งชื่อชั้นข้อมูลนี้ตามชื่อรายการ แล้วเลือก อัปเดตชุดข้อมูลเดิม
+Publish asks before it updates that dataset from this project, and Publish as New makes another one	เผยแพร่ จะถามก่อนอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้ ส่วน เผยแพร่เป็นรายการใหม่ จะสร้างชุดใหม่อีกชุด
+analyze 	วิเคราะห์ 
+analyze again	วิเคราะห์อีกครั้ง
+analyze it	วิเคราะห์ชั้นข้อมูลนี้
+choose Update Existing Dataset where the pane offers it, or Publish as New	เลือก อัปเดตชุดข้อมูลเดิม เมื่อมีให้เลือกในบานหน้าต่าง หรือเลือก เผยแพร่เป็นรายการใหม่
 GeoLens layer	ชั้นข้อมูล GeoLens
 GeoLens map	แผนที่ GeoLens
 Analyze again	วิเคราะห์อีกครั้ง
-Nothing was published. 	ไม่ได้เผยแพร่อะไร 
+Nothing was published. 	ไม่ได้เผยแพร่อะไร 
 GeoLens already has this layer's dataset, sent by a copy of this project or before it was closed without saving. Update that dataset from this project?	GeoLens มีชุดข้อมูลของชั้นข้อมูลนี้อยู่แล้ว ซึ่งส่งจากสำเนาของโปรเจกต์นี้หรือส่งก่อนปิดโดยไม่ได้บันทึก จะอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้หรือไม่?
