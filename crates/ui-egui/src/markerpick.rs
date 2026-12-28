@@ -338,7 +338,7 @@ mod tests {
         let cities = id(&app, "Cities");
         let before = layer(&app, "Cities").renderer.base_symbol();
         let steps = app.session.undo_depth();
-        let undrawn = "This image can't be a marker: it is an SVG with filters, text, images, animation or links to other files, which RustGIS doesn't draw in marker images";
+        let undrawn = "This image can't be a marker: it is an SVG with filters, text, images, animation or links to other files, which ARutGIS doesn't draw in marker images";
         for (file, said) in [(&blurred, undrawn), (&text, UNREADABLE)] {
             pick_file(&mut app, file, MarkerImage::symbol(cities));
             assert_eq!(layer(&app, "Cities").renderer.base_symbol(), before);

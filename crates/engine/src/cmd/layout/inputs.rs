@@ -138,7 +138,7 @@ fn element_reads(input: &crate::cmd::InputContext<'_>, p: &Value, kind: &str) ->
         inputs.state = json!({"layout":index(input,p)?,"instance":layout.instance_id(),"frame":frame});
         return Ok(inputs);
     }
-    if !matches!(kind, "table" | "chart" | "colorbar" | "legend") {
+    if !matches!(kind, "table" | "chart" | "colorbar" | "bivariate" | "legend") {
         let mut inputs = object_inputs(input, p)?;
         if matches!(kind, "northArrow" | "scaleBar" | "extentIndicator" | "grid" | "section") {
             let layout = s.project.layouts.get(index(input, p)?).ok_or("no layout")?;
@@ -165,6 +165,8 @@ fn element_reads(input: &crate::cmd::InputContext<'_>, p: &Value, kind: &str) ->
     if matches!(kind, "table" | "chart") {
         let name = frame_layer_name(input, layout, frame, p)?;
         inputs.extend(crate::cmd::Inputs::named(map, [name.as_str()])?);
+    } else if kind == "bivariate" {
+        inputs.extend(crate::cmd::Inputs::named(map, [added_bivariate_layer(map, p)?.as_str()])?);
     } else if kind == "colorbar" {
         if let Some(name) = colorbar_layer(input, layout, frame, given_layer_in(map, p, COLORBAR_LAYER_NAMES)?)? {
             inputs.extend(crate::cmd::Inputs::named(map, [name.as_str()])?);
@@ -183,6 +185,15 @@ fn element_reads(input: &crate::cmd::InputContext<'_>, p: &Value, kind: &str) ->
 /// Resolves the same active/name/index layout used by export before its dependency walk.
 pub(in crate::cmd::layout) fn layout_inputs(input: &crate::cmd::InputContext<'_>, p: &Value) -> Result<crate::cmd::Inputs, String> {
     Ok(render_inputs_at(input, index(input, p)?))
+}
+/// [`layout_inputs`], with the files the export reads and writes when they can all be listed.
+pub(in crate::cmd::layout) fn export_inputs(input: &crate::cmd::InputContext<'_>, p: &Value) -> Result<crate::cmd::Inputs, String> {
+    let mut inputs = layout_inputs(input, p)?;
+    if !inputs.unresolved {
+        let drawn: Vec<_> = input.project.maps.iter().filter(|m| inputs.maps.contains(&m.instance_id())).collect();
+        inputs.list_export(drawn, p);
+    }
+    Ok(inputs)
 }
 /// Collects only maps actually referenced by renderer frames; never renders or opens a source.
 pub(crate) fn render_inputs_at(input: &impl crate::cmd::InputSource, li: usize) -> crate::cmd::Inputs {
@@ -342,6 +353,13 @@ fn update_reads(input: &crate::cmd::InputContext<'_>, p: &Value) -> Result<crate
                 inputs.extend(crate::cmd::Inputs::named(frame_map(input, l, *frame)?, [name.as_str()])?);
             }
         }
+        // A bivariate key's new layer, or its own, whose classes a new order names, or null puts
+        // back in their usual order (#5197).
+        Some(ElementKind::Bivariate(key)) if gives(p, "layer") || p.get("xClasses").is_some() || p.get("yClasses").is_some() => {
+            let map = frame_map(input, l, key.frame)?;
+            let name = if gives(p, "layer") { added_bivariate_layer(map, p)? } else { key.layer.clone() };
+            inputs.extend(crate::cmd::Inputs::named(map, [name.as_str()])?);
+        }
         // A profile's new raster (#2863 part 2).
         Some(ElementKind::Profile(profile)) if gives_layer(p) => {
             let map = frame_map(input, l, profile.frame)?;
@@ -428,6 +446,7 @@ pub(in crate::cmd::layout) fn element_selectors(kind: &ElementKind) -> Option<Va
             json!({"frame":frame,"exclude":exclude,"layerOrder":layer_order,"columnBreaks":column_breaks,"labels":labels,"classLabels":class_labels,"hiddenClasses":hidden_classes})
         }
         ElementKind::Colorbar { frame, layer, .. } => json!({"frame":frame,"layer":layer}),
+        ElementKind::Bivariate(key) => json!({"frame":key.frame,"layer":key.layer}),
         ElementKind::Profile(p) => json!({"frame":p.frame,"layer":p.layer,"section":p.section}),
         ElementKind::NorthArrow { frame, .. } | ElementKind::ScaleBar { frame, .. } => json!({"frame":frame}),
         _ => return None,

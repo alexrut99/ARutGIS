@@ -80,6 +80,15 @@ fn note_kind(note: &str) -> String {
     kind
 }
 
+/// A read note's kind: its wording without its counts, and its loss code, as a coded note isn't
+/// folded into a plain one that reads the same.
+fn read_note_kind(note: &rustgis_data::loss::Note) -> String {
+    match note.loss {
+        Some(code) => format!("{}\u{1f}{}", note_kind(&note.text), code.spec().id),
+        None => note_kind(&note.text),
+    }
+}
+
 /// Ambiguous polygon areas among decoded features, including rows an area query could not keep.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmbiguousAreas {
@@ -188,6 +197,10 @@ pub struct SourceLayer {
     /// when it is reopened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
+    /// The coordinate system a GeoParquet's coordinates are read in (`crs` of Add Data), whatever
+    /// the file declares, reapplied when it is reopened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parquet_crs: Option<rustgis_data::raster::Crs>,
     /// The original file, kept in the project when there is no path (a browser upload).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::raster::b64")]
     pub embedded: Option<Arc<Vec<u8>>>,
@@ -203,11 +216,13 @@ pub struct SourceLayer {
     #[serde(skip)]
     conversion_notes_unsaid: rustgis_data::loss::Notes,
     /// For notes a conversion made again off the frame gave ([`SourceLayer::reconvert_off_frame`]),
-    /// the mark every copy of the layer it landed on shares: set by the first to say them.
+    /// or the saved conversion's note when it failed, the mark every copy of the layer it landed
+    /// on shares: set by the first to say them.
     #[serde(skip)]
     conversion_notes_said: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// Values in date fields a view read found weren't dates ([`Batch::unread_dates`]), until
-    /// said by [`SourceLayer::take_unread_dates`]; once said, later reads aren't counted again.
+    /// Values a view read couldn't read as their date, yes/no or number field's type
+    /// ([`Batch::unread_dates`]), until said by [`SourceLayer::take_unread_dates`]; once said,
+    /// later values of each field kind aren't counted again after that kind is said.
     /// Kept for each window read ([`Tally`]): a window read again replaces its counts.
     #[serde(skip)]
     unread_dates: Tally,
@@ -215,7 +230,7 @@ pub struct SourceLayer {
     #[serde(skip)]
     rounded_dates: Tally,
     #[serde(skip)]
-    unread_dates_said: bool,
+    unread_kinds_said: UnreadKindsSaid,
     #[serde(skip)]
     rounded_dates_said: bool,
     /// Text values `<Null>` a view read read as null ([`Batch::null_text`]), likewise.
@@ -240,6 +255,15 @@ pub struct SourceLayer {
     /// with the count of the read that first gave it, not again on each redraw.
     #[serde(skip)]
     read_note_kinds: Vec<String>,
+    /// Opening notes from a shared off-frame open, waiting to be reported once across every copy
+    /// of the layer that shares that open ([`SourceLayer::take_read_notes`]).
+    #[serde(skip)]
+    opening_notes: rustgis_data::loss::Notes,
+    /// Set once a copy of the layer has said [`SourceLayer::opening_notes`] for the shared open:
+    /// an Undo snapshot taken before the open landed does not repeat them, while a copy dropped
+    /// without saying them leaves them to the live layer.
+    #[serde(skip)]
+    opening_notes_said: Option<Arc<std::sync::atomic::AtomicBool>>,
     #[serde(skip)]
     window: Option<Window>,
     /// How positions in the current window relate to positions in the layer.
@@ -346,6 +370,10 @@ pub struct SourceLayer {
     /// copy clears only that failure, on a layer that has read and recovered nothing since.
     #[serde(skip)]
     shared: ((u64, u64), Option<String>),
+    /// The last view whose failed window [`SourceLayer::take_noted`] dropped, for one more read
+    /// of it; forgotten when a read lands or the window is (`forget_window`).
+    #[serde(skip)]
+    retried_failed_window: Option<WindowKey>,
     /// Counts computed on the read worker, including unavailable rows removed by its query.
     #[serde(skip)]
     pub(crate) area_counts: AmbiguousAreas,
@@ -369,6 +397,29 @@ pub struct SourceLayer {
     /// For a layer read live from a SQL Server table (desktop only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sqlserver: Option<SqlServerOrigin>,
+    /// Feature count when this linked source was last saved or opened (`None` for older projects,
+    /// embedded uploads, live databases, or sources that did not report a count). Used on reopen
+    /// and Reload Data to report when features have disappeared from a linked file (#5509).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_count: Option<u64>,
+    /// Whether `saved_count` has already been compared against an opening that reported a count
+    /// in this session. Deserialized projects and `Default` start `false` so the first opening
+    /// with a known count checks once; constructors (`from_path`, `from_bytes`, database
+    /// constructors) and reloads start `true`.
+    #[serde(skip)]
+    pub(crate) saved_count_checked: bool,
+}
+
+/// Plain notice when a linked source now has fewer features than a previous count
+/// (`when`: e.g. `"when the project was saved"` or `"before reloading"`).
+/// Returns `None` when the count stayed the same, grew, or either count is unknown (#5509).
+pub fn fewer_features_note(now: Option<u64>, before: Option<u64>, when: &str) -> Option<rustgis_data::loss::Note> {
+    let (now, before) = (now?, before?);
+    if now >= before {
+        return None;
+    }
+    let noun = if now == 1 { "feature" } else { "features" };
+    Some(rustgis_data::loss::Note::plain(format!("{now} {noun}, {before} {when}")))
 }
 
 /// What measuring the extent of a definition query's features found ([`ShownMeasure::run`]).
@@ -496,7 +547,8 @@ fn fnv1a(h: u64, bytes: &[u8]) -> u64 {
 
 /// How a loaded row is told apart from the same row edited: a hash of its geometry and
 /// attributes (FNV-1a over their JSON, the same in every build). Non-finite attributes also
-/// contribute their position and native bits, since output JSON substitutes Null for them.
+/// contribute their position and native bits, since output JSON substitutes Null for them, and so
+/// do the heights and measures of a row that has them.
 pub fn row_hash(f: RowRef<'_>) -> u64 {
     struct Values<'a>(RowRef<'a>);
     impl Serialize for Values<'_> {
@@ -534,6 +586,19 @@ pub fn row_hash(f: RowRef<'_>) -> u64 {
             h.bytes(b"\xffnon-finite:");
             h.bytes(&(index as u64).to_le_bytes());
             h.bytes(&number.to_bits().to_le_bytes());
+        }
+    }
+    // Heights and measures beside the geometry, so an edit of them alone is a changed row. A row
+    // without any hashes as it always has: projects hold those hashes.
+    if let Some(zm) = f.zm() {
+        for (name, values) in [(b"\xffz:", zm.z()), (b"\xffm:", zm.m())] {
+            let Some(values) = values else { continue };
+            h.bytes(name);
+            for value in values {
+                // One NaN is as another: no value.
+                let bits = if value.is_nan() { f64::NAN.to_bits() } else { value.to_bits() };
+                h.bytes(&bits.to_le_bytes());
+            }
         }
     }
     h.0
@@ -936,6 +1001,10 @@ pub struct Window {
     /// The same box in map units, when it was read in the map's own system, which is the
     /// source's ([`SourceLayer::wanted_in`]): a later view is tested against it there.
     pub own: Option<Extent>,
+    /// An empty stand-in for a read that failed, so the view isn't read again until it moves;
+    /// dropped for one more read when a copy's read clears the failure
+    /// ([`SourceLayer::take_noted`]).
+    pub failed: bool,
 }
 
 /// A read in flight.
@@ -985,6 +1054,8 @@ type Opening = Arc<OpeningState>;
 struct OpeningState {
     result: Mutex<Option<Result<Arc<dyn FeatureSource>, OpenFailure>>>,
     still: Option<rustgis_data::source::remote::Still>,
+    /// Set once any copy sharing this off-frame open has said its opening notes.
+    notes_said: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     progress: Option<Arc<OpeningProgress>>,
     /// Whether the open that landed was refused for its login, as [`SourceLayer::login`] says.
@@ -1019,6 +1090,7 @@ impl OpeningState {
         Arc::new(Self {
             result: Mutex::new(None),
             still: rustgis_data::source::remote::current_still(),
+            notes_said: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             progress: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1082,6 +1154,7 @@ pub struct LocalOpen {
     land: Weak<OpeningState>,
     progress: Option<Arc<OpeningProgress>>,
     still: Option<rustgis_data::source::remote::Still>,
+    guard: Option<rustgis_data::open_guard::Guard>,
     work: Option<SharedWork>,
     /// Its login checked alone, for a database layer ([`SourceLayer::defer_database_open`]).
     login: Option<LoginCheck>,
@@ -1149,14 +1222,16 @@ impl LocalOpen {
             (own, outer) => own.or(outer),
         };
         let _progress = rustgis_data::progress::install(probe);
-        rustgis_data::source::remote::with_optional_still(self.still.clone(), || {
-            rustgis_data::progress::check()?;
-            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
-                let incident = rustgis_data::incident::caught(payload.as_ref());
-                Err(rustgis_data::DataError::Format(rustgis_data::incident::message("Opening the layer", false, &incident.id)))
-            })?;
-            rustgis_data::progress::check()?;
-            Ok(done)
+        rustgis_data::open_guard::with_guard(self.guard.clone(), || {
+            rustgis_data::source::remote::with_optional_still(self.still.clone(), || {
+                rustgis_data::progress::check()?;
+                let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+                    let incident = rustgis_data::incident::caught(payload.as_ref());
+                    Err(rustgis_data::DataError::Format(rustgis_data::incident::message("Opening the layer", false, &incident.id)))
+                })?;
+                rustgis_data::progress::check()?;
+                Ok(done)
+            })
         })
     }
 
@@ -1335,6 +1410,48 @@ pub(crate) fn another_frame() {
 /// How many windows a [`Tally`] keeps apart.
 const WINDOWS_COUNTED: usize = 64;
 
+/// Which kinds counted in `Batch::unread_dates` this opening has already said.
+#[derive(Clone, Copy, Default)]
+struct UnreadKindsSaid(u8);
+
+impl UnreadKindsSaid {
+    fn bit(kind: rustgis_data::source::UnreadKind) -> u8 {
+        match kind {
+            rustgis_data::source::UnreadKind::Dates => 1,
+            rustgis_data::source::UnreadKind::YesNo => 2,
+            rustgis_data::source::UnreadKind::Numbers => 4,
+        }
+    }
+
+    fn has(self, kind: rustgis_data::source::UnreadKind) -> bool {
+        self.0 & Self::bit(kind) != 0
+    }
+
+    fn any(self) -> bool {
+        self.0 != 0
+    }
+
+    /// The kind of the count at `i`, including the data crate's date fallback past the fields.
+    fn kind_at(fields: &[rustgis_data::Field], i: usize) -> rustgis_data::source::UnreadKind {
+        rustgis_data::source::unread_kind_at(fields, i)
+    }
+
+    /// Marks every kind with a nonzero count, including dates for counts past the fields.
+    fn mark(&mut self, fields: &[rustgis_data::Field], counts: &[usize]) {
+        for kind in rustgis_data::source::unread_dates_kinds(fields, counts) {
+            self.0 |= Self::bit(kind);
+        }
+    }
+
+    fn clear_said(self, fields: &[rustgis_data::Field], counts: &mut [usize]) {
+        for (i, count) in counts.iter_mut().enumerate() {
+            if self.has(Self::kind_at(fields, i)) {
+                *count = 0;
+            }
+        }
+    }
+}
+
 /// Which read a batch's counts are of ([`SourceLayer::saw_unread_dates`]): its window's
 /// longitude/latitude extent and, for one read in map units, its box there. Two windows in map
 /// units can share a longitude/latitude extent (both read by the view's where the map can't take
@@ -1393,6 +1510,15 @@ impl Tally {
         rustgis_data::source::add_unread_dates(&mut self.rest, &other.rest);
     }
 
+    /// Removes counts whose field kind this opening has already said.
+    fn clear_said(&mut self, fields: &[rustgis_data::Field], said: UnreadKindsSaid) {
+        for (_, counts) in &mut self.windows {
+            said.clear_said(fields, counts);
+        }
+        self.windows.retain(|(_, counts)| counts.iter().any(|count| *count > 0));
+        said.clear_said(fields, &mut self.rest);
+    }
+
     /// Nothing is pending.
     fn is_empty(&self) -> bool {
         self.windows.is_empty() && self.rest.iter().all(|n| *n == 0)
@@ -1432,6 +1558,20 @@ fn with_columns(mut src: Box<dyn FeatureSource>, columns: &[String]) -> Box<dyn 
     src
 }
 
+/// `src` read as the layer keeps it: in its given coordinate system ([`SourceLayer::parquet_crs`]),
+/// which a source opened with it (as [`SourceLayer::given_crs`] gives it) has already, and with its
+/// nested `columns`. A source that can't take a given system (another kind of file) is as it was.
+fn as_kept(
+    mut src: Box<dyn FeatureSource>,
+    crs: Option<rustgis_data::raster::Crs>,
+    columns: &[String],
+) -> rustgis_data::Result<Box<dyn FeatureSource>> {
+    if let Some(crs) = crs {
+        src.assign_crs(crs)?;
+    }
+    Ok(with_columns(src, columns))
+}
+
 /// Why a layer's file can't be reopened: a Parquet file that lost its geometry column since the
 /// layer was saved opens as a standalone table, whose rows have no place on the map (#3539); a
 /// file now read as a local engineering drawing (a GeoPackage table in the undefined Cartesian
@@ -1461,6 +1601,7 @@ pub struct ReadIdentity {
     lidar_crs: Option<rustgis_data::raster::Crs>,
     dbf_encoding: Option<String>,
     columns: Vec<String>,
+    parquet_crs: Option<rustgis_data::raster::Crs>,
     embedded: Option<Arc<Vec<u8>>>,
 }
 
@@ -1480,6 +1621,7 @@ impl PartialEq for ReadIdentity {
             && self.lidar_crs == other.lidar_crs
             && self.dbf_encoding == other.dbf_encoding
             && self.columns == other.columns
+            && self.parquet_crs == other.parquet_crs
             && match (&self.embedded, &other.embedded) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1489,6 +1631,12 @@ impl PartialEq for ReadIdentity {
 }
 
 impl SourceLayer {
+    /// The system a point cloud's or a GeoParquet's coordinates are read in whatever the file
+    /// declares, which opening the file takes: one of them is ever kept, for its kind of file.
+    fn given_crs(&self) -> Option<rustgis_data::raster::Crs> {
+        self.lidar_crs.or(self.parquet_crs)
+    }
+
     /// What decides what a whole read of it gives, beside what its file holds now: compared
     /// to tell whether a read kept from earlier is still a read of the same data.
     pub fn read_identity(&self) -> ReadIdentity {
@@ -1500,6 +1648,7 @@ impl SourceLayer {
             lidar_crs: self.lidar_crs,
             dbf_encoding: self.dbf_encoding.clone(),
             columns: self.columns.clone(),
+            parquet_crs: self.parquet_crs,
             embedded: self.embedded.clone(),
         }
     }
@@ -1516,6 +1665,7 @@ impl SourceLayer {
             lidar_crs,
             dbf_encoding: _,
             columns: _,
+            parquet_crs,
             embedded: _,
             handle: _,
             conversion_info: _,
@@ -1524,7 +1674,7 @@ impl SourceLayer {
             conversion_notes_said: _,
             unread_dates: _,
             rounded_dates: _,
-            unread_dates_said: _,
+            unread_kinds_said: _,
             rounded_dates_said: _,
             null_text: _,
             null_text_said: _,
@@ -1533,6 +1683,8 @@ impl SourceLayer {
             not_utf8_said: _,
             read_notes: _,
             read_note_kinds: _,
+            opening_notes: _,
+            opening_notes_said: _,
             window: _,
             render_lod: _,
             render_view: _,
@@ -1566,6 +1718,7 @@ impl SourceLayer {
             noted_window: _,
             recovered: _,
             shared: _,
+            retried_failed_window: _,
             area_counts: _,
             area_features: _,
             gdal: _,
@@ -1573,44 +1726,62 @@ impl SourceLayer {
             postgis: _,
             mysql: _,
             sqlserver: _,
+            saved_count: _,
+            saved_count_checked: _,
         } = self;
-        shapefile_crs.is_some_and(pred) || lidar_crs.is_some_and(pred)
+        shapefile_crs.is_some_and(pred) || lidar_crs.is_some_and(pred) || parquet_crs.is_some_and(pred)
     }
 
     /// Counts for the installed read, or `None` if its features have since been changed.
     pub fn unavailable_areas(&self, features: &rustgis_data::Features) -> Option<AmbiguousAreas> {
         self.area_features.as_ref().filter(|key| Weak::ptr_eq(key, &features.allocation_key())).map(|_| self.area_counts)
     }
-    /// Keeps what view reads found of values in date fields that weren't dates, until
-    /// [`SourceLayer::take_unread_dates`] says it. Once said, later reads aren't counted: they
-    /// read the same features again, and the notice says Load All Features counts them all.
-    /// Each kind is counted until its own notice is said, so saying one doesn't silence the other.
+    /// Keeps what view reads found of values that couldn't be read as their field's type, until
+    /// [`SourceLayer::take_unread_dates`] says it. Once a field kind is said, later values of that
+    /// kind aren't counted: they read the same features again, and the notice says Load All
+    /// Features counts them all. A later read can still introduce another field kind.
+    /// Unread values and rounded date-times are counted until their own notices are said, so
+    /// saying one doesn't silence the other.
     /// `window` is what the batch was read for ([`WindowKey`]: its extent, and its box in map
     /// units): reading it again replaces its counts, so the same rows aren't counted twice. Two different windows that overlap still count the rows
     /// they share twice; the notice says "so far" and Load All Features counts them all.
     pub fn saw_unread_dates(&mut self, window: impl Into<WindowKey>, unread: &[usize], rounded: &[usize]) {
         let window = window.into();
-        if !self.unread_dates_said {
-            self.unread_dates.saw(window, unread);
+        let mut unread = Some(unread.to_vec());
+        // Without the fields the kinds said can't be told apart: count nothing more, as before.
+        if self.unread_kinds_said.any() {
+            match (self.info(), unread.as_mut()) {
+                (Some(info), Some(unread)) => self.unread_kinds_said.clear_said(&info.fields, unread),
+                _ => unread = None,
+            }
+        }
+        if let Some(unread) = unread {
+            self.unread_dates.saw(window, &unread);
         }
         if !self.rounded_dates_said {
             self.rounded_dates.saw(window, rounded);
         }
     }
 
-    /// What view reads found of values in date fields that weren't dates
+    /// What view reads found of values that couldn't be read as their date, yes/no or number
+    /// field's type
     /// ([`rustgis_data::source::unread_dates_note`]) and of date-times rounded to the microsecond
     /// ([`rustgis_data::source::rounded_dates_note`]), once for the source.
-    pub fn take_unread_dates(&mut self) -> (Option<rustgis_data::loss::Note>, Option<rustgis_data::loss::Note>) {
+    pub fn take_unread_dates(&mut self) -> (Option<(rustgis_data::loss::Note, &'static str)>, Option<rustgis_data::loss::Note>) {
         let Some(fields) = self.info().map(|i| i.fields.clone()) else { return (None, None) };
         let (unread, rounded) = (std::mem::take(&mut self.unread_dates).total(), std::mem::take(&mut self.rounded_dates).total());
         if unread.is_none() && rounded.is_none() {
             return (None, None);
         }
-        self.unread_dates_said |= unread.is_some();
+        if let Some(counts) = &unread {
+            self.unread_kinds_said.mark(&fields, counts);
+        }
         self.rounded_dates_said |= rounded.is_some();
         (
-            unread.and_then(|c| rustgis_data::source::unread_dates_note(&fields, &c)),
+            unread.and_then(|c| {
+                let lead = rustgis_data::source::unread_dates_view_lead(&fields, &c)?;
+                rustgis_data::source::unread_dates_note(&fields, &c).map(|note| (note, lead))
+            }),
             rounded.and_then(|c| rustgis_data::source::rounded_dates_note(&fields, &c)),
         )
     }
@@ -1667,12 +1838,7 @@ impl SourceLayer {
     /// kinds, one last note says there are more.
     pub fn saw_read_notes(&mut self, notes: &[rustgis_data::loss::Note]) {
         for note in notes.iter().filter(|n| !n.text.trim().is_empty()) {
-            // A kind is its wording without its counts, and its loss code: a coded note isn't
-            // folded into a plain one that reads the same.
-            let kind = match note.loss {
-                Some(code) => format!("{}\u{1f}{}", note_kind(&note.text), code.spec().id),
-                None => note_kind(&note.text),
-            };
+            let kind = read_note_kind(note);
             if self.read_note_kinds.contains(&kind) {
                 continue;
             }
@@ -1703,22 +1869,46 @@ impl SourceLayer {
     /// What view reads said they lost or assumed ([`Batch::notes`]) and haven't said yet, each
     /// kind once for the opening ([`SourceLayer::saw_read_notes`]).
     pub fn take_read_notes(&mut self) -> rustgis_data::loss::Notes {
+        let opening = std::mem::take(&mut self.opening_notes);
+        let said = self.opening_notes_said.take();
+        if !opening.is_empty() && !said.is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
+            let later = std::mem::take(&mut self.read_notes);
+            self.saw_read_notes(&opening);
+            self.read_notes.extend(later);
+        }
         std::mem::take(&mut self.read_notes)
     }
 
+    /// What view reads lost, waiting for [`SourceLayer::take_read_notes`], which adds what opening
+    /// the source said if that is still unsaid.
+    pub fn read_notes(&self) -> &rustgis_data::loss::Notes {
+        &self.read_notes
+    }
+
+    /// Marks `notes` said elsewhere (an export's own notices), so a view read doesn't say them again.
+    pub fn read_notes_said(&mut self, notes: &[rustgis_data::loss::Note]) {
+        self.saw_read_notes(notes);
+        let said: Vec<_> = notes.iter().map(read_note_kind).collect();
+        self.read_notes.retain(|waiting| !said.contains(&read_note_kind(waiting)));
+    }
+
     /// Forgets which read notes were said, so the next view read says them again: the source was
-    /// opened anew or its file written. A page copy made before the command gives none of its own
-    /// back, but not because of this: the engine lands a copy's notes only when it was made at the
-    /// project's current revision (`Session::land_noted`).
+    /// opened anew, its file written, or it is a copy an output is drawn on. A page copy made before
+    /// the command gives none of its own back, but not because of this: the engine lands a copy's
+    /// notes only when it was made at the project's current revision (`Session::land_noted`).
     pub fn forget_read_notes(&mut self) {
         self.read_notes.clear();
         self.read_note_kinds.clear();
+        self.opening_notes.clear();
+        self.opening_notes_said = None;
     }
 
     /// For an undo snapshot: drops the notes not yet said, which the live layer says, and keeps
     /// the kinds, so a snapshot of another opening restored later doesn't say them again.
     pub fn hold_read_notes(&mut self) {
         self.read_notes.clear();
+        self.opening_notes.clear();
+        self.opening_notes_said = None;
     }
 
     /// After undo, redo or a rollback restores this layer: the same opening as `live` (the layer
@@ -1728,6 +1918,12 @@ impl SourceLayer {
         if self.same_opening(live) {
             self.read_notes.clone_from(&live.read_notes);
             self.read_note_kinds.clone_from(&live.read_note_kinds);
+            self.opening_notes.clone_from(&live.opening_notes);
+            self.opening_notes_said.clone_from(&live.opening_notes_said);
+            self.unread_kinds_said = live.unread_kinds_said;
+            if let Some(fields) = self.info().map(|info| info.fields.clone()) {
+                self.unread_dates.clear_said(&fields, self.unread_kinds_said);
+            }
         }
     }
 
@@ -1768,6 +1964,15 @@ impl SourceLayer {
         p.filter(|p| crate::paths::is_local(p))
     }
 
+    /// Whether this layer shows a conversion of an original that is not a local file
+    /// ([`SourceLayer::linked_file`]): a GDAL dataset or a DuckDB file's table at an address.
+    pub fn converted_from_address(&self) -> bool {
+        self.embedded.is_none()
+            && !self.is_database()
+            && self.linked_file().is_none()
+            && (self.gdal.is_some() || self.duckdb.as_ref().is_some_and(|d| d.sql.is_none() && d.table.is_some()))
+    }
+
     /// A read failure with the linked file and the repair action, when it has a local source.
     /// The caller supplies the layer's current name, which can differ from the file's name.
     pub fn read_error(&self) -> Option<String> {
@@ -1788,6 +1993,11 @@ impl SourceLayer {
         self.schema_refused = false;
         self.error = self.row_order_refused.then(|| window::ROW_ORDER_REFUSAL.to_string());
         self.error_said = None;
+    }
+
+    /// Whether the window is the empty stand-in for a failed read ([`Window::failed`]).
+    pub fn has_failed_window(&self) -> bool {
+        self.window.is_some_and(|w| w.failed)
     }
 
     /// A whole-source draw can succeed while the window still cannot number its rows.
@@ -1831,7 +2041,10 @@ impl SourceLayer {
         let mut new = SourceLayer {
             shapefile_crs: self.shapefile_crs,
             lidar_crs: self.lidar_crs.filter(|_| rustgis_data::vpc::is_cloud_path(path)),
-            dbf_encoding: self.dbf_encoding.clone().filter(|_| path.to_ascii_lowercase().ends_with(".shp")),
+            dbf_encoding: self.dbf_encoding.clone().filter(|_| {
+                let lower = path.to_ascii_lowercase();
+                lower.ends_with(".shp") || lower.ends_with(".zip")
+            }),
             // A GeoParquet's nested columns, for a GeoParquet only.
             columns: self
                 .columns
@@ -1839,6 +2052,8 @@ impl SourceLayer {
                 .into_iter()
                 .filter(|_| [".parquet", ".geoparquet"].iter().any(|e| path.to_ascii_lowercase().ends_with(e)))
                 .collect(),
+            // A GeoParquet's given system, for a GeoParquet only.
+            parquet_crs: self.parquet_crs.filter(|_| [".parquet", ".geoparquet"].iter().any(|e| path.to_ascii_lowercase().ends_with(e))),
             limit: self.limit,
             byte_budget: self.byte_budget,
             ..Default::default()
@@ -1924,7 +2139,8 @@ impl SourceLayer {
             conversion_zm_dropped = false;
             new.path = Some(path.into());
             new.table = table.map(String::from).or_else(|| self.table.clone());
-            if path.to_ascii_lowercase().ends_with(".gpkg")
+            let lower = path.to_ascii_lowercase();
+            if lower.ends_with(".gpkg")
                 && let Ok(layers) = rustgis_data::source::layers(std::path::Path::new(path))
             {
                 let list = layers.join(", ");
@@ -1937,18 +2153,35 @@ impl SourceLayer {
                     return Err(format!("{path} has no table '{t}' (it has {list}): choose one (\"table\")"));
                 }
             }
+            // A persisted GeoParquet geometry column (`self.table`) identifies an exact column,
+            // never a file-stem alias, so Repair/Reload refuses a replacement missing that column.
+            let persisted = table.is_none() || table == self.table.as_deref();
+            if (lower.ends_with(".parquet") || lower.ends_with(".geoparquet"))
+                && persisted
+                && let Some(t) = &new.table
+                && let Ok(cols) = rustgis_data::source::parquet::geometry_columns(std::path::Path::new(path))
+                && !cols.is_empty()
+                && !cols.iter().any(|c| c == t)
+            {
+                let list = cols.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(", ");
+                return Err(format!("{path}: no geometry column '{t}': its geometry columns are {list}"));
+            }
         }
         let named = |e: &str| rustgis_data::diagnostics::message_with_address(path, e);
         if new.handle.is_none() {
             if path.to_ascii_lowercase().ends_with(".fgb") {
                 // Repair/reload prepare and probe a complete candidate on the caller's worker.
                 // A project-restored source instead uses open()'s asynchronous classification.
-                new.handle = Some(Arc::from(with_columns(
-                    rustgis_data::source::open_path(std::path::Path::new(path), new.table.as_deref()).map_err(|e| named(&e.to_string()))?,
-                    &new.columns,
-                )));
+                new.handle = Some(Arc::from(
+                    rustgis_data::source::open_path(std::path::Path::new(path), new.table.as_deref())
+                        .and_then(|s| as_kept(s, new.parquet_crs, &new.columns))
+                        .map_err(|e| named(&e.to_string()))?,
+                ));
             } else {
                 new.open_for_fields(fields).map_err(|e| named(&e))?;
+                // `relinked_for_fields` folds `new.info().notes` into `conversion_info` below so
+                // its callers (`repair::install` and `restored_conversion`) report them once.
+                new.forget_read_notes();
             }
         }
         // Opening a header alone doesn't establish that its payload is readable. Probe the
@@ -1986,6 +2219,12 @@ impl SourceLayer {
             }
             new.conversion_info = Some(info);
         }
+        let lower = path.to_ascii_lowercase();
+        if self.duckdb.is_none() && (lower.ends_with(".parquet") || lower.ends_with(".geoparquet")) {
+            new.table = new.handle.as_deref().and_then(|h| h.geometry_column()).map(str::to_string);
+        }
+        new.saved_count = new.info().and_then(|i| i.count);
+        new.saved_count_checked = true;
         Ok(new)
     }
 
@@ -2239,22 +2478,30 @@ impl SourceLayer {
 
     /// A source read from a file on disk.
     pub fn from_path(path: impl Into<String>, table: Option<String>, handle: Box<dyn FeatureSource>) -> Self {
-        SourceLayer { path: Some(path.into()), table, handle: Some(Arc::from(handle)), ..SourceLayer::default() }
+        let saved_count = handle.info().count;
+        SourceLayer {
+            path: Some(path.into()),
+            table,
+            handle: Some(Arc::from(handle)),
+            saved_count,
+            saved_count_checked: true,
+            ..SourceLayer::default()
+        }
     }
 
     /// A PostGIS table read live.
     pub fn from_postgis(origin: PostgisOrigin, handle: Box<dyn FeatureSource>) -> Self {
-        SourceLayer { postgis: Some(origin), handle: Some(Arc::from(handle)), ..SourceLayer::default() }
+        SourceLayer { postgis: Some(origin), handle: Some(Arc::from(handle)), saved_count_checked: true, ..SourceLayer::default() }
     }
 
     /// A MySQL or MariaDB table read live.
     pub fn from_mysql(origin: MysqlOrigin, handle: Box<dyn FeatureSource>) -> Self {
-        SourceLayer { mysql: Some(origin), handle: Some(Arc::from(handle)), ..SourceLayer::default() }
+        SourceLayer { mysql: Some(origin), handle: Some(Arc::from(handle)), saved_count_checked: true, ..SourceLayer::default() }
     }
 
     /// A SQL Server table read live.
     pub fn from_sqlserver(origin: SqlServerOrigin, handle: Box<dyn FeatureSource>) -> Self {
-        SourceLayer { sqlserver: Some(origin), handle: Some(Arc::from(handle)), ..SourceLayer::default() }
+        SourceLayer { sqlserver: Some(origin), handle: Some(Arc::from(handle)), saved_count_checked: true, ..SourceLayer::default() }
     }
 
     /// A source read from a file's bytes, kept in the project.
@@ -2264,7 +2511,39 @@ impl SourceLayer {
             embedded: Some(bytes),
             table,
             handle: Some(Arc::from(handle)),
+            saved_count_checked: true,
             ..SourceLayer::default()
+        }
+    }
+
+    /// Whether the last open refused this source's header for a schema mismatch.
+    pub fn is_schema_refused(&self) -> bool {
+        self.schema_refused
+    }
+
+    /// Compares a newly opened linked source's count against `saved_count` once per deserialized
+    /// project, returning a plain notice when features disappeared and updating `saved_count`.
+    /// Keeps the check pending when the open reports no count; skips embedded uploads and live
+    /// databases.
+    fn take_saved_count_drop_note(&mut self, current: Option<u64>) -> Option<rustgis_data::loss::Note> {
+        if self.embedded.is_some() || self.is_database() {
+            self.saved_count_checked = true;
+            return None;
+        }
+        let note =
+            if !self.saved_count_checked { fewer_features_note(current, self.saved_count, "when the project was saved") } else { None };
+        if current.is_some() {
+            self.saved_count = current;
+            self.saved_count_checked = true;
+        }
+        note
+    }
+
+    /// Records the one-time saved-count check for an already opened source after the owning
+    /// layer has accepted its schema.
+    pub(crate) fn record_saved_count_drop(&mut self) {
+        if let Some(note) = self.take_saved_count_drop_note(self.info().and_then(|i| i.count)) {
+            self.saw_read_notes(&[note]);
         }
     }
 
@@ -2278,7 +2557,12 @@ impl SourceLayer {
                 self.handle = new.handle;
                 self.conversion_info = new.conversion_info;
                 self.conversion_notes_unsaid = self.conversion_info.as_ref().map(|info| info.notes.clone()).unwrap_or_default();
+                if let Some(note) = self.take_saved_count_drop_note(self.info().and_then(|i| i.count)) {
+                    self.conversion_notes_unsaid.push(note);
+                }
                 self.conversion_notes_said = None;
+                self.opening_notes.clear();
+                self.opening_notes_said = None;
                 self.opening = None;
                 self.reset();
                 self.clear_error();
@@ -2301,12 +2585,19 @@ impl SourceLayer {
 
     /// Opens a linked layer with its saved field order where the file supports name-based reads.
     pub(crate) fn open_for_fields(&mut self, fields: &[rustgis_data::Field]) -> Result<(), String> {
-        self.open_fields(fields, false)
+        self.open_fields(fields, false, false, false)
     }
 
-    /// Reopens an assigned point cloud off the frame while restoring its project.
-    pub(crate) fn open_saved(&mut self, fields: &[rustgis_data::Field]) -> Result<(), String> {
-        self.open_fields(fields, true)
+    /// Restores a saved source, reopening point clouds off the frame when the session asks.
+    #[cfg(test)]
+    pub(crate) fn open_saved(&mut self, fields: &[rustgis_data::Field], defer_point_clouds: bool) -> Result<(), String> {
+        self.open_fields(fields, true, defer_point_clouds, false)
+    }
+
+    /// Restores a saved source for a [`crate::Layer`], deferring the saved-count check on
+    /// synchronous GeoJSON opens until the layer accepts the file's schema.
+    pub(crate) fn open_saved_for_layer(&mut self, fields: &[rustgis_data::Field], defer_point_clouds: bool) -> Result<(), String> {
+        self.open_fields(fields, true, defer_point_clouds, true)
     }
 
     /// The DuckDB database file whose table this layer shows converted, when it shows a table of a
@@ -2318,52 +2609,99 @@ impl SourceLayer {
         d.database.as_deref().filter(|database| matches!(Database::parse(database), Database::File(_)))
     }
 
-    /// Whether opening this saved layer makes its DuckDB table's conversion again, its converted
-    /// file being gone: a window does that off the frame ([`SourceLayer::reconvert_off_frame`]).
-    /// A conversion that is there but not kept for good is made again in place, as before.
+    /// The file this layer shows converted, which its conversion is made from: GDAL's original,
+    /// or a DuckDB file whose table it shows.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn converted_from(&self) -> Option<&str> {
+        match &self.gdal {
+            Some(g) => Some(&g.path),
+            None => self.duckdb_file_table(),
+        }
+    }
+
+    /// [`SourceLayer::converted_from`] when opening this layer makes its conversion again: its
+    /// converted file is gone, or is there but not kept for good (outside its program's cache, or
+    /// in a reload's workspace).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reconverted_from(&self) -> Option<&str> {
+        let path = std::path::Path::new(self.path.as_deref()?);
+        let cache = if self.gdal.is_some() { rustgis_data::source::gdal::cache_dir() } else { rustgis_data::source::duckdb::cache_dir() };
+        self.converted_from().filter(|_| !path.exists() || !persistent_conversion(path, cache))
+    }
+
+    /// The note this layer shows its saved conversion with when making it again failed with
+    /// `error`: only when that conversion is still there and not in a reload's workspace.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn saved_conversion_note(&self, original: &str, error: &str) -> Option<String> {
+        let path = std::path::Path::new(self.path.as_deref()?);
+        let temporary = if self.gdal.is_some() {
+            rustgis_data::source::gdal::ReloadWorkspace::contains_file(path)
+        } else {
+            rustgis_data::source::duckdb::ReloadWorkspace::contains_file(path)
+        };
+        (path.exists() && !temporary).then(|| format!("re-reading {original} failed ({error}); showing the saved conversion"))
+    }
+
+    /// Whether opening this saved layer makes its conversion again ([`SourceLayer::reconverted_from`]):
+    /// a GDAL layer's, or a DuckDB file's table's. A window does that off the frame
+    /// ([`SourceLayer::reconvert_off_frame`]); the command line, scripts and steps in place.
     pub fn reconverts_at_open(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
-        let table_of_a_file = false;
+        let reconverted = || false;
         #[cfg(not(target_arch = "wasm32"))]
-        let table_of_a_file = self.duckdb_file_table().is_some();
-        table_of_a_file
-            && self.gdal.is_none()
-            && self.embedded.is_none()
+        let reconverted = || self.reconverted_from().is_some();
+        self.embedded.is_none()
             && !self.is_database()
             && !self.reconnect_required
             && !self.is_open()
             && !self.is_pending()
             && self.error.is_none()
-            && self.path.as_deref().is_some_and(|p| !rustgis_data::source::is_remote_name(p) && !std::path::Path::new(p).exists())
+            && self.path.as_deref().is_some_and(|p| !rustgis_data::source::is_remote_name(p))
+            && reconverted()
     }
 
-    /// Makes this saved DuckDB layer's conversion again off the frame, its converted file being
-    /// gone ([`SourceLayer::reconverts_at_open`]), where [`SourceLayer::open_saved`] makes it in
-    /// place. It lands as the window draws, with the status row's progress and Cancel, giving the
-    /// layer the path, reader and notes ([`SourceLayer::take_conversion_notes`]) one made in place
-    /// gives it, or its failure. Running the DuckDB program is one step: Cancel stops what follows.
+    /// Whether this layer's conversion is being made again off the frame
+    /// ([`SourceLayer::reconvert_off_frame`]), not yet taken.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reconverting(&self) -> bool {
+        self.opening.as_ref().is_some_and(|slot| slot.reconverted.is_some())
+    }
+
+    /// Makes this saved layer's conversion again off the frame ([`SourceLayer::reconverts_at_open`]),
+    /// where [`SourceLayer::open_saved`] makes it in place. It lands as the window draws, with the
+    /// status row's progress and Cancel, giving the layer the path, reader and notes
+    /// ([`SourceLayer::take_conversion_notes`]) one made in place gives it, or its failure (or the
+    /// saved conversion with its note, as in place). Running the GDAL or DuckDB program is one
+    /// step: Cancel stops what follows.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reconvert_off_frame(&mut self) -> Result<(), String> {
-        let Some(database) = self.duckdb_file_table().filter(|_| self.reconverts_at_open()).map(String::from) else {
+        if !self.reconverts_at_open() {
+            return Ok(());
+        }
+        let Some(original) = self.reconverted_from().map(String::from) else {
             return Ok(());
         };
         rustgis_data::source::remote::check_still(&rustgis_data::source::remote::current_still())?;
-        // The database (and its write-ahead log) is an input of what opens the layer, as when it
-        // is converted in place: recorded here, where that command's capture is (the thread that
-        // converts has none). Its metadata only, not a hash.
-        let full = std::path::absolute(&database).unwrap_or_else(|_| std::path::PathBuf::from(&database));
-        if full.is_file() {
+        // The original (a database with its write-ahead log) is an input of what opens the layer,
+        // as when it is converted in place: recorded here, where that command's capture is (the
+        // thread that converts has none). Its metadata only, not a hash.
+        let full = std::path::absolute(&original).unwrap_or_else(|_| std::path::PathBuf::from(&original));
+        if self.gdal.is_some() {
+            rustgis_data::provenance::path(&full);
+        } else if full.is_file() {
             rustgis_data::provenance::duckdb(&full);
         }
         self.conversion_fallback = None;
         self.conversion_notes_unsaid.clear();
         // What making the conversion again reads of the layer ([`SourceLayer::relinked`]).
         let settings = SourceLayer {
+            gdal: self.gdal.clone(),
             duckdb: self.duckdb.clone(),
             shapefile_crs: self.shapefile_crs,
             lidar_crs: self.lidar_crs,
             dbf_encoding: self.dbf_encoding.clone(),
             columns: self.columns.clone(),
+            parquet_crs: self.parquet_crs,
             limit: self.limit,
             byte_budget: self.byte_budget,
             ..Default::default()
@@ -2371,7 +2709,7 @@ impl SourceLayer {
         let reconverted = Reconverted::default();
         let landing = reconverted.clone();
         let work: SharedWork = Box::new(move || {
-            let made = settings.relinked(&database, None);
+            let made = settings.relinked(&original, None);
             let opened = match &made {
                 Ok(new) => new.handle.clone().ok_or_else(|| rustgis_data::DataError::Format("the converted layer didn't open".into())),
                 Err(e) => Err(rustgis_data::DataError::Format(e.clone())),
@@ -2387,20 +2725,30 @@ impl SourceLayer {
 
     /// Whether a conversion made again off the frame ([`SourceLayer::reconvert_off_frame`]) has
     /// landed for this layer, or was cancelled, and waits to be taken by its next open
-    /// ([`SourceLayer::open_saved`]): a layer not drawn takes it so too.
+    /// ([`SourceLayer::open_saved`]): a layer not drawn takes it so too. So does the saved
+    /// conversion such a conversion failing falls back to, opened off the frame (a date scan).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reconversion_landed(&self) -> bool {
-        let Some(slot) = self.opening.as_ref().filter(|slot| slot.reconverted.is_some() && self.handle.is_none()) else {
+        let Some(slot) = self
+            .opening
+            .as_ref()
+            .filter(|slot| (slot.reconverted.is_some() || self.conversion_fallback.is_some()) && self.handle.is_none())
+        else {
             return false;
         };
         let cancelled = slot.progress.as_ref().is_some_and(|p| p.cancelled.load(Ordering::Relaxed));
         cancelled || slot.lock().ok().is_some_and(|r| r.is_some())
     }
 
-    /// Whether opening the saved source starts a native local LAS or LAZ read.
+    /// Whether opening the saved source starts a native local LAS, LAZ or virtual point-cloud read
+    /// with an assigned coordinate system.
     pub fn reopens_assigned_point_cloud(&self) -> bool {
-        if self.lidar_crs.is_none()
-            || self.postgis.is_some()
+        self.lidar_crs.is_some() && self.reopens_point_cloud()
+    }
+
+    /// Whether opening the saved source starts a native local LAS, LAZ or virtual point-cloud read.
+    pub fn reopens_point_cloud(&self) -> bool {
+        if self.postgis.is_some()
             || self.mysql.is_some()
             || self.sqlserver.is_some()
             || self.path.as_deref().is_some_and(rustgis_data::source::is_remote_name)
@@ -2411,55 +2759,75 @@ impl SourceLayer {
         name.is_some_and(rustgis_data::vpc::is_cloud_path)
     }
 
-    fn open_fields(&mut self, fields: &[rustgis_data::Field], restoring: bool) -> Result<(), String> {
+    fn open_fields(
+        &mut self,
+        fields: &[rustgis_data::Field],
+        restoring: bool,
+        defer_point_clouds: bool,
+        defer_geojson_count: bool,
+    ) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
-        let _ = restoring;
+        let _ = (restoring, defer_point_clouds);
         rustgis_data::source::remote::check_still(&rustgis_data::source::remote::current_still())?;
         if self.reconnect_required {
             self.error = Some(RECONNECT_REQUIRED.into());
             return Err(RECONNECT_REQUIRED.into());
         }
         #[cfg(not(target_arch = "wasm32"))]
+        let mut saved_conversion_note = None;
+        // The mark a conversion made again off the frame that failed lands its saved conversion's
+        // note with, said once by every copy of the layer as its notes are.
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut landed_said = None;
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(slot) = self.opening.clone().filter(|slot| slot.progress.is_some()) {
             let cancelled = slot.progress.as_ref().is_some_and(|p| rustgis_data::progress::Probe::cancelled(p.as_ref()));
             let done =
                 if cancelled { Some(Err("opening the layer was cancelled".into())) } else { slot.lock().ok().and_then(|r| r.clone()) };
-            return match done {
-                Some(result) => {
-                    self.opening = None;
-                    // A conversion made again lands as one made in place: its path and notes too.
-                    // Cloned, not taken: every copy of the layer waiting for it takes it, its notes
-                    // with the mark that they are said once by them all. Cancelled, it is the
-                    // cancel that lands, whatever the conversion had come to.
-                    let reconverted = slot
-                        .reconverted
-                        .as_ref()
-                        .filter(|_| !cancelled)
-                        .and_then(|r| r.lock().ok().and_then(|r| Some((r.made.clone()?, r.said.clone()))));
-                    let r = match (result, reconverted) {
-                        (Ok(_), Some((Ok(new), said))) => {
-                            let r = self.restored_conversion(Ok(new));
-                            self.conversion_notes_said = Some(said);
-                            r
-                        }
-                        (Err(_), Some((Err(e), _))) => self.restored_conversion(Err(e)),
-                        (result, _) => self.opened(result.map_err(|e| e.message())),
-                    };
-                    self.login = r.is_err() && slot.login.load(Ordering::Relaxed);
-                    r
-                }
-                None => Ok(()),
+            let Some(result) = done else { return Ok(()) };
+            self.opening = None;
+            // A conversion made again lands as one made in place: its path and notes too.
+            // Cloned, not taken: every copy of the layer waiting for it takes it, its notes
+            // with the mark that they are said once by them all. Cancelled, it is the
+            // cancel that lands, whatever the conversion had come to.
+            let reconverted = slot
+                .reconverted
+                .as_ref()
+                .filter(|_| !cancelled)
+                .and_then(|r| r.lock().ok().and_then(|r| Some((r.made.clone()?, r.said.clone()))));
+            // Failed with the saved conversion still there: that one opens below, with its note.
+            let fallback = match &reconverted {
+                Some((Err(e), said)) => self.converted_from().and_then(|original| self.saved_conversion_note(original, e)).zip(Some(said)),
+                _ => None,
             };
+            if let Some((note, said)) = fallback {
+                saved_conversion_note = Some(note);
+                landed_said = Some(said.clone());
+            } else {
+                let r = match (result, reconverted) {
+                    (Ok(_), Some((Ok(new), said))) => {
+                        let r = self.restored_conversion(Ok(new));
+                        self.conversion_notes_said = Some(said);
+                        r
+                    }
+                    (Err(_), Some((Err(e), _))) => self.restored_conversion(Err(e)),
+                    (result, _) => self.opened_with(result.map_err(|e| e.message()), Some(slot.notes_said.clone())),
+                };
+                self.login = r.is_err() && slot.login.load(Ordering::Relaxed);
+                return r;
+            }
         }
         self.conversion_fallback = None;
         self.conversion_notes_unsaid.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.conversion_notes_said = landed_said;
+        }
         if let Some(url) = self.path.clone().filter(|p| rustgis_data::source::is_remote_name(p)) {
             return self.open_remote(&url);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let mut saved_conversion_note = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        let reopen_point_cloud = restoring && self.reopens_assigned_point_cloud();
+        let reopen_point_cloud = restoring && self.reopens_point_cloud() && (defer_point_clouds || self.lidar_crs.is_some());
         let src = if let Some(pg) = &self.postgis {
             open_postgis(pg)
         } else if let Some(my) = &self.mysql {
@@ -2477,44 +2845,43 @@ impl SourceLayer {
             #[cfg(not(target_arch = "wasm32"))]
             if reopen_point_cloud {
                 let (name, bytes, crs) = (name.to_owned(), bytes.clone(), self.lidar_crs);
-                return self.open_local(move || rustgis_data::source::open_shared_with_lidar_crs(&name, bytes, None, crs));
+                return self.open_local(move || rustgis_data::source::open_shared_with_crs(&name, bytes, None, crs));
             }
-            rustgis_data::source::open_shared_with_lidar_crs(name, bytes.clone(), self.table.as_deref(), self.lidar_crs)
+            rustgis_data::source::open_shared_with_crs(name, bytes.clone(), self.table.as_deref(), self.given_crs())
         } else if let Some(p) = &self.path {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 if reopen_point_cloud {
-                    let (path, crs) = (std::path::PathBuf::from(p), self.lidar_crs);
-                    return self.open_local(move || rustgis_data::source::open_path_with_lidar_crs(&path, None, &[], crs));
+                    let (path, crs, saved) = (std::path::PathBuf::from(p), self.lidar_crs, fields.to_vec());
+                    // Record the cloud file here, where the opening command's provenance capture
+                    // lives (the worker thread has none). For a `.vpc`, mark that its tiles are
+                    // read off the frame after the project shows.
+                    let full = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
+                    rustgis_data::provenance::path(&full);
+                    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("vpc")) {
+                        rustgis_data::provenance::incomplete(&full, "tiles read after the project showed: not listed");
+                    }
+                    // LAS, LAZ and VPC readers ignore table names, and `lidar_crs` is their only CRS
+                    // override. A list's saved colour fields are kept (#5300).
+                    return self.open_local(move || rustgis_data::source::open_path_with_crs(&path, None, &saved, crs));
                 }
-                let path = std::path::Path::new(p);
-                if let Some(g) = &self.gdal
-                    && (!path.exists() || !persistent_conversion(path, rustgis_data::source::gdal::cache_dir()))
+                // Made again in place (a window does it off the frame, landing above).
+                if saved_conversion_note.is_none()
+                    && let Some(original) = self.reconverted_from().map(String::from)
                 {
-                    let candidate = self.relinked(&g.path, None);
-                    if candidate.is_ok() || !path.exists() || rustgis_data::source::gdal::ReloadWorkspace::contains_file(path) {
-                        return self.restored_conversion(candidate);
-                    }
-                    if let Err(error) = candidate {
-                        saved_conversion_note = Some(format!("re-reading {} failed ({error}); showing the saved conversion", g.path));
-                    }
-                }
-                if let Some(database) = self.duckdb_file_table()
-                    && (!path.exists() || !persistent_conversion(path, rustgis_data::source::duckdb::cache_dir()))
-                {
-                    let candidate = self.relinked(database, None);
-                    if candidate.is_ok() || !path.exists() || rustgis_data::source::duckdb::ReloadWorkspace::contains_file(path) {
-                        return self.restored_conversion(candidate);
-                    }
-                    if let Err(error) = candidate {
-                        saved_conversion_note = Some(format!("re-reading {database} failed ({error}); showing the saved conversion"));
+                    let candidate = self.relinked(&original, None);
+                    match candidate.as_ref().err().and_then(|error| self.saved_conversion_note(&original, error)) {
+                        Some(note) => saved_conversion_note = Some(note),
+                        None => return self.restored_conversion(candidate),
                     }
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            let overridden = (self.shapefile_crs.is_some() || self.dbf_encoding.is_some()) && p.to_ascii_lowercase().ends_with(".shp");
+            let lower_p = p.to_ascii_lowercase();
             #[cfg(not(target_arch = "wasm32"))]
-            if p.to_ascii_lowercase().ends_with(".fgb") {
+            let overridden = (self.shapefile_crs.is_some() || self.dbf_encoding.is_some()) && lower_p.ends_with(".shp");
+            #[cfg(not(target_arch = "wasm32"))]
+            if lower_p.ends_with(".fgb") {
                 let path = std::path::Path::new(p);
                 let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("layer");
                 let prepared = match &self.gdal {
@@ -2536,6 +2903,23 @@ impl SourceLayer {
                     let path = std::path::Path::new(p);
                     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("layer");
                     ParquetSource::open_converted_path(path, name, original, None).map(|src| Box::new(src) as Box<dyn FeatureSource>)
+                } else if lower_p.ends_with(".zip") {
+                    // Only the member saved is unpacked again, never the whole zip. On the desktop,
+                    // `project.open` (`open_ahead`), `layer.reloadData` (`reload_ahead`) and
+                    // `layer.repairSource` (`repair_ahead`) reach this on their read-ahead worker
+                    // threads with Cancel checked every 64 KiB chunk.
+                    match self.table.as_deref() {
+                        Some(member) => rustgis_data::source::shp::ShpSource::open_zip_member(
+                            std::path::Path::new(p),
+                            member,
+                            self.shapefile_crs,
+                            self.dbf_encoding.as_deref(),
+                        )
+                        .map(|src| Box::new(src) as Box<dyn FeatureSource>),
+                        None => Err(rustgis_data::DataError::Format(format!(
+                            "{p}: the saved layer names no Shapefile in the zip; add it again"
+                        ))),
+                    }
                 } else if overridden {
                     let name = std::path::Path::new(p).file_stem().and_then(|s| s.to_str()).unwrap_or("layer");
                     rustgis_data::source::shp::ShpSource::open_path_with_encoding(
@@ -2546,10 +2930,10 @@ impl SourceLayer {
                     )
                     .map(|src| Box::new(src) as Box<dyn FeatureSource>)
                 } else {
-                    rustgis_data::source::open_path_with_lidar_crs(std::path::Path::new(p), self.table.as_deref(), fields, self.lidar_crs)
+                    rustgis_data::source::open_path_with_crs(std::path::Path::new(p), self.table.as_deref(), fields, self.given_crs())
                 }
                 #[cfg(target_arch = "wasm32")]
-                rustgis_data::source::open_path_with_lidar_crs(std::path::Path::new(p), self.table.as_deref(), fields, self.lidar_crs)
+                rustgis_data::source::open_path_with_crs(std::path::Path::new(p), self.table.as_deref(), fields, self.given_crs())
             };
             match (opened, &self.duckdb) {
                 // Queries and server origins retain their existing restoration restrictions.
@@ -2577,21 +2961,30 @@ impl SourceLayer {
         } else {
             return Err("the layer has no source".into());
         };
-        let src = src.map(|s| with_columns(s, &self.columns)).and_then(|s| match unservable(s.as_ref()) {
+        let src = src.and_then(|s| as_kept(s, self.parquet_crs, &self.columns)).and_then(|s| match unservable(s.as_ref()) {
             Some(e) => Err(rustgis_data::DataError::Format(e.into())),
             None => Ok(s),
         });
         match src {
             Ok(s) => {
+                let handle: Arc<dyn FeatureSource> = Arc::from(s);
+                let notes = handle.info().notes.clone();
+                let defer_count = defer_geojson_count && handle.info().format == "GeoJSON";
                 self.conversion_info = None;
-                self.handle = Some(Arc::from(s));
+                self.handle = Some(handle);
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     self.conversion_fallback = saved_conversion_note;
                 }
-                self.window = None;
+                self.forget_window();
                 self.clear_error();
                 self.login = false;
+                self.opening_notes.clear();
+                self.opening_notes_said = None;
+                self.saw_read_notes(&notes);
+                if !defer_count {
+                    self.record_saved_count_drop();
+                }
                 Ok(())
             }
             Err(e) => {
@@ -2659,6 +3052,7 @@ impl SourceLayer {
         let slot = Arc::new_cyclic(|owner| OpeningState {
             result: Mutex::new(None),
             still: rustgis_data::source::remote::current_still(),
+            notes_said: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             progress: Some(Arc::new(OpeningProgress {
                 owner: owner.clone(),
                 cancelled: Default::default(),
@@ -2672,6 +3066,7 @@ impl SourceLayer {
             land: Arc::downgrade(&slot),
             progress: slot.progress.clone(),
             still: slot.still.clone(),
+            guard: rustgis_data::open_guard::current(),
             work: Some(work),
             login: None,
             outer: None,
@@ -2787,23 +3182,24 @@ impl SourceLayer {
                 None => Ok(()),
                 Some(r) => {
                     self.opening = None;
-                    self.opened(r.map_err(|e| e.message()))
+                    self.opened_with(r.map_err(|e| e.message()), Some(slot.notes_said.clone()))
                 }
             };
         }
-        let columns = self.columns.clone();
-        match rustgis_data::source::open_url_now(url) {
-            Ok(s) => self.opened(Ok(Arc::from(with_columns(s, &columns)))),
+        let (crs, columns) = (self.parquet_crs, self.columns.clone());
+        match rustgis_data::source::open_url_now_in(url, crs).and_then(|s| as_kept(s, crs, &columns)) {
+            Ok(s) => self.opened(Ok(Arc::from(s))),
             Err(e) if rustgis_data::source::remote::reads_whole(&e.to_string()) => self.open_whole(url, OpeningState::new()),
             Err(e) if rustgis_data::source::remote::own_words(&e.to_string()).contains(rustgis_data::source::remote::NEED) => {
                 let slot = OpeningState::new();
                 let land = slot.clone();
                 self.opening = Some(slot);
-                rustgis_data::source::open_url(
+                rustgis_data::source::open_url_in(
                     url,
+                    crs,
                     Box::new(move |r| {
                         if let Ok(mut s) = land.lock() {
-                            *s = Some(r.map(|s| Arc::from(with_columns(s, &columns))).map_err(OpenFailure::typed));
+                            *s = Some(r.and_then(|s| as_kept(s, crs, &columns)).map(Arc::from).map_err(OpenFailure::typed));
                         }
                         wake();
                     }),
@@ -2824,7 +3220,7 @@ impl SourceLayer {
         self.opening = Some(slot);
         let name = url.split(['?', '#']).next().unwrap_or(url).rsplit('/').next().unwrap_or("layer").to_string();
         let table = self.table.clone();
-        let columns = self.columns.clone();
+        let (crs, columns) = (self.parquet_crs, self.columns.clone());
         let url = url.to_string();
         let still = land.still.clone();
         rustgis_data::source::remote::with_optional_still(still, || {
@@ -2832,8 +3228,9 @@ impl SourceLayer {
                 &url.clone(),
                 Box::new(move |r| {
                     let r = match r {
-                        Ok(bytes) => rustgis_data::source::open_shared(&name, Arc::new(bytes), table.as_deref())
-                            .map(|s| Arc::from(with_columns(s, &columns)))
+                        Ok(bytes) => rustgis_data::source::open_shared_with_crs(&name, Arc::new(bytes), table.as_deref(), crs)
+                            .and_then(|s| as_kept(s, crs, &columns))
+                            .map(Arc::from)
                             .map_err(|e| {
                                 let code = e.code();
                                 let detail = rustgis_data::diagnostics::message_with_address(&url, &e.to_string());
@@ -2860,6 +3257,14 @@ impl SourceLayer {
     }
 
     fn opened(&mut self, r: Result<Arc<dyn FeatureSource>, String>) -> Result<(), String> {
+        self.opened_with(r, None)
+    }
+
+    fn opened_with(
+        &mut self,
+        r: Result<Arc<dyn FeatureSource>, String>,
+        notes_said: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<(), String> {
         // A file by its web address downloaded whole (`open_whole`) may have changed since.
         let r = r.and_then(|s| match unservable(s.as_ref()) {
             Some(e) => Err(e.to_string()),
@@ -2867,12 +3272,30 @@ impl SourceLayer {
         });
         match r {
             Ok(s) => {
+                let mut notes = s.info().notes.clone();
+                let count = s.info().count;
                 self.handle = Some(s);
-                self.window = None;
+                if let Some(note) = self.take_saved_count_drop_note(count) {
+                    notes.push(note);
+                }
+                self.forget_window();
                 self.clear_error();
+                if let Some(said) = notes_said {
+                    self.opening_notes = notes;
+                    self.opening_notes_said = Some(said);
+                } else {
+                    self.opening_notes.clear();
+                    self.opening_notes_said = None;
+                    self.saw_read_notes(&notes);
+                }
                 Ok(())
             }
             Err(e) => {
+                // A saved conversion that failed to open (or was cancelled) isn't shown: its note
+                // goes with it.
+                self.conversion_fallback = None;
+                self.opening_notes.clear();
+                self.opening_notes_said = None;
                 self.error = Some(e.clone());
                 Err(e)
             }
@@ -2982,7 +3405,7 @@ impl SourceLayer {
     pub fn query_sample(&self, query: &str, fields: &[rustgis_data::Field]) -> Option<(Option<u64>, usize, Option<Applied>)> {
         let h = self.handle.as_ref()?;
         let most = self.view_limit();
-        let count = h.info().count;
+        let count = self.info().and_then(|i| i.count);
         let query = Query { text: query.to_string(), fields: fields.to_vec(), env: Default::default() };
         let crowded = count.is_none_or(|c| c > most as u64) || self.sampled().is_some();
         (crowded && window::walked(h.as_ref(), &query).is_none()).then(|| (count, most, window::narrows(h.as_ref(), &query)))
@@ -2992,17 +3415,40 @@ impl SourceLayer {
         self.conversion_info.as_ref().or_else(|| self.handle.as_deref().map(|h| h.info()))
     }
 
-    /// Takes the original-read failure once, only when a saved conversion opened instead.
+    /// Whether the saved conversion this layer falls back to still opens off the frame, its note
+    /// kept until it has ([`SourceLayer::take_conversion_fallback`]).
+    pub fn saved_conversion_opening(&self) -> bool {
+        self.conversion_fallback.is_some() && self.opening.is_some()
+    }
+
+    /// Whether a local source open (such as a FlatGeobuf date scan or an assigned point cloud) is
+    /// still pending off the frame, waiting to finish when the session waits in place.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn local_opening(&self) -> bool {
+        !self.is_open() && self.opening.as_ref().is_some_and(|slot| slot.progress.is_some())
+    }
+
+    /// Takes the original-read failure once, only when a saved conversion opened instead: kept
+    /// while that conversion still opens off the frame.
     pub fn take_conversion_fallback(&mut self) -> Option<String> {
-        self.conversion_fallback.take()
+        if self.opening.is_some() {
+            return None;
+        }
+        let note = self.conversion_fallback.take()?;
+        // A conversion made again off the frame: said by the first copy of the layer only.
+        let said = self.conversion_notes_said.take();
+        (!said.is_some_and(|said| said.swap(true, Ordering::Relaxed))).then_some(note)
     }
 
     /// Takes diagnostics only from a fresh conversion performed by [`Self::open`].
     pub fn take_conversion_notes(&mut self) -> rustgis_data::loss::Notes {
         let notes = std::mem::take(&mut self.conversion_notes_unsaid);
+        if notes.is_empty() {
+            return notes;
+        }
         // A conversion made again off the frame: said by the first copy of the layer only.
         let said = self.conversion_notes_said.take();
-        if notes.is_empty() || said.is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
+        if said.is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
             return Default::default();
         }
         notes
@@ -3081,6 +3527,7 @@ impl SourceLayer {
     /// name-based reader keeps their order, even after the layer's schema has changed.
     pub fn reopen(&mut self, fields: &[rustgis_data::Field]) -> Result<(), String> {
         self.handle = None;
+        self.conversion_info = None;
         self.opening = None;
         self.pending = None;
         self.clear_error();
@@ -3088,7 +3535,7 @@ impl SourceLayer {
         // A new opening may hold other values: what was said of the last one doesn't hold.
         self.unread_dates = Tally::default();
         self.rounded_dates = Tally::default();
-        self.unread_dates_said = false;
+        self.unread_kinds_said = UnreadKindsSaid::default();
         self.rounded_dates_said = false;
         self.null_text = Tally::default();
         self.null_text_said = false;
@@ -3098,6 +3545,34 @@ impl SourceLayer {
         self.forget_read_notes();
         self.reset();
         self.open_for_fields(fields)
+    }
+
+    /// RustGIS wrote `inserted` new rows to the source's table and deleted `deleted`: its count
+    /// and the saved count follow, without opening it again. Rows others removed stay counted as
+    /// they were, so the next opening still reports them.
+    pub fn count_written(&mut self, inserted: u64, deleted: u64) {
+        let follow = |n: u64| n.saturating_add(inserted).saturating_sub(deleted);
+        self.saved_count = self.saved_count.map(follow);
+        if inserted == deleted {
+            return;
+        }
+        if let Some(mut info) = self.info().filter(|i| i.count.is_some()).cloned() {
+            info.count = info.count.map(follow);
+            self.conversion_info = Some(info);
+        }
+    }
+
+    /// Takes the count and the saved count of `live`, which reads the same opening
+    /// ([`SourceLayer::same_opening`]): Undo doesn't take back what [`SourceLayer::count_written`]
+    /// counted, as the rows stay in the table.
+    pub(crate) fn take_counts(&mut self, live: &SourceLayer) {
+        self.saved_count = live.saved_count;
+        self.saved_count_checked = live.saved_count_checked;
+        let count = live.info().and_then(|i| i.count);
+        if let Some(mut info) = self.info().filter(|i| i.count != count).cloned() {
+            info.count = count;
+            self.conversion_info = Some(info);
+        }
     }
 
     /// Leaves a read under way to the layer this one was copied from, which takes it when it
@@ -3146,6 +3621,7 @@ impl SourceLayer {
             lidar_crs,
             dbf_encoding,
             columns,
+            parquet_crs,
             embedded,
             handle: _,
             conversion_info: _,
@@ -3154,7 +3630,7 @@ impl SourceLayer {
             conversion_notes_said: _,
             unread_dates: _,
             rounded_dates: _,
-            unread_dates_said: _,
+            unread_kinds_said: _,
             rounded_dates_said: _,
             null_text: _,
             null_text_said: _,
@@ -3163,6 +3639,8 @@ impl SourceLayer {
             not_utf8_said: _,
             read_notes: _,
             read_note_kinds: _,
+            opening_notes: _,
+            opening_notes_said: _,
             window: _,
             row_order: _,
             row_order_refused: _,
@@ -3196,6 +3674,7 @@ impl SourceLayer {
             noted_window: _,
             recovered: _,
             shared: _,
+            retried_failed_window: _,
             area_counts: _,
             area_features: _,
             shown: _,
@@ -3204,6 +3683,8 @@ impl SourceLayer {
             postgis,
             mysql,
             sqlserver,
+            saved_count: _,
+            saved_count_checked: _,
         } = self;
         let embedded_same = match (embedded, &other.embedded) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -3217,6 +3698,7 @@ impl SourceLayer {
             && *lidar_crs == other.lidar_crs
             && *dbf_encoding == other.dbf_encoding
             && *columns == other.columns
+            && *parquet_crs == other.parquet_crs
             && *reconnect_required == other.reconnect_required
             && *limit == other.limit
             && *gdal == other.gdal
@@ -3235,6 +3717,8 @@ impl SourceLayer {
         self.null_text = Tally::default();
         self.not_utf8 = Tally::default();
         self.read_notes.clear();
+        self.opening_notes.clear();
+        self.opening_notes_said = None;
         self.error_said.clone_from(&self.error);
         self.shared = (self.history(), self.error.clone());
         self.display_read_said = self.reads;
@@ -3264,13 +3748,20 @@ impl SourceLayer {
             self.conversion_fallback = copy.conversion_fallback.take();
             self.conversion_notes_unsaid = std::mem::take(&mut copy.conversion_notes_unsaid);
             self.conversion_notes_said = copy.conversion_notes_said.take();
+            self.opening_notes = std::mem::take(&mut copy.opening_notes);
+            self.opening_notes_said = copy.opening_notes_said.take();
+            if copy.handle.is_some() {
+                self.saved_count = copy.saved_count;
+                self.saved_count_checked = copy.saved_count_checked;
+            }
             (self.login, self.schema_refused) = (copy.login, copy.schema_refused);
         }
     }
 
     /// Takes what reads on `copy` (a copy of this layer's source, drawn elsewhere, with the project
     /// unchanged since) noted, for this one to say under its own marks of what is already said:
-    /// dates and text its reads couldn't give, their other notes, a failure and what its open gave.
+    /// dates, yes/no values, numbers and text its reads couldn't give, their other notes, a failure
+    /// and what its open gave.
     /// Nothing is taken from a copy of another opening. A read that worked on the copy clears the
     /// failure the two shared. Whether the copy holds a window whose ambiguous areas are still to
     /// be said, `areas` saying the layer shows areas: one whose read counted some, that neither
@@ -3281,10 +3772,15 @@ impl SourceLayer {
         if !self.same_opening(copy) {
             return false;
         }
-        let (unread, rounded) = (std::mem::take(&mut copy.unread_dates), std::mem::take(&mut copy.rounded_dates));
-        if !self.unread_dates_said {
-            self.unread_dates.take_in(unread);
+        let (mut unread, rounded) = (std::mem::take(&mut copy.unread_dates), std::mem::take(&mut copy.rounded_dates));
+        // Without the fields the kinds said can't be told apart: take in nothing more, as before.
+        if self.unread_kinds_said.any() {
+            match self.info() {
+                Some(info) => unread.clear_said(&info.fields, self.unread_kinds_said),
+                None => unread = Tally::default(),
+            }
         }
+        self.unread_dates.take_in(unread);
         if !self.rounded_dates_said {
             self.rounded_dates.take_in(rounded);
         }
@@ -3312,7 +3808,22 @@ impl SourceLayer {
         // A recovery of the copy's, by a read or by a whole-source draw that reads no window. Not
         // of a failure the layer had since: the copy says nothing of that.
         if copy.error.is_none() && self.error.is_some() && (self.history(), &self.error) == (copy.shared.0, &copy.shared.1) {
-            self.clear_error();
+            // A failed read's empty window goes with its error, so the view is read again rather than
+            // taken for a view without rows. Not twice running for one view: a page copy is made
+            // anew for each redraw, and one reading well where this layer fails would otherwise
+            // have it read in a loop. One that failed again keeps its error, as nothing else says
+            // why it draws nothing.
+            match self.window.as_ref().filter(|w| w.failed).map(WindowKey::from) {
+                None => self.clear_error(),
+                failed if failed != self.retried_failed_window => {
+                    self.clear_error();
+                    self.retried_failed_window = failed;
+                    self.window = None;
+                    // The copy's read may have been drawn already: draw again, to read the view.
+                    wake();
+                }
+                Some(_) => {}
+            }
         }
         if !copy.take_display_window() {
             return false;
@@ -3411,12 +3922,19 @@ impl SourceLayer {
         if self.error.as_deref() == Some(window::ROW_ORDER_REFUSAL) {
             self.clear_error();
         }
-        self.window = None;
+        self.forget_window();
         self.pending = None;
         self.ready_cache = None;
         self.estimated_row_bytes = 0;
         self.remeasure = false;
         self.saved_selection.clear();
+    }
+
+    /// Drops the window, and with it the retry spent on a failed one: what is read next may be of
+    /// another source, query or budget.
+    fn forget_window(&mut self) {
+        self.window = None;
+        self.retried_failed_window = None;
     }
 
     /// The extent to read for a view, or `None` when the window serves it. `own` is the view in
@@ -3508,7 +4026,16 @@ impl SourceLayer {
             let (batch, mut cache) = window::read_mode(source, &req, budget, &projection, estimate, full_read, fields, query.as_ref())?;
             // A complete window can still cover just one part of the source. Ask on the worker:
             // a GeoPackage may need to step over its rows to verify its stored count.
-            cache.whole = batch.complete && source_holds_only(source, count, batch.features.len() as u64);
+            // Its rows are placed once, for the definition query and the numbers alike: asked again,
+            // the source could answer otherwise.
+            let order = if cache.row_order_refused { None } else { cache.row_order.or_else(|| source.window_row_order(&batch)) };
+            cache.whole =
+                batch.complete && batch.every_row.unwrap_or_else(|| source_holds_only(source, count, batch.features.len() as u64));
+            cache.numbers = match order {
+                Some(WindowRowOrder::WholeLayer) => rustgis_data::RowNumbers::Rows,
+                Some(WindowRowOrder::IdsStartingAt(first)) => rustgis_data::RowNumbers::IdsStartingAt(first),
+                None => rustgis_data::RowNumbers::Unknown,
+            };
             Ok::<_, rustgis_data::DataError>((batch, cache))
         };
         let context = h.info().name.clone();
@@ -3577,8 +4104,17 @@ impl SourceLayer {
                 Err(e) => {
                     self.saved_selection.clear();
                     self.error = Some(format!("couldn't start reading the layer: {e}"));
-                    self.window =
-                        Some(Window { extent, complete: true, whole: false, matched: 0, kept: 0, filtered: false, narrowed: None, own });
+                    self.window = Some(Window {
+                        extent,
+                        complete: true,
+                        whole: false,
+                        matched: 0,
+                        kept: 0,
+                        filtered: false,
+                        narrowed: None,
+                        own,
+                        failed: true,
+                    });
                 }
             }
             return;
@@ -3601,7 +4137,9 @@ impl SourceLayer {
                     self.remeasure = false;
                     let (extent, own) = (p.extent, p.own);
                     let (kept, filtered, narrowed, whole) = (b.features.len(), cache.filtered, cache.narrowed, cache.whole);
-                    let w = Window { extent, complete: b.complete, whole, matched: b.matched, kept, filtered, narrowed, own };
+                    let w =
+                        Window { extent, complete: b.complete, whole, matched: b.matched, kept, filtered, narrowed, own, failed: false };
+                    self.retried_failed_window = None;
                     self.row_order = cache.row_order;
                     self.row_order_refused = cache.row_order_refused;
                     self.ready_cache = Some(cache);
@@ -3621,8 +4159,17 @@ impl SourceLayer {
                     self.error = Some(e.clone());
                     // Not read again until the view moves past it.
                     let (extent, own) = (p.extent, p.own);
-                    self.window =
-                        Some(Window { extent, complete: true, whole: false, matched: 0, kept: 0, filtered: false, narrowed: None, own });
+                    self.window = Some(Window {
+                        extent,
+                        complete: true,
+                        whole: false,
+                        matched: 0,
+                        kept: 0,
+                        filtered: false,
+                        narrowed: None,
+                        own,
+                        failed: true,
+                    });
                     return Polled::Failed(e);
                 }
                 None if block && cfg!(not(target_arch = "wasm32")) && start.elapsed() < web_time::Duration::from_secs(60) => {
@@ -3795,6 +4342,7 @@ impl SourceLayer {
             lidar_crs: _,
             dbf_encoding: _,
             columns: _,
+            parquet_crs: _,
             embedded,
             handle: _,
             window: _,
@@ -3830,6 +4378,7 @@ impl SourceLayer {
             noted_window: _,
             recovered: _,
             shared: _,
+            retried_failed_window: _,
             area_counts: _,
             area_features: _,
             conversion_info: _,
@@ -3838,7 +4387,7 @@ impl SourceLayer {
             conversion_notes_said: _,
             unread_dates: _,
             rounded_dates: _,
-            unread_dates_said: _,
+            unread_kinds_said: _,
             rounded_dates_said: _,
             null_text: _,
             null_text_said: _,
@@ -3847,11 +4396,15 @@ impl SourceLayer {
             not_utf8_said: _,
             read_notes: _,
             read_note_kinds: _,
+            opening_notes: _,
+            opening_notes_said: _,
             gdal,
             duckdb,
             postgis,
             mysql,
             sqlserver,
+            saved_count: _,
+            saved_count_checked: _,
         } = self;
         use crate::{LayerRole as R, paths};
         let mut out = Vec::new();
@@ -4081,6 +4634,9 @@ mod tests {
         fn reads_fields_alone(&self) -> bool {
             true
         }
+        fn streams_chunks(&self) -> bool {
+            self.info.format == "chunked"
+        }
         fn visit_whole_fields_with_workspace(
             &self,
             _keep: &[usize],
@@ -4119,6 +4675,7 @@ mod tests {
                 indexed: false,
                 notes: Default::default(),
                 zm_dropped: false,
+                crs_block: None,
             },
             outcome: outcome.clone(),
         };
@@ -4166,6 +4723,46 @@ mod tests {
         assert_eq!(live.take_conversion_fallback().as_deref(), Some("saved copy"));
     }
 
+    /// Taking a copy's counts does not repeat a field kind the live layer already said.
+    #[test]
+    fn take_noted_keeps_only_the_copys_unsaid_unread_field_kinds() {
+        use rustgis_data::{Field, FieldType, GeometryType, source::SourceInfo};
+        use std::sync::{Arc, atomic::AtomicU8};
+
+        let handle = ReadFailure {
+            info: SourceInfo {
+                name: "values".into(),
+                format: "test",
+                geometry_type: GeometryType::Point,
+                fields: vec![Field::new("at", FieldType::Date), Field::new("amount", FieldType::Double)],
+                extent: rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0),
+                count: None,
+                crs: "EPSG:4326".into(),
+                indexed: false,
+                notes: Default::default(),
+                zm_dropped: false,
+                crs_block: None,
+            },
+            outcome: Arc::new(AtomicU8::new(3)),
+        };
+        let mut live = super::SourceLayer { handle: Some(Arc::new(handle)), ..Default::default() };
+        let mut copy = live.clone();
+        let window = rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0);
+
+        live.saw_unread_dates(&window, &[1, 0], &[]);
+        let (dates, rounded) = live.take_unread_dates();
+        assert_eq!(dates.unwrap().0.text, "1 value isn't a date and was read as empty, in 'at'");
+        assert!(rounded.is_none());
+
+        copy.saw_unread_dates(&window, &[2, 3], &[]);
+        live.take_noted(&mut copy, true);
+        let (numbers, rounded) = live.take_unread_dates();
+        let (note, lead) = numbers.unwrap();
+        assert_eq!(lead, "some values in its number fields aren't numbers and show as empty");
+        assert_eq!(note.text, "3 values aren't numbers and were read as empty, in 'amount'");
+        assert!(rounded.is_none());
+    }
+
     /// A copy that holds no window for a moment doesn't make the one it read before news again.
     #[test]
     fn a_window_given_as_news_isnt_news_after_a_copy_held_none() {
@@ -4173,8 +4770,17 @@ mod tests {
         let mut copy = live.clone();
         copy.area_counts = ambiguous();
         let extent = rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0);
-        let window =
-            super::Window { extent, complete: true, whole: false, matched: 0, kept: 0, filtered: false, narrowed: None, own: None };
+        let window = super::Window {
+            extent,
+            complete: true,
+            whole: false,
+            matched: 0,
+            kept: 0,
+            filtered: false,
+            narrowed: None,
+            own: None,
+            failed: false,
+        };
         (copy.window, copy.reads) = (Some(window), 1);
         assert!(live.take_noted(&mut copy, true));
         (copy.window, copy.reads) = (None, 2);
@@ -4229,6 +4835,7 @@ mod tests {
             filtered: false,
             narrowed: None,
             own: None,
+            failed: false,
         });
         // Panned to 14.75 to 44.75: a shadow reaching 10 to the right comes from as far as 54.75,
         // past the window's 45.
@@ -4243,7 +4850,17 @@ mod tests {
 
     fn a_window(west: f64) -> super::Window {
         let extent = rustgis_geom::Extent::new(west, 0.0, west + 1.0, 1.0);
-        super::Window { extent, complete: true, whole: false, matched: 0, kept: 0, filtered: false, narrowed: None, own: None }
+        super::Window {
+            extent,
+            complete: true,
+            whole: false,
+            matched: 0,
+            kept: 0,
+            filtered: false,
+            narrowed: None,
+            own: None,
+            failed: false,
+        }
     }
 
     /// Whether the layer, holding `window` as its read `reads`, looks at it.
@@ -4301,6 +4918,113 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_saved_sources_opening_notes_are_queued_when_its_off_frame_open_lands() {
+        use std::sync::{Arc, atomic::AtomicU8};
+
+        let handle = Arc::new(ReadFailure {
+            info: rustgis_data::source::SourceInfo {
+                name: "Noted fixture".into(),
+                format: "test",
+                geometry_type: rustgis_data::GeometryType::Point,
+                fields: Vec::new(),
+                extent: rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0),
+                count: None,
+                crs: "EPSG:4326".into(),
+                indexed: false,
+                notes: ["opening note"].into_iter().collect(),
+                zm_dropped: false,
+                crs_block: None,
+            },
+            outcome: Arc::new(AtomicU8::new(3)),
+        }) as Arc<dyn rustgis_data::source::FeatureSource>;
+        let opening = super::OpeningState::new();
+        let mut source = super::SourceLayer {
+            path: Some("https://example.test/noted.fgb".into()),
+            opening: Some(opening.clone()),
+            ..Default::default()
+        };
+
+        source.open_saved(&[], false).unwrap();
+        assert!(source.take_read_notes().is_empty());
+        *opening.lock().unwrap() = Some(Ok(handle.clone()));
+        source.open_for_fields(&[]).unwrap();
+        assert_eq!(source.take_read_notes(), ["opening note"]);
+        assert!(source.take_read_notes().is_empty());
+
+        // An off-frame open landed through `open_for_fields` alone (such as S3 `reopen` or a
+        // deferred database open consumed by `sync_source`) also queues its opening notes once.
+        let deferred = super::OpeningState::new();
+        *deferred.lock().unwrap() = Some(Ok(handle));
+        let mut lazy =
+            super::SourceLayer { path: Some("https://example.test/lazy.fgb".into()), opening: Some(deferred), ..Default::default() };
+        lazy.open_for_fields(&[]).unwrap();
+        assert_eq!(lazy.take_read_notes(), ["opening note"]);
+        assert!(lazy.take_read_notes().is_empty());
+    }
+
+    /// A shared off-frame open says its opening notes once: a temporary copy dropped without
+    /// draining notes leaves them to the live layer, and an Undo snapshot taken before the open
+    /// landed does not repeat them once the live layer has said them.
+    #[test]
+    fn an_off_frame_open_says_its_opening_notes_once_across_undo_and_copies() {
+        use std::sync::{Arc, atomic::AtomicU8};
+
+        let handle = Arc::new(ReadFailure {
+            info: rustgis_data::source::SourceInfo {
+                name: "Noted fixture".into(),
+                format: "test",
+                geometry_type: rustgis_data::GeometryType::Point,
+                fields: Vec::new(),
+                extent: rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0),
+                count: None,
+                crs: "EPSG:4326".into(),
+                indexed: false,
+                notes: ["opening note"].into_iter().collect(),
+                zm_dropped: false,
+                crs_block: None,
+            },
+            outcome: Arc::new(AtomicU8::new(3)),
+        }) as Arc<dyn rustgis_data::source::FeatureSource>;
+        let opening = super::OpeningState::new();
+        let mut live = super::SourceLayer {
+            path: Some("https://example.test/noted.fgb".into()),
+            opening: Some(opening.clone()),
+            ..Default::default()
+        };
+        let mut snapshot = live.clone();
+        let mut temp_copy = live.clone();
+        *opening.lock().unwrap() = Some(Ok(handle));
+
+        // Temporary copy lands first and is dropped without saying notes.
+        temp_copy.open_for_fields(&[]).unwrap();
+        drop(temp_copy);
+
+        // Live layer lands and says the opening note once.
+        live.open_for_fields(&[]).unwrap();
+        assert_eq!(live.take_read_notes(), ["opening note"]);
+        assert!(live.take_read_notes().is_empty());
+
+        // Restored Undo snapshot lands the same shared slot without repeating the note.
+        snapshot.keep_read_notes(&live);
+        snapshot.open_for_fields(&[]).unwrap();
+        assert!(snapshot.take_read_notes().is_empty());
+    }
+
+    /// A reconversion reports its notes through `take_conversion_notes` only, never repeating them
+    /// in `read_notes`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_reconversion_keeps_its_notes_on_the_conversion_channel_only() {
+        let note = "GDAL: 2 features of another geometry type were left out";
+        let (mut live, open) = reconversion_of(note);
+        open.run();
+        live.open_saved(&[], false).unwrap();
+        assert!(live.take_read_notes().is_empty());
+        assert_eq!(live.take_conversion_notes(), vec![note]);
+        assert!(live.take_conversion_notes().is_empty());
+    }
+
     /// A failure back after a recovery that read no window, as a whole-source draw's, isn't the
     /// one a copy made before it shares.
     #[test]
@@ -4324,6 +5048,149 @@ mod tests {
         copy.clear_whole_draw_error();
         live.take_noted(&mut copy, false);
         assert_eq!(live.error, None);
+    }
+
+    /// #5115 (7): a failed read's empty placeholder window is dropped when `take_noted` /
+    /// `clear_error` clears the failure after a copy's read succeeds, so `wanted_in` asks again;
+    /// a real complete window is kept by `clear_error`.
+    #[test]
+    fn a_failed_window_is_dropped_when_its_error_is_cleared() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU8, Ordering},
+        };
+        let extent = rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0);
+        let outcome = Arc::new(AtomicU8::new(0));
+        let handle = Arc::new(ReadFailure {
+            info: rustgis_data::source::SourceInfo {
+                name: "Retry fixture".into(),
+                format: "test",
+                geometry_type: rustgis_data::GeometryType::Point,
+                fields: Vec::new(),
+                extent,
+                count: None,
+                crs: "EPSG:4326".into(),
+                indexed: false,
+                notes: Default::default(),
+                zm_dropped: false,
+                crs_block: None,
+            },
+            outcome: outcome.clone(),
+        }) as Arc<dyn rustgis_data::source::FeatureSource>;
+        let mut live = super::SourceLayer { handle: Some(handle), ..Default::default() };
+        live.start(extent, true);
+        assert!(matches!(live.poll(true), super::Polled::Failed(_)));
+        assert!(live.error.is_some());
+        assert!(live.has_failed_window(), "failed read installs a placeholder window");
+        assert!(live.wanted_in(&extent, None).is_none(), "placeholder suppresses retry while error holds");
+
+        let mut copy = live.clone();
+        copy.leave_unsaid();
+        outcome.store(3, Ordering::Relaxed);
+        copy.start(extent, true);
+        assert!(matches!(copy.poll(true), super::Polled::Done(..)));
+        assert!(copy.error.is_none());
+
+        live.take_noted(&mut copy, false);
+        assert!(live.error.is_none(), "copy's successful read cleared the live error");
+        assert!(live.window.is_none(), "placeholder window must be dropped when error is cleared");
+        assert!(!live.has_failed_window());
+        assert!(live.wanted_in(&extent, None).is_some(), "wanted_in must ask again after placeholder is dropped");
+
+        // A real complete window is kept when clear_error runs.
+        live.start(extent, true);
+        assert!(matches!(live.poll(true), super::Polled::Done(..)));
+        let real = live.window;
+        assert!(real.is_some());
+        live.clear_error();
+        assert_eq!(live.window, real, "a real complete window must be kept by clear_error");
+        assert!(live.wanted_in(&extent, None).is_none());
+    }
+
+    /// #5115 (7): a failed window read's placeholder is dropped for one retry only, by
+    /// `take_noted`: not by an adopted frame of a chunked source (`Map::adopt_caches`), nor again
+    /// by a page copy made after the retry failed too, which would read it in a loop.
+    #[test]
+    fn a_failed_window_is_not_read_again_in_a_loop() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU8, Ordering},
+        };
+        let extent = rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0);
+        let outcome = Arc::new(AtomicU8::new(0));
+        let failing = |format| {
+            let handle = Arc::new(ReadFailure {
+                info: rustgis_data::source::SourceInfo {
+                    name: "Retry fixture".into(),
+                    format,
+                    geometry_type: rustgis_data::GeometryType::Point,
+                    fields: Vec::new(),
+                    extent,
+                    count: None,
+                    crs: "EPSG:4326".into(),
+                    indexed: false,
+                    notes: Default::default(),
+                    zm_dropped: false,
+                    crs_block: None,
+                },
+                outcome: outcome.clone(),
+            }) as Arc<dyn rustgis_data::source::FeatureSource>;
+            let mut live = super::SourceLayer { handle: Some(handle), ..Default::default() };
+            live.start(extent, true);
+            assert!(matches!(live.poll(true), super::Polled::Failed(_)));
+            live
+        };
+
+        let mut map = crate::Map::new("Map");
+        let id = map.add_streamed("Sites", failing("chunked"));
+        assert!(map.layer(id).unwrap().source.as_ref().unwrap().chunk_source().is_some());
+        // A frame drawn on a copy from the whole file, which read well.
+        let mut drawn = map.clone();
+        drawn.layer_mut(id).unwrap().source.as_mut().unwrap().clear_whole_draw_error();
+        map.adopt_caches(&drawn);
+        let live = map.layer(id).unwrap().source.as_ref().unwrap();
+        assert!(live.error.is_none());
+        assert!(live.wanted_in(&extent, None).is_none(), "an adopted frame must not read the failed window again");
+
+        let mut live = failing("test");
+        let page_read = |live: &mut super::SourceLayer| {
+            outcome.store(3, Ordering::Relaxed);
+            let mut copy = live.clone();
+            copy.leave_unsaid();
+            copy.start(extent, true);
+            assert!(matches!(copy.poll(true), super::Polled::Done(..)));
+            live.take_noted(&mut copy, false);
+        };
+        page_read(&mut live);
+        assert!(live.error.is_none());
+        assert!(live.wanted_in(&extent, None).is_some(), "one retry");
+        outcome.store(0, Ordering::Relaxed);
+        live.start(extent, true);
+        assert!(matches!(live.poll(true), super::Polled::Failed(_)));
+        page_read(&mut live);
+        assert!(live.wanted_in(&extent, None).is_none(), "a new copy must not make it read again and again");
+        assert!(live.has_failed_window(), "a lock taken now still names the layer");
+        assert!(live.error.is_some(), "a layer left empty still says why");
+
+        // Another view has a retry of its own, one of the same extent read in map units too, and so
+        // has the same view once it is read again or the source is reset or opened anew.
+        let other = rustgis_geom::Extent::new(5.0, 5.0, 6.0, 6.0);
+        let handle = live.handle.clone().unwrap();
+        let steps = ["another view", "another view in map units", "read again", "reset", "opened"];
+        for step in steps {
+            match step {
+                "read again" => live.reread(),
+                "reset" => live.reset(),
+                "opened" => live.opened(Ok(handle.clone())).unwrap(),
+                _ => {}
+            }
+            let own = (step != "another view").then_some(extent);
+            outcome.store(0, Ordering::Relaxed);
+            live.start_wanted(super::Wanted { extent: other, own }, true);
+            assert!(matches!(live.poll(true), super::Polled::Failed(_)), "{step}");
+            page_read(&mut live);
+            assert!(live.error.is_none() && !live.has_failed_window(), "retried: {step}");
+        }
     }
 
     /// A failure a copy gives with its refusal of the layer's fields carries the refusal.
@@ -4549,6 +5416,84 @@ mod tests {
         }
     }
 
+    /// Each unread field kind is said once: saying dates does not silence numbers found later,
+    /// while another date read in the same opening stays silent.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn unread_field_kinds_are_said_independently() {
+        use rustgis_data::{Dataset, Field, FieldType, GeometryType, Value};
+        let fields = vec![Field::new("at", FieldType::DateTime), Field::new("amount", FieldType::Double)];
+        let mut ds = Dataset::new("values", GeometryType::Point, fields);
+        ds.push(Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(0.0, 0.0))), vec![Value::Null, Value::Null]);
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let mut source = super::SourceLayer { file_name: Some("values.fgb".into()), embedded: Some(bytes), ..Default::default() };
+        source.open().unwrap();
+        source.wait_open(std::time::Duration::from_secs(5)).unwrap();
+        assert!(source.is_open(), "{:?}", source.error);
+        let window = rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0);
+
+        source.saw_unread_dates(&window, &[1, 0], &[]);
+        let (dates, rounded) = source.take_unread_dates();
+        let (date_note, date_lead) = dates.unwrap();
+        assert_eq!(date_lead, "some values in its date fields aren't dates and show as empty");
+        assert_eq!(date_note.text, "1 value isn't a date and was read as empty, in 'at'");
+        assert!(rounded.is_none());
+
+        source.saw_unread_dates(&window, &[0, 2], &[]);
+        let (numbers, rounded) = source.take_unread_dates();
+        let (number_note, number_lead) = numbers.unwrap();
+        assert_eq!(number_lead, "some values in its number fields aren't numbers and show as empty");
+        assert_eq!(number_note.text, "2 values aren't numbers and were read as empty, in 'amount'");
+        assert!(rounded.is_none());
+
+        source.saw_unread_dates(&window, &[3, 0], &[]);
+        assert_eq!(source.take_unread_dates(), (None, None));
+
+        // A count past the fields is said as dates, and once said isn't counted again.
+        let mut source =
+            super::SourceLayer { file_name: Some("values.fgb".into()), embedded: source.embedded.clone(), ..Default::default() };
+        source.open().unwrap();
+        source.wait_open(std::time::Duration::from_secs(5)).unwrap();
+        source.saw_unread_dates(&window, &[0, 0, 4], &[]);
+        let (past, _) = source.take_unread_dates();
+        assert_eq!(past.unwrap().1, "some values in its date fields aren't dates and show as empty");
+        source.saw_unread_dates(&window, &[0, 0, 4], &[]);
+        assert_eq!(source.take_unread_dates(), (None, None));
+    }
+
+    /// A layer brought back by undo keeps the unread kinds its live opening said since.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_restored_layer_keeps_the_unread_kinds_said() {
+        use rustgis_data::{Dataset, Field, FieldType, GeometryType, Value};
+        let fields = vec![Field::new("at", FieldType::DateTime), Field::new("amount", FieldType::Double)];
+        let mut ds = Dataset::new("values", GeometryType::Point, fields);
+        ds.push(Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(0.0, 0.0))), vec![Value::Null, Value::Null]);
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let mut live = super::SourceLayer { file_name: Some("values.fgb".into()), embedded: Some(bytes), ..Default::default() };
+        live.open().unwrap();
+        live.wait_open(std::time::Duration::from_secs(5)).unwrap();
+        let window = rustgis_geom::Extent::new(0.0, 0.0, 1.0, 1.0);
+        // The snapshot has both dates and numbers waiting. The live layer re-reads the same
+        // window with only numbers before saying them, so dates remain unsaid for this opening.
+        live.saw_unread_dates(&window, &[1, 2], &[]);
+        let snapshot = live.clone();
+        live.saw_unread_dates(&window, &[0, 2], &[]);
+        let (numbers, rounded) = live.take_unread_dates();
+        assert_eq!(numbers.unwrap().1, "some values in its number fields aren't numbers and show as empty");
+        assert!(rounded.is_none());
+
+        let mut restored = snapshot.clone();
+        restored.keep_read_notes(&live);
+        let (dates, rounded) = restored.take_unread_dates();
+        let (date_note, date_lead) = dates.unwrap();
+        assert_eq!(date_lead, "some values in its date fields aren't dates and show as empty");
+        assert_eq!(date_note.text, "1 value isn't a date and was read as empty, in 'at'");
+        assert!(rounded.is_none());
+        restored.saw_unread_dates(&window, &[0, 2], &[]);
+        assert_eq!(restored.take_unread_dates(), (None, None), "numbers were said by the live layer");
+    }
+
     /// A window read again replaces its counts; another window adds to them; a clean re-read
     /// clears its own; past the windows kept apart, counts add up and nothing panics.
     #[test]
@@ -4572,7 +5517,17 @@ mod tests {
         // first's counts.
         let mut apart = Tally::default();
         let own = Some(Extent::new(0.0, 0.0, 1.0, 1.0));
-        let first = super::Window { extent: a, complete: true, whole: true, matched: 1, kept: 1, filtered: false, narrowed: None, own };
+        let first = super::Window {
+            extent: a,
+            complete: true,
+            whole: true,
+            matched: 1,
+            kept: 1,
+            filtered: false,
+            narrowed: None,
+            own,
+            failed: false,
+        };
         let second = super::Window { own: Some(Extent::new(5.0, 5.0, 6.0, 6.0)), ..first };
         apart.saw(&first, &[1]);
         apart.saw(&second, &[0]);
@@ -4624,8 +5579,10 @@ mod tests {
         assert_eq!(said.len(), super::READ_NOTE_KINDS - 1, "{said:?}");
         assert!(said.last().is_some_and(|n| n.contains("Load All Features lists them all")), "{said:?}");
         source.forget_read_notes();
-        source.saw_read_notes(&[note(4)]);
-        assert_eq!(source.take_read_notes(), [note(4)]);
+        source.saw_read_notes(&[note(4), "7 values cut".into()]);
+        // An export said the first kind, of another view: only the other is still to say.
+        source.read_notes_said(&[note(6)]);
+        assert_eq!(source.take_read_notes(), ["7 values cut"]);
     }
 
     /// A note that reports a loss isn't folded into a plain one that reads the same: its code
@@ -4777,6 +5734,7 @@ mod tests {
             indexed: false,
             notes: [note].into_iter().collect(),
             zm_dropped: false,
+            crs_block: None,
         };
         let handle: Arc<dyn rustgis_data::source::FeatureSource> =
             Arc::new(ReadFailure { info: info.clone(), outcome: Arc::new(AtomicU8::new(0)) });
@@ -4864,6 +5822,116 @@ mod tests {
             assert_eq!(source.open().unwrap_err(), expected);
             assert_eq!(source.error.as_deref(), Some(expected));
         }
+    }
+
+    /// A conversion made again off the frame that failed while the saved one is still there shows
+    /// that one with its note, as one made in place does. The note is said by the first copy of the
+    /// layer to say it only, and a copy let go unsaid (a layout page's) leaves it to the layer (#5113).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failed_reconversion_shows_the_saved_conversion_and_says_so_once() {
+        let mut ds = rustgis_data::Dataset::new("survey", rustgis_data::GeometryType::Point, Vec::new());
+        ds.push(Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(8.0, 48.0))), Vec::new());
+        let dir = Dir::new("5113-saved-conversion");
+        let saved = dir.0.join("survey.fgb");
+        rustgis_data::io::write_path(&ds, &saved).unwrap();
+        let (mut live, open, note) = failed_reconversion_over(&saved);
+        let (mut page, mut later) = (live.clone(), live.clone());
+        open.run();
+        page.wait_open(std::time::Duration::from_secs(60)).unwrap();
+        drop(page);
+        for (source, said) in [(&mut live, Some(note.as_str())), (&mut later, None)] {
+            source.wait_open(std::time::Duration::from_secs(60)).unwrap();
+            assert!(source.is_open() && source.error.is_none(), "{:?}", source.error);
+            assert_eq!(source.path.as_deref(), saved.to_str());
+            assert_eq!(source.take_conversion_fallback().as_deref(), said);
+        }
+    }
+
+    /// A GDAL layer showing `saved` waiting for its conversion made again off the frame, which
+    /// fails as its original is gone; the open that makes it; and the note the layer shows `saved`
+    /// with ([`super::SourceLayer::reconvert_off_frame`], without GDAL).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn failed_reconversion_over(saved: &std::path::Path) -> (super::SourceLayer, super::LocalOpen, String) {
+        let original = saved.with_file_name("removed.gpkg").display().to_string();
+        let failure = format!("{original}: no such file");
+        let reconverted = super::Reconverted::default();
+        let landing = reconverted.clone();
+        let mut live = super::SourceLayer {
+            path: Some(saved.display().to_string()),
+            gdal: Some(super::GdalOrigin { path: original.clone(), layer: "survey".into(), family: None, crs: None }),
+            ..Default::default()
+        };
+        let failed = failure.clone();
+        let open = live.begin_local_with(
+            Box::new(move || {
+                landing.lock().unwrap().made = Some(Err(failed.clone()));
+                Err(rustgis_data::DataError::Format(failed))
+            }),
+            Some(reconverted),
+        );
+        (live, open, format!("re-reading {original} failed ({failure}); showing the saved conversion"))
+    }
+
+    /// The saved conversion a failed conversion made again falls back to is said only once it
+    /// has opened: not while its date scan runs, and not at all when that scan is cancelled or
+    /// the saved file can't be read (#5113).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_saved_conversion_is_said_only_once_it_has_opened() {
+        use rustgis_data::{Dataset, Field, FieldType, GeometryType, Value};
+        let dir = Dir::new("5113-saved-not-opened");
+        // A date field: the saved FlatGeobuf opens with a scan off the frame.
+        let mut ds = Dataset::new("survey", GeometryType::Point, vec![Field::new("issued", FieldType::Date)]);
+        ds.push(
+            Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(8.0, 48.0))),
+            vec![Value::parse("2026-03-05", FieldType::Date)],
+        );
+        let dated = dir.0.join("dated.fgb");
+        std::fs::write(&dated, rustgis_data::source::fgb::write(&ds).unwrap()).unwrap();
+        let broken = dir.0.join("broken.fgb");
+        std::fs::write(&broken, b"not a FlatGeobuf").unwrap();
+        for (saved, cancel, opens) in [(&dated, true, false), (&broken, false, false), (&dated, false, true)] {
+            let (mut live, open, note) = failed_reconversion_over(saved);
+            open.run();
+            let _ = live.open();
+            if saved == &dated {
+                assert!(live.is_pending());
+                assert_eq!(live.take_conversion_fallback(), None, "said before the saved conversion opened");
+            }
+            if cancel {
+                live.cancel_opening();
+            }
+            let opened = live.wait_open(std::time::Duration::from_secs(60));
+            assert_eq!(opened.is_ok(), opens, "{opened:?}");
+            assert_eq!(live.take_conversion_fallback(), opens.then_some(note));
+            assert_eq!(live.take_conversion_fallback(), None);
+        }
+    }
+
+    /// A GDAL layer whose conversion is there but not kept (outside GDAL's cache) is made again
+    /// off the frame by a window, from its original, recorded as an input where it is scheduled (#5113).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_gdal_conversion_not_kept_is_made_again_off_the_frame() {
+        let dir = Dir::new("5113-gdal-not-kept");
+        let saved = dir.0.join("survey.fgb");
+        std::fs::write(&saved, b"not read here").unwrap();
+        let original = dir.0.join("survey.gpkg");
+        std::fs::write(&original, b"only its metadata is read here").unwrap();
+        let mut source = super::SourceLayer {
+            path: Some(saved.display().to_string()),
+            gdal: Some(super::GdalOrigin { path: original.display().to_string(), layer: "survey".into(), family: None, crs: None }),
+            ..Default::default()
+        };
+        assert!(source.reconverts_at_open());
+        let capture = rustgis_data::provenance::Capture::start();
+        source.reconvert_off_frame().unwrap();
+        let inputs: Vec<String> = capture.inputs().into_iter().map(|input| input.path).collect();
+        drop(capture);
+        assert!(source.is_pending() && source.reconverting());
+        source.cancel_opening();
+        assert!(inputs.iter().any(|path| path.ends_with("survey.gpkg")), "{inputs:?}");
     }
 
     /// Making a DuckDB table's conversion again off the frame records its database and write-ahead
@@ -4999,11 +6067,11 @@ mod tests {
     #[test]
     fn row_hashes_are_fnv_over_the_rows_json() {
         use rustgis_data::{Coord, Feature, Geometry, Value};
-        let f = Feature {
-            id: 3,
-            geometry: Some(Geometry::Point(Coord { x: 1.5, y: -2.0 })),
-            attrs: vec![Value::Text("Main St".into()), Value::Int(4), Value::Null],
-        };
+        let f = Feature::new(
+            3,
+            Some(Geometry::Point(Coord { x: 1.5, y: -2.0 })),
+            vec![Value::Text("Main St".into()), Value::Int(4), Value::Null],
+        );
         let bytes = serde_json::to_vec(&(&f.geometry, &f.attrs)).unwrap();
         let fnv = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
         assert_eq!(super::row_hash(f.as_row()), fnv);
@@ -5011,16 +6079,43 @@ mod tests {
         assert_eq!(super::row_hash(f.as_row()), 8_547_063_913_914_077_080);
     }
 
+    /// An edit of a row's heights or measures alone is an edit of the row (#726): each height,
+    /// a height taken for a measure, a height of 0 and a missing one all tell rows apart.
+    #[test]
+    fn heights_and_measures_are_part_of_a_rows_hash() {
+        use rustgis_data::{Coord, Dataset, Geometry, GeometryType, Shape, Zm, ZmDrops};
+        let hash = |zm: Option<Zm>| {
+            let mut ds = Dataset::new("pts", GeometryType::Point, vec![]);
+            let g = Geometry::Point(Coord::new(1.0, 2.0));
+            ds.push(Some(g.clone()), vec![]);
+            if let Some(zm) = zm {
+                ds.features.set_shape(0, Some(Shape::with_zm(g, zm).unwrap()), &mut ZmDrops::default());
+            }
+            super::row_hash(ds.features.row(0).unwrap())
+        };
+        let z = |v: f64| Zm::new(Some(vec![v]), None).unwrap();
+        let hashes = [
+            hash(None),
+            hash(Some(z(0.0))),
+            hash(Some(z(5.0))),
+            hash(Some(z(f64::NAN))),
+            hash(Some(Zm::new(None, Some(vec![5.0])).unwrap())),
+            hash(Some(Zm::new(Some(vec![5.0]), Some(vec![5.0])).unwrap())),
+        ];
+        assert_eq!(hashes.iter().collect::<std::collections::HashSet<_>>().len(), hashes.len(), "{hashes:?}");
+        assert_eq!(hash(Some(z(5.0))), hashes[2]);
+    }
+
     /// Clearing a non-finite source cell is a write-back update even though output JSON uses Null.
     #[test]
     fn clearing_nonfinite_source_values_is_a_row_update() {
         use rustgis_data::{Feature, Value};
         for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let loaded = Feature { id: 1, geometry: None, attrs: vec![Value::Float(number)] };
+            let loaded = Feature::new(1, None, vec![Value::Float(number)]);
             let versions: super::Versions =
                 [(1, super::RowVersion { version: 7, hash: super::row_hash(loaded.as_row()) })].into_iter().collect();
             assert!(versions.changes([loaded.as_row()]).is_empty());
-            let cleared = Feature { attrs: vec![Value::Null], ..loaded };
+            let cleared = Feature::new(1, None, vec![Value::Null]);
             let changes = versions.changes([cleared.as_row()]);
             assert_eq!(changes.updates.iter().map(|(feature, version)| (feature.id, *version)).collect::<Vec<_>>(), [(1, 7)]);
             assert_eq!(changes.updates[0].0.attrs, [Value::Null]);
@@ -5030,11 +6125,8 @@ mod tests {
     #[test]
     fn changes_are_what_differs_from_the_rows_as_read() {
         use rustgis_data::{Coord, Feature, Geometry, Value};
-        let row = |id: u64, name: &str| Feature {
-            id,
-            geometry: Some(Geometry::Point(Coord { x: id as f64, y: 1.0 })),
-            attrs: vec![Value::Text(name.into())],
-        };
+        let row =
+            |id: u64, name: &str| Feature::new(id, Some(Geometry::Point(Coord { x: id as f64, y: 1.0 })), vec![Value::Text(name.into())]);
         let loaded = [row(1, "a"), row(2, "b"), row(3, "c")];
         let edit = super::PostgisEdit {
             origin: super::PostgisOrigin { database: "postgres:dbname=g".into(), table: "t".into(), family: None, crs: None },
@@ -5078,5 +6170,94 @@ mod tests {
         drop(src);
         assert!(!open.run());
         assert!(!ran.load(Ordering::Relaxed));
+    }
+
+    /// A deferred local point-cloud open carries the caller's open guard onto its worker thread
+    /// (refusing `.vpc` tiles in protected folders) and records the cloud file in the opening
+    /// command's provenance capture.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn deferred_point_cloud_worker_keeps_open_guard_and_records_provenance() {
+        let dir = Dir::new("5471-vpc-guard");
+        let protected = dir.0.join("protected");
+        std::fs::create_dir_all(&protected).unwrap();
+        let secret_tile = protected.join("tile.las");
+        std::fs::write(&secret_tile, b"not a las").unwrap();
+        let list = dir.0.join("survey.vpc");
+        let vpc = serde_json::json!({
+            "type": "FeatureCollection",
+            "features": [{"type": "Feature", "assets": {"data": {"href": "./protected/tile.las"}}}]
+        });
+        std::fs::write(&list, vpc.to_string()).unwrap();
+
+        let guard = rustgis_data::open_guard::Guard::new(
+            vec![std::fs::canonicalize(&protected).unwrap()],
+            std::slice::from_ref(&list),
+            "run it yourself",
+        );
+        let mut source = super::SourceLayer { path: Some(list.display().to_string()), ..Default::default() };
+        let capture = rustgis_data::provenance::Capture::start();
+        rustgis_data::open_guard::with_guard(Some(guard), || source.open_saved(&[], true)).unwrap();
+        let inputs = capture.inputs();
+        drop(capture);
+
+        assert!(source.is_pending());
+        let err = source.wait_open(std::time::Duration::from_secs(10)).unwrap_err();
+        assert!(err.contains("run it yourself"), "expected open_guard refusal, got: {err}");
+        assert!(!source.is_open());
+
+        assert!(
+            inputs.iter().any(|f| f.path.ends_with("survey.vpc") && f.incomplete.is_none()),
+            "expected .vpc file metadata in provenance: {inputs:?}"
+        );
+        assert!(
+            inputs.iter().any(|f| f.path.ends_with("survey.vpc") && f.incomplete.is_some()),
+            "expected incomplete tile marker in provenance: {inputs:?}"
+        );
+    }
+
+    #[test]
+    fn take_saved_count_drop_note_keeps_check_pending_when_count_is_unknown() {
+        let mut src = super::SourceLayer { path: Some("pts.fgb".into()), saved_count: Some(5), ..Default::default() };
+        assert!(src.take_saved_count_drop_note(None).is_none());
+        assert_eq!(src.saved_count, Some(5));
+        assert!(!src.saved_count_checked);
+
+        let note = src.take_saved_count_drop_note(Some(4)).expect("expected drop note once count is known");
+        assert!(note.loss.is_none());
+        assert_eq!(note.text, "4 features, 5 when the project was saved");
+        assert_eq!(src.saved_count, Some(4));
+        assert!(src.saved_count_checked);
+
+        assert!(src.take_saved_count_drop_note(Some(2)).is_none());
+        assert_eq!(src.saved_count, Some(2));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn take_open_transfers_saved_count_state() {
+        let dir = Dir::new("5509-take-open-saved-count");
+        let geojson = dir.0.join("pts.geojson");
+        let features: Vec<serde_json::Value> = (0..4)
+            .map(|i| {
+                serde_json::json!({
+                    "type": "Feature",
+                    "properties": {"id": i as i64},
+                    "geometry": {"type": "Point", "coordinates": [i as f64, 1.0]}
+                })
+            })
+            .collect();
+        std::fs::write(&geojson, serde_json::json!({"type": "FeatureCollection", "features": features}).to_string()).unwrap();
+
+        let mut live = super::SourceLayer { path: Some(geojson.display().to_string()), saved_count: Some(5), ..Default::default() };
+        let mut copy = live.clone();
+        copy.open_saved(&[], false).unwrap();
+        assert_eq!(copy.saved_count, Some(4));
+        assert!(copy.saved_count_checked);
+
+        live.take_open(&mut copy);
+        assert!(live.is_open());
+        assert_eq!(live.saved_count, Some(4));
+        assert!(live.saved_count_checked);
     }
 }

@@ -116,6 +116,8 @@ impl Read {
             room: None,
             reservation: None,
             rows: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            model: None,
         })
     }
 }
@@ -240,8 +242,12 @@ pub struct ReadAhead {
     /// Set when the edit starts ([`Self::refresh_table_input`]), carried to its landing.
     room: Option<crate::RoomMade>,
     reservation: Option<crate::undo_memory::Reservation>,
-    /// The rows a layer edit copies or a standalone-table delete addresses, as prepared.
+    /// The rows a layer edit copies or a row-addressed standalone-table edit names, as prepared.
     rows: Option<std::sync::Weak<rustgis_data::Table>>,
+    /// Saved project model resolved when a background `model.run` was prepared, checked on
+    /// queue dequeue so a model edited while waiting never starts stale work (#5877).
+    #[cfg(not(target_arch = "wasm32"))]
+    model: Option<Option<super::workflows::PreparedModel>>,
 }
 
 impl ReadAhead {
@@ -310,6 +316,13 @@ impl ReadAhead {
 
     fn refresh_input(mut self, s: &Session) -> Result<Self, String> {
         let CommandOp::Registered { spec, params } = self.op.op() else { return Err("not a registered read command".into()) };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(prepared) = &self.model {
+            let current = super::workflows::resolved_project_model(s, params);
+            if current != *prepared {
+                return Err(super::workflows::model_changed_error(prepared.as_ref(), current.as_ref(), &s.project.models));
+            }
+        }
         if let Some(preview) = &self.preview {
             let dataset = if let Some(table) = s.named_table(spec, params) {
                 &s.project.table(table).ok_or("no table")?.dataset
@@ -520,14 +533,23 @@ pub(crate) fn prepare(s: &mut Session, op: Authorized<CommandOp>, owner: Continu
         .and_then(|_| s.named_table(spec, params))
         .and_then(|id| s.project.table(id).map(|t| (s.opened, id, t.instance_id())));
     // A layer edit's worker copies the rows taken here: they must still be the layer's when it
-    // starts, so the memory checked then is what it copies (#2431).
+    // starts, so the memory checked then is what it copies (#2431). A row-addressed table edit
+    // (delete, or Calculate Field with `rows`) takes the same identity only as a guard: it is
+    // refused if the table's row storage changed while it waited, a value edit included.
     let rows = match table {
-        Some((_, id, _)) if spec.id == "edit.delete" => s.project.table(id).map(|t| t.dataset.features.allocation_key()),
+        Some((_, id, _))
+            if spec.id == "edit.delete" || (spec.id == "edit.calculateField" && params.get("rows").is_some_and(|rows| !rows.is_null())) =>
+        {
+            s.project.table(id).map(|t| t.dataset.features.allocation_key())
+        }
         None if work.is_some() && spec.mutates && crate::edits_features(spec.id) && !super::surface::reads_in_place(s, spec.id, params) => {
             s.layer_id(params).ok().and_then(|id| s.map().layer(id)).map(|l| l.dataset.features.allocation_key())
         }
         _ => None,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let model = (spec.id == "model.run" && params.get("graph").is_none_or(Value::is_null))
+        .then(|| super::workflows::resolved_project_model(s, params));
     Ok(ReadAhead {
         name,
         op,
@@ -542,6 +564,8 @@ pub(crate) fn prepare(s: &mut Session, op: Authorized<CommandOp>, owner: Continu
         room: None,
         reservation: None,
         rows,
+        #[cfg(not(target_arch = "wasm32"))]
+        model,
     })
 }
 

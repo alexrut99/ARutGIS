@@ -156,6 +156,7 @@ impl SizeBy {
                 fallback: false,
                 count: None,
                 sized: true,
+                numbers_from: Some(self.field.len() + 1),
             })
             .collect()
     }
@@ -188,6 +189,7 @@ impl SizeBy {
                     fallback: false,
                     count: None,
                     sized: true,
+                    numbers_from: Some(self.field.len() + 1),
                 }
             })
             .collect()
@@ -299,6 +301,16 @@ impl SymbolBy {
     /// [`Layer::styler`] reads it. One that doesn't is ignored there, so a mapping's widths show.
     pub fn draws_stroke_width(&self, ds: &Dataset) -> bool {
         self.stroke_width.as_deref().is_some_and(|t| query::parse_fields(t, ds).is_ok())
+    }
+
+    /// Whether the Fill colour expression draws on `ds`, as [`SymbolBy::draws_stroke_width`].
+    pub fn draws_fill(&self, ds: &Dataset) -> bool {
+        self.fill.as_deref().is_some_and(|t| query::parse_fields(t, ds).is_ok())
+    }
+
+    /// Whether the Stroke colour expression draws on `ds`, as [`SymbolBy::draws_stroke_width`].
+    pub fn draws_stroke(&self, ds: &Dataset) -> bool {
+        self.stroke.as_deref().is_some_and(|t| query::parse_fields(t, ds).is_ok())
     }
 
     /// Whether the Size expression draws on `ds`, as [`SymbolBy::draws_stroke_width`].

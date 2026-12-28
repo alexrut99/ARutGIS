@@ -1170,22 +1170,64 @@ pub(crate) fn elevation_failed_text(layer: &str, n: usize, reason: &str) -> Stri
     )
 }
 
+/// What to say of `n` tiles of a plain raster layer `layer`, read from a raster-dem source, that
+/// the server has no data for (HTTP 404 or 410): not a loss, as for relief (#5292).
+pub(crate) fn raster_dem_no_data_text(layer: &str, n: usize) -> String {
+    let (tiles, parts, verb) =
+        if n == 1 { ("1 raster tile".to_string(), "that part", "is") } else { (format!("{n} raster tiles"), "those parts", "are") };
+    format!("{layer}: {tiles} in view had no data, so {parts} of its picture {verb} left out")
+}
+
+/// What to say of `n` tiles of a plain raster layer `layer`, read from a raster-dem source, that
+/// couldn't be read, the first for `reason` (#5292).
+pub(crate) fn raster_dem_failed_text(layer: &str, n: usize, reason: &str) -> String {
+    let (tiles, parts, verb) =
+        if n == 1 { ("1 raster tile".to_string(), "that part", "is") } else { (format!("{n} raster tiles"), "those parts", "are") };
+    format!("{layer}: {tiles} in view couldn't be read, so {parts} of its picture {verb} left out (first: {reason})")
+}
+
 /// Notes what the elevation tiles in view that drew nothing of the map's tile layer `index`,
-/// named `layer`, leave flat (`gaps`), each kind once a layer ([`ELEVATION_TILES`]; two layers
-/// of one name each): those the server has no data for as a plain notice, those that couldn't be
-/// read as a [`LossCode::DroppedReliefTiles`] loss.
+/// named `layer`, leave flat or out of its picture (`gaps`), each kind once a layer
+/// ([`ELEVATION_TILES`]; two layers of one name each): those the server has no data for as a plain
+/// notice, those that couldn't be read as a [`LossCode::DroppedReliefTiles`] or
+/// [`LossCode::DroppedRasterTiles`] loss.
 pub(crate) fn elevation_gaps(index: usize, layer: &str, gaps: &rustgis_tiles::ElevationGaps) {
+    for entry in elevation_gap_entries(index, layer, gaps) {
+        if !SAID.with(|s| add(&mut s.borrow_mut(), entry)) {
+            turn_away(1);
+        }
+    }
+}
+
+/// [`elevation_gaps`] as (kind, notice), kept nowhere: a live layer's frame says its own layer's
+/// without reading what other frames on this thread approximated.
+pub(crate) fn elevation_gap_notices(index: usize, layer: &str, gaps: &rustgis_tiles::ElevationGaps) -> Vec<(String, Note)> {
+    elevation_gap_entries(index, layer, gaps).into_iter().map(|(key, detail)| (key, detail.into_note())).collect()
+}
+
+fn elevation_gap_entries(index: usize, layer: &str, gaps: &rustgis_tiles::ElevationGaps) -> Vec<Entry> {
+    let mut entries = elevation_gap_kind(index, layer, &gaps.relief, true);
+    entries.extend(elevation_gap_kind(index, layer, &gaps.raster, false));
+    entries
+}
+
+fn elevation_gap_kind(index: usize, layer: &str, gaps: &rustgis_tiles::ElevationGapCounts, relief: bool) -> Vec<Entry> {
+    let kind = if relief { "relief" } else { "raster" };
+    let mut entries = Vec::new();
     if gaps.no_data > 0 {
-        note(format!("{ELEVATION_TILES}no data\0{index}\0{layer}"), elevation_no_data_text(layer, gaps.no_data));
+        let text = if relief { elevation_no_data_text(layer, gaps.no_data) } else { raster_dem_no_data_text(layer, gaps.no_data) };
+        entries.push((format!("{ELEVATION_TILES}{kind}\0no data\0{index}\0{layer}"), Detail::Text(text)));
     }
     if gaps.failed > 0 {
         let reason = gaps.reason.as_deref().unwrap_or("unknown");
-        note_loss(
-            format!("{ELEVATION_TILES}failed\0{index}\0{layer}"),
-            LossCode::DroppedReliefTiles,
-            elevation_failed_text(layer, gaps.failed, reason),
-        );
+        let (code, text) = if relief {
+            (LossCode::DroppedReliefTiles, elevation_failed_text(layer, gaps.failed, reason))
+        } else {
+            (LossCode::DroppedRasterTiles, raster_dem_failed_text(layer, gaps.failed, reason))
+        };
+        entries.push((format!("{ELEVATION_TILES}{kind}\0failed\0{index}\0{layer}"), Detail::Loss(code, text)));
     }
+    entries
 }
 
 /// Starts the kinds of the notices of a tile layer's elevation tiles that drew nothing

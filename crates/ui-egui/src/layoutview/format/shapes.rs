@@ -18,11 +18,10 @@ pub(super) fn shape_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Eleme
     // A fill with no opacity leaves only the outline; an outline 0 wide, only the fill.
     for (label, key, current) in [("Fill", "fill", *fill), ("Outline", "outline", *outline)] {
         ui.label(tl!(label));
-        let mut c = crate::theme::c32(current);
-        let resp = crate::widgets::color_button(ui, &mut c);
-        if resp.changed() {
+        let (resp, picked) = crate::widgets::rgba_button(ui, current);
+        if let Some(c) = picked {
             crate::widgets::one_step_per_press(app, &resp);
-            update(app, json!({key: crate::theme::rgba(c).hex()}));
+            update(app, json!({key: c.hex()}));
         }
         ui.end_row();
     }
@@ -53,15 +52,14 @@ pub(super) fn shape_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Eleme
 
 /// A line's rows in the grid.
 pub(super) fn line_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Element, update: &dyn Fn(&mut RustGisApp, Value)) {
-    let ElementKind::Line { color, width, dir, head, dash } = &e.kind else { return };
+    let ElementKind::Line { color, width, dir, head, dash, .. } = &e.kind else { return };
     let id = e.id;
     let drag_key = |field: &str| number_key(li, id, field);
     ui.label(tl!("Color"));
-    let mut c = crate::theme::c32(*color);
-    let resp = crate::widgets::color_button(ui, &mut c);
-    if resp.changed() {
+    let (resp, picked) = crate::widgets::rgba_button(ui, *color);
+    if let Some(c) = picked {
         crate::widgets::one_step_per_press(app, &resp);
-        update(app, json!({"color": crate::theme::rgba(c).hex()}));
+        update(app, json!({"color": c.hex()}));
     }
     ui.end_row();
     let input_label = ui.label(tl!("Width"));
@@ -101,6 +99,10 @@ pub(super) fn line_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Elemen
         .response
         .labelled_by(input_label.id);
     ui.end_row();
+    // A curve goes where its points are, and has no angle to set.
+    if e.kind.line_curves() {
+        return;
+    }
     // Anticlockwise from pointing right; the rotation handle above it turns it too.
     let input_label = ui.label(tl!("Angle"));
     let current = line_angle((e.x, e.y, e.w, e.h), *dir, *head);

@@ -55,17 +55,16 @@ pub(super) fn cut_polygon(s: &mut Session, p: &Value) -> CmdResult {
     let done = match own {
         Some(grid) => {
             let line = super::line_in_own(s, id, &line)?;
-            cut_polygon_with(s, id, &line, Some(grid))?
+            cut_polygon_with(s, id, &line, Some(grid), p.get("line"))?
         }
-        None => cut_polygon_with(s, id, &line, None)?,
+        None => cut_polygon_with(s, id, &line, None, p.get("line"))?,
     };
-    crate::cmd::edit::say_dropped_heights(s, p.get("line"));
     Ok(done)
 }
 
 /// [`cut_polygon`] with `line` in longitude/latitude, or, given the layer's `own` grid, in its
 /// own coordinates, cut in its plane.
-fn cut_polygon_with(s: &mut Session, id: u32, line: &[Coord], own: Option<super::OwnGrid>) -> CmdResult {
+fn cut_polygon_with(s: &mut Session, id: u32, line: &[Coord], own: Option<super::OwnGrid>, source: Option<&Value>) -> CmdResult {
     let l = s.map().layer(id).ok_or("no such layer")?;
     let mut cut_up = Vec::new();
     let (mut missed, mut work, mut unplaced) = (0, 0, 0);
@@ -135,10 +134,11 @@ fn cut_polygon_with(s: &mut Session, id: u32, line: &[Coord], own: Option<super:
     }
     let l = s.map_mut().layer_mut(id).ok_or("no such layer")?;
     let (mut changes, mut selection) = (Vec::new(), Vec::new());
+    let mut drops = rustgis_data::ZmDrops::default();
     for (r, before, pieces) in cuts {
         let mut pieces = pieces.into_iter();
         if let Some(first) = pieces.next() {
-            l.dataset.features.set_geometry(r, Some(first));
+            l.dataset.features.set_geometry(r, Some(first), &mut drops);
         }
         changes.push(Change { before: Some(before.clone()), row: Some(r) });
         selection.push(r);
@@ -152,9 +152,16 @@ fn cut_polygon_with(s: &mut Session, id: u32, line: &[Coord], own: Option<super:
     let cut = changes.iter().filter(|c| c.before.is_some()).count();
     let pieces = selection.len();
     l.selection = selection;
+    // Each new piece is listed after the row it was cut from: put back in row order.
+    l.normalize_selection();
     l.touch_geometry();
+    crate::cmd::edit::say_zm_drops(s, &drops, "Cut Polygon");
     // The pieces are the feature cut up, not new features: no creation defaults.
-    apply_with(s, id, changes, false)?;
+    let applied = apply_with(s, id, changes, false);
+    // Said whatever `apply` answered (a non-atomic plugin step keeps the pieces when it refuses),
+    // and after it, so notices from the layer's rules can't push it out of the list.
+    crate::cmd::edit::say_dropped_heights(s, source);
+    applied?;
     if missed > 0 {
         s.notify(format!("Cut Polygon left {missed} selected feature(s) the line didn't cut"), false);
     }
@@ -195,14 +202,18 @@ pub(super) fn reshape(s: &mut Session, p: &Value) -> CmdResult {
     };
     let before = f.to_feature();
     let l = s.map_mut().layer_mut(id).ok_or("no such layer")?;
-    l.dataset.features.set_geometry(r, Some(reshaped));
+    let mut drops = rustgis_data::ZmDrops::default();
+    l.dataset.features.set_geometry(r, Some(reshaped), &mut drops);
     l.touch_geometry();
-    apply(s, id, vec![Change { before: Some(before), row: Some(r) }])?;
+    crate::cmd::edit::say_zm_drops(s, &drops, "Reshape");
+    let applied = apply(s, id, vec![Change { before: Some(before), row: Some(r) }]);
+    // As in Cut Polygon: whatever `apply` answered, and after it.
+    crate::cmd::edit::say_dropped_heights(s, p.get("line"));
+    applied?;
     let n = holes_removed;
     if n > 0 {
         s.notify(format!("Reshape removed {n} hole(s) left outside the new boundary of row {r}"), false);
     }
-    crate::cmd::edit::say_dropped_heights(s, p.get("line"));
     Ok(json!({"row": r, "holesRemoved": n}))
 }
 

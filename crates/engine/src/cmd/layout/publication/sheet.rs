@@ -9,6 +9,7 @@ pub const THAI_FONT: &str = "Sarabun";
 fn thai_text(text: impl Into<String>, size: f64, bold: bool, align: TextAlign) -> ElementKind {
     ElementKind::Text {
         text: text.into(),
+        markup: false,
         size,
         color: Rgba::rgb(0x1A, 0x1A, 0x1A),
         bold,

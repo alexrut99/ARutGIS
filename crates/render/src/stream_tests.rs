@@ -29,6 +29,7 @@ impl FeatureSource for Chunks {
             null_text: Vec::new(),
             notes: Default::default(),
             not_utf8: Vec::new(),
+            every_row: None,
         })
     }
     fn streams_chunks(&self) -> bool {
@@ -86,6 +87,7 @@ fn streamed_kind(layer: &Layer, size: usize, native: bool) -> Layer {
         indexed: true,
         notes: Default::default(),
         zm_dropped: false,
+        crs_block: None,
     };
     let mut l = layer.clone();
     l.dataset.features = ds.features.iter().take(1).cloned().collect::<Vec<_>>().into();
@@ -113,6 +115,7 @@ fn complete_chunks_preserve_painter_order_filters_transparency_labels_and_select
                 null_text: Vec::new(),
                 notes: Default::default(),
                 not_utf8: Vec::new(),
+                every_row: None,
             })
         }
         fn streams_chunks(&self) -> bool {
@@ -177,6 +180,18 @@ fn complete_chunks_preserve_painter_order_filters_transparency_labels_and_select
             assert!(got.pixmap.data() == expected.pixmap.data(), "chunk size {size} changed pixels");
             assert_eq!(got.labels.iter().map(|l| &l.text).collect::<Vec<_>>(), expected.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
         }
+    }
+}
+
+type ReportAttempt = fn(&mut FrameReports, bool);
+
+thread_local! {
+    static REPORT_ATTEMPT: std::cell::Cell<Option<ReportAttempt>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn report_test_attempt(reports: &mut FrameReports, retry: bool) {
+    if let Some(report) = REPORT_ATTEMPT.get() {
+        report(reports, retry);
     }
 }
 
@@ -250,9 +265,6 @@ fn linked_projection_is_rebuilt_when_geometry_changes_during_a_draw() {
                     {
                         // Simulate results reported during the abandoned draw. Their underlying
                         // jobs may have finished by the time the new source is drawn.
-                        SHADOWS_TO_COME.set(true);
-                        TURNS_TO_COME.set(true);
-                        SHADOW_NOTICES.with_borrow_mut(|notes| notes.push("abandoned shadow notice".into()));
                         note_held_id(held);
                         fonts::PENDING_CJK_HIT.set(true);
                         self.phase.store(2, Relaxed);
@@ -288,7 +300,7 @@ fn linked_projection_is_rebuilt_when_geometry_changes_during_a_draw() {
     let view = View { width: 320.0, height: 240.0, pixels_per_point: 1.0, camera: map.camera, sky: false };
 
     let mut moved = ds.clone();
-    moved.features.set_geometry(0, Some(Geometry::Point(Coord::new(0.05, 0.0))));
+    moved.features.set_geometry(0, Some(Geometry::Point(Coord::new(0.05, 0.0))), &mut rustgis_data::ZmDrops::default());
     let mut reference = map.clone();
     reference.layers[0].dataset.features = moved.features.clone();
     // Keep the frame's picture out of this test so every attempt gathers its own obstacles.
@@ -306,6 +318,7 @@ fn linked_projection_is_rebuilt_when_geometry_changes_during_a_draw() {
         indexed: false,
         notes: Default::default(),
         zm_dropped: false,
+        crs_block: None,
     };
     let phase = Arc::new(AtomicU8::new(0));
     let dash_info = SourceInfo {
@@ -353,7 +366,17 @@ fn linked_projection_is_rebuilt_when_geometry_changes_during_a_draw() {
     approximations::obstacles_left_out("earlier frame", 3);
     let previous_limit = OBSTACLE_LIMIT.replace(Some(0));
     SHADOW_NOTICES.with_borrow_mut(|notes| notes.push("earlier shadow notice".into()));
+    REPORT_ATTEMPT.set(Some(|reports, retry| {
+        if retry {
+            reports.shadow_notices.push("abandoned shadow notice".into());
+            reports.shadows_pending = true;
+            reports.turns_pending = true;
+        } else {
+            reports.shadow_notices.push("kept shadow notice".into());
+        }
+    }));
     let (retried, cjk_pending) = fonts::track_pending_cjk(|| draw(&mut map));
+    REPORT_ATTEMPT.set(None);
     OBSTACLE_LIMIT.set(previous_limit);
     let counted = approximations::obstacles_counted();
     let notes = approximations::take();
@@ -365,11 +388,10 @@ fn linked_projection_is_rebuilt_when_geometry_changes_during_a_draw() {
     assert_eq!(counted.get("earlier frame"), Some(&3));
     assert_eq!(counted.get("obstacles"), Some(&1), "only the accepted frame counts its omissions");
     assert_eq!(
-        (SHADOWS_TO_COME.replace(false), TURNS_TO_COME.replace(false)),
-        (false, false),
-        "the abandoned frame's pending flags must be discarded"
+        (SHADOWS_TO_COME.replace(false), TURNS_TO_COME.replace(false), take_shadow_notices()),
+        (false, false, vec!["earlier shadow notice".to_string(), "kept shadow notice".to_string()]),
+        "the abandoned frame's reports must be discarded"
     );
-    assert_eq!(take_shadow_notices(), vec!["earlier shadow notice"]);
     assert!(map.layer(held_id).unwrap().unplaced_drawn().is_none(), "the held layer was read only by the abandoned frame");
     assert!(!cjk_pending, "only the abandoned frame was waiting for CJK fonts");
     let retried = retried.unwrap();
@@ -379,7 +401,12 @@ fn linked_projection_is_rebuilt_when_geometry_changes_during_a_draw() {
     assert!(source.error.is_none());
     assert_eq!(source.projected_bytes(), 0);
 
+    // Pending flags from kept attempts are combined with those of previous frames.
+    REPORT_ATTEMPT.set(Some(|reports, _| reports.shadows_pending = true));
+    TURNS_TO_COME.set(true);
     let next = draw(&mut map).unwrap();
+    REPORT_ATTEMPT.set(None);
+    assert_eq!((SHADOWS_TO_COME.replace(false), TURNS_TO_COME.replace(false)), (true, true));
     assert!(next.pixmap.data() == expected.pixmap.data());
     assert_eq!(map.layers[0].source.as_ref().unwrap().projected_bytes(), 0);
 }
@@ -1189,6 +1216,7 @@ fn pitched_mixed_sources_keep_windows_and_pending_on_the_owner() {
                 null_text: Vec::new(),
                 notes: Default::default(),
                 not_utf8: Vec::new(),
+                every_row: None,
             })
         }
     }
@@ -1255,11 +1283,7 @@ fn pitched_mixed_sources_keep_windows_and_pending_on_the_owner() {
 
 #[test]
 fn perspective_snapshot_budget_counts_all_layers_capacity_and_nested_values() {
-    let row = Feature {
-        id: 1,
-        geometry: Some(Geometry::MultiPoint(vec![Coord::new(0.0, 0.0); 8])),
-        attrs: vec![Value::Text("large attribute".repeat(16))],
-    };
+    let row = Feature::new(1, Some(Geometry::MultiPoint(vec![Coord::new(0.0, 0.0); 8])), vec![Value::Text("large attribute".repeat(16))]);
     let row_bytes = rustgis_data::source::chunk_memory::feature_bytes(&row) + std::mem::size_of::<Feature>();
     let mut budget = SnapshotBudget::new(row_bytes);
     let mut first = Vec::new();
@@ -1593,6 +1617,15 @@ fn layout_failure_policy_only_requires_active_complete_sources_and_masks() {
     assert!(layout::frame_requires_complete(&map, &view), "a needed hidden complete mask is authoritative");
     map.layer_mut(plain).unwrap().visible = false;
     assert!(!layout::frame_requires_complete(&map, &view));
+    // A tone's mask (#5200) as a layer's own, of a tone that shows.
+    let mut tiles = rustgis_map::TileLayer::new("tiles", rustgis_map::TileKind::Raster, "https://tiles.test/{z}/{x}/{y}.png");
+    let by = rustgis_map::effects::ToneMask { layer: "mask".into(), inside: false, feather: 0.0 };
+    tiles.tone = Some(rustgis_map::effects::Tone { mask: Some(by), ..Default::default() });
+    map.tiles.push(tiles);
+    assert!(!layout::frame_requires_complete(&map, &view));
+    map.tiles[0].tone.as_mut().unwrap().saturation = -100.0;
+    assert!(layout::frame_requires_complete(&map, &view));
+    map.tiles.clear();
     map.layer_mut(mask).unwrap().visible = true;
     assert!(layout::frame_requires_complete(&map, &view));
     let mut group = rustgis_map::LayerGroup::new("hidden group");
@@ -2045,6 +2078,7 @@ fn a_stopped_frame_reads_no_further_chunk_and_leaves_its_source_unfailed() {
         indexed: true,
         notes: Default::default(),
         zm_dropped: false,
+        crs_block: None,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let mut layer = m.layers[0].clone();
@@ -3106,6 +3140,7 @@ fn windowed(layer: &Layer) -> Layer {
         indexed: true,
         notes: Default::default(),
         zm_dropped: false,
+        crs_block: None,
     };
     let mut l = layer.clone();
     l.dataset.features = ds.features.iter().take(1).cloned().collect::<Vec<_>>().into();
@@ -3180,7 +3215,7 @@ fn shadow_reach_matches_renderer_pad_visibility_and_memory() {
     layer.shadow = Some(DropShadow { dx: -40.0, dy: 0.0, blur: 10.0, color: Rgba::new(0, 0, 0, 0), opacity: 0.8 });
     layer.glow = Some(OuterGlow { spread: 10.0, blur: 10.0, color: Rgba::new(255, 255, 255, 0), opacity: 0.9 });
     assert!(shadow_pad_for(&layer, &base_view, scale).is_none());
-    assert!(grown_for_shadow(&flat, Some(base_own), &base_view, scale, &layer).is_none());
+    assert!(grown_for_shadow(&flat, Some(base_own), &base_view, scale, &layer, 0.0).is_none());
 
     // Small blur (blur=1 at ppp=1): renderer pads 5 px (blur_reach=4 + 1), glow (spread=1, blur=1) pads 7 px.
     layer.glow = None;
@@ -3196,7 +3231,7 @@ fn shadow_reach_matches_renderer_pad_visibility_and_memory() {
     // Directional anisotropic reach on a 16:9 view: dx=-40 grows only max_x by 41 * map_per_px.
     layer.glow = None;
     layer.shadow = Some(DropShadow { dx: -40.0, dy: 0.0, blur: 0.0, color: Rgba::rgb(0, 0, 0), opacity: 0.5 });
-    let (_, grown_own) = grown_for_shadow(&flat, Some(base_own), &base_view, scale, &layer).expect("grown box");
+    let (_, grown_own) = grown_for_shadow(&flat, Some(base_own), &base_view, scale, &layer, 0.0).expect("grown box");
     let grown_own = grown_own.expect("projected box");
     assert_eq!(grown_own.min_x, base_own.min_x);
     assert_eq!(grown_own.min_y, base_own.min_y);
@@ -3210,11 +3245,11 @@ fn shadow_reach_matches_renderer_pad_visibility_and_memory() {
         View { pixels_per_point: 0.0, ..base_view },
         View { camera: Camera::new(Coord::new(0.0, 0.0), f64::NAN), ..base_view },
     ] {
-        assert!(grown_for_shadow(&flat, Some(base_own), &bad, scale, &layer).is_none());
+        assert!(grown_for_shadow(&flat, Some(base_own), &bad, scale, &layer, 0.0).is_none());
     }
 
     // A pad exceeding the memory limit (such as a large reference-scale shadow) is skipped,
-    // matching `render_frame_attempt` which omits the shadow rather than reading an unbounded box.
+    // matching `draw_frame_attempt` which omits the shadow rather than reading an unbounded box.
     struct RestorePadLimit(Option<usize>);
     impl Drop for RestorePadLimit {
         fn drop(&mut self) {
@@ -3223,7 +3258,7 @@ fn shadow_reach_matches_renderer_pad_visibility_and_memory() {
     }
     let _guard = RestorePadLimit(shadow::PAD_LIMIT.with(|c| c.replace(Some(1_000))));
     assert!(shadow_pad_for(&layer, &base_view, scale).is_none());
-    assert!(grown_for_shadow(&flat, Some(base_own), &base_view, scale, &layer).is_none());
+    assert!(grown_for_shadow(&flat, Some(base_own), &base_view, scale, &layer, 0.0).is_none());
 }
 
 /// Recording windowed source in EPSG:4326 for shadow-reach sync tests (#4613).
@@ -3256,7 +3291,7 @@ impl FeatureSource for RecordingWindow {
 }
 
 /// Builds a map with one streamed EPSG:4326 point layer backed by [`RecordingWindow`].
-fn recording_stream_map(
+pub(super) fn recording_stream_map(
     points: &[(f64, f64)],
     shadow: Option<rustgis_map::effects::DropShadow>,
 ) -> (Map, std::sync::Arc<std::sync::Mutex<Vec<Option<Extent>>>>, std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>) {
@@ -3275,6 +3310,7 @@ fn recording_stream_map(
         indexed: true,
         notes: Default::default(),
         zm_dropped: false,
+        crs_block: None,
     };
     let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let done = std::sync::Arc::new((std::sync::Mutex::new(0usize), std::sync::Condvar::new()));
@@ -3351,7 +3387,7 @@ fn streamed_shadow_mercator_pan_reads_features_casting_onto_view() {
     }
 }
 
-/// `render_frame_attempt` and `sync_tilted` both grow a shadowed streamed layer's read extent
+/// `draw_frame_attempt` and `sync_tilted` both grow a shadowed streamed layer's read extent
 /// past the bare view while leaving an unshadowed layer unchanged (#4613).
 #[test]
 fn streamed_shadow_reaches_render_and_sync_tilted() {
@@ -3360,7 +3396,7 @@ fn streamed_shadow_reaches_render_and_sync_tilted() {
     let flat_view =
         View { width: 400.0, height: 300.0, pixels_per_point: 1.0, camera: Camera::new(Coord::new(0.0, 0.0), 1_000.0), sky: false };
 
-    // render_with_backend (blocking) goes through render_frame_attempt -> sync_view_sources.
+    // render_with_backend (blocking) goes through draw_frame_attempt -> sync_view_sources.
     let (mut shadowed, asked_s, _) = recording_stream_map(&[(0.0, 0.0)], Some(shadow));
     let (mut plain, asked_p, _) = recording_stream_map(&[(0.0, 0.0)], None);
     assert!(render_with_backend(&mut shadowed, &flat_view, true, Backend::Cpu).is_some());
@@ -3380,4 +3416,56 @@ fn streamed_shadow_reaches_render_and_sync_tilted() {
     let ext_pt = asked_pt.lock().unwrap()[0].expect("plain tilted extent");
     assert!(ext_st.max_x > ext_pt.max_x, "shadowed tilted sync must read farther: {ext_st:?} vs {ext_pt:?}");
     assert_eq!(asked_st.lock().unwrap().len(), 1, "bands share one read for the same layer");
+}
+
+/// A streamed layer wholly transparent, unlabelled and unselected isn't read (a read of this one
+/// fails), as a hidden one isn't; one whose file is gone fails as reading it would; shown, it is
+/// read.
+#[test]
+fn a_streamed_layer_wholly_transparent_is_not_read() {
+    struct Gone(Chunks);
+    impl FeatureSource for Gone {
+        fn info(&self) -> &SourceInfo {
+            self.0.info()
+        }
+        fn read(&self, request: &Request) -> rustgis_data::Result<Batch> {
+            self.0.read(request)
+        }
+        fn streams_chunks(&self) -> bool {
+            true
+        }
+        fn same_as_opened(&self) -> rustgis_data::Result<bool> {
+            Err(rustgis_data::DataError::Format("the file is gone".into()))
+        }
+    }
+    let mut ds = Dataset::new("points", GeometryType::Point, vec![]);
+    ds.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![]);
+    let mut map = Map::new("transparent");
+    map.add_dataset(ds.clone());
+    map.layers[0] = streamed(&map.layers[0], 0);
+    map.layers[0].transparency = 100.0;
+    let view = View { width: 320.0, height: 240.0, pixels_per_point: 1.0, camera: map.camera, sky: false };
+    let tilted = View { camera: Camera { pitch: 60.0, ..map.camera }, ..view };
+    // Shown, its points would stand up tilted, from a read of all its rows (`needs_tilted_snapshot`).
+    let complete = std::iter::once(map.layers[0].id).collect();
+    let tilted_scale = map.ground_res_at(&tilted.camera) / rustgis_geom::PIXEL_M;
+    map.layers[0].transparency = 50.0;
+    assert!(needs_tilted_snapshot(&map, &map.layers[0], &complete, tilted_scale));
+    map.layers[0].transparency = 100.0;
+    for backend in [Backend::Cpu, Backend::Gpu] {
+        assert!(render_with_backend(&mut map, &view, true, backend).is_some(), "{backend:?}");
+        assert!(map.layers[0].source.as_ref().unwrap().error.is_none(), "{backend:?}");
+    }
+    assert!(render(&mut map, &tilted).is_some(), "tilted view skips snapshot traversal");
+    assert!(map.layers[0].source.as_ref().unwrap().error.is_none(), "tilted view leaves no error");
+    map.layers[0].transparency = 50.0;
+    assert!(render(&mut map, &view).is_none(), "shown, it is read");
+    let info = map.layers[0].source.as_ref().unwrap().info().unwrap().clone();
+    map.layers[0].source = Some(SourceLayer::from_path("gone.shp", None, Box::new(Gone(Chunks { info, ds, size: 1 }))));
+    map.layers[0].transparency = 100.0;
+    assert!(render(&mut map, &view).is_none());
+    assert!(map.layers[0].source.as_ref().unwrap().error.as_ref().unwrap().contains("gone"));
+    map.layers[0].source.as_mut().unwrap().error = None;
+    assert!(render(&mut map, &tilted).is_none(), "tilted too");
+    assert!(map.layers[0].source.as_ref().unwrap().error.as_ref().unwrap().contains("gone"), "tilted too");
 }

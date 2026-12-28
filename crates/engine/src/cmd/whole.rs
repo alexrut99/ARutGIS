@@ -45,6 +45,7 @@ impl Whole {
             let mut header = Dataset::new(ds.name.clone(), ds.geometry_type, ds.fields.clone());
             header.zm_dropped = ds.zm_dropped;
             header.source = ds.source.clone();
+            header.crs_block = ds.crs_block.clone();
             let mut copy = Layer::new(l.id, header);
             let mut source = source.clone();
             // Its own read: the live layer keeps the one under way for its view.
@@ -214,6 +215,46 @@ pub(super) fn file_places(l: &Layer) -> Result<Option<Vec<std::path::PathBuf>>, 
     Ok(source.embedded.as_ref().map(|_| Vec::new()))
 }
 
+/// The local files drawing `maps` can read, `None` when they can't all be listed, or why when that
+/// is known: those of the layers read in place, vector ([`file_places`]) and raster. A layer or
+/// raster held in memory reads none, nor do web tiles, whose fetches are the export's network
+/// effect ([`super::tiles::render_reach`]), or an uploaded archive. A layer or raster read in place
+/// from the web isn't listed, as no effect of the export says it connects; nor is a raster to hold
+/// whole that isn't read yet, a drawn tile archive, or a drawn style file. One read in place lists
+/// its files whether or not its overview is read yet, as the overview comes from them.
+pub(super) fn drawn_file_places<'a>(
+    maps: impl IntoIterator<Item = &'a rustgis_map::Map>,
+) -> Result<Option<Vec<std::path::PathBuf>>, super::Unlisted> {
+    let web = |url: &str| url.starts_with("https://") || url.starts_with("http://");
+    let mut places = Vec::new();
+    for map in maps {
+        let archive = |t: &rustgis_map::TileLayer| matches!(t.kind, rustgis_map::TileKind::PmTiles | rustgis_map::TileKind::MbTiles);
+        let reads_file = |t: &rustgis_map::TileLayer| {
+            super::tiles::tile_source_reach(t).contains(crate::policy::Effect::Files) || !(archive(t) || web(&t.url))
+        };
+        if map.tiles.iter().any(|t| t.draws() && t.opacity > 0.0 && reads_file(t)) || !super::tiles::terrain_tiles(map).is_none_or(web) {
+            return Ok(None);
+        }
+        for layer in &map.layers {
+            if let Some(raster) = &layer.raster {
+                match raster.path.as_deref().filter(|_| raster.tiled) {
+                    Some(path) => places.extend(super::layer::raster_file_places(std::path::Path::new(path), super::layer::FOLDER_LISTED)?),
+                    None if raster.data.is_some() && !raster.in_place => {}
+                    None => return Ok(None),
+                }
+            }
+            if let Some(source) = &layer.source {
+                if source.path.as_deref().is_some_and(rustgis_data::source::is_remote_name) {
+                    return Ok(None);
+                }
+                let Some(read) = file_places(layer)? else { return Ok(None) };
+                places.extend(read);
+            }
+        }
+    }
+    Ok(Some(places))
+}
+
 /// Readers with a single file or a fixed set of companion paths, or why they can't be listed: a
 /// Shapefile in a folder of more than [`super::layer::FOLDER_LISTED`] entries
 /// ([`super::Unlisted::LargeFolder`]), any other reader ([`super::Unlisted::Unknown`]).
@@ -328,7 +369,7 @@ mod tests {
     /// layer, so the command and export must carry the diagnostics with the rows they read.
     #[test]
     fn detached_whole_reads_relay_new_metadata_and_leave_clean_reads_quiet() {
-        for (tag, coordinates, lossy) in [("3d", "[1,2,3]", true), ("xy", "[1,2]", false)] {
+        for (tag, coordinates, lossy) in [("measured", "[1,2,3,4]", true), ("3d", "[1,2,3]", false), ("xy", "[1,2]", false)] {
             let path = std::env::temp_dir().join(format!("rustgis-whole-notices-{}-{tag}.geojson", std::process::id()));
             let coordinates: serde_json::Value = serde_json::from_str(coordinates).unwrap();
             let text = serde_json::json!({"type":"FeatureCollection","features":[{
@@ -344,7 +385,7 @@ mod tests {
             assert_eq!(dataset.features.len(), 1);
             assert_eq!(dataset.zm_dropped, lossy);
             assert!(layer.source.as_ref().unwrap().info().is_none(), "the live source remains unopened");
-            assert_eq!(unread.lines().iter().filter(|n| n.contains("Z or M")).count(), usize::from(lossy));
+            assert_eq!(unread.lines().iter().filter(|n| n.contains("more numbers than x, y and a height")).count(), usize::from(lossy));
             let mut session = Session::new(crate::Project::new("notices"));
             unread.say(&mut session);
             assert_eq!(session.notices.len(), usize::from(lossy));
@@ -382,7 +423,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rustgis-whole-export-notices-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         for (tag, coordinates, old_loss, expected) in [
-            ("3d", Some(serde_json::json!([1, 2, 3])), false, 1),
+            ("measured", Some(serde_json::json!([1, 2, 3, 4])), false, 1),
             ("xy", Some(serde_json::json!([1, 2])), false, 0),
             ("resident", None, true, 1),
         ] {
@@ -405,12 +446,14 @@ mod tests {
             let id = session.map_mut().add_layer(layer);
             let output = root.join(format!("{tag}.kml"));
             session.run("share.exportLayer", &serde_json::json!({"layer":id,"path":output})).unwrap();
-            let notes: Vec<_> = session.notices.iter().filter(|n| n.text.contains("Z or M")).collect();
+            // The height kept, which KML has no place for yet, is said beside it, as another loss.
+            let read = |n: &&crate::Notice| n.loss() == Some(rustgis_data::loss::LossCode::DroppedZm) && !n.text.contains("left out");
+            let notes: Vec<_> = session.notices.iter().filter(read).collect();
             assert_eq!(notes.len(), expected, "{tag}: {notes:?}");
-            if tag == "3d" {
-                assert!(notes[0].text.contains("1 feature had Z or M"), "the counted reader report survives");
+            if tag == "measured" {
+                assert!(notes[0].text.contains("1 feature had a position with more numbers"), "the counted reader report survives");
             } else if old_loss {
-                assert!(notes[0].text.contains("its geometry has no Z or M"), "the older loss is still reported");
+                assert!(notes[0].text.contains("its geometry lacks the Z or M"), "the older loss is still reported");
             }
         }
         std::fs::remove_dir_all(root).unwrap();

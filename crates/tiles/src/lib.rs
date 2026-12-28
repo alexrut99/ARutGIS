@@ -20,6 +20,7 @@ mod dem;
 pub mod draw;
 pub mod earthdata;
 pub mod ee_auth;
+pub mod ee_composite;
 pub mod ee_maps;
 pub mod ee_pixels;
 pub mod elevation;
@@ -57,8 +58,8 @@ pub mod vector_export;
 pub mod warp;
 
 pub use draw::{
-    Drawn, ElevationGaps, Frame, PlacedTiles, Placement, draw, draw_without_status, none_on_the_server, place, place_raster,
-    prefetch_raster,
+    Drawn, ElevationGapCounts, ElevationGaps, Frame, PlacedTiles, Placement, draw, draw_without_status, none_on_the_server, place,
+    place_raster, prefetch_raster,
 };
 pub use picture::{Pace, Unfinished, lacking, pace, paced, unfinished};
 pub use source::{Kind, Spec};

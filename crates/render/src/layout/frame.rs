@@ -10,11 +10,16 @@ use super::*;
 pub fn frame_map(map: &mut Map, shows: FrameShows<'_>, camera: rustgis_map::Camera, w: f64, h: f64, ppp: f64) -> Result<Pixmap, String> {
     let revisions = crate::archive_revisions([&*map]);
     let mut failed_source = None;
+    let mut allocation_failed = false;
     let view = View { width: w, height: h, pixels_per_point: ppp, camera, sky: false };
     let over = FrameOver::default();
-    let result = frame_canvas(map, shows, &view, false, (&mut false, &mut false), over, &mut failed_source, &Env::default());
+    let result =
+        frame_canvas(map, shows, &view, false, (&mut false, &mut false), over, &mut failed_source, &mut allocation_failed, &Env::default());
     match result {
-        Ok(canvas) => revisions.finish(map, failed_source, canvas.map(|(c, _)| c.into_pixmap()), "could not draw the map frame"),
+        Ok(canvas) => {
+            let why = if allocation_failed { "the map frame is too large to draw" } else { "could not draw the map frame" };
+            revisions.finish(map, failed_source, canvas.map(|(c, _)| c.into_pixmap()), why)
+        }
         Err(why) => revisions.finish(map, failed_source, None, &why),
     }
 }
@@ -102,11 +107,23 @@ pub fn frame_labels(
     let view = View { width: w, height: h, pixels_per_point: 1.0, camera, sky: false };
     let grids: Vec<Grid> = drawn_grids(e).cloned().collect();
     let over = FrameOver { grids: &grids, comma: layout.decimal_comma, hide_graticule: e.kind.hides_graticule(), ..FrameOver::default() };
+    let mut allocation_failed = false;
     let (drawn, census) = crate::label_census(|| {
-        frame_canvas(map, (exclude, frame_labels), &view, false, (&mut false, &mut false), over, &mut None, &Env::default())
+        frame_canvas(
+            map,
+            (exclude, frame_labels),
+            &view,
+            false,
+            (&mut false, &mut false),
+            over,
+            &mut None,
+            &mut allocation_failed,
+            &Env::default(),
+        )
     });
     match drawn? {
         Some(_) => Ok((census, camera, (w, h))),
+        None if allocation_failed => Err("the map frame is too large to draw".into()),
         None => Err("the frame could not be drawn".into()),
     }
 }
@@ -702,7 +719,8 @@ pub fn unshaped_reason(map: &Map, layer: &str, filter: Option<&str>) -> String {
 /// `pending` is set when some of its tiles, or a read of its streamed layers or rasters, were
 /// still on their way (in the browser, which doesn't wait for them); `cut` when its credits
 /// don't fit in it ([`finish_frame`]). Exports refuse incomplete in-place rasters;
-/// previews retain their drawing notices and pending status.
+/// previews retain their drawing notices and pending status. `allocation_failed` marks an
+/// `Ok(None)` refused because a canvas could not be allocated.
 pub(super) fn frame_canvas(
     map: &mut Map,
     (exclude, labels): FrameShows<'_>,
@@ -711,15 +729,23 @@ pub(super) fn frame_canvas(
     (pending, cut): (&mut bool, &mut bool),
     over: FrameOver,
     failed_source: &mut Option<u64>,
+    allocation_failed: &mut bool,
     env: &Env,
 ) -> Result<Option<(Canvas, Vec<OutsideLabel>)>, String> {
     let shown = Without::new(map, exclude, labels);
+    *allocation_failed = false;
     // Why its layers were drawn without their cast shadows is kept for the page's caller (see
     // `crate::shadows_said`).
-    let (img, shadows) = without_graticule(&mut *shown.map, over.hide_graticule, |map| {
-        crate::frame_with_shadows_to_come(|| crate::complete(map, view, record, failed_source, env))
+    let ((img, shadows), failed) = crate::with_fallible_render_canvas(|| {
+        without_graticule(&mut *shown.map, over.hide_graticule, |map| {
+            crate::frame_with_shadows_to_come(|| crate::complete(map, view, record, failed_source, env))
+        })
     });
     drop(shown);
+    if failed {
+        *allocation_failed = true;
+        return Ok(None);
+    }
     let Some(img) = img else { return Ok(None) };
     if !crate::NO_SHADOW_WAIT.with(std::cell::Cell::get) {
         crate::refuse_incomplete(map, (&img.partial, &img.pending_in_place), "map frame")?;
@@ -728,6 +754,10 @@ pub(super) fn frame_canvas(
     let grids = (!over.grids.is_empty()).then_some((&*map, view, over.grids, over.comma));
     let (canvas, outside, cut_here) =
         finish_frame(img, map, view.pixels_per_point, grids, over.sections, Some((view, over.fills)), over.shape);
+    if canvas.allocation_failed() {
+        *allocation_failed = true;
+        return Ok(None);
+    }
     *cut |= cut_here;
     Ok(Some((canvas, outside)))
 }

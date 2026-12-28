@@ -212,6 +212,7 @@ fn a_scene_over_a_streamed_layers_extent_takes_its_whole_source() {
     let ds = s.map().layers[li].dataset.clone();
     let info = SourceInfo {
         name: ds.name.clone(),
+        crs_block: None,
         format: "test",
         geometry_type: ds.geometry_type,
         fields: ds.fields.clone(),

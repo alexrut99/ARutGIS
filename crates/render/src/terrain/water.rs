@@ -20,6 +20,9 @@ use super::{Ground, Heights};
 /// would take millions, and makes a pond beside it read at that step too).
 const MAX_SHORE_SAMPLES: usize = 1 << 22;
 
+/// The fewest rows of a water layer a thread of [`polygons`] converts.
+const ROWS_PER_THREAD: usize = 64;
+
 /// The most cells along each side of the grid that finds the lakes near a point.
 const MAX_GRID: usize = 256;
 /// The most lake references held by both grids. An input with more
@@ -518,27 +521,61 @@ fn still_good(water: &Water, read_at: web_time::Instant) -> bool {
 /// without it).
 fn polygons(layer: &rustgis_map::Layer, level: Option<&str>, drawn: Option<&[bool]>) -> Vec<(Vec<Vec<Coord>>, Option<f64>)> {
     let field = level.and_then(|f| layer.dataset.field_index(f));
-    let mut polygons = Vec::new();
     // Its conversion to longitude/latitude, made once for its polygons (none: a system that can't
     // be converted, of which the map draws nothing either).
     let to = layer.dataset.shown_conversion().ok();
-    for (row, ft) in layer.dataset.features.rows().enumerate() {
-        if drawn.is_some_and(|d| !d.get(row).copied().unwrap_or(false)) {
-            continue;
+    let features = &layer.dataset.features;
+    // The polygons of rows `rows`, in order.
+    let of = |rows: std::ops::Range<usize>| {
+        let mut polygons = Vec::new();
+        for row in rows {
+            if drawn.is_some_and(|d| !d.get(row).copied().unwrap_or(false)) {
+                continue;
+            }
+            let Some(ft) = features.row(row) else { continue };
+            // In longitude/latitude, whatever system the layer holds its coordinates in; a polygon
+            // that can't be given there holds no water, as the map draws none of it.
+            let Some(lonlat) = ft.geometry().zip(to.as_ref()).and_then(|(g, to)| rustgis_data::Dataset::converted_to_lonlat(to, g)) else {
+                continue;
+            };
+            let Geometry::Polygon(parts) = &*lonlat else { continue };
+            let given = field.and_then(|i| ft.value(i).as_f64()).filter(|v| v.is_finite());
+            for rings in parts {
+                let rings: Vec<Vec<Coord>> = rings.iter().map(|r| r.iter().map(|c| lonlat_to_merc(*c)).collect()).collect();
+                polygons.push((rings, given));
+            }
         }
-        // In longitude/latitude, whatever system the layer holds its coordinates in; a polygon
-        // that can't be given there holds no water, as the map draws none of it.
-        let Some(lonlat) = ft.geometry().zip(to.as_ref()).and_then(|(g, to)| rustgis_data::Dataset::converted_to_lonlat(to, g)) else {
-            continue;
-        };
-        let Geometry::Polygon(parts) = &*lonlat else { continue };
-        let given = field.and_then(|i| ft.value(i).as_f64()).filter(|v| v.is_finite());
-        for rings in parts {
-            let rings: Vec<Vec<Coord>> = rings.iter().map(|r| r.iter().map(|c| lonlat_to_merc(*c)).collect()).collect();
-            polygons.push((rings, given));
-        }
+        polygons
+    };
+    // Converted on several threads, a run of rows each, and put together in row order: the same
+    // polygons as one thread. A thread the system refuses leaves its rows to this one.
+    let n = features.len();
+    let threads = if cfg!(target_arch = "wasm32") { 1 } else { rustgis_data::threads::for_items(n / ROWS_PER_THREAD) };
+    if threads <= 1 {
+        return of(0..n);
     }
-    polygons
+    let run = n.div_ceil(threads);
+    std::thread::scope(|scope| {
+        let started: Vec<_> = (0..threads)
+            .map(|t| {
+                let rows = (t * run).min(n)..((t + 1) * run).min(n);
+                let job = std::thread::Builder::new().name("rustgis-water".into()).spawn_scoped(scope, {
+                    let rows = rows.clone();
+                    let of = &of;
+                    move || of(rows)
+                });
+                (rows, job.ok())
+            })
+            .collect();
+        let mut polygons = Vec::new();
+        for (rows, job) in started {
+            match job.map(|j| j.join()) {
+                Some(Ok(part)) => polygons.extend(part),
+                _ => polygons.extend(of(rows)),
+            }
+        }
+        polygons
+    })
 }
 
 /// The water layer named by `map`'s terrain, when it is a polygon layer there holding all its
@@ -711,12 +748,12 @@ impl Glint {
         }
         let water = ground.water.clone()?;
         // A Shaded Relief layer drawn at the view's centre (shown, its groups too, within their
-        // scale ranges), as `relief_water` takes it.
+        // scale ranges, and not wholly transparent), as `relief_water` takes it.
         let scale = map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M;
         let (azimuth, altitude) = map
             .layers
             .iter()
-            .filter(|l| map.draws_at(l, scale))
+            .filter(|l| map.draws_at(l, scale) && map.layer_opacity(l) > 0.0)
             .find_map(|l| match l.raster.as_ref()?.style.renderer {
                 rustgis_map::RasterRenderer::ShadedRelief { azimuth, altitude, .. } => Some((azimuth, altitude)),
                 _ => None,
@@ -853,6 +890,20 @@ pub(crate) fn paint_shore(pm: &mut crate::Canvas, water: &Water, frame: &crate::
     }
     let clip = crate::vector::Clip { path: outlines, rule: tiny_skia::FillRule::Winding, transform: tiny_skia::Transform::identity() };
     pm.place(band, tiny_skia::Transform::identity(), 1.0, rustgis_map::effects::Blend::Normal, Some(clip));
+}
+
+#[cfg(test)]
+impl Water {
+    /// Lakes at known levels (Web Mercator rings) over `raster`, for tests elsewhere.
+    pub(crate) fn levelled(raster: Raster, lakes: Vec<(Vec<Vec<Coord>>, f64)>) -> Water {
+        Water::build(lakes.into_iter().map(|(rings, level)| (rings, Some(level))).collect(), &raster_ground(raster), MAX_SHORE_SAMPLES)
+    }
+}
+
+/// The ground of an elevation `raster` alone, for tests.
+#[cfg(test)]
+fn raster_ground(raster: Raster) -> Ground {
+    Ground { heights: Heights::Raster { raster: Arc::new(raster), wrap_width: None }, exaggeration: 1.0, body: 1.0, water: None }
 }
 
 #[cfg(test)]
@@ -1348,8 +1399,7 @@ mod tests {
             "Float32",
         )
         .unwrap();
-        let g =
-            Ground { heights: Heights::Raster { raster: Arc::new(raster), wrap_width: None }, exaggeration: 1.0, body: 1.0, water: None };
+        let g = raster_ground(raster);
         let c = cell_size(&g).unwrap();
         assert!((c - 1.0).abs() < 1e-6, "{c}");
     }
@@ -1757,6 +1807,18 @@ mod tests {
         let (a, e) = (GLINT_SUN.0.to_radians(), GLINT_SUN.1.to_radians());
         let want = [a.sin() * e.cos(), -a.cos() * e.cos(), e.sin()];
         assert!(north_west.iter().zip(want).all(|(s, w)| (s - w).abs() < 1e-9), "{north_west:?} against {want:?}");
+        // Wholly transparent, by itself or its group, the relief's sun is not used either.
+        m.layer_mut(dem).unwrap().max_scale = None;
+        m.layer_mut(dem).unwrap().transparency = 100.0;
+        let transparent = sun(&m);
+        assert!(transparent.iter().zip(want).all(|(s, w)| (s - w).abs() < 1e-9), "transparent: {transparent:?} against {want:?}");
+        m.layer_mut(dem).unwrap().transparency = 0.0;
+        let mut g = rustgis_map::LayerGroup::new("g");
+        g.children = vec![dem];
+        g.transparency = 100.0;
+        m.groups.push(g);
+        let grouped = sun(&m);
+        assert!(grouped.iter().zip(want).all(|(s, w)| (s - w).abs() < 1e-9), "grouped: {grouped:?} against {want:?}");
     }
 
     /// The test hill's lake drawn in mid-blue over a Shaded Relief, seen from straight above

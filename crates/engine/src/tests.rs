@@ -21,6 +21,10 @@ mod drop_shadow;
 mod empty_group_order;
 #[path = "tests/parquet_columns.rs"]
 mod parquet_columns;
+#[path = "tests/parquet_crs.rs"]
+mod parquet_crs;
+#[path = "tests/parquet_geometry_columns.rs"]
+mod parquet_geometry_columns;
 #[path = "tests/shared_raster_files.rs"]
 mod shared_raster_files;
 #[path = "tests/style_apply_notices.rs"]
@@ -52,6 +56,9 @@ mod esri_packages;
 #[path = "tests/grads_url.rs"]
 mod grads_url;
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "tests/layer_picks.rs"]
+mod layer_picks;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "tests/shapefile_url_moved.rs"]
 mod shapefile_url_moved;
 #[cfg(not(target_arch = "wasm32"))]
@@ -62,6 +69,8 @@ mod zip_member_range;
 mod graphics_frames;
 #[path = "tests/graphics_move.rs"]
 mod graphics_move;
+#[path = "tests/layer_tone.rs"]
+mod layer_tone;
 #[path = "tests/plugin_fetch_post.rs"]
 mod plugin_fetch_post;
 #[path = "tests/plugin_fetch_ranges.rs"]
@@ -86,6 +95,10 @@ mod model_script;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "tests/said_not_silent.rs"]
 mod said_not_silent;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "tests/missing_codes.rs"]
+mod missing_codes;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "tests/cancellation.rs"]
@@ -116,6 +129,7 @@ mod cube_web;
 #[path = "tests/plugin_summaries.rs"]
 mod plugin_summaries;
 
+mod field_time_zone;
 mod frame_export_limits;
 #[path = "tests/heat_map.rs"]
 mod heat_map;
@@ -124,6 +138,7 @@ mod keyframe_turn;
 mod label_convert_callout;
 mod label_convert_sites;
 mod label_line_style;
+mod label_lock_pictures;
 #[path = "tests/label_obstacles.rs"]
 mod label_obstacles;
 mod label_priority;
@@ -137,6 +152,9 @@ mod merged_features;
 mod point_clusters;
 #[path = "tests/point_displacement.rs"]
 mod point_displacement;
+
+#[path = "tests/move_scan.rs"]
+mod move_scan;
 
 #[path = "tests/scan_gps.rs"]
 mod scan_gps;
@@ -179,10 +197,14 @@ mod browser_exports;
 
 #[path = "tests/crs_block.rs"]
 mod crs_block;
+#[path = "tests/feature_heights.rs"]
+mod feature_heights;
 #[path = "tests/held_layers.rs"]
 mod held_layers;
 #[path = "tests/polygon_on_left.rs"]
 mod polygon_on_left;
+#[path = "tests/zm_exports.rs"]
+mod zm_exports;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "tests/engineering_crs.rs"]
@@ -196,6 +218,8 @@ mod mercator_terrain;
 mod project_crs;
 #[path = "tests/shown.rs"]
 mod shown;
+#[path = "tests/terrain_edges.rs"]
+mod terrain_edges;
 
 #[path = "tests/task_reentry.rs"]
 mod task_reentry;
@@ -239,6 +263,8 @@ mod layout_title;
 
 #[path = "tests/layout_empty_series.rs"]
 mod layout_empty_series;
+#[path = "tests/layout_series_margin.rs"]
+mod layout_series_margin;
 
 #[path = "tests/layout_repair_losses.rs"]
 mod layout_repair_losses;
@@ -264,8 +290,12 @@ mod layer_credit;
 mod layout_credits;
 #[path = "tests/layout_page_scale.rs"]
 mod layout_page_scale;
+#[path = "tests/layout_publication_sources.rs"]
+mod layout_publication_sources;
 #[path = "tests/map_credits.rs"]
 mod map_credits;
+#[path = "tests/transparent_export.rs"]
+mod transparent_export;
 
 #[path = "tests/layout_preview.rs"]
 mod layout_preview;
@@ -281,6 +311,8 @@ mod tile_fetch_error;
 #[path = "tests/layout_legend_class_labels.rs"]
 mod layout_legend_class_labels;
 
+#[path = "tests/layout_legend_heat.rs"]
+mod layout_legend_heat;
 #[path = "tests/layout_legend_hidden_classes.rs"]
 mod layout_legend_hidden_classes;
 
@@ -367,6 +399,15 @@ fn world() -> Session {
     isolate_plugins();
     let mut s = Session::new(Project::default());
     s.run("project.sample", &Value::Null).unwrap();
+    s
+}
+
+/// [`world`] with only its cities, rivers, lakes and countries, for tests of how layers are ordered,
+/// grouped or listed, which the sample's disputed areas would only lengthen.
+fn four_layer_world() -> Session {
+    let mut s = world();
+    let id = s.map().layer_by_name("Disputed areas").unwrap().id;
+    s.map_mut().remove_layers(&[id]);
     s
 }
 
@@ -488,6 +529,27 @@ fn world_samples_are_copies_of_the_one_built() {
     assert_eq!(cities(&sample::world_project()).value(0, 0), built);
 }
 
+/// The sample's disputed areas are read whole: a file that lost one would only lose its hatching.
+#[test]
+fn the_samples_disputed_areas_are_all_read() {
+    let (ds, report) = rustgis_data::io::read_geojson(sample::DISPUTED, "Disputed areas").unwrap();
+    assert_eq!((report.skipped, report.messages.len()), (0, 0), "{:?}", report.messages);
+    let name = ds.fields.iter().position(|f| f.name == "name").unwrap();
+    let names: Vec<String> = (0..ds.features.len()).map(|i| ds.features.value(i, name).to_string()).collect();
+    assert_eq!(
+        names,
+        [
+            "Aksai Chin and Shaksam Valley",
+            "Jammu and Kashmir",
+            "Gilgit-Baltistan and Azad Kashmir",
+            "Western Sahara, west of the berm",
+            "West of Essequibo River",
+            "Arunachal Pradesh",
+            "Crimea",
+        ]
+    );
+}
+
 #[test]
 fn a_failed_worldview_download_doesnt_name_the_worldview_twice() {
     use sample::{Detail, View, Worldview};
@@ -560,6 +622,78 @@ fn a_failed_step_counts_unless_its_savepoint_undid_it() {
         assert!(s.shared_step(&spec, half_done).is_err());
         assert_eq!((s.map().name == name, s.shared_steps.edited), (savepoint, !savepoint), "savepoint: {savepoint}");
         s.map_mut().name = name.clone();
+    }
+}
+
+/// `edit.setGeometry` run as a plugin's step keeps the new shape when `apply` then refuses it, so
+/// the numbers left out past the height are still said; a refusal before the write says nothing
+/// (#5860).
+#[test]
+fn set_geometry_step_that_keeps_its_shape_says_the_numbers_left_out() {
+    let mut s = world();
+    s.run("data.attributeRule", &json!({"layer": "Rivers", "name": "short", "kind": "constraint", "expression": "$length < 1"})).unwrap();
+    let before = s.map().layer_by_name("Rivers").unwrap().dataset.features.geometry(0).cloned();
+    let mut step = |geometry: Value| {
+        let mark = s.notice_mark();
+        let p = json!({"layer": "Rivers", "row": 0, "geometry": geometry});
+        let op = s.authorize("edit.setGeometry", &p).unwrap();
+        let err = s.invoke(op, crate::policy::Txn::Shared).unwrap_err();
+        let shape = s.map().layer_by_name("Rivers").unwrap().dataset.features.geometry(0).cloned();
+        let dropped = Some(rustgis_data::loss::LossCode::DroppedZm);
+        (err, shape, s.notices_since(mark).iter().filter(|n| n.loss() == dropped).count())
+    };
+    let (err, shape, said) = step(json!({"type": "LineString", "coordinates": [[1, 2, 3, 4], [5, 6, 7, 8]]}));
+    assert!(err.contains("short"), "{err}");
+    assert_ne!(shape, before, "the step keeps its write");
+    assert_eq!(said, 1);
+    // Refused for its kind: nothing written, nothing said.
+    let (err, after, said) = step(json!({"type": "Point", "coordinates": [1, 2, 3, 4]}));
+    assert!(err.contains("can't replace"), "{err}");
+    assert_eq!((after, said), (shape.clone(), 0));
+    // Positions of no more than a height, written by the step: nothing left out, nothing said.
+    let (_, after, said) = step(json!({"type": "LineString", "coordinates": [[9, 9, 1], [10, 10, 2]]}));
+    assert_ne!(after, shape);
+    assert_eq!(said, 0);
+    // Run by itself, the refused edit is rolled back, and its notice with it.
+    let mark = s.notice_mark();
+    let line = json!({"type": "LineString", "coordinates": [[1, 2, 3, 4], [5, 6, 7, 8]]});
+    let err = s.run("edit.setGeometry", &json!({"layer": "Rivers", "row": 0, "geometry": line})).unwrap_err();
+    assert!(err.contains("short"), "{err}");
+    assert_eq!(s.map().layer_by_name("Rivers").unwrap().dataset.features.geometry(0).cloned(), after);
+    assert!(s.notices_since(mark).iter().all(|n| n.loss() != Some(rustgis_data::loss::LossCode::DroppedZm)));
+}
+
+/// Reshape and Cut Polygon run as a plugin's step keep their write when `apply` then refuses it, so
+/// the drawn line's heights they left out are still said (#5860).
+#[test]
+fn sketch_edit_step_that_keeps_its_shape_says_the_line_heights_dropped() {
+    let square = json!({"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]});
+    let cases = [
+        (
+            "edit.reshape",
+            "Rivers",
+            json!({"type": "LineString", "coordinates": [[0, 0], [10, 0]]}),
+            "$length < 1",
+            vec![[2, -1, 5], [3, 1, 5], [7, 1, 5], [8, -1, 5]],
+        ),
+        ("edit.cutPolygon", "Countries", square, "$area < 1", vec![[-1, 5, 5], [11, 5, 5]]),
+    ];
+    // Each with its drawn line's heights, and with none, which says nothing.
+    for ((command, layer, shape, rule, line), heights) in cases.iter().flat_map(|c| [(c.clone(), true), (c.clone(), false)]) {
+        let line: Vec<Vec<i32>> = line.iter().map(|p| if heights { p.to_vec() } else { p[..2].to_vec() }).collect();
+        let mut s = world();
+        s.run("edit.setGeometry", &json!({"layer": layer, "row": 0, "geometry": shape})).unwrap();
+        s.run("data.attributeRule", &json!({"layer": layer, "name": "small", "kind": "constraint", "expression": rule})).unwrap();
+        let l = s.map().layer_by_name(layer).unwrap();
+        let (id, before) = (l.id, l.dataset.features.geometry(0).cloned());
+        s.map_mut().layer_mut(id).unwrap().selection = vec![0];
+        let mark = s.notice_mark();
+        let op = s.authorize(command, &json!({"line": {"type": "LineString", "coordinates": line}})).unwrap();
+        let err = s.invoke(op, crate::policy::Txn::Shared).unwrap_err();
+        assert!(err.contains("small"), "{command}: {err}");
+        assert_ne!(s.map().layer_by_name(layer).unwrap().dataset.features.geometry(0).cloned(), before, "{command}");
+        let dropped = Some(rustgis_data::loss::LossCode::DroppedZm);
+        assert_eq!(s.notices_since(mark).iter().filter(|n| n.loss() == dropped).count(), usize::from(heights), "{command}");
     }
 }
 
@@ -693,6 +827,49 @@ fn losses_not_kept_counts_only_the_notices_the_queue_let_go() {
     // From a later mark, only what was given since counts.
     let (mark, given) = (s.notice_mark(), s.losses_given().to_vec());
     assert_eq!(s.losses_not_kept(mark, &given), []);
+}
+
+/// A worker's copy hands back the codes of the losses its queue let go, so the session its work
+/// lands in counts them too (`--strict`, Python and MCP read those counts).
+#[test]
+fn a_copy_hands_over_the_losses_its_queue_let_go() {
+    use rustgis_data::loss::LossCode;
+    let mut copy = Session::new(Project::default());
+    copy.notify_loss(LossCode::DroppedRing, String::from("ring 1").into());
+    copy.notify_loss(LossCode::DroppedRing, String::from("ring 2").into());
+    copy.notify("early", false);
+    for i in 0..200 {
+        copy.notify(format!("notice {i}"), false);
+    }
+    let said = copy.take_said(String::from("out.pdf").into());
+    assert_eq!(said.len(), 202);
+    let counts: Vec<_> = said.iter().skip(200).map(|n| (n.loss(), n.text.as_str())).collect();
+    assert_eq!(counts[0].0, Some(LossCode::DroppedRing));
+    assert!(counts[0].1.starts_with("out.pdf: 2 earlier notice(s) of a loss aren't shown (dropped.ring): "), "{counts:?}");
+    assert_eq!(counts[1], (None, "out.pdf: 1 earlier notice(s) aren't shown"));
+    assert!(said.iter().skip(200).all(|n| n.localized.is_some()), "the counts can be translated");
+    let mut s = Session::new(Project::default());
+    for notice in said {
+        s.relay_notice(notice);
+    }
+    assert_eq!(s.losses_given(), &[(LossCode::DroppedRing, 1)]);
+    assert!(s.notices.iter().any(|n| n.loss() == Some(LossCode::DroppedRing)), "the count itself is kept");
+    // From a later mark, only what was given since counts.
+    let (mark, given) = (s.notice_mark(), s.losses_given().to_vec());
+    s.notify_loss(LossCode::DroppedRing, String::from("ring 3").into());
+    for i in 0..200 {
+        s.notify(format!("notice {i}"), false);
+    }
+    let since = s.said_since(mark, &given, String::from("Edit").into());
+    assert_eq!(since.len(), 201);
+    assert!(since[200].text.starts_with("Edit: 1 earlier notice(s) of a loss aren't shown (dropped.ring): "), "{}", since[200].text);
+    // What it says next is its own, and one that lost nothing says nothing more.
+    copy.notify("later", false);
+    assert_eq!(copy.take_said(String::from("out.pdf").into()).iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["later"]);
+    for i in 0..201 {
+        copy.notify(format!("notice {i}"), false);
+    }
+    assert!(copy.take_said(String::from("out.pdf").into()).iter().all(|n| n.loss().is_none()));
 }
 
 #[test]
@@ -1608,8 +1785,9 @@ fn a_scripts_error_says_where_it_stopped() {
     use crate::cmd::workflows::script_error_at;
     let stop = |s: &mut Session, script: &str, starts: &str| {
         let e = s.run("script.run", &json!({"script": script})).unwrap_err();
-        let detail = if rustgis_data::error::ErrorCode::from_message(&e).is_some() {
-            let body = e.split_once("] ").unwrap().1;
+        let failure = rustgis_data::error::Fail::from_legacy(e.as_str());
+        let detail = if failure.code().is_some() {
+            let body = failure.body();
             body.split_once("\n\n").map_or(body, |(_, context)| context)
         } else {
             &e
@@ -2267,7 +2445,6 @@ fn a_style_exported_as_qgis_reads_back() {
     let mut s = world();
     let id = s.map().layer_by_name("Cities").unwrap().id;
     let symbol = |s: &Session| s.map().layer(id).unwrap().symbol(0);
-    // (The sample's cities are sized by population, which the style writes as one size, and says.)
     let one = rustgis_map::Symbol { size: 9.5, ..rustgis_map::Symbol::default_for(rustgis_data::GeometryType::Point, 3) };
     let l = s.map_mut().layer_mut(id).unwrap();
     l.renderer = rustgis_map::Renderer::Single(one);
@@ -2295,6 +2472,32 @@ fn a_style_exported_as_qgis_reads_back() {
     let after = symbol(&s);
     assert_eq!((after.fill, after.stroke, after.marker), (before.fill, before.stroke, before.marker));
     assert!((after.size - before.size).abs() < 1e-4 && (after.stroke_width - before.stroke_width).abs() < 1e-4, "{after:?} {before:?}");
+    // Sized by a field's values, on a layer that has the field and on one that hasn't: said there.
+    s.run("layer.symbology", &json!({"layer": "Cities", "type": "proportional", "field": "pop_max"})).unwrap();
+    let sized = s.map().layer(id).unwrap().renderer.clone();
+    s.run("style.exportQgis", &json!({"layer": "Cities", "path": path})).unwrap();
+    s.run("layer.symbology", &json!({"layer": "Cities", "type": "single"})).unwrap();
+    s.run("style.importQgis", &json!({"layer": "Cities", "path": path})).unwrap();
+    assert_eq!(s.map().layer(id).unwrap().renderer, sized);
+    let written = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, written.replace("value=\"pop_max\"", "value=\"gone\"")).unwrap();
+    let r = s.run("style.importQgis", &json!({"layer": "Cities", "path": path})).unwrap();
+    let said = |r: &serde_json::Value| {
+        r["notes"].as_array().unwrap().iter().any(|n| {
+            n["loss"] == "approximated.qgis-import" && n["text"].as_str().unwrap().starts_with("its sizes by the values of the field gone")
+        })
+    };
+    assert!(said(&r), "{r}");
+    assert!(matches!(s.map().layer(id).unwrap().renderer, rustgis_map::Renderer::Single(_)));
+    // Beside classes too.
+    s.run("layer.symbology", &json!({"layer": "Cities", "type": "unique", "field": "name"})).unwrap();
+    s.run("layer.sizeBy", &json!({"layer": "Cities", "field": "pop_max"})).unwrap();
+    s.run("style.exportQgis", &json!({"layer": "Cities", "path": path})).unwrap();
+    let written = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, written.replace("value=\"pop_max\"", "value=\"gone\"")).unwrap();
+    let r = s.run("style.importQgis", &json!({"layer": "Cities", "path": path})).unwrap();
+    assert!(said(&r), "{r}");
+    assert!(s.map().layer(id).unwrap().size_by.is_none());
 }
 
 /// A QGIS style's raster image markers draw their PNG or JPEG file, read from the style's folder;
@@ -3657,7 +3860,7 @@ fn a_raster_clipped_to_a_box_with_refused_corners_keeps_what_the_box_holds() {
     let at = |x, y| t.from_lonlat(rustgis_geom::Coord::new(x, y));
     assert!(at(10.0, 0.0).is_none() && at(-170.0, 0.0).is_none() && at(10.0, 50.0).is_some() && at(-170.0, 50.0).is_some());
     s.run("raster.process", &json!({"layer": "scene", "operation": "clip", "extent": [-170.0, 0.0, 10.0, 50.0], "name": "part"})).unwrap();
-    let part = s.map().layer_by_name("part").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let part = s.map().layer_by_name("part").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((part.width, part.height), (8, 6));
 }
 
@@ -4975,7 +5178,7 @@ fn shaded_relief_keeps_its_adapted_light() {
     assert!(rl.casts_shadows(), "drawn again as its grids land");
     match rl.light_turns(true, (0, 1), || {}) {
         rustgis_map::raster::CastShadows::Ready(grid) => {
-            assert_eq!(grid.len(), rl.data.as_ref().map_or(0, |d| d.width as usize * d.height as usize));
+            assert_eq!(grid.len(), rl.preview_ok("test fixture").map_or(0, |d| d.width as usize * d.height as usize));
         }
         other => panic!("{other:?}"),
     }
@@ -6306,9 +6509,9 @@ fn a_map_export_says_a_layer_drawn_without_its_cast_shadows() {
     // Read in place with only its overview held: no whole grid to trace.
     let rl = s.map_mut().layers.iter_mut().find_map(|l| l.raster.as_mut()).unwrap();
     rl.in_place = true;
-    let mut r = (**rl.data.as_ref().unwrap()).clone();
+    let mut r = (**rl.preview_ok("test fixture").unwrap()).clone();
     r.overview = Some((800, 600));
-    rl.data = Some(std::sync::Arc::new(r));
+    rl.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(r)));
     for name in ["shadowless.png", "shadowless.tif"] {
         let before = said(&s).len();
         s.run("share.exportMap", &json!({"path": dir.join(name).display().to_string(), "width": 200, "height": 150})).unwrap();
@@ -6317,6 +6520,8 @@ fn a_map_export_says_a_layer_drawn_without_its_cast_shadows() {
         let last = now.last().unwrap();
         assert!(last.contains("scene: its cast shadows aren't drawn") && last.contains("read in place"), "{name}: {last}");
         assert!(!last.contains("tile layer"), "{name}: {last}");
+        let coded = s.notices.iter().filter(|n| n.loss == Some(rustgis_data::loss::LossCode::DroppedReliefLight)).count();
+        assert_eq!(coded, now.len(), "{name}: each with its code, for --strict");
     }
     // The app's Capture To Clipboard and Export Map download (`map_png`) say it too.
     let before = said(&s).len();
@@ -6344,10 +6549,12 @@ fn every_drawing_of_the_map_says_a_layer_drawn_without_its_cast_shadows() {
     // Read in place with only its overview held: no whole grid to trace.
     let rl = s.map_mut().layers.iter_mut().find_map(|l| l.raster.as_mut()).unwrap();
     rl.in_place = true;
-    let mut r = (**rl.data.as_ref().unwrap()).clone();
+    let mut r = (**rl.preview_ok("test fixture").unwrap()).clone();
     r.overview = Some((800, 600));
-    rl.data = Some(std::sync::Arc::new(r));
-    let said = |s: &Session| s.notices.iter().filter(|n| n.text.contains("scene: its cast shadows aren't drawn")).count();
+    rl.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(r)));
+    let unlit = Some(rustgis_data::loss::LossCode::DroppedReliefLight);
+    let said =
+        |s: &Session| s.notices.iter().filter(|n| n.loss == unlit && n.text.contains("scene: its cast shadows aren't drawn")).count();
     /// Removed however the test ends.
     struct Dir(std::path::PathBuf);
     impl Drop for Dir {
@@ -6401,8 +6608,11 @@ fn every_drawing_of_the_map_says_a_layer_drawn_without_its_cast_shadows() {
         s.notices.clear();
         let path = path(name);
         s.run("share.exportMap", &json!({"path": path, "width": 200, "height": 150})).unwrap();
-        let texts: Vec<&String> = s.notices.iter().map(|n| &n.text).collect();
-        assert!(texts.iter().any(|t| t.starts_with(&path) && t.contains("still being worked out")), "{name}: {texts:?}");
+        let texts: Vec<_> = s.notices.iter().map(|n| (n.loss, &n.text)).collect();
+        assert!(
+            texts.iter().any(|(loss, t)| *loss == unlit && t.starts_with(&path) && t.contains("still being worked out")),
+            "{name}: {texts:?}"
+        );
     }
     drop(hold);
 }
@@ -6448,7 +6658,7 @@ fn raster_info_reports_the_stretch_the_extent_in_its_system_and_the_file() {
     assert_eq!(info["stretchSettings"], json!({"type": "percentClip", "low": 2.0, "high": 3.0, "dra": false}), "{info}");
     // The bounds are the ones the map draws between, band by band.
     let rl = s.map().layer_by_name("utm").unwrap().raster.as_ref().unwrap();
-    let r = rl.data.as_ref().unwrap();
+    let r = rl.preview_ok("test fixture").unwrap();
     let bands = info["drawnBounds"]["bands"].as_array().unwrap();
     assert_eq!(info["drawnBounds"]["from"], "layer", "{info}");
     assert_eq!(bands.len(), 3, "{info}");
@@ -7040,6 +7250,8 @@ fn hostile_junk() -> Vec<Value> {
         json!({"type": "custom", "min": [1e308, "x", null, 4], "max": [null, -1e308, 5]}),
         json!({"type": "custom", "min": [1e308, null, 0], "max": [-1e308, f64::NAN, null], "red": 3}),
         json!({"kind": "colorbar", "ticks": -1e308, "tickSide": 7, "orientation": "x", "layer": "", "reverse": "maybe"}),
+        json!({"kind": "bivariate", "element": 1, "xTitle": "x".repeat(5000), "xClasses": [null, 1e308, {}], "yClasses": "a", "shares": 7}),
+        json!({"kind": "bivariate", "element": 1, "layer": "Countries", "xTitle": "\n", "xClasses": ["", "", 2], "yClasses": [], "textSize": -1e308}),
         json!({"type": "albers", "lon_0": f64::MAX, "lat_1": "x", "lat_2": -1e308}),
         json!({"kind": "legend", "element": 1, "exclude": [null, 7, "", {"x": 1}]}),
         json!({"kind": "text", "element": 1, "font": {"family": "serif"}, "italic": [], "align": 7}),
@@ -7047,9 +7259,9 @@ fn hostile_junk() -> Vec<Value> {
         json!({"kind": "scaleBar", "element": 1, "unitLabelPosition": "", "decimals": "x", "textSize": "NaN", "fit": {"x": 1}}),
         json!({"kind": "scaleBar", "element": 1, "subdivisions": 1e308, "divisionsBeforeZero": -1e308, "decimals": f64::MAX, "textSize": -1e308, "unitLabel": null}),
         json!({"kind": "scaleBar", "element": 1, "unitLabel": "x".repeat(5000), "fit": "adjustWidth", "labelPosition": "below", "unitLabelPosition": "afterBar"}),
-        json!({"kind": "text", "element": 1, "valign": {}, "lineSpacing": [null], "case": 7}),
+        json!({"kind": "text", "element": 1, "valign": {}, "lineSpacing": [null], "case": 7, "markup": [1]}),
         json!({"kind": "dynamicText", "element": 1, "valign": "", "lineSpacing": f64::MAX, "case": "x".repeat(5000)}),
-        json!({"kind": "scaleBar", "element": 1, "valign": "middle", "lineSpacing": "1e309", "case": null}),
+        json!({"kind": "scaleBar", "element": 1, "valign": "middle", "lineSpacing": "1e309", "case": null, "markup": "x"}),
         json!({"kind": "legend", "element": 1, "decimals": 2, "textSize": f64::INFINITY, "fit": "adjustDivision", "unitLabel": "m"}),
         // A legend's fit and layer names: of the wrong kind, too long, or given to another kind.
         json!({"kind": "legend", "element": 1, "fit": {}, "showLayerNames": [null], "columns": f64::MAX}),
@@ -7181,6 +7393,10 @@ fn hostile_skips(id: &str) -> bool {
                     // Asks Earth Engine with the session `cmd::ee`'s tests keep for their mock (its
                     // junk is covered by add_refuses_bad_parameters_and_a_missing_sign_in).
                     | "ee.add"
+                    // The same mock session; a_composite_s_parameters_are_refused_with_what_they_take covers its junk.
+                    | "ee.composite"
+                    // renewing_needs_one_earth_engine_layer_and_checks_what_it_keeps covers saved records.
+                    | "ee.renew"
     )
 }
 
@@ -7208,7 +7424,12 @@ pub(crate) fn assert_no_panics(panics: &Panics) {
     let list: Vec<String> =
         panics.iter().map(|((id, caught), (n, first))| format!("{id}: {caught}\n    {n} run(s), first {first}")).collect();
     let runs: usize = panics.values().map(|(n, _)| n).sum();
-    assert!(list.is_empty(), "{runs} panic(s) caught, {} distinct by command and message:\n{}", list.len(), list.join("\n"));
+    assert!(
+        list.is_empty(),
+        "{runs} panic(s) caught, {} distinct by command and message. Handle the listed inputs without panicking and add regression coverage for each fix:\n{}",
+        list.len(),
+        list.join("\n")
+    );
 }
 
 /// Every command with junk parameters returns Ok or Err, never panics, and leaves a usable session.
@@ -7268,7 +7489,10 @@ fn hostile_params_never_panic(shard: usize) {
     let unlike = |result: &RunResult, moved: bool, id: &str, p: &Value| match result {
         Ok(_) => true,
         Err(error) => {
-            assert!(!moved || error.outcome().id().is_none(), "{id} changed the project with {p} and said it didn't: {error}");
+            assert!(
+                !moved || error.outcome().id().is_none(),
+                "{id} changed the project with {p} and said it didn't: {error}. Roll back the change or use Outcome::NotStated"
+            );
             moved
         }
     };
@@ -9054,7 +9278,7 @@ fn layer_class_style_polygon_alpha_targets_only_the_named_class() {
         let targets = if kind == "unique" { vec![1, rows.len() - 1] } else { vec![1] };
         for target in targets {
             for (color, alpha) in [
-                ("#123456", 170),
+                ("#123456", 255),
                 (" #123456FF ", 255),
                 ("12345600", 0),
                 ("#12345640", 64),
@@ -9955,6 +10179,82 @@ fn legend_said(s: &Session, mark: u64) -> Vec<String> {
     s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|n| n.starts_with("the legend")).collect()
 }
 
+/// A legend of default settings says what its box loses when it is added, when its box is made
+/// smaller, and in every export, with the loss code; one whose box holds its rows says nothing.
+#[test]
+fn a_default_legend_in_too_small_a_box_says_what_it_leaves_out() {
+    let mut s = world();
+    s.run("layout.new", &json!({"page": "a4", "orientation": "landscape", "template": "map"})).unwrap();
+    for e in s.project.layouts[0].elements.iter_mut().filter(|e| matches!(e.kind, rustgis_map::layout::ElementKind::Legend { .. })) {
+        e.visible = false;
+    }
+    let cut = "the legend lists more than fits its box: its last rows or the ends of long labels are left out";
+    let mark = s.notice_mark();
+    let legend = json!({"kind": "legend", "x": 10, "y": 10, "w": 120, "h": 190});
+    let id = s.run("layout.addElement", &legend).unwrap()["element"].clone();
+    crate::cmd::layout::layout_png(&mut s, 0, 48.0, None).unwrap();
+    assert_eq!(legend_said(&s, mark), Vec::<String>::new(), "it fits");
+    let mark = s.notice_mark();
+    s.run("layout.update", &json!({"element": id, "h": 12})).unwrap();
+    assert_eq!(legend_said(&s, mark), [cut]);
+    let mark = s.notice_mark();
+    s.run("layout.addElement", &json!({"kind": "legend", "x": 150, "y": 10, "w": 120, "h": 12})).unwrap();
+    assert_eq!(legend_said(&s, mark), [cut]);
+    // One column only too narrow for its labels draws them past its box: it isn't said to leave
+    // anything out.
+    let mark = s.notice_mark();
+    s.run("layout.addElement", &json!({"kind": "legend", "columns": 1, "x": 150, "y": 10, "w": 15, "h": 190})).unwrap();
+    assert_eq!(legend_said(&s, mark), ["the legend lists more than fits its box's width: the ends of long labels run past it"]);
+    let mark = s.notice_mark();
+    crate::cmd::layout::layout_png(&mut s, 0, 48.0, None).unwrap();
+    let said: Vec<_> = s.notices_since(mark).iter().filter(|n| n.text.contains(cut)).cloned().collect();
+    assert!(said.len() == 1 && said[0].text.starts_with("2 legends ("), "{said:?}");
+    assert_eq!(said[0].loss(), Some(rustgis_data::loss::LossCode::ChangedCut));
+    // Added with no box given, its default one is checked too.
+    for i in 0..40 {
+        s.run("layer.addDataText", &json!({"fileName": format!("extra{i}.csv"), "text": "lon,lat\n1,2\n"})).unwrap();
+    }
+    let mark = s.notice_mark();
+    s.run("layout.addElement", &json!({"kind": "legend"})).unwrap();
+    assert_eq!(legend_said(&s, mark), [cut]);
+    // A label longer than its box is drawn past it whole: an export says no row is left out.
+    let mut s = world();
+    s.run("layout.new", &json!({"page": "a4", "orientation": "landscape", "template": "map"})).unwrap();
+    s.project.layouts[0].elements.retain(|e| !matches!(e.kind, rustgis_map::layout::ElementKind::Legend { .. }));
+    s.run("layout.addElement", &json!({"kind": "legend", "x": 10, "y": 10, "w": 12, "h": 190})).unwrap();
+    let mark = s.notice_mark();
+    crate::cmd::layout::layout_png(&mut s, 0, 48.0, None).unwrap();
+    assert!(!s.notices_since(mark).iter().any(|n| n.text.contains(cut)));
+}
+
+/// Adding or resizing a legend, whose command says nothing of connecting, asks for no service
+/// legend picture; drawing the page does. The tiles' cache is process-wide, so this runs in an
+/// instance of its own.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn checking_a_legends_fit_asks_for_no_picture() {
+    if isolate_process_test("tests::checking_a_legends_fit_asks_for_no_picture") {
+        return;
+    }
+    static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    crate::render::rustgis_tiles::cache::set_fetcher(|url, done| {
+        ASKED.lock().unwrap().push(url);
+        done(Err("HTTP 404".into()));
+    });
+    let key = "https://tiles.test/fit/legend.png";
+    let mut s = world();
+    let mut tile = rustgis_map::TileLayer::new("Web", rustgis_map::TileKind::Raster, "https://tiles.test/{z}/{x}/{y}.png");
+    tile.legends = vec![rustgis_data::ogc::Legend { url: key.into(), ..Default::default() }];
+    s.map_mut().tiles.push(tile);
+    s.run("layout.new", &json!({"page": "a4", "orientation": "landscape", "template": "map"})).unwrap();
+    ASKED.lock().unwrap().clear();
+    let id = s.run("layout.addElement", &json!({"kind": "legend"})).unwrap()["element"].clone();
+    s.run("layout.update", &json!({"element": id, "h": 12})).unwrap();
+    crate::render::rustgis_tiles::cache::wait(std::time::Duration::from_secs(5));
+    assert_eq!(*ASKED.lock().unwrap(), Vec::<String>::new());
+    let _ = crate::cmd::layout::layout_png(&mut s, 0, 48.0, None);
+    assert!(ASKED.lock().unwrap().iter().any(|url| url == key), "drawing the page asks for it");
+}
 /// A manual legend that overflows its box says so as it always has; the same legend set to a fit
 /// that makes it fit says nothing, made a little smaller still nothing; given back manual, it says
 /// so again, word for word.
@@ -10158,9 +10458,14 @@ fn a_report_says_the_fitted_legends_on_its_layouts_that_no_longer_fit() {
     s.run("layer.addDataText", &added).unwrap();
     let shrunk = "the legend lists more than fits its box even with its text shrunk to 4 points: its last rows or the ends of long labels are left out";
     let [pdf, png] = said(&mut s);
-    assert_eq!(pdf, [format!("2 legends (\"Key A\" ({id}) in \"Atlas A\", \"Key B\" ({id}) in \"Atlas B\"): {shrunk}")]);
+    assert_eq!(
+        pdf,
+        [format!(
+            "2 legends (\"Key A\" ({id}) in \"Atlas A\" [1 row of \"Countries\"], \"Key B\" ({id}) in \"Atlas B\" [1 row of \"Countries\"]): {shrunk}"
+        )]
+    );
     // A PNG is the report's first page: the first layout.
-    assert_eq!(png, [format!("Legend \"Key A\" ({id}) in \"Atlas A\": {shrunk}")]);
+    assert_eq!(png, [format!("Legend \"Key A\" ({id}) in \"Atlas A\" [1 row of \"Countries\"]: {shrunk}")]);
 }
 
 /// A legend whose fit made it fit when it was set, and no longer does once a layer is added to its
@@ -10168,7 +10473,7 @@ fn a_report_says_the_fitted_legends_on_its_layouts_that_no_longer_fit() {
 /// id: as PNG, PDF and SVG, and as the page the Assistant is shown. Two that fail alike are one
 /// notice, counted and both named; one failing otherwise is a notice of its own; a long name is
 /// shortened, and an empty one, quotes or a line break in one keep the notice whole. While a legend
-/// still fits, an export says nothing of it; nor, as before, does a manual legend's.
+/// still fits, an export says nothing of it. Each is a loss; a manual legend's is said too.
 #[test]
 fn a_fitted_legend_that_no_longer_fits_says_so_at_export() {
     use std::collections::BTreeMap;
@@ -10215,12 +10520,20 @@ fn a_fitted_legend_that_no_longer_fits_says_so_at_export() {
         let lost = |n: &str| n.contains("the legend lists") || n.contains("the legend's columns");
         s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|n| lost(n)).collect()
     };
+    // Whether what was said of legends' boxes since `mark` is a loss where rows are left out, and
+    // only there (columns that close up leave none out).
+    let coded = |s: &Session, mark: u64| {
+        let cut = Some(rustgis_data::loss::LossCode::ChangedCut);
+        let rows = s.notices_since(mark).iter().filter(|n| n.text.contains("the legend lists")).all(|n| n.loss() == cut);
+        rows && s.notices_since(mark).iter().filter(|n| n.text.contains("the legend's columns")).all(|n| n.loss().is_none())
+    };
     // What each export says of the legends' boxes.
     let exports = |s: &mut Session| -> Vec<(&'static str, Vec<String>)> {
         let mut told = Vec::new();
         for ext in ["png", "pdf", "svg"] {
             let mark = s.notice_mark();
             s.run("layout.export", &json!({"path": dir.join(format!("page.{ext}")), "dpi": 48})).unwrap();
+            assert!(coded(s, mark), "{ext}");
             told.push((ext, fit_said(s, mark)));
         }
         let mark = s.notice_mark();
@@ -10248,7 +10561,7 @@ fn a_fitted_legend_that_no_longer_fits_says_so_at_export() {
     s.run("layer.addDataText", &added).unwrap();
     let shrunk = "the legend lists more than fits its box even with its text shrunk to 4 points: its last rows or the ends of long labels are left out";
     for (ext, said) in exports(&mut s) {
-        assert_eq!(said, [format!("Legend \"{shortened}\" ({a}): {shrunk}")], "{ext}");
+        assert_eq!(said, [format!("Legend \"{shortened}\" ({a}) [1 row of \"Countries\"]: {shrunk}")], "{ext}");
     }
     // A second that fails alike, its name empty; a third that fails otherwise; a fourth that fits.
     let b = add(&mut s, "adjustSize", (w, h), "");
@@ -10260,16 +10573,27 @@ fn a_fitted_legend_that_no_longer_fits_says_so_at_export() {
     for (ext, said) in exports(&mut s) {
         assert_eq!(
             said,
-            [format!("2 legends (\"{shortened}\" ({a}), \"\" ({b})): {shrunk}"), format!("Legend \"Key C\" ({c}): {one}")],
+            [
+                format!("2 legends (\"{shortened}\" ({a}) [1 row of \"Countries\"], \"\" ({b}) [1 row of \"Countries\"]): {shrunk}"),
+                format!("Legend \"Key C\" ({c}) [7 rows: 1 of \"Disputed areas\", 6 of \"Countries\"]: {one}")
+            ],
             "{ext}"
         );
     }
-    // Made manual, their exports say nothing of their boxes, as before legends had a fit.
+    // Made manual, their exports still say what their boxes lose, together, in the manual words.
     for id in [a, b, c] {
         s.run("layout.update", &json!({"element": id, "fit": "manual"})).unwrap();
     }
-    let said = told(&mut s);
-    assert!(said.is_empty(), "manual legends' exports: {said:?}");
+    let manual = "the legend lists more than fits its box: its last rows or the ends of long labels are left out";
+    for (ext, said) in exports(&mut s) {
+        assert_eq!(
+            said,
+            [format!(
+                "3 legends (\"{shortened}\" ({a}) [7 rows: 1 of \"Disputed areas\", 6 of \"Countries\"], \"\" ({b}) [7 rows: 1 of \"Disputed areas\", 6 of \"Countries\"], \"Key C\" ({c}) [7 rows: 1 of \"Disputed areas\", 6 of \"Countries\"]): {manual}"
+            )],
+            "{ext}"
+        );
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -10309,23 +10633,24 @@ fn fnv_bytes(b: &[u8]) -> u64 {
 
 /// What [`legend_notices_and_publications_are_as_before`] heard and laid out before legends had a
 /// fit or more than three columns, in the built-in face: what each of its legends was told, in
-/// turn.
+/// turn. A one-column legend at the default size (2 and 5) is since told when its box changes too,
+/// and one only too narrow (2) that its labels run past the box, not that they are left out.
 #[cfg(not(target_arch = "wasm32"))]
 const PINNED_LEGEND_NOTICES: [u64; 6] = [
     0x214b_b413_045f_6d4e, // 1: two columns, too narrow and too short
-    0x7daa_504e_46ff_6418, // 2: one column, too narrow
+    0x2a03_2912_1394_bded, // 2: one column, too narrow, and too short as well once shorter
     0x98c3_7e4b_aff1_2feb, // 3: text of 20 points
     0x66ee_667f_12a6_c320, // 4: three columns that fit, then too short
-    0x744f_5513_44ff_865e, // 5: no-data rows, what the frame draws
+    0xbeac_65b5_9e45_eda0, // 5: no-data rows, what the frame draws, and said again once shorter
     0x7010_ddb2_f99e_6f4a, // 6: three columns, too narrow only
 ];
 /// The answer and the layout of each of its publications, in turn, as ARutGIS lays them out (its
 /// own scale bar and surrounds).
 #[cfg(not(target_arch = "wasm32"))]
 const PINNED_PUBLICATIONS: [u64; 3] = [
-    0x61f0_aded_081f_89ce, // the default: two columns
-    0x8a5a_d8e9_bb12_8856, // a panel: one column
-    0x4264_ee1c_430c_adc1, // a thesis's half page: three columns
+    0xae91_d44d_8509_56ce, // the default: two columns
+    0x1d7e_4e6c_4e69_5bb8, // a panel: one column
+    0x988a_9f96_4e7f_998f, // a thesis's half page: three columns
 ];
 
 /// What main says about a legend's fit in its box, word for word, as added and when made 12 mm
@@ -10362,7 +10687,7 @@ fn legend_notices_and_publications_are_as_before() {
         }
         wrong
     };
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("layout.new", &json!({"name": "Notices", "page": "a4", "orientation": "landscape"})).unwrap();
     let mut said = Vec::new();
     for (i, p) in [
@@ -10396,8 +10721,8 @@ fn legend_notices_and_publications_are_as_before() {
     }
     let mut laid = Vec::new();
     let mut columns = Vec::new();
-    for p in [json!({}), json!({"style": "panel"}), json!({"profile": "thesis-half"})] {
-        let mut s = world();
+    for p in [json!({"sources": []}), json!({"style": "panel", "sources": []}), json!({"profile": "thesis-half", "sources": []})] {
+        let mut s = four_layer_world();
         let r = s.run("layout.publication", &p).unwrap();
         let layout = s.project.layouts.last().unwrap();
         columns.extend(layout.elements.iter().find_map(|e| match &e.kind {
@@ -10598,7 +10923,7 @@ fn publication_layouts_fit_their_pages() {
     use rustgis_map::layout::ElementKind;
     let dir = std::env::temp_dir().join(format!("rustgis-publication-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut s = world();
+    let mut s = four_layer_world();
     let piaui = json!([-46.8, -11.6, -38.5, -2.2]);
     let mut narrower = 0;
     let profiles = [
@@ -11015,7 +11340,7 @@ fn publication_layouts_locate_their_area() {
     use rustgis_map::layout::{ElementKind, FrameShape};
     let dir = std::env::temp_dir().join(format!("rustgis-locator-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut s = world();
+    let mut s = four_layer_world();
     let piaui = json!([-46.8, -11.6, -38.5, -2.2]);
     let maps = s.project.maps.len();
     let main = s.map().name.clone();
@@ -11409,7 +11734,7 @@ fn publication_surrounds_keep_off_the_data() {
     // No data in any corner: each in its own.
     let mut s = Session::new(Project::default());
     s.run("layer.addData", &json!({"path": square("middle", (4.0, 4.0, 6.0, 6.0))})).unwrap();
-    let r = s.run("layout.publication", &json!({"extent": extent, "author": ""})).unwrap();
+    let r = s.run("layout.publication", &json!({"extent": extent, "author": "", "sources": []})).unwrap();
     let corners: Vec<_> = ["Locator", "North Arrow", "Legend Box", "Scale Box"].iter().map(|n| corner_of(&s, n)).collect();
     assert_eq!(corners, ["top left", "top right", "bottom left", "bottom right"], "{r}");
     assert!(r["warnings"].as_array().unwrap().is_empty() && r["moved"] == json!([]), "{r}");
@@ -11421,7 +11746,7 @@ fn publication_surrounds_keep_off_the_data() {
     // look covered (a closed port, never asked).
     s.map_mut().basemap = rustgis_map::Basemap::Ocean;
     s.map_mut().tiles.push(rustgis_map::TileLayer::new("Streets", rustgis_map::TileKind::Raster, "http://127.0.0.1:9/{z}/{x}/{y}.png"));
-    let r = s.run("layout.publication", &json!({"extent": extent, "author": ""})).unwrap();
+    let r = s.run("layout.publication", &json!({"extent": extent, "author": "", "sources": []})).unwrap();
     assert!(s.map().basemap == rustgis_map::Basemap::Ocean && s.map().label_lock.is_none() && s.map().tiles.len() == 1);
     assert_ne!(corner_of(&s, "Legend Box"), "bottom left", "{r}");
     s.map_mut().tiles.clear();
@@ -11435,14 +11760,14 @@ fn publication_surrounds_keep_off_the_data() {
     pale.run("layer.addData", &json!({"path": square("pale", (-20.0, -20.0, 5.0, 5.0))})).unwrap();
     pale.run("layer.color", &json!({"layer": "pale", "color": "#FAFAF5"})).unwrap();
     pale.run("layer.outline", &json!({"layer": "pale", "color": "#00000000", "width": 0})).unwrap();
-    let rp = pale.run("layout.publication", &json!({"extent": extent, "author": ""})).unwrap();
+    let rp = pale.run("layout.publication", &json!({"extent": extent, "author": "", "sources": []})).unwrap();
     assert_ne!(corner_of(&pale, "Legend Box"), "bottom left", "{rp}");
     s.run("layout.export", &json!({"path": dir.join("corner.png").display().to_string(), "dpi": 72})).unwrap();
     // Data everywhere (a context layer filling the frame): nowhere better, so nothing said and each
     // in its own corner.
     let mut s = Session::new(Project::default());
     s.run("layer.addData", &json!({"path": square("all", (-30.0, -30.0, 40.0, 40.0))})).unwrap();
-    let r = s.run("layout.publication", &json!({"extent": extent, "author": "", "decimal": ","})).unwrap();
+    let r = s.run("layout.publication", &json!({"extent": extent, "author": "", "sources": [], "decimal": ","})).unwrap();
     assert!(!r["warnings"].to_string().contains("on what the map shows") && r["moved"] == json!([]), "{r}");
     assert_eq!(corner_of(&s, "Legend Box"), "bottom left");
     // A decimal comma, set by the command and by layout.page; anything else refused.
@@ -11788,7 +12113,7 @@ fn a_publication_keys_the_raster_under_an_rgb_and_says_an_unlisted_colour_table(
     // Its classes read through an overview: said once, by the publication and the legend, unless the
     // land cover is left out.
     if let Some(r) = s.map_mut().layers[0].raster.as_mut().and_then(|r| r.data.as_mut()) {
-        std::sync::Arc::make_mut(r).overview = Some((10, 10));
+        r.update("marking the test overview", |raster| raster.overview = Some((10, 10)));
     }
     let r = s.run("layout.publication", &p).unwrap();
     let warnings: Vec<String> = serde_json::from_value(r["warnings"].clone()).unwrap();
@@ -12086,10 +12411,10 @@ fn a_legend_takes_a_text_size() {
     // A north arrow's is ARutGIS's, its letter's size; a rectangle takes none.
     let arrow = s.run("layout.addElement", &json!({"kind": "northArrow"})).unwrap();
     let err = s.run("layout.addElement", &json!({"kind": "rectangle", "textSize": 12})).unwrap_err();
-    assert!(err.contains("only legends, scale bars, north arrows, tables and colorbars take textSize"), "{err}");
+    assert!(err.contains("only legends, scale bars, north arrows, tables, colorbars and bivariate keys take textSize"), "{err}");
     let rect = s.run("layout.addElement", &json!({"kind": "rectangle"})).unwrap();
     let err = s.run("layout.update", &json!({"element": rect["element"], "textSize": 12})).unwrap_err();
-    assert!(err.contains("only legends, scale bars, north arrows, tables and colorbars take textSize"), "{err}");
+    assert!(err.contains("only legends, scale bars, north arrows, tables, colorbars and bivariate keys take textSize"), "{err}");
     // A null there is let through, as for showNoData: it asks for nothing.
     s.run("layout.addElement", &json!({"kind": "northArrow", "textSize": null})).unwrap();
     s.run("layout.update", &json!({"element": arrow["element"], "textSize": null})).unwrap();
@@ -13427,6 +13752,63 @@ fn a_projects_water_fields_its_layer_lost_are_cleared_as_it_opens() {
     assert_eq!(said(&o, "isn't a numeric field"), 0, "{:?}", o.notices);
 }
 
+#[test]
+fn mobile_package_keeps_hidden_drawing_inputs() {
+    let mut s = four_layer_world();
+    s.run("layer.addDataBytes", &json!({"fileName": "dem.tif", "data": dem_b64()})).unwrap();
+    use base64::Engine;
+    let ring = [[10.01, 45.01], [10.03, 45.01], [10.03, 45.03], [10.01, 45.03], [10.01, 45.01]];
+    let poly = json!({"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[ring]}}
+    ]});
+    for name in ["waterSource", "wallSource", "topSource", "cutSource"] {
+        s.run(
+            "layer.addDataBytes",
+            &json!({"fileName":format!("{name}.geojson"),"data":base64::engine::general_purpose::STANDARD.encode(poly.to_string())}),
+        )
+        .unwrap();
+    }
+    for name in ["bedSource", "maskSource", "paint", "unrelated"] {
+        s.run("layer.addDataBytes", &json!({"fileName":format!("{name}.tif"),"data":dem_b64()})).unwrap();
+    }
+    let mut line = s.map().layer_by_name("Rivers").unwrap().clone();
+    line.name = "guideSource".into();
+    s.map_mut().add_layer(line);
+    s.run(
+        "map.terrain",
+        &json!({
+            "layer":"dem", "water":{"layer":"waterSource"},
+            "block":{
+                "shape":{"layer":"cutSource"},
+                "walls":{"layer":"wallSource","top":{"layer":"topSource","thickness":150}},
+                "water":{"bed":"bedSource"}
+            }
+        }),
+    )
+    .unwrap();
+    s.run("labels.placement", &json!({"layer":"Cities","position":"perpendicular","to":{"layer":"Rivers"}})).unwrap();
+    s.run("labels.placement", &json!({"layer":"Lakes","guide":{"layer":"guideSource"}})).unwrap();
+
+    s.run("layer.mask", &json!({"layer":"paint","mask":{"raster":"maskSource","min":250}})).unwrap();
+    for l in &mut s.map_mut().layers {
+        l.labels.enabled = ["Cities", "Lakes"].contains(&l.name.as_str());
+        l.visible = ["Cities", "Lakes", "paint"].contains(&l.name.as_str());
+    }
+    // A second water layer disables the block's water section. Dropping it would turn the section on.
+    let duplicate = s.map().layer_by_name("waterSource").unwrap().clone();
+    s.map_mut().add_layer(duplicate);
+    let (_, bytes) = crate::cmd::items::item_bytes(&mut s, "mobilePackage", &json!({})).unwrap();
+    let file = rustgis_data::zip::read_matching(&bytes, |n| n.ends_with(".rgismap")).unwrap().remove(0).1;
+    let map: Value = serde_json::from_slice(&file).unwrap();
+    let mut hidden: Vec<_> =
+        map["layers"].as_array().unwrap().iter().filter(|l| l["visible"] == false).map(|l| l["name"].as_str().unwrap()).collect();
+    hidden.sort_unstable();
+    assert_eq!(
+        hidden,
+        ["Rivers", "bedSource", "cutSource", "dem", "guideSource", "maskSource", "topSource", "wallSource", "waterSource", "waterSource"]
+    );
+}
+
 /// A 40×40 lon/lat DEM near (10°E, 45°N): a hill in the middle, with a wall to its east.
 fn dem_b64() -> String {
     use base64::Engine;
@@ -13618,7 +14000,7 @@ fn analysis_workflows_models_scripts_and_raster_functions() {
         .unwrap();
     let steep = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap();
     assert_eq!(steep.name, "Steep");
-    let data = steep.raster.as_ref().unwrap().data.as_ref().unwrap();
+    let data = steep.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert!(data.bands[0].stats.max == 1.0 && data.bands[0].stats.min == 0.0);
     // Rasters made by functions save with the project.
     let text = serde_json::to_string(&s.project).unwrap();
@@ -13670,7 +14052,7 @@ fn analysis_workflows_models_scripts_and_raster_functions() {
     assert!(fl["maxDepth"].as_f64().unwrap() <= 1.01, "{fl}");
     let water = s.map().layer(fl["layer"].as_u64().unwrap() as u32).unwrap();
     assert_eq!(water.name, "Flood +1 m");
-    let depth = water.raster.as_ref().unwrap().data.clone().unwrap();
+    let depth = water.raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!(depth.nodata, Some(-9999.0));
     assert!(depth.bands[0].stats.max <= 1.01 && depth.bands[0].stats.min >= 0.0);
     // East of the wall stays dry.
@@ -13688,7 +14070,8 @@ fn analysis_workflows_models_scripts_and_raster_functions() {
     // IDW of city populations, with an environment extent and cell size.
     s.run("gp.env", &json!({"extent": [-10, 35, 30, 60], "cellSize": 0.5})).unwrap();
     let r = s.run("analysis.interpolate", &json!({"layer": "Cities", "field": "pop_max"})).unwrap();
-    let idw = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let idw =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((idw.width, idw.height), (80, 50));
     // The environment extent limits tools to the features meeting it.
     s.run("gp.run", &json!({"tool": "buffer", "params": {"input": "Cities", "distance": 10, "output": "Europe buffers"}})).unwrap();
@@ -13825,7 +14208,7 @@ fn points_of(f: impl Fn(f64, f64) -> (f64, f64)) -> Value {
 
 fn out_raster(s: &Session, v: &Value) -> std::sync::Arc<rustgis_data::raster::Raster> {
     let id = v["layer"].as_u64().unwrap() as u32;
-    s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap()
+    s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap()
 }
 
 /// #4714: a warp made ahead is landed only while the layer still holds the raster it was made from: when the
@@ -13841,13 +14224,14 @@ fn a_warp_made_ahead_is_not_landed_over_pixels_that_changed_meanwhile() {
     let read = crate::cmd::reads::read_ahead(&mut s, "raster.georeference", &asked("ahead")).unwrap().run(&Control::new()).unwrap();
     // The layer's pixels are replaced while the warp waits to land (an Undo, a shift and scale): every value
     // is raised, the grid the same.
-    let before = crate::cmd::imagery::raster(&s, &json!({"layer": "scan"})).unwrap();
+    let before = crate::cmd::imagery::raster(&s, &json!({"layer": "scan"}), "test fixture").unwrap();
     let mut raised = (*before).clone();
     for band in &mut raised.bands {
         band.data.iter_mut().for_each(|v| *v += 1000.0);
     }
     let id = s.map().layer_by_name("scan").unwrap().id;
-    s.map_mut().layer_mut(id).unwrap().raster.as_mut().unwrap().data = Some(std::sync::Arc::new(raised));
+    s.map_mut().layer_mut(id).unwrap().raster.as_mut().unwrap().data =
+        Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(raised)));
     // Said, not warped again where it lands, and no layer is added from the old pixels.
     let said = crate::cmd::reads::read_land(&mut s, read).unwrap_err();
     assert!(said.contains("the layer changed while the warp ran"), "{said}");
@@ -13873,7 +14257,10 @@ fn a_warp_through_a_known_affine_puts_pixels_where_the_matrix_says() {
         .unwrap();
     assert_eq!(v["crs"], "EPSG:32613", "{v}");
     let out = out_raster(&s, &v);
-    assert!(s.map().layer_by_name("scan").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().width == 100, "the scan is kept");
+    assert!(
+        s.map().layer_by_name("scan").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().width == 100,
+        "the scan is kept"
+    );
     // The cell is the root of the pixel's area: |10 × -10 - 2 × 1| = 102.
     let cell = 102f64.sqrt();
     assert!((out.transform.pixel_width - cell).abs() < 1e-9 && (out.transform.pixel_height + cell).abs() < 1e-9);
@@ -13973,13 +14360,13 @@ fn shift_and_scale_takes_the_files_pixels_on_a_raster_read_at_a_step() {
     scan_layer(&mut s, "reduced");
     let id = s.map().layer_by_name("reduced").unwrap().id;
     let raster = s.map_mut().layer_mut(id).unwrap().raster.as_mut().unwrap();
-    let held = (*raster.data.take().unwrap()).clone();
-    raster.data = Some(std::sync::Arc::new(held.read_at_step(2, (200, 160))));
+    let held = (**raster.data.take().unwrap().preview_ok("building a test overview")).clone();
+    raster.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(held.read_at_step(2, (200, 160)))));
     let points = json!({"layer": "reduced", "points": [[0, 0, 10.0, 50.0], [200, 160, 10.1, 49.92]]});
     s.run("raster.georeference", &points).unwrap();
     assert_eq!(s.map().layer(id).unwrap().extent(), wanted);
     // It keeps the file's grid, so the same points place it the same again.
-    let placed = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let placed = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((placed.file_pixels(), placed.overview), ((2.0, 2.0), Some((200, 160))));
     s.run("raster.georeference", &points).unwrap();
     assert_eq!(s.map().layer(id).unwrap().extent(), wanted);
@@ -14092,6 +14479,85 @@ fn a_route_built_ahead_says_a_missing_datum_grid() {
     assert_eq!(said(&s, mark), 0, "{:?}", s.notices_since(mark));
 }
 
+/// Points simulated in polygons held in NAD27, whose conversion to longitude/latitude needs a
+/// missing datum grid, say so when they are made ahead on a thread of their own, as when they are
+/// made here.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_simulation_made_ahead_says_a_missing_datum_grid() {
+    use rustgis_analysis::control::Control;
+    use rustgis_data::loss::LossCode::ApproximatedTransformation;
+    use rustgis_data::{Dataset, Geometry, GeometryType};
+    use rustgis_geom::Coord;
+    let nad27 = rustgis_data::raster::Crs::from_epsg(4267).unwrap();
+    let mut s = Session::new(Project::default());
+    for name in ["here", "ahead"] {
+        let ring = [(-90.0, 35.0), (-89.0, 35.0), (-89.0, 36.0), (-90.0, 36.0), (-90.0, 35.0)].map(|(x, y)| Coord::new(x, y)).to_vec();
+        let mut ds = Dataset::new(name, GeometryType::Polygon, vec![]);
+        ds.push(Some(Geometry::Polygon(vec![vec![ring]])), vec![]);
+        ds.hold_as(nad27, Some(nad27)).unwrap();
+        crate::cmd::layer::add_dataset(&mut s, ds);
+    }
+    let said = |s: &Session, mark| s.notices_since(mark).iter().filter(|n| n.loss() == Some(ApproximatedTransformation)).count();
+    let mark = s.notice_mark();
+    s.run("analysis.simulate", &json!({"layer": "here", "count": 2})).unwrap();
+    assert_eq!(said(&s, mark), 1, "{:?}", s.notices_since(mark));
+    let mark = s.notice_mark();
+    let read = crate::cmd::reads::read_ahead(&mut s, "analysis.simulate", &json!({"layer": "ahead", "count": 2})).unwrap();
+    let read = std::thread::spawn(move || read.run(&Control::new())).join().unwrap().unwrap();
+    crate::cmd::reads::read_land(&mut s, read).unwrap();
+    assert_eq!(said(&s, mark), 1, "{:?}", s.notices_since(mark));
+}
+
+/// A script's Simulation is made on the script's copy and its points taken as the script lands: the
+/// Find Similar after it, which is refused on the window's thread unless its own answer is taken
+/// too, finds the layer added, though another layer has taken its id.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_script_takes_its_simulation_and_what_reads_its_points() {
+    use rustgis_analysis::control::Control;
+    let mut s = world();
+    let layers = s.map().layers.len();
+    let lines = [
+        format!("analysis.simulate {}", json!({"layer": "Countries", "count": 1, "name": "Dots"})),
+        format!("data.similar {}", json!({"layer": "Dots", "row": 0, "count": 2})),
+    ];
+    let read = crate::cmd::reads::read_ahead(&mut s, "script.run", &json!({"script": lines.join("\n")})).unwrap();
+    let read = std::thread::spawn(move || read.run(&Control::new())).join().unwrap().unwrap();
+    assert_eq!(s.map().layers.len(), layers, "nothing is added before it lands");
+    crate::cmd::layer::add_dataset(&mut s, rustgis_data::Dataset::new("other", rustgis_data::GeometryType::Point, vec![]));
+    s.statistics_need_read_ahead(true);
+    crate::cmd::reads::read_land(&mut s, read).unwrap();
+    assert_eq!(s.map().layers.len(), layers + 2);
+    assert!(s.map().layer_by_name("Dots").unwrap().selection.len() > 1, "Find Similar selected on the points added");
+}
+
+/// A script that updates a layer held in Web Mercator and then simulates points in it takes the
+/// points made ahead: the copy's layer and this one each convert the tool's rows, to the same values.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_script_simulates_in_a_layer_a_tool_before_it_updated() {
+    use rustgis_analysis::control::Control;
+    use rustgis_data::raster::Crs::WebMercator;
+    use rustgis_data::{Dataset, Geometry, GeometryType};
+    use rustgis_geom::Coord;
+    let mut s = Session::new(Project::default());
+    let ring = [(10.0, 45.0), (11.0, 45.0), (11.0, 46.0), (10.0, 46.0), (10.0, 45.0)].map(|(x, y)| Coord::new(x, y)).to_vec();
+    let mut ds = Dataset::new("Parcels", GeometryType::Polygon, vec![]);
+    ds.push(Some(Geometry::Polygon(vec![vec![ring]])), vec![]);
+    ds.hold_as(WebMercator, Some(WebMercator)).unwrap();
+    crate::cmd::layer::add_dataset(&mut s, ds);
+    let lines = [
+        format!("gp.run {}", json!({"tool": "calculateGeometry", "params": {"input": "Parcels"}})),
+        format!("analysis.simulate {}", json!({"layer": "Parcels", "field": "area_km2", "rate": 0.001, "name": "Dots"})),
+    ];
+    let read = crate::cmd::reads::read_ahead(&mut s, "script.run", &json!({"script": lines.join("\n")})).unwrap();
+    let read = std::thread::spawn(move || read.run(&Control::new())).join().unwrap().unwrap();
+    crate::cmd::reads::read_land(&mut s, read).unwrap();
+    let points = s.map().layer_by_name("Dots").unwrap().dataset.features.len();
+    assert_eq!(points, 9, "a thousandth of the parcel's 8,700 km² or so");
+}
+
 /// #4714: Check Fit and Compare All are made ahead on a thread, as the Georeference pane's Apply is: what
 /// lands is what the command answers here, a Cancel stops it, and a wrong request is refused as it starts.
 #[cfg(not(target_arch = "wasm32"))]
@@ -14142,6 +14608,234 @@ fn a_fit_made_ahead_lands_what_the_command_answers_here() {
     let read = crate::cmd::reads::read_ahead(&mut s, "raster.gcpFit", &compare).unwrap().run(&Control::new()).unwrap();
     crate::cmd::reads::read_land(&mut s, read).unwrap();
     assert_eq!(said(&s, mark), 0, "a parameter the comparison ignores isn't said");
+}
+
+/// #5207: a control point file's text goes in and out of the table: the points come back as they went, a switched-off
+/// point stays off, the residuals are the fit's, and what a format can't hold or a row can't be read is said with its code.
+#[test]
+fn control_point_files_round_trip_and_say_what_they_lose() {
+    let mut s = world();
+    let points = json!([
+        [10.0, 20.0, -74.0, 4.5],
+        [300.5, 40.25, -73.0, 4.4, 1],
+        [50.0, 400.0, -74.1, 3.9, 0],
+        [320.0, 410.0, -72.9, 3.8, true],
+        [5.0, 205.0, -74.05, 4.2]
+    ]);
+    let target = json!({"id": "file:scan.tif", "width": 640, "height": 480});
+    for format in ["points", "csv"] {
+        let mark = s.notice_mark();
+        let w = s.run("raster.gcpWrite", &json!({"points": points, "crs": "EPSG:4326", "format": format, "transform": "affine"})).unwrap();
+        // The points are all written; neither format holds the transformation, and that is the one thing said.
+        assert_eq!(s.notices_since(mark).len(), 1, "{format}: {:?}", s.notices_since(mark));
+        assert!(s.notices_since(mark).iter().all(|n| n.text.contains("doesn't hold the transformation")), "{format}");
+        let mark = s.notice_mark();
+        s.run("raster.gcpWrite", &json!({"points": points, "crs": "EPSG:4326", "format": format, "transform": "similarity"})).unwrap();
+        assert_eq!(s.notices_since(mark).len(), 1);
+        let mark = s.notice_mark();
+        s.run("raster.gcpWrite", &json!({"points": points, "crs": "EPSG:4326", "format": format})).unwrap();
+        // With none given the residuals are those of `raster.gcpFit`'s default fit and no transformation is named: nothing said.
+        assert_eq!(s.notices_since(mark).len(), 0, "{format}: {:?}", s.notices_since(mark));
+        // "shift" is Shift and scale only: it makes no fit, so a `.points` file has 0 for its residuals, and says so.
+        let mark = s.notice_mark();
+        s.run("raster.gcpWrite", &json!({"points": points, "crs": "EPSG:4326", "format": format, "transform": "shift"})).unwrap();
+        assert_eq!(s.notices_since(mark).len(), usize::from(format == "points"), "{format}: {:?}", s.notices_since(mark));
+        assert!(s.notices_since(mark).iter().all(|n| n.text.contains("Shift and scale only makes no fit")), "{format}");
+        let r = s.run("raster.gcpRead", &json!({"text": w["text"]})).unwrap();
+        assert_eq!((r["format"].as_str(), r["count"].as_u64(), r["crs"].as_str()), (Some(format), Some(5), Some("EPSG:4326")));
+        assert_eq!(r["points"][2], json!([50.0, 400.0, -74.1, 3.9, false]), "{format}: the switch stays off");
+        assert_eq!(r["points"][1], json!([300.5, 40.25, -73.0, 4.4, true]));
+    }
+    let mark = s.notice_mark();
+    let w = s
+        .run("raster.gcpWrite", &json!({"points": points, "crs": "EPSG:4326", "format": "iiif", "transform": "affine", "target": target}))
+        .unwrap();
+    assert_eq!(s.notices_since(mark).len(), 1, "the switched-off point has no place in IIIF: {:?}", s.notices_since(mark));
+    assert_eq!(w["count"], 4, "the points the file holds: the one switched off is left out");
+    let r = s.run("raster.gcpRead", &json!({"text": w["text"], "format": "iiif"})).unwrap();
+    assert_eq!((r["count"].as_u64(), r["transformation"].as_str(), r["crs"].as_str()), (Some(4), Some("affine"), Some("EPSG:4326")));
+
+    // The names QGIS and GDAL give a transformation are read, and IIIF holds the ones it has: no notice of a lost one.
+    for (alias, order) in [("polynomial1", 1), ("affine", 1), ("polynomial2", 2)] {
+        let mark = s.notice_mark();
+        let w = s
+            .run("raster.gcpWrite", &json!({"points": points, "crs": "EPSG:4326", "format": "iiif", "transform": alias, "target": target}))
+            .unwrap();
+        let v: Value = serde_json::from_str(w["text"].as_str().unwrap()).unwrap();
+        assert_eq!(v["body"]["transformation"]["options"]["order"], order, "{alias}");
+        assert!(s.notices_since(mark).iter().all(|n| !n.text.contains("IIIF has no transformation")), "{alias}");
+    }
+    let mark = s.notice_mark();
+    let r = s.run("raster.gcpRead", &json!({"text": "sourceX,sourceY,mapX,mapY\n1,2,3,4\nx,2,3,4\n5,6,7,8\n"})).unwrap();
+    assert_eq!(r["count"], 2);
+    assert_eq!(s.notices_since(mark).len(), 2, "the row skipped and the system assumed are losses: {:?}", s.notices_since(mark));
+
+    // A system typed as a definition keeps the note it has, and the command says it.
+    let bound = r#"BOUNDCRS[SOURCECRS[PROJCRS["unknown",BASEGEOGCRS["unknown",DATUM["North American Datum 1927",ELLIPSOID["Clarke 1866",6378206.4,294.978698213898,LENGTHUNIT["metre",1]],ID["EPSG",6267]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8901]]],CONVERSION["UTM zone 17N",METHOD["Transverse Mercator",ID["EPSG",9807]],PARAMETER["Latitude of natural origin",0,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8801]],PARAMETER["Longitude of natural origin",-81,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8802]],PARAMETER["Scale factor at natural origin",0.9996,SCALEUNIT["unity",1],ID["EPSG",8805]],PARAMETER["False easting",500000,LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",0,LENGTHUNIT["metre",1],ID["EPSG",8807]],ID["EPSG",16017]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1,ID["EPSG",9001]]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1,ID["EPSG",9001]]]]],TARGETCRS[GEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],CS[ellipsoidal,2],AXIS["latitude",north,ORDER[1],ANGLEUNIT["degree",0.0174532925199433]],AXIS["longitude",east,ORDER[2],ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4326]]],ABRIDGEDTRANSFORMATION["unknown to WGS84",METHOD["NTv2",ID["EPSG",9615]],PARAMETERFILE["Latitude and longitude difference file","conus",ID["EPSG",8656]]]]"#;
+    // A system read from a definition is answered as that definition, which parses back as the same system: its PROJ
+    // string has lost the units and axes, and a grid it names makes it unreadable.
+    let r = s.run("raster.gcpRead", &json!({"text": format!("#CRS: {bound}\n500000,5000000,1,2\n"), "format": "csv"})).unwrap();
+    assert!(r["crs"].as_str().is_some_and(|c| c.starts_with("BOUNDCRS[")), "{}", r["crs"]);
+    assert_eq!(rustgis_data::raster::Crs::parse(r["crs"].as_str().unwrap()), rustgis_data::raster::Crs::parse(bound));
+    let mark = s.notice_mark();
+    s.run("raster.gcpWrite", &json!({"points": points, "crs": bound, "format": "csv"})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.starts_with("crs: ")), "{:?}", s.notices_since(mark));
+
+    for bad in [
+        json!({"points": points, "crs": "EPSG:4326", "format": "iiif"}),
+        json!({"points": points, "crs": "EPSG:4326", "format": "shp"}),
+        json!({"points": points, "crs": "nowhere", "format": "csv"}),
+        json!({"points": [], "crs": "EPSG:4326", "format": "csv"}),
+        json!({"points": points, "crs": "EPSG:4326", "format": "csv", "transform": "magic"}),
+        json!({"points": points, "crs": "EPSG:4326", "format": "iiif", "target": {"id": "", "width": 1, "height": 1}}),
+        json!({"points": points, "crs": "EPSG:4326", "format": "iiif", "target": {"id": "a", "width": 0, "height": 1}}),
+    ] {
+        assert!(s.run("raster.gcpWrite", &bad).is_err(), "{bad}");
+    }
+    for bad in [json!({}), json!({"text": ""}), json!({"text": "1,2,3,4", "format": "shp"}), json!({"text": 5})] {
+        assert!(s.run("raster.gcpRead", &bad).is_err(), "{bad}");
+    }
+}
+
+/// #5323: the full control-point answers stay unchanged for every existing caller, while an MCP client can page
+/// either the points read or the text written without its 40,000-byte result preview replacing the structured answer.
+#[test]
+fn large_control_point_files_can_be_paged_without_changing_full_answers() {
+    const MCP_RESULT_BYTES: usize = 40_000;
+    let mut s = world();
+    let points: Vec<Value> = (0..rustgis_data::gcp_file::MAX_POINTS)
+        .map(|i| {
+            let n = i as f64;
+            json!([n + 0.123_456_789, n + 0.987_654_321, -123.456_789_012_345 + n / 10_000.0, 45.678_901_234_567 + n / 10_000.0])
+        })
+        .collect();
+
+    let write_params = json!({"points": &points, "crs": "EPSG:4326", "format": "csv"});
+    let full_write = s.run("raster.gcpWrite", &write_params).unwrap();
+    let full_text = full_write["text"].as_str().unwrap();
+    assert!(full_write.get("offset").is_none() && full_write.get("total_bytes").is_none(), "the default answer has its original shape");
+    assert!(full_write.to_string().len() > MCP_RESULT_BYTES, "the fixture must cross MCP's default result budget");
+
+    let mut rebuilt = String::new();
+    let mut offset = 0_u64;
+    loop {
+        let page = s
+            .run("raster.gcpWrite", &json!({"points": &points, "crs": "EPSG:4326", "format": "csv", "offset": offset, "limit": 6000}))
+            .unwrap();
+        assert!(page.to_string().len() < MCP_RESULT_BYTES, "{offset}: {} bytes", page.to_string().len());
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["total_bytes"], full_text.len());
+        rebuilt.push_str(page["text"].as_str().unwrap());
+        let Some(next) = page.get("next_offset").and_then(Value::as_u64) else {
+            assert_eq!(page["truncated"], true, "the final non-first page is still a slice of the whole file");
+            break;
+        };
+        assert!(next > offset, "every page makes progress");
+        offset = next;
+    }
+    assert_eq!(rebuilt, full_text);
+
+    let full_read = s.run("raster.gcpRead", &json!({"text": full_text, "format": "csv"})).unwrap();
+    assert_eq!(full_read["points"].as_array().map(Vec::len), Some(points.len()));
+    assert!(full_read.get("offset").is_none() && full_read.get("total_points").is_none(), "the default answer has its original shape");
+    assert!(full_read.to_string().len() > MCP_RESULT_BYTES, "the fixture must cross MCP's default result budget");
+
+    let mut rebuilt_points = Vec::new();
+    let mut offset = 0_u64;
+    loop {
+        let page = s.run("raster.gcpRead", &json!({"text": full_text, "format": "csv", "offset": offset, "limit": 73})).unwrap();
+        assert!(page.to_string().len() < MCP_RESULT_BYTES, "{offset}: {} bytes", page.to_string().len());
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["total_points"], points.len());
+        rebuilt_points.extend(page["points"].as_array().into_iter().flatten().cloned());
+        let Some(next) = page.get("next_offset").and_then(Value::as_u64) else {
+            break;
+        };
+        assert!(next > offset, "every page makes progress");
+        offset = next;
+    }
+    assert_eq!(rebuilt_points, *full_read["points"].as_array().unwrap());
+
+    // Multi-byte UTF-8 boundary handling and invalid paging bounds.
+    let utf8_id = "https://example.org/café/canvas";
+    let iiif_full = s
+        .run(
+            "raster.gcpWrite",
+            &json!({"points": &points[..2], "crs": "EPSG:4326", "format": "iiif", "target": {"id": utf8_id, "width": 100, "height": 100}}),
+        )
+        .unwrap();
+    let iiif_text = iiif_full["text"].as_str().unwrap();
+    let accent = iiif_text.find('é').unwrap();
+    let err = s
+        .run(
+            "raster.gcpWrite",
+            &json!({"points": &points[..2], "crs": "EPSG:4326", "format": "iiif", "target": {"id": utf8_id, "width": 100, "height": 100}, "offset": accent + 1, "limit": 10}),
+        )
+        .unwrap_err();
+    assert!(err.contains("UTF-8 character boundary"), "{err}");
+    let single = s
+        .run(
+            "raster.gcpWrite",
+            &json!({"points": &points[..2], "crs": "EPSG:4326", "format": "iiif", "target": {"id": utf8_id, "width": 100, "height": 100}, "offset": accent, "limit": 1}),
+        )
+        .unwrap();
+    assert_eq!(single["text"], "é");
+    assert_eq!(single["next_offset"], accent + 'é'.len_utf8());
+    assert!(s.run("raster.gcpRead", &json!({"text": full_text, "format": "csv", "limit": 0})).is_err());
+    assert!(s.run("raster.gcpWrite", &json!({"points": &points[..2], "crs": "EPSG:4326", "format": "csv", "limit": 6001})).is_err());
+}
+
+/// #5207: the residuals of a `.points` file come from a fit made here, on the window's thread: a spline over what its
+/// leave-one-out takes isn't fitted, its file says 0, and a notice says so; a smaller one writes them.
+#[test]
+fn a_spline_too_big_to_fit_here_writes_zero_residuals_and_says_so() {
+    let mut s = world();
+    let points = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|i| {
+                json!([
+                    (i % 20) as f64 * 10.0 + (i % 7) as f64,
+                    (i / 20) as f64 * 10.0 + (i % 5) as f64,
+                    -74.0 + i as f64 * 0.001,
+                    4.0 + (i % 13) as f64 * 0.001
+                ])
+            })
+            .collect()
+    };
+    let big = s.notice_mark();
+    let w =
+        s.run("raster.gcpWrite", &json!({"points": points(251), "crs": "EPSG:4326", "format": "points", "transform": "spline"})).unwrap();
+    // The residuals not written, and the transformation the format doesn't hold.
+    let said = |s: &Session, mark| s.notices_since(mark).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+    assert!(said(&s, big).iter().any(|t| t.contains("aren't written")) && said(&s, big).len() == 2, "{:?}", said(&s, big));
+    assert!(w["text"].as_str().unwrap().lines().skip(2).all(|l| l.ends_with(",0,0,0")));
+    let small = s.notice_mark();
+    s.run("raster.gcpWrite", &json!({"points": points(40), "crs": "EPSG:4326", "format": "points", "transform": "spline"})).unwrap();
+    assert!(said(&s, small).iter().all(|t| !t.contains("aren't written")) && said(&s, small).len() == 1, "{:?}", said(&s, small));
+}
+
+/// #5207: a point the fit can't take through has no residual: a `.points` file writes it as 0 and says how many; a clean fit
+/// says nothing of the kind.
+#[test]
+fn a_point_with_no_residual_is_written_as_zero_and_said() {
+    let mut s = world();
+    // A strong perspective (x = c / (1 + c/2), y = r / (1 + c/2)): four points fit it exactly, and a point off the fit, at
+    // x = 2 where the inverse has its horizon, can't be taken to a pixel.
+    let clean = json!([[0.0, 0.0, 0.0, 0.0], [2.0, 0.0, 1.0, 0.0], [0.0, -2.0, 0.0, 2.0], [2.0, -2.0, 1.0, 1.0]]);
+    let mark = s.notice_mark();
+    s.run("raster.gcpWrite", &json!({"points": clean, "crs": "EPSG:4326", "format": "points", "transform": "projective"})).unwrap();
+    assert!(s.notices_since(mark).iter().all(|n| !n.text.contains("no residual")), "{:?}", s.notices_since(mark));
+    let horizon =
+        json!([[0.0, 0.0, 0.0, 0.0], [2.0, 0.0, 1.0, 0.0], [0.0, -2.0, 0.0, 2.0], [2.0, -2.0, 1.0, 1.0], [1.0, -1.0, 2.0, 1.0, 0]]);
+    let mark = s.notice_mark();
+    let w =
+        s.run("raster.gcpWrite", &json!({"points": horizon, "crs": "EPSG:4326", "format": "points", "transform": "projective"})).unwrap();
+    assert!(
+        s.notices_since(mark).iter().any(|n| n.text.contains("1 point(s) have no residual") && n.loss().is_some()),
+        "{:?}",
+        s.notices_since(mark)
+    );
+    assert!(w["text"].as_str().unwrap().lines().last().unwrap().ends_with(",0,0,0"));
 }
 
 /// #4714: a warp made ahead on a thread (the desktop app, with Cancel) lands the layer the command
@@ -14237,7 +14931,7 @@ fn a_warp_through_a_known_rotation_puts_pixels_where_the_turn_says() {
         .unwrap();
     let out = out_raster(&s, &v);
     assert_eq!(
-        s.map().layer_by_name("scan").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().width,
+        s.map().layer_by_name("scan").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().width,
         out.width,
         "replaced in place"
     );
@@ -14421,7 +15115,7 @@ fn hillshade_is_made_and_written_as_bytes() {
     let shade = |s: &mut Session, cmd: &str, p: Value| {
         let r = s.run(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
         let l = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.clone().unwrap();
-        let d = l.data.clone().unwrap();
+        let d = l.preview_ok("test fixture").cloned().unwrap();
         assert_eq!((d.data_type.as_str(), d.nodata), ("UInt8", Some(0.0)), "{cmd} {p}");
         assert!(matches!(l.style.renderer, rustgis_map::RasterRenderer::Stretch { .. }), "{cmd} {p}: {:?}", l.style.renderer);
         (s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().name.clone(), d)
@@ -14440,7 +15134,8 @@ fn hillshade_is_made_and_written_as_bytes() {
             &json!({"layer": "dem", "steps": [{"function": "hillshade"}, {"function": "threshold", "value": 128}]}),
         )
         .unwrap();
-    let after = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.clone().unwrap().data.unwrap();
+    let after =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.clone().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((after.data_type.as_str(), after.bands[0].stats.count), ("Float32", 1600));
     let dir = std::env::temp_dir().join(format!("rustgis-hillshade-bytes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -14468,12 +15163,12 @@ fn exporting_a_made_raster_writes_its_embedded_file_until_its_pixels_change() {
     let id = v["layer"].as_u64().unwrap() as u32;
     let rl = s.map().layer(id).unwrap().raster.clone().unwrap();
     let embedded = rl.embedded.clone().unwrap();
-    assert_eq!(embedded.as_slice(), rustgis_data::raster::geotiff::write(rl.data.as_ref().unwrap(), 0).unwrap().as_slice());
+    assert_eq!(embedded.as_slice(), rustgis_data::raster::geotiff::write(rl.preview_ok("test fixture").unwrap(), 0).unwrap().as_slice());
     let dir = std::env::temp_dir().join(format!("rustgis-written-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // Marked bytes in its place show which file the export writes: a fresh encode wouldn't hold them.
     let marked = [embedded.as_slice(), b"written"].concat();
-    let pixels = rl.data.clone().unwrap();
+    let pixels = rl.preview_ok("test fixture").cloned().unwrap();
     drop(rl);
     s.map_mut().layer_mut(id).unwrap().raster =
         Some(rustgis_map::RasterLayer::from_written(std::sync::Arc::unwrap_or_clone(pixels), "hill.tif", marked.clone()));
@@ -14484,9 +15179,11 @@ fn exporting_a_made_raster_writes_its_embedded_file_until_its_pixels_change() {
     assert_eq!(crate::cmd::raster::geotiff_bytes(&mut s, &json!({"layer": id})).unwrap().1, marked);
     assert_ne!(crate::cmd::raster::geotiff_bytes(&mut s, &json!({"layer": id, "cog": true})).unwrap().1, marked);
     let rl = s.map_mut().layer_mut(id).unwrap().raster.as_mut().unwrap();
-    let band = &mut std::sync::Arc::make_mut(rl.data.as_mut().unwrap()).bands[0];
-    band.data[0] = if band.data[0] == 7.0 { 8.0 } else { 7.0 };
-    let changed = band.data[0];
+    let changed = rl.data.as_mut().unwrap().update("changing a test pixel", |raster| {
+        let cell = &mut raster.bands[0].data[0];
+        *cell = if *cell == 7.0 { 8.0 } else { 7.0 };
+        *cell
+    });
     s.run("share.exportRaster", &json!({"layer": id, "path": tif.display().to_string()})).unwrap();
     assert_eq!(rustgis_data::raster::read_path(&tif).unwrap().bands[0].data[0], changed);
     std::fs::remove_dir_all(&dir).ok();
@@ -14599,11 +15296,13 @@ fn layer_effects_and_imagery_tools() {
     assert!(r["layer"].as_u64().is_some());
     s.run("raster.function", &json!({"layer": dem, "function": "bandMath", "expression": "b1 + 10", "name": "dem_later"})).unwrap();
     let ch = s.run("raster.change", &json!({"before": dem, "after": "dem_later", "method": "difference"})).unwrap();
-    let ch_layer = s.map().layer(ch["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let ch_layer =
+        s.map().layer(ch["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert!((ch_layer.bands[0].stats.mean - 10.0).abs() < 0.01);
     s.run("raster.process", &json!({"layer": dem, "operation": "clip", "extent": [10.005, 45.005, 10.02, 45.02]})).unwrap();
     let r = s.run("raster.process", &json!({"layer": dem, "operation": "resample", "factor": 4})).unwrap();
-    let small = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let small =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((small.width, small.height), (10, 10));
     let r = s
         .run(
@@ -14638,21 +15337,22 @@ fn layer_effects_and_imagery_tools() {
     s.run("imagery.workspace", &json!({"kind": "ortho", "name": "Valley", "images": [dem, "dem_later"]})).unwrap();
     s.run("imagery.workspaceOptions", &json!({"name": "Valley", "cellSize": 0.002})).unwrap();
     let r = s.run("imagery.mosaic", &json!({"name": "Valley"})).unwrap();
-    let mo = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let mo =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((mo.width, mo.height), (20, 20));
     // Images of one wavelength give the mosaic it, read back from its GeoTIFF too; images of
     // two give it none, and that is said.
     let give = |s: &mut Session, layer: &str, nm: Option<f64>| {
         let id = s.map().layer_by_name(layer).unwrap().id;
         let data = s.map_mut().layer_mut(id).unwrap().raster.as_mut().unwrap().data.as_mut().unwrap();
-        std::sync::Arc::make_mut(data).bands[0].wavelength = nm;
+        data.update("preparing raster test data", |raster| raster.bands[0].wavelength = nm);
     };
     give(&mut s, &dem, Some(842.0));
     give(&mut s, "dem_later", Some(842.0));
     let r = s.run("imagery.mosaic", &json!({"name": "Valley"})).unwrap();
     assert!(r.get("messages").is_none(), "{r}");
     let layer = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap();
-    assert_eq!(layer.data.as_ref().unwrap().bands[0].wavelength, Some(842.0));
+    assert_eq!(layer.preview_ok("test fixture").unwrap().bands[0].wavelength, Some(842.0));
     let bytes = layer.embedded.clone().expect("the mosaic's GeoTIFF");
     let back = rustgis_data::raster::geotiff::read(std::io::Cursor::new(bytes.as_slice()), "back").unwrap();
     assert_eq!(back.bands[0].wavelength, Some(842.0));
@@ -14667,7 +15367,8 @@ fn layer_effects_and_imagery_tools() {
         json!(["1 band(s) have no wavelength in the mosaic: the images don't all give the same one (or some give none)"]),
         "{r}"
     );
-    let mo = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let mo =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!(mo.bands[0].wavelength, None);
     give(&mut s, &dem, None);
     give(&mut s, "dem_later", None);
@@ -14683,7 +15384,8 @@ fn layer_effects_and_imagery_tools() {
     // A mean mosaic keeps fractional values.
     s.run("imagery.workspaceOptions", &json!({"name": "Valley", "method": "mean"})).unwrap();
     let r = s.run("imagery.mosaic", &json!({"name": "Valley"})).unwrap();
-    let mo = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let mo =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!(mo.data_type, "Float32");
     assert!(s.run("imagery.workspace", &json!({"kind": "lidar", "images": [dem]})).is_err());
     // Effects and workspaces save with the project.
@@ -14757,6 +15459,178 @@ fn removing_a_tile_layers_mask_layer_takes_its_mask_off_and_says_so() {
     assert!(serde_json::to_value(&s.project).unwrap().get("requires").is_none());
     s.run("edit.undo", &json!({})).unwrap();
     assert!(s.map().layer_by_name("Countries").is_some());
+    assert_eq!(s.map().tiles[0].mask.as_deref(), Some("Countries"));
+}
+
+/// Removing the polygon layer a feature or raster layer is masked by takes the mask off and says
+/// so once; undo brings the layer and mask back. A same-named polygon left behind keeps another
+/// layer's mask, but cannot keep a mask when the renderer's first same-named polygon becomes the
+/// masked layer itself. Removing an unrelated duplicate never clears an already self-resolving mask.
+#[test]
+fn removing_a_layers_polygon_mask_takes_its_mask_off_and_says_so() {
+    let mut s = world();
+    s.run("layer.mask", &json!({"layer": "Cities", "mask": "Lakes"})).unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer": "Lakes"})).unwrap();
+    let notices: Vec<_> = s
+        .notices_since(mark)
+        .iter()
+        .filter(|notice| notice.loss() == Some(rustgis_data::loss::LossCode::DroppedMask))
+        .map(|notice| notice.text.clone())
+        .collect();
+    assert_eq!(notices, ["1 feature or raster layer(s) lost their mask when layer 'Lakes' was removed: 'Cities'; they draw whole"]);
+    assert_eq!(s.map().layer_by_name("Cities").unwrap().mask, None);
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert!(s.map().layer_by_name("Lakes").is_some());
+    assert_eq!(s.map().layer_by_name("Cities").unwrap().mask.as_deref(), Some("Lakes"));
+
+    let first = s.map().layer_by_name("Lakes").unwrap().id;
+    s.run("layer.copy", &json!({"layer": first})).unwrap();
+    s.run("layer.paste", &Value::Null).unwrap();
+    let copy = s.map().layer_by_name("Lakes copy").unwrap().id;
+    s.run("layer.mask", &json!({"layer": copy, "mask": "Lakes"})).unwrap();
+    s.run("layer.move", &json!({"layer": first, "to": 0})).unwrap();
+    s.run("layer.rename", &json!({"layer": copy, "name": "Lakes"})).unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer": first})).unwrap();
+    assert_eq!(s.map().layer_by_name("Cities").unwrap().mask.as_deref(), Some("Lakes"));
+    assert_eq!(s.map().layer(copy).unwrap().mask, None);
+    let notices: Vec<_> = s
+        .notices_since(mark)
+        .iter()
+        .filter(|notice| notice.loss() == Some(rustgis_data::loss::LossCode::DroppedMask))
+        .map(|notice| notice.text.clone())
+        .collect();
+    assert_eq!(notices, ["1 feature or raster layer(s) lost their mask when layer 'Lakes' was removed: 'Lakes'; they draw whole"]);
+
+    // When `removed` is first, removing it makes `target` resolve to itself even though `remaining`
+    // survives below it, so `target` loses its mask.
+    let mut ordered = world();
+    let target = ordered.map().layer_by_name("Lakes").unwrap().id;
+    ordered.run("layer.copy", &json!({"layer": target})).unwrap();
+    ordered.run("layer.paste", &Value::Null).unwrap();
+    let removed = ordered.map().layer_by_name("Lakes copy").unwrap().id;
+    ordered.run("layer.rename", &json!({"layer": removed, "name": "Mask one"})).unwrap();
+    ordered.run("layer.copy", &json!({"layer": target})).unwrap();
+    ordered.run("layer.paste", &Value::Null).unwrap();
+    let remaining = ordered.map().layer_by_name("Lakes copy").unwrap().id;
+    ordered.run("layer.rename", &json!({"layer": remaining, "name": "Mask two"})).unwrap();
+    ordered.run("layer.rename", &json!({"layer": target, "name": "Target"})).unwrap();
+    ordered.run("layer.rename", &json!({"layer": removed, "name": "Lakes"})).unwrap();
+    ordered.run("layer.rename", &json!({"layer": remaining, "name": "Lakes"})).unwrap();
+    ordered.run("layer.mask", &json!({"layer": target, "mask": "Lakes"})).unwrap();
+    ordered.run("layer.move", &json!({"layer": target, "to": 0})).unwrap();
+    ordered.run("layer.move", &json!({"layer": removed, "to": 0})).unwrap();
+    ordered.run("layer.rename", &json!({"layer": target, "name": "Lakes"})).unwrap();
+    assert_eq!(
+        ordered.map().layers.iter().filter(|layer| layer.name == "Lakes").map(|layer| layer.id).collect::<Vec<_>>(),
+        [removed, target, remaining]
+    );
+    let mark = ordered.notice_mark();
+    ordered.run("layer.remove", &json!({"layer": removed})).unwrap();
+    assert_eq!(ordered.map().layer(target).unwrap().mask, None);
+    let notices: Vec<_> = ordered
+        .notices_since(mark)
+        .iter()
+        .filter(|notice| notice.loss() == Some(rustgis_data::loss::LossCode::DroppedMask))
+        .map(|notice| notice.text.clone())
+        .collect();
+    assert_eq!(notices, ["1 feature or raster layer(s) lost their mask when layer 'Lakes' was removed: 'Lakes'; they draw whole"]);
+
+    // When `target` already resolves to itself ahead of `remaining` and `removed`, removing
+    // `removed` does not change `target`'s mask and emits no DroppedMask notice.
+    let mut self_first = world();
+    let target = self_first.map().layer_by_name("Lakes").unwrap().id;
+    self_first.run("layer.copy", &json!({"layer": target})).unwrap();
+    self_first.run("layer.paste", &Value::Null).unwrap();
+    let removed = self_first.map().layer_by_name("Lakes copy").unwrap().id;
+    self_first.run("layer.rename", &json!({"layer": removed, "name": "Mask one"})).unwrap();
+    self_first.run("layer.copy", &json!({"layer": target})).unwrap();
+    self_first.run("layer.paste", &Value::Null).unwrap();
+    let remaining = self_first.map().layer_by_name("Lakes copy").unwrap().id;
+    self_first.run("layer.rename", &json!({"layer": remaining, "name": "Mask two"})).unwrap();
+    self_first.run("layer.rename", &json!({"layer": target, "name": "Target"})).unwrap();
+    self_first.run("layer.rename", &json!({"layer": removed, "name": "Lakes"})).unwrap();
+    self_first.run("layer.rename", &json!({"layer": remaining, "name": "Lakes"})).unwrap();
+    self_first.run("layer.mask", &json!({"layer": target, "mask": "Lakes"})).unwrap();
+    self_first.run("layer.move", &json!({"layer": target, "to": 0})).unwrap();
+    self_first.run("layer.rename", &json!({"layer": target, "name": "Lakes"})).unwrap();
+    assert_eq!(
+        self_first.map().layers.iter().filter(|layer| layer.name == "Lakes").map(|layer| layer.id).collect::<Vec<_>>(),
+        [target, remaining, removed]
+    );
+    let mark = self_first.notice_mark();
+    self_first.run("layer.remove", &json!({"layer": removed})).unwrap();
+    assert_eq!(self_first.map().layer(target).unwrap().mask.as_deref(), Some("Lakes"));
+    let notices: Vec<_> = self_first
+        .notices_since(mark)
+        .iter()
+        .filter(|notice| notice.loss() == Some(rustgis_data::loss::LossCode::DroppedMask))
+        .map(|notice| notice.text.clone())
+        .collect();
+    assert_eq!(notices, Vec::<String>::new());
+}
+
+/// Removing a group containing several polygon mask layers clears every surviving layer's mask
+/// with one notice naming both removed layers; undo restores the group, layers and masks.
+#[test]
+fn removing_a_group_of_polygon_masks_takes_their_masks_off_once() {
+    let mut s = world();
+    s.run("layer.mask", &json!({"layer": "Cities", "mask": "Lakes"})).unwrap();
+    s.run("layer.mask", &json!({"layer": "Rivers", "mask": "Countries"})).unwrap();
+    s.run("group.add", &json!({"name": "Masks", "layers": ["Lakes", "Countries"]})).unwrap();
+    let mark = s.notice_mark();
+    s.run("group.remove", &json!({"group": "Masks"})).unwrap();
+    let notices: Vec<_> = s
+        .notices_since(mark)
+        .iter()
+        .filter(|notice| notice.loss() == Some(rustgis_data::loss::LossCode::DroppedMask))
+        .map(|notice| notice.text.clone())
+        .collect();
+    assert_eq!(
+        notices,
+        ["2 feature or raster layer(s) lost their mask when layers 'Lakes', 'Countries' were removed: 'Cities', 'Rivers'; they draw whole"]
+    );
+    assert_eq!(
+        (s.map().layer_by_name("Cities").unwrap().mask.clone(), s.map().layer_by_name("Rivers").unwrap().mask.clone()),
+        (None, None)
+    );
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert!(s.map().groups.iter().any(|group| group.name == "Masks"));
+    assert!(s.map().layer_by_name("Lakes").is_some());
+    assert!(s.map().layer_by_name("Countries").is_some());
+    assert_eq!(s.map().layer_by_name("Cities").unwrap().mask.as_deref(), Some("Lakes"));
+    assert_eq!(s.map().layer_by_name("Rivers").unwrap().mask.as_deref(), Some("Countries"));
+}
+
+/// Removing a polygon layer that masks both a feature layer and a tile layer clears both masks
+/// and publishes a single `DroppedMask` notice; undo brings the layer and both masks back.
+#[test]
+fn removing_a_mask_for_feature_and_tile_layers_emits_one_dropped_mask_notice() {
+    let mut s = world();
+    let drought = json!({"url": "https://tiles.example.com/{z}/{x}/{y}.png", "name": "Drought", "overlay": true});
+    s.run("map.addTiles", &drought).unwrap();
+    s.run("layer.mask", &json!({"layer": "Cities", "mask": "Countries"})).unwrap();
+    s.run("map.setTiles", &json!({"name": "Drought", "mask": "Countries"})).unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer": "Countries"})).unwrap();
+    let notices: Vec<_> = s
+        .notices_since(mark)
+        .iter()
+        .filter(|notice| notice.loss() == Some(rustgis_data::loss::LossCode::DroppedMask))
+        .map(|notice| notice.text.clone())
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            "1 feature or raster layer(s) lost their mask when layer 'Countries' was removed: 'Cities'; they draw whole; 1 tile layer(s) were masked by the removed layer 'Countries': their mask is taken off, so they draw whole"
+        ]
+    );
+    assert_eq!(s.map().layer_by_name("Cities").unwrap().mask, None);
+    assert_eq!(s.map().tiles[0].mask, None);
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert!(s.map().layer_by_name("Countries").is_some());
+    assert_eq!(s.map().layer_by_name("Cities").unwrap().mask.as_deref(), Some("Countries"));
     assert_eq!(s.map().tiles[0].mask.as_deref(), Some("Countries"));
 }
 
@@ -14976,7 +15850,11 @@ fn offline_sync_rejects_incompatible_fields_and_preserves_safe_refreshes() {
     for mode in ["source_deleted", "geometry_only", "offline_added", "offline_removed", "source_type_changed", "empty_offline_schema"] {
         let mut s = offline_field_session(&["Assets"], mode == "empty_offline_schema");
         if mode == "geometry_only" {
-            s.map_mut().layers[0].dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(1.1, 1.0))));
+            s.map_mut().layers[0].dataset.features.set_geometry(
+                0,
+                Some(Geometry::Point(Coord::new(1.1, 1.0))),
+                &mut rustgis_data::ZmDrops::default(),
+            );
         } else if mode != "empty_offline_schema" {
             s.run("edit.setValue", &json!({"layer": "Assets", "row": 0, "field": "population", "value": 20})).unwrap();
         }
@@ -15082,7 +15960,7 @@ fn saving_kept_conflicts_counts_numbers_written_as_null_and_refuses_bad_shapes()
         let done = s.run("project.saveAs", &json!({"path": path}));
         (done, s.notices_since(mark).iter().map(|n| n.text.clone()).collect::<Vec<_>>())
     };
-    let point = |x: f64| Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(x, 1.0)));
+    let point = |x: f64| Some(rustgis_data::Shape::flat(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(x, 1.0))));
     s.project.offline_areas[0].conflicts = vec![kept(vec![("population".into(), rustgis_data::Value::Int(10))], point(1.0)).into()];
     let (done, notices) = said(&mut s);
     assert!(done.is_ok() && notices.iter().all(|n| !n.contains("written as null")), "{notices:?}");
@@ -15281,9 +16159,17 @@ fn workspace_links_thumbnails_animation_profiles_offline_and_cache() {
     let (features, i) = named(&mut s, "Paris (offline)", "Field camp");
     let camp_id = features.remove_row(i).unwrap().as_row().id();
     let (features, i) = named(&mut s, "World", "Field camp");
-    features.set_geometry(i, Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(2.5, 49.0))));
+    features.set_geometry(
+        i,
+        Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(2.5, 49.0))),
+        &mut rustgis_data::ZmDrops::default(),
+    );
     let (features, i) = named(&mut s, "World", "Field hut");
-    features.set_geometry(i, Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(2.2, 49.3))));
+    features.set_geometry(
+        i,
+        Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(2.2, 49.3))),
+        &mut rustgis_data::ZmDrops::default(),
+    );
     let mark = s.notice_mark();
     let sync = s.run("offline.sync", &json!({"name": "Paris"})).unwrap();
     assert_eq!((sync["updated"].as_u64(), sync["deleted"].as_u64(), sync["conflicts"].as_u64()), (Some(1), Some(1), Some(2)), "{sync}");
@@ -15490,6 +16376,10 @@ fn plugin_settings_are_erased_by_uninstalling_the_plugin() {
 #[test]
 fn plugin_tool_layer_inputs_take_a_crs() {
     use crate::cmd::gp::plugin_start;
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::tests::isolate_process_test("tests::plugin_tool_layer_inputs_take_a_crs") {
+        return;
+    }
     let mut s = world();
     let mut m: Value = serde_json::from_str(&rustgis_plugins::testing::manifest("eng-tool-crs", &[])).unwrap();
     m["tools"][0]["params"][0]["crs"] = json!("layer");
@@ -16323,7 +17213,7 @@ fn clip_resample_and_mosaic_run_with_imagery_off() {
         for (kind, size, cells) in [("clip", (4, 5), 20), ("half", (5, 5), 25), ("both", (20, 10), 200)] {
             let name = format!("{by} {kind}");
             let layer = s.map().layer_by_name(&name).unwrap_or_else(|| panic!("no {name}"));
-            let r = layer.raster.as_ref().unwrap().data.as_ref().unwrap();
+            let r = layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
             assert_eq!(((r.width, r.height), r.bands[0].stats.count), (size, cells), "{name}");
         }
     };
@@ -18601,6 +19491,44 @@ fn select_all_and_switch_on_a_streamed_layer_say_how_much_they_covered() {
             "{command}: {notices:?}"
         );
     }
+    // A filter hiding all resident rows distinguishes drawn from read features.
+    s.run("layer.displayFilters", &json!({"layer": layer, "filters": [{"where": "1 = 0"}]})).unwrap();
+    for (command, verb) in [("select.all", "selected"), ("select.switch", "switched")] {
+        let mark = s.notice_mark();
+        s.run(command, &json!({"layer": layer})).unwrap();
+        assert!(s.map().layer(layer).unwrap().selection.is_empty(), "{command} with 1 = 0");
+        let notices: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(notices.len(), 1, "{command} filtered: {notices:?}");
+        assert!(
+            notices[0].contains("selectall")
+                && notices[0].contains(&format!("0 of the {read} features read for the view (of 2500 total) were {verb}"))
+                && notices[0].contains("layer.loadAll"),
+            "{command} filtered: {notices:?}"
+        );
+    }
+    s.run("layer.displayFilters", &json!({"layer": layer, "filters": []})).unwrap();
+    // Unknown-total streamed layer with a filter hiding resident rows.
+    let unknown_id = s.map().layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+    let mut unknown = rustgis_map::Layer::new_streamed(unknown_id, rustgis_map::source::SourceLayer::default());
+    unknown.name = "mystery".into();
+    unknown.dataset.fields.push(rustgis_data::Field::new("x", rustgis_data::FieldType::Integer));
+    unknown.dataset.push(None, vec![rustgis_data::Value::Int(1)]);
+    unknown.dataset.push(None, vec![rustgis_data::Value::Int(2)]);
+    s.map_mut().layers.push(unknown);
+    s.run("layer.displayFilters", &json!({"layer": unknown_id, "filters": [{"where": "x = 1"}]})).unwrap();
+    for (command, verb) in [("select.all", "selected"), ("select.switch", "switched")] {
+        let mark = s.notice_mark();
+        s.run(command, &json!({"layer": unknown_id})).unwrap();
+        let notices: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(notices.len(), 1, "{command} unknown filtered: {notices:?}");
+        assert!(
+            notices[0].contains("mystery")
+                && notices[0].contains(&format!("1 of the 2 features read for the view were {verb}; its total isn't known"))
+                && notices[0].contains("layer.loadAll"),
+            "{command} unknown filtered: {notices:?}"
+        );
+    }
+    s.map_mut().layers.retain(|l| l.id != unknown_id);
     // All of it read for the view: nothing to say.
     let v = view_of(&mut s, rustgis_geom::Extent::new(-180.0, -80.0, 180.0, 80.0));
     crate::render::render_png(s.map_mut(), &v).unwrap();
@@ -18621,6 +19549,75 @@ fn select_all_and_switch_on_a_streamed_layer_say_how_much_they_covered() {
     }
 }
 
+/// Select All and Switch Selection take only the features drawn, as Select By Attributes does: the
+/// ones a definition query, display filter or time window hides stay out, and Delete leaves them (#5836).
+#[test]
+fn select_all_and_switch_leave_out_hidden_features() {
+    let mut s = Session::new(sample::world_project());
+    let countries = json!({"layer": "Countries"});
+    let selection = |s: &Session| s.map().layer_by_name("Countries").unwrap().selection.clone();
+    let count = |s: &Session| s.map().layer_by_name("Countries").unwrap().dataset.features.len();
+    let whole = count(&s);
+    for hide in [
+        ("layer.definitionQuery", json!({"layer": "Countries", "where": "continent = 'Europe'"})),
+        ("layer.displayFilters", json!({"layer": "Countries", "filters": [{"where": "continent = 'Europe'"}]})),
+    ] {
+        s.run("select.all", &countries).unwrap();
+        assert_eq!(selection(&s).len(), whole, "nothing is hidden");
+        s.run(hide.0, &hide.1).unwrap();
+        // Switch drops features that were selected before the filter hid them, and leaves drawn ones unselected.
+        s.run("select.switch", &countries).unwrap();
+        assert!(selection(&s).is_empty(), "{}: Switch drops hidden selected features", hide.0);
+
+        s.run("select.byAttributes", &json!({"layer": "Countries", "where": "1 = 1"})).unwrap();
+        let drawn = selection(&s);
+        assert!(!drawn.is_empty() && drawn.len() < whole, "{}", hide.0);
+        let hidden_row = (0..whole).find(|r| !drawn.contains(r)).unwrap();
+
+        s.run("select.all", &countries).unwrap();
+        assert_eq!(selection(&s), drawn, "{}: Select All", hide.0);
+        s.run("select.switch", &countries).unwrap();
+        assert!(selection(&s).is_empty(), "{}: Switch, all of the drawn selected", hide.0);
+        s.run("select.rows", &json!({"layer": "Countries", "rows": [drawn[0], hidden_row]})).unwrap();
+        s.run("select.switch", &countries).unwrap();
+        assert_eq!(selection(&s), drawn[1..], "{}: Switch, one drawn and one hidden selected", hide.0);
+
+        s.run("select.all", &countries).unwrap();
+        s.run("edit.delete", &json!({})).unwrap();
+        assert_eq!(count(&s), whole - drawn.len(), "{}: Delete", hide.0);
+        s.run("edit.undo", &json!({})).unwrap();
+        s.run("layer.definitionQuery", &json!({"layer": "Countries", "where": ""})).unwrap();
+        s.run("layer.displayFilters", &json!({"layer": "Countries", "filters": []})).unwrap();
+        assert_eq!(count(&s), whole);
+    }
+
+    // Time window: same behaviour for Select All, Switch Selection and Delete.
+    let mut t = timed_events();
+    let events = json!({"layer": "Events"});
+    let t_sel = |s: &Session| s.map().layer_by_name("Events").unwrap().selection.clone();
+    let t_count = |s: &Session| s.map().layer_by_name("Events").unwrap().dataset.features.len();
+    let total_events = t_count(&t);
+    t.run("select.all", &events).unwrap();
+    assert_eq!(t_sel(&t).len(), total_events);
+    t.run("time.bind", &json!({"layer": "Events", "field": "when"})).unwrap();
+    t.run("time.goTo", &json!({"date": "2015-03-15"})).unwrap();
+    t.run("select.switch", &events).unwrap();
+    assert!(t_sel(&t).is_empty(), "time window: Switch drops hidden selected features");
+    t.run("select.byAttributes", &json!({"layer": "Events", "where": "1 = 1"})).unwrap();
+    let drawn = t_sel(&t);
+    assert!(!drawn.is_empty() && drawn.len() < total_events);
+    t.run("select.all", &events).unwrap();
+    assert_eq!(t_sel(&t), drawn, "time window: Select All");
+    t.run("select.rows", &json!({"layer": "Events", "rows": [drawn[0]]})).unwrap();
+    t.run("select.switch", &events).unwrap();
+    assert_eq!(t_sel(&t), drawn[1..], "time window: Switch, one selected");
+    t.run("select.all", &events).unwrap();
+    t.run("edit.delete", &json!({})).unwrap();
+    assert_eq!(t_count(&t), total_events - drawn.len(), "time window: Delete");
+    t.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(t_count(&t), total_events);
+}
+
 /// Removes the file when dropped.
 #[cfg(not(target_arch = "wasm32"))]
 fn scopeguard_remove(path: &std::path::Path) -> impl Drop + use<'_> {
@@ -18633,12 +19630,12 @@ fn scopeguard_remove(path: &std::path::Path) -> impl Drop + use<'_> {
     Remove(path.to_path_buf())
 }
 
-/// Exploratory Analysis, Data Engineering and Domains answer from the features read for the view
-/// of a layer read in place, and say how many of the layer's they looked at (#4940). A layer read
-/// in full or loaded whole says nothing.
+/// Exploratory Analysis, Data Engineering, Domains and Find Similar answer from the features read
+/// for the view of a layer read in place, and say how many of the layer's they looked at (#4940). A
+/// layer read in full or loaded whole says nothing.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn explore_profile_and_domain_on_a_streamed_layer_say_how_much_they_looked_at() {
+fn explore_profile_domain_and_similar_on_a_streamed_layer_say_how_much_they_looked_at() {
     let path = grid_fgb("exploreprofile", 50);
     let _file = scopeguard_remove(&path);
     let mut s = Session::new(Project::default());
@@ -18652,6 +19649,7 @@ fn explore_profile_and_domain_on_a_streamed_layer_say_how_much_they_looked_at() 
         ("data.explore", json!({"layer": layer}), "analyzed"),
         ("data.profile", json!({"layer": layer}), "analyzed"),
         ("data.domain", json!({"layer": layer, "field": "x", "min": -200, "max": 200}), "checked"),
+        ("data.similar", json!({"layer": layer, "row": 0, "fields": ["x"], "select": false}), "analyzed"),
     ];
     for (command, params, verb) in &commands {
         let mark = s.notice_mark();
@@ -18716,6 +19714,208 @@ fn explore_profile_and_domain_on_a_streamed_layer_say_how_much_they_looked_at() 
             "mystery: 0 features read for the view were considered; its total isn't known, so there may be more: Load All Features (layer.loadAll) to analyze all features the definition query keeps"
         ]
     );
+}
+
+/// A FlatGeobuf of a grid of small squares over the world (`n` × `n`), numbered: each has one of
+/// [`grid_fgb`]'s points as its lower left corner.
+#[cfg(not(target_arch = "wasm32"))]
+fn grid_squares_fgb(name: &str, n: usize) -> std::path::PathBuf {
+    use rustgis_data::{Coord, Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+    let mut ds = Dataset::new(name, GeometryType::Polygon, vec![Field::new("i", FieldType::Integer)]);
+    for i in 0..n {
+        for j in 0..n {
+            let (x, y) = (-179.0 + 358.0 * i as f64 / (n - 1) as f64, -80.0 + 160.0 * j as f64 / (n - 1) as f64);
+            let ring =
+                vec![Coord::new(x, y), Coord::new(x + 0.1, y), Coord::new(x + 0.1, y + 0.1), Coord::new(x, y + 0.1), Coord::new(x, y)];
+            ds.push(Some(Geometry::Polygon(vec![vec![ring]])), vec![V::Int((i * n + j) as i64)]);
+        }
+    }
+    let p = std::env::temp_dir().join(format!("rustgis-engine-{}-{name}.fgb", std::process::id()));
+    rustgis_data::io::write_path(&ds, &p).unwrap();
+    p
+}
+
+/// Neighborhood Explorer, the Geostatistical Wizard and Network Analysis work on the part of a
+/// layer read in place that was read for the view, and say so (#5531); a layer read whole, and a
+/// surface from a selection, say nothing.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn workflows_on_a_streamed_layer_say_how_much_they_looked_at() {
+    use rustgis_data::{Coord, Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+    let points = grid_squares_fgb("streamedworkflows", 50);
+    let _points = scopeguard_remove(&points);
+    // Short road segments end to end: one network, far longer than the view.
+    let mut ds = Dataset::new("roads", GeometryType::Polyline, vec![Field::new("i", FieldType::Integer)]);
+    for i in 0..2000_u32 {
+        let x = -179.0 + 0.175 * f64::from(i);
+        ds.push(Some(Geometry::Line(vec![vec![Coord::new(x, 1.0), Coord::new(x + 0.175, 1.0)]])), vec![V::Int(i64::from(i))]);
+    }
+    let roads = std::env::temp_dir().join(format!("rustgis-engine-{}-streamedroads.fgb", std::process::id()));
+    rustgis_data::io::write_path(&ds, &roads).unwrap();
+    let _roads = scopeguard_remove(&roads);
+    let run = |s: &mut Session, command: &str, p: Value| {
+        let mark = s.notice_mark();
+        s.run(command, &p).unwrap();
+        s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.contains("read for the view")).collect::<Vec<_>>()
+    };
+    let open = |path: &std::path::Path, stream: bool, e: [f64; 4]| {
+        let mut s = Session::new(Project::default());
+        s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": stream})).unwrap();
+        let id = s.map().layers[0].id;
+        let v = view_of(&mut s, rustgis_geom::Extent::new(e[0], e[1], e[2], e[3]));
+        crate::render::render_png(s.map_mut(), &v).unwrap();
+        (s, id)
+    };
+
+    let view = [0.0, 0.0, 60.0, 40.0];
+    for stream in [true, false] {
+        let (mut s, id) = open(&points, stream, view);
+        let read = s.map().layer(id).unwrap().dataset.features.len();
+        assert_eq!(read < 2500, stream, "{read}");
+        for (command, p, words) in [
+            ("analysis.neighborhood", json!({"lon": 30, "lat": 20, "radius": 1_000_000}), "were searched"),
+            ("analysis.interpolate", json!({"layer": id, "field": "i", "cellSize": 2}), "were analyzed"),
+        ] {
+            let said = run(&mut s, command, p);
+            assert_eq!(said.len(), usize::from(stream), "{command}: {said:?}");
+            let said_of = |t: &String| t.contains("streamedworkflows") && t.contains(&format!("only {read} of its 2500"));
+            assert!(said.iter().all(|t| said_of(t) && t.contains(words)), "{command}: {said:?}");
+        }
+        // A definition query leaves rows read but not searched or analyzed.
+        s.map_mut().layer_mut(id).unwrap().definition_query = Some("i % 2 = 0".into());
+        for (command, p) in [
+            ("analysis.neighborhood", json!({"lon": 30, "lat": 20, "radius": 1_000_000})),
+            ("analysis.interpolate", json!({"layer": id, "field": "i", "cellSize": 2})),
+        ] {
+            let said = run(&mut s, command, p);
+            assert_eq!(said.len(), usize::from(stream), "{command}: {said:?}");
+            assert!(said.iter().all(|t| t.contains("were considered") && t.contains("definition query keeps")), "{command}: {said:?}");
+        }
+        // Several partly-read layers, filtered or not, are one notice.
+        s.run("layer.addData", &json!({"path": points.display().to_string(), "stream": stream})).unwrap();
+        let v = view_of(&mut s, rustgis_geom::Extent::new(view[0], view[1], view[2], view[3]));
+        crate::render::render_png(s.map_mut(), &v).unwrap();
+        let said = run(&mut s, "analysis.neighborhood", json!({"lon": 30, "lat": 20, "radius": 1_000_000}));
+        assert_eq!(said.len(), usize::from(stream), "{said:?}");
+        assert!(said.iter().all(|t| t.starts_with("2 streamed layers were searched")), "{said:?}");
+        s.map_mut().layer_mut(id).unwrap().definition_query = None;
+        s.map_mut().layer_mut(id).unwrap().selection = vec![0, 1, 2, 60, 61, 62];
+        let said = run(&mut s, "analysis.interpolate", json!({"layer": id, "field": "i", "cellSize": 2}));
+        assert!(said.is_empty(), "a selection: {said:?}");
+
+        let (mut s, id) = open(&roads, stream, [0.0, -5.0, 10.0, 5.0]);
+        let read = s.map().layer(id).unwrap().dataset.features.len();
+        assert_eq!(read < 2000, stream, "{read}");
+        let said = run(&mut s, "analysis.route", json!({"layer": id, "from": [2, 1], "to": [6, 1]}));
+        assert_eq!(said.len(), usize::from(stream), "{said:?}");
+        assert!(said.iter().all(|t| t.contains(&format!("only {read} of its 2000")) && t.contains("were analyzed")), "{said:?}");
+    }
+}
+
+/// What a command says of a layer read in place that it looked at only in part is a loss, so
+/// `--strict`, Python and MCP see it (#5531); of the layer loaded whole it says none.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_streamed_layer_looked_at_in_part_is_a_coded_loss() {
+    use rustgis_data::loss::LossCode;
+    let path = grid_squares_fgb("streamedcoded", 50);
+    let _file = scopeguard_remove(&path);
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+    let layer = s.map().layers[0].id;
+    let commands = [
+        ("select.all", json!({"layer": layer})),
+        ("select.switch", json!({"layer": layer})),
+        ("select.byAttributes", json!({"layer": layer, "where": "i >= 0"})),
+        ("analysis.simulate", json!({"layer": layer, "count": 1})),
+        ("data.profile", json!({"layer": layer})),
+        ("analysis.neighborhood", json!({"lon": 0, "lat": 0, "radius": 1000})),
+    ];
+    for loaded in [false, true] {
+        if loaded {
+            s.run("layer.loadAll", &json!({"layer": layer})).unwrap();
+        }
+        for (command, p) in &commands {
+            s.map_mut().layer_mut(layer).unwrap().selection.clear();
+            let mark = s.notice_mark();
+            s.run(command, p).unwrap();
+            let coded = s.notices_since(mark).iter().filter(|n| n.loss == Some(LossCode::DroppedUnreadFeature)).count();
+            assert_eq!(coded, usize::from(!loaded), "{command}, loaded {loaded}");
+        }
+    }
+}
+
+/// Simulation makes its points in the polygons read for the view of a layer read in place, and
+/// says how many of the layer's that is, as the other Workflows answers do (#4940). A selection is
+/// of polygons the layer holds, so a run on one says nothing; nor does a layer read in full for
+/// the view or loaded whole.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn simulation_on_a_streamed_layer_says_how_much_it_looked_at() {
+    let path = grid_squares_fgb("streamedsimulation", 50);
+    let _file = scopeguard_remove(&path);
+    // How many points a run made, and what it said of the part read.
+    let simulate = |s: &mut Session, layer: u32| {
+        let mark = s.notice_mark();
+        let made = s.run("analysis.simulate", &json!({"layer": layer, "count": 1})).unwrap();
+        let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.contains("read for the view")).collect();
+        (made["points"].as_u64().unwrap(), said)
+    };
+    // The layer read in place, its view holding part of it.
+    let open = || {
+        let mut s = Session::new(Project::default());
+        s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+        let layer = s.map().layers[0].id;
+        let v = view_of(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 60.0, 40.0));
+        crate::render::render_png(s.map_mut(), &v).unwrap();
+        let read = s.map().layer(layer).unwrap().dataset.features.len();
+        assert!(read > 0 && read < 2500, "part of the layer is read: {read}");
+        (s, layer, read)
+    };
+    // Before any view is drawn, as on the command line: no polygon is read, so no point is made,
+    // and the run says so.
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+    let layer = s.map().layers[0].id;
+    let (points, said) = simulate(&mut s, layer);
+    assert_eq!(points, 0, "nothing is read before a view is drawn");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("only 0 of its 2500 features read for the view were analyzed") && said[0].contains("layer.loadAll"),
+        "{said:?}"
+    );
+    let (mut s, layer, read) = open();
+    let (points, said) = simulate(&mut s, layer);
+    assert_eq!(points, read as u64, "a point in each polygon read for the view");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("streamedsimulation")
+            && said[0].contains(&format!("only {read} of its 2500 features read for the view were analyzed"))
+            && said[0].contains("layer.loadAll"),
+        "{said:?}"
+    );
+    // A selection is of polygons the layer holds: the run is on all of them, and says nothing.
+    s.map_mut().layer_mut(layer).unwrap().selection = vec![0];
+    let (points, said) = simulate(&mut s, layer);
+    assert_eq!((points, said.len()), (1, 0), "{said:?}");
+    s.map_mut().layer_mut(layer).unwrap().selection.clear();
+    // All of it read for the view, or loaded whole: nothing said.
+    let v = view_of(&mut s, rustgis_geom::Extent::new(-180.0, -80.0, 180.0, 80.0));
+    crate::render::render_png(s.map_mut(), &v).unwrap();
+    assert_eq!(s.map().layer(layer).unwrap().dataset.features.len(), 2500);
+    for loaded in [false, true] {
+        if loaded {
+            s.run("layer.loadAll", &json!({"layer": layer})).unwrap();
+        }
+        let (points, said) = simulate(&mut s, layer);
+        assert_eq!((points, said.len()), (2500, 0), "loaded {loaded}: {said:?}");
+    }
+    // With a definition query the notice is the one for filtered rows, as Exploratory Analysis gives it.
+    let (mut s, layer, _) = open();
+    s.run("layer.definitionQuery", &json!({"layer": layer, "where": "i >= 0"})).unwrap();
+    let (_, said) = simulate(&mut s, layer);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("read for the view were considered") && said[0].contains("layer.loadAll"), "{said:?}");
 }
 
 /// Select By Attributes on a layer read in place tried the clause on the part read for the view
@@ -18905,6 +20105,25 @@ fn a_refused_edit_of_a_streamed_layer_says_why() {
             assert!(said.iter().all(|x| x.error), "{id}: {said:?}");
         }
     }
+    let _ = std::fs::remove_file(path);
+}
+
+/// Delete takes the features selected, whichever layer is active: a layer read in place that is
+/// active, with nothing selected in it, doesn't stop the delete of another's (#5405).
+#[test]
+fn a_streamed_active_layer_does_not_stop_a_delete_in_another() {
+    use rustgis_data::{Coord, Dataset, Geometry, GeometryType};
+    let path = grid_fgb("active", 20);
+    let mut s = Session::new(Project::default());
+    let mut d = Dataset::new("other", GeometryType::Point, vec![]);
+    d.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![]);
+    let other = s.map_mut().add_dataset(d);
+    let r = s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+    let streamed = r["layer"].as_u64().unwrap() as u32;
+    s.active_layer = Some(streamed);
+    s.map_mut().layer_mut(other).unwrap().selection = vec![0];
+    assert_eq!(s.run("edit.delete", &Value::Null), Ok(json!({"deleted": 1})));
+    assert!(s.map().layer(other).unwrap().dataset.features.is_empty());
     let _ = std::fs::remove_file(path);
 }
 
@@ -20315,7 +21534,7 @@ fn stac_add_mosaic_makes_one_layer_from_a_list_of_tiles() {
     let depth = s.undo_depth();
     s.run("stac.addMosaic", &json!({"path": list, "name": "Area"})).unwrap();
     let layer = s.map().layer_by_name("Area").and_then(|l| l.raster.as_ref()).unwrap();
-    let data = layer.data.as_ref().unwrap();
+    let data = layer.preview_ok("test fixture").unwrap();
     assert_eq!((data.width, data.height, data.overview), (8, 4, None));
     assert_eq!(layer.path.as_deref(), list.to_str());
     assert_eq!(layer.subdataset, None);
@@ -20330,7 +21549,7 @@ fn stac_add_mosaic_makes_one_layer_from_a_list_of_tiles() {
     let mut t = Session::new(Project::default());
     t.run("project.open", &json!({"path": project})).unwrap();
     let again = t.map().layer_by_name("Area").and_then(|l| l.raster.as_ref()).unwrap();
-    let again = again.data.as_ref().unwrap();
+    let again = again.preview_ok("test fixture").unwrap();
     assert_eq!((again.width, again.height, again.value(0, 6, 1)), (8, 4, Some(2.0)));
     s.run("edit.undo", &Value::Null).unwrap();
     assert!(s.map().layer_by_name("Area").is_none());
@@ -20750,7 +21969,7 @@ fn jpeg2000_from_a_web_address() {
     let l = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap();
     assert_eq!(l.name, "TCI");
     let rl = l.raster.as_ref().unwrap();
-    let data = rl.data.as_ref().unwrap();
+    let data = rl.preview_ok("test fixture").unwrap();
     assert_eq!((data.width, data.height, data.georeferenced), (4, 3, true));
     let e = data.extent();
     assert!((e.min_x - 10.0).abs() < 1e-6 && (e.max_y - 41.5).abs() < 1e-6, "{e:?}");
@@ -20760,7 +21979,7 @@ fn jpeg2000_from_a_web_address() {
     // The same file from an endpoint with no extension: named by its contents, converted alike.
     let r = s.run("layer.addUrl", &json!({"url": format!("{base}/api/tile")})).unwrap();
     let rl = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap();
-    let raster = rl.data.as_ref().unwrap();
+    let raster = rl.preview_ok("test fixture").unwrap();
     assert_eq!((raster.width, raster.height, raster.georeferenced), (4, 3, true));
     assert_eq!(rl.file_name.as_deref(), Some("tile.tif"));
     assert!(rl.embedded.is_some() && rl.path.is_none());
@@ -20768,7 +21987,7 @@ fn jpeg2000_from_a_web_address() {
         let mut upload = Session::new(Project::default());
         let r = upload.run("layer.addDataBytes", &json!({"fileName": file_name, "data": uploaded})).unwrap();
         let rl = upload.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap();
-        let raster = rl.data.as_ref().unwrap();
+        let raster = rl.preview_ok("test fixture").unwrap();
         assert_eq!((raster.width, raster.height, raster.georeferenced), (4, 3, true));
         let e = raster.extent();
         assert!((e.min_x - 10.0).abs() < 1e-6 && (e.max_y - 41.5).abs() < 1e-6, "{e:?}");
@@ -21100,7 +22319,7 @@ fn a_raster_read_through_gdal_is_in_physical_units() {
     let path = img.display().to_string();
     let values = |s: &Session, name: &str| {
         let r = s.map().layer_by_name(name).and_then(|l| l.raster.clone()).unwrap();
-        let d = r.data.unwrap();
+        let d = r.preview_ok("test fixture").cloned().unwrap();
         (r.scaled, d.data_type.clone(), d.bands[0].data.clone())
     };
     let mut s = Session::new(Project::default());
@@ -21115,7 +22334,7 @@ fn a_raster_read_through_gdal_is_in_physical_units() {
 
 /// A city model through Add Data on the desktop is read on a thread of its own, and the command
 /// takes that read: the same layers and notices as when it reads as it runs, with a layer picked
-/// and a coordinate system given too. A CityJSON `.json` with options given reads as it runs.
+/// and a coordinate system given too.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn city_models_are_read_ahead_as_they_read_inline() {
@@ -21148,7 +22367,7 @@ fn city_models_are_read_ahead_as_they_read_inline() {
         "CityObjects": {"a": surface("Bridge"), "b": surface("Road")},
     })
     .to_string();
-    let files = [("model.gml", gml.clone()), ("model.xml", gml), ("model.city.json", cityjson.clone())];
+    let files = [("model.gml", gml.clone()), ("model.xml", gml), ("model.city.json", cityjson.clone()), ("model.json", cityjson)];
     // What a session holds after Add Data: its layers' names and features, and what it said.
     let outcome = |s: &Session, mark: u64| {
         let layers: Vec<(String, usize)> = s.map().layers.iter().map(|l| (l.name.clone(), l.dataset.features.len())).collect();
@@ -21183,12 +22402,7 @@ fn city_models_are_read_ahead_as_they_read_inline() {
             assert_eq!(got, expected, "{name} {options}");
         }
     }
-    // A CityJSON model named .json with a coordinate system given is read as the command runs.
-    let json_path = dir.join("model.json");
-    std::fs::write(&json_path, &cityjson).unwrap();
     let mut s = Session::new(Project::default());
-    let p = json!({"path": json_path.display().to_string(), "crs": "EPSG:28992"});
-    assert!(!crate::cmd::reads::read_ahead(&mut s, "layer.addData", &p).unwrap().reads());
     // Other GML is read ahead too, so a large file takes the size read into memory; other XML is read as
     // the command runs.
     let collection = r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml"/>"#;
@@ -21378,20 +22592,20 @@ fn tool_result_reports_classified_attribute_loss() {
         for extra in [false, true] {
             let mut s = Session::new(Project::default());
             let mut ds = Dataset::new("Sites", GeometryType::Point, Vec::new());
-            ds.features = vec![Feature {
-                id: 1,
-                geometry: Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))),
-                attrs: if extra { vec![FieldValue::Int(7)] } else { Vec::new() },
-            }]
+            ds.features = vec![Feature::new(
+                1,
+                Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))),
+                if extra { vec![FieldValue::Int(7)] } else { Vec::new() },
+            )]
             .into();
             if batch {
                 let mut second = ds.clone();
                 second.name = "More sites".into();
-                second.features.push_row(Feature {
-                    id: 2,
-                    geometry: Some(Geometry::Point(rustgis_geom::Coord::new(2.0, 3.0))),
-                    attrs: if extra { vec![FieldValue::Int(8)] } else { Vec::new() },
-                });
+                second.features.push_row(Feature::new(
+                    2,
+                    Some(Geometry::Point(rustgis_geom::Coord::new(2.0, 3.0))),
+                    if extra { vec![FieldValue::Int(8)] } else { Vec::new() },
+                ));
                 s.map_mut().add_dataset(second);
             }
             s.map_mut().add_dataset(ds);
@@ -21887,7 +23101,7 @@ fn a_service_query_added_by_address_is_read_in_pages_without_the_app() {
     let blocks = "/arcgis/rest/services/B/MapServer/0";
     let page = |offset: u32| format!("{blocks}/query?{q}&resultOffset={offset}&resultRecordCount=2&orderByFields=OBJECTID");
     let square = json!({"type": "esriSMS", "style": "esriSMSSquare", "color": [230, 0, 0, 255], "size": 10});
-    let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "advancedQueryCapabilities": {"supportsPagination": true},
+    let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true},
         "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}], "drawingInfo": {"renderer": {"type": "simple", "symbol": square}}})
     .to_string();
     let server = Server::new(vec![
@@ -21938,7 +23152,7 @@ fn a_query_added_by_address_reads_every_page_when_asked_and_says_so_when_not() {
     let q = "where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson";
     let blocks = "/arcgis/rest/services/B/MapServer/0";
     let page = |offset: u32| format!("{blocks}/query?{q}&resultOffset={offset}&resultRecordCount=2&orderByFields=OBJECTID");
-    let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "advancedQueryCapabilities": {"supportsPagination": true},
+    let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true},
         "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}]})
     .to_string();
     let server = Server::new(vec![
@@ -22072,7 +23286,7 @@ fn arcgis_layer_read_in_protocol_buffer_pages() {
         format!("{}/query?{q}&f=geojson&resultOffset={offset}&resultRecordCount=2&orderByFields=OBJECTID", layer(id))
     };
     let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "supportedQueryFormats": "JSON, geoJSON, PBF",
-        "advancedQueryCapabilities": {"supportsPagination": true}, "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}]})
+        "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true}, "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}]})
     .to_string();
     let server = Server::new(vec![
         Route::new(&layer(0), &described),
@@ -22142,7 +23356,7 @@ fn an_arcgis_layer_comes_in_with_its_services_symbology() {
     let layer = |id: u32| format!("/arcgis/rest/services/S/MapServer/{id}");
     let page = |id: u32| format!("{}/query?{q}&f=geojson&resultOffset=0&resultRecordCount=2&orderByFields=OBJECTID", layer(id));
     let described = |drawing: Value| {
-        json!({"currentVersion": 11.5, "maxRecordCount": 2, "advancedQueryCapabilities": {"supportsPagination": true},
+        json!({"currentVersion": 11.5, "maxRecordCount": 2, "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true},
             "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}], "drawingInfo": drawing})
         .to_string()
     };
@@ -22253,7 +23467,7 @@ fn arcgis_description_past_its_cap_leaves_the_query_as_it_is() {
     use ogc_server::{Route, Server, arcgis_page};
     let layer = "/arcgis/rest/services/P/MapServer/1";
     // A layer that pages, padded past the cap: read, it would be asked for in pages.
-    let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "advancedQueryCapabilities": {"supportsPagination": true},
+    let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true},
         "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}], "description": "x".repeat(rustgis_data::ogc::DESCRIPTION_MAX)})
     .to_string();
     let server = Server::new(vec![Route::new(&format!("{layer}/query"), &arcgis_page(&[0, 1], false)), Route::new(layer, &described)]);
@@ -22525,7 +23739,7 @@ fn a_wcs_coverage_is_in_physical_units_unless_asked_not_to_be() {
         }
         let r = s.run("service.add", &p).unwrap();
         let l = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.clone().unwrap();
-        (l.scaled, l.data.unwrap().data_type.clone())
+        (l.scaled, l.preview_ok("test fixture").cloned().unwrap().data_type.clone())
     };
     assert_eq!(added(&mut s, json!({})), (true, "Float32".to_string()));
     assert_eq!(added(&mut s, json!({"scaled": false})), (false, "UInt8".to_string()));
@@ -23077,7 +24291,7 @@ fn geopackage_raster_add_list_mixed_raster_only_and_reopen() {
     let id = added["layer"].as_u64().unwrap() as u32;
     let layer = s.map().layer(id).unwrap();
     let rl = layer.raster.as_ref().expect("relevo should open as a raster layer");
-    let r = rl.data.as_ref().unwrap();
+    let r = rl.preview_ok("test fixture").unwrap();
     assert_eq!((r.width, r.height, r.band_count()), (4, 4, 1));
     assert_eq!(r.value(0, 0, 0), Some(512.25));
     assert_eq!(r.value(0, 1, 0), None);
@@ -23089,7 +24303,7 @@ fn geopackage_raster_add_list_mixed_raster_only_and_reopen() {
     let reopened_rl = reopened.maps[0].layers[0].raster.as_mut().unwrap();
     assert!(reopened_rl.data.is_none());
     reopened_rl.reload().unwrap();
-    let reloaded = reopened_rl.data.as_ref().unwrap();
+    let reloaded = reopened_rl.preview_ok("test fixture").unwrap();
     assert_eq!((reloaded.width, reloaded.height), (4, 4));
     assert_eq!(reloaded.value(0, 0, 0), Some(512.25));
     assert_eq!(reloaded.value(0, 1, 0), None);
@@ -23115,7 +24329,7 @@ fn geopackage_raster_add_list_mixed_raster_only_and_reopen() {
     let mut reopened_bytes: Project = serde_json::from_str(&saved_bytes).unwrap();
     let emb_rl = reopened_bytes.maps[0].layers[0].raster.as_mut().unwrap();
     emb_rl.reload().unwrap();
-    assert_eq!(emb_rl.data.as_ref().unwrap().value(0, 0, 0), Some(512.25));
+    assert_eq!(emb_rl.preview_ok("test fixture").unwrap().value(0, 0, 0), Some(512.25));
 
     // 2. Mixed GeoPackage (feature table + raster table)
     let mixed = dir.join("mixed_raster.gpkg");
@@ -23178,7 +24392,7 @@ fn geopackage_rasters_are_read_ahead_and_unreadable_ones_said_once() {
     let read = ahead.run(&Control::new()).unwrap();
     crate::cmd::reads::read_land(&mut s, read).unwrap();
     assert!(s.read_ahead.is_none(), "the read was taken");
-    let r = s.map().layers[0].raster.as_ref().and_then(|rl| rl.data.as_ref()).unwrap();
+    let r = s.map().layers[0].raster.as_ref().and_then(|rl| rl.preview_ok("test fixture")).unwrap();
     assert_eq!(r.value(0, 0, 0), Some(512.25));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -23440,7 +24654,7 @@ fn geopackage_raster_fixture_reopens() {
     let rl = project.maps[0].layers[0].raster.as_mut().unwrap();
     assert_eq!(rl.subdataset.as_deref(), Some("relevo"));
     rl.reload().unwrap();
-    let r = rl.data.as_ref().unwrap();
+    let r = rl.preview_ok("test fixture").unwrap();
     assert_eq!((r.width, r.height, r.value(0, 0, 0), r.value(0, 1, 0)), (4, 4, Some(512.25), None));
 }
 
@@ -23521,7 +24735,7 @@ fn geopackage_scaled_notice_depends_on_raster_or_vector_layers() {
     let said = scaled_notices(&s, mark);
     assert!(said.len() == 1 && said[0].text == SCALED_GPKG && said[0].loss().is_none() && said[0].localized.is_some(), "{said:?}");
     let id = out["layer"].as_u64().unwrap() as u32;
-    let r = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let r = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!((r.value(0, 0, 0), r.value(0, 1, 0), r.value(0, 2, 0)), (Some(100.0), Some(100.5), Some(101.0)));
 
     let mark = s.notice_mark();
@@ -23611,7 +24825,7 @@ fn geopackage_scaled_notice_depends_on_raster_or_vector_layers() {
     let out = s.run("layer.addData", &json!({"path": tiles_gpkg, "scaled": false, "qgisStyle": false})).unwrap();
     assert!(scaled_notices(&s, mark).is_empty());
     let id = out["layer"].as_u64().unwrap() as u32;
-    let r = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let r = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!((r.band_count(), r.value(0, 0, 0), r.value(1, 0, 0)), (4, Some(20.0), Some(80.0)));
 
     let mark = s.notice_mark();
@@ -23658,6 +24872,26 @@ fn geopackage_scaled_notice_depends_on_raster_or_vector_layers() {
     s.run("layer.addData", &json!({"path": tiles_and_coverage_gpkg, "layer": "r_scaled", "scaled": false, "qgisStyle": false})).unwrap();
     let said = scaled_notices(&s, mark);
     assert!(said.len() == 1 && said[0].text == SCALED_GPKG, "{said:?}");
+
+    // 7. A raster table that can't be read: its own notice says so, and nothing says the file has
+    // no raster bands.
+    let unreadable_gpkg = dir.join("unreadable.gpkg");
+    writer.run("share.exportLayer", &json!({"layer": "Cities", "path": unreadable_gpkg, "tableName": "cities"})).unwrap();
+    rusqlite::Connection::open(&unreadable_gpkg)
+        .unwrap()
+        .execute_batch("INSERT INTO gpkg_contents (table_name, data_type) VALUES ('broken', 'tiles');")
+        .unwrap();
+    let unreadable_b64 = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&unreadable_gpkg).unwrap());
+    for (command, params) in [
+        ("layer.addData", json!({"path": unreadable_gpkg, "scaled": false, "qgisStyle": false})),
+        ("layer.addDataBytes", json!({"fileName": "unreadable.gpkg", "data": unreadable_b64, "scaled": true})),
+    ] {
+        let mark = s.notice_mark();
+        s.run(command, &params).unwrap();
+        assert!(s.notices_since(mark).iter().any(|n| n.text.contains("1 raster table(s) not added: 'broken'")), "{command}");
+        let said = scaled_notices(&s, mark);
+        assert!(said.is_empty(), "{command}: {said:?}");
+    }
 }
 
 fn area_review_fixture() -> (Session, u32) {
@@ -24434,8 +25668,9 @@ fn csv_and_gpx_exports_say_what_they_leave_out() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A layer whose Z values were dropped on import says so when added, read whole or in place, and
-/// again when exported or converted; a 2D layer's export says nothing of it.
+/// A layer whose Z or M values were dropped on import says so when added, and again when exported
+/// or converted: a GeoJSON number past the height, which itself is kept, read whole or in place. A
+/// 2D layer's export says nothing of it.
 #[test]
 fn dropped_z_values_are_said_on_import_and_export() {
     let dir = std::env::temp_dir().join(format!("rustgis-engine-zm-{}", std::process::id()));
@@ -24443,7 +25678,7 @@ fn dropped_z_values_are_said_on_import_and_export() {
     let src = dir.join("wells.geojson");
     std::fs::write(
         &src,
-        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2,30]}}]}"#,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2,30,7]}}]}"#,
     )
     .unwrap();
     isolate_plugins();
@@ -24451,13 +25686,16 @@ fn dropped_z_values_are_said_on_import_and_export() {
     for stream in [false, true] {
         let mark = s.notice_mark();
         let id = s.run("layer.addData", &json!({"path": src, "stream": stream})).unwrap()["layer"].as_u64().unwrap();
-        assert!(s.notices_since(mark).iter().any(|n| n.text.contains("Z or M values")), "stream {stream}: {:?}", s.notices_since(mark));
+        let what = "more numbers than x, y and a height";
+        assert!(s.notices_since(mark).iter().any(|n| n.text.contains(what)), "stream {stream}: {:?}", s.notices_since(mark));
         let said = |s: &Session, mark, path: &std::path::Path| {
-            let notes: Vec<_> = s.notices_since(mark).iter().filter(|n| n.text.contains("Z or M")).map(|n| &n.text).collect();
+            // Heights kept but not written to WKT are said beside it, as another loss.
+            let lost = |n: &&crate::Notice| (n.text.contains("Z or M") || n.text.contains(what)) && !n.text.contains("are left out");
+            let notes: Vec<_> = s.notices_since(mark).iter().filter(lost).map(|n| &n.text).collect();
             let loss = if stream {
-                format!("wells: {}", rustgis_data::zm_note(Some(1)))
+                "wells: 1 feature had a position with more numbers than x, y and a height, or a height that isn't a number, which were dropped: GeoJSON doesn't say what they are"
             } else {
-                "its geometry has no Z or M values, which were dropped when wells was read".into()
+                "its geometry lacks the Z or M values that were dropped when wells was read"
             };
             assert_eq!(notes, [&format!("{}: {loss}", path.display())], "stream {stream}");
         };
@@ -24468,7 +25706,7 @@ fn dropped_z_values_are_said_on_import_and_export() {
             let mark = s.notice_mark();
             s.run("share.exportLayer", &json!({"layer": id, "path": out})).unwrap();
             said(&s, mark, &out);
-            assert!(std::fs::read_to_string(&out).unwrap().contains("[1.0,2.0]"));
+            assert!(std::fs::read_to_string(&out).unwrap().contains("[1.0,2.0,30.0]"));
         }
         let converted = dir.join(format!("converted-{stream}.csv"));
         let mark = s.notice_mark();
@@ -24482,9 +25720,9 @@ fn dropped_z_values_are_said_on_import_and_export() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A standalone table can hold geometry whose Z values were dropped when it was read (a plugin's
+/// A standalone table can hold geometry whose measures were dropped when it was read (a plugin's
 /// output, a project file): exporting it says so, to every format, once the file is written, as
-/// `share.exportLayer` does. A table read without Z, and a write that fails, say nothing of it.
+/// `share.exportLayer` does. A table read without them, and a write that fails, say nothing of it.
 #[test]
 fn exporting_a_table_says_its_dropped_z_values() {
     let dir = std::env::temp_dir().join(format!("rustgis-engine-table-zm-{}", std::process::id()));
@@ -24493,13 +25731,13 @@ fn exporting_a_table_says_its_dropped_z_values() {
     let src = dir.join("source").join("wells.geojson");
     std::fs::write(
         &src,
-        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"depth":30},"geometry":{"type":"Point","coordinates":[1,2,30]}}]}"#,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"depth":30},"geometry":{"type":"Point","coordinates":[1,2,null,30]}}]}"#,
     )
     .unwrap();
     isolate_plugins();
     let mut s = Session::new(Project::default());
     let (wells, report) = rustgis_data::io::read_path(&src).unwrap();
-    assert!(wells.zm_dropped && report.messages.iter().any(|m| m.contains("Z or M")), "premise: the reader dropped Z");
+    assert!(wells.zm_dropped && report.messages.iter().any(|m| m.contains("more numbers")), "premise: the reader dropped them");
     s.project.add_table(wells);
     let said = |s: &Session, mark| -> Vec<String> {
         s.notices_since(mark).iter().filter(|n| n.text.contains("Z or M")).map(|n| n.text.clone()).collect()
@@ -24508,7 +25746,11 @@ fn exporting_a_table_says_its_dropped_z_values() {
         let out = dir.join(format!("wells.{ext}")).display().to_string();
         let mark = s.notice_mark();
         s.run("share.exportTable", &json!({"table": "wells", "path": out})).unwrap();
-        assert_eq!(said(&s, mark), [format!("{out}: its geometry has no Z or M values, which were dropped when wells was read")], ".{ext}");
+        assert_eq!(
+            said(&s, mark),
+            [format!("{out}: its geometry lacks the Z or M values that were dropped when wells was read")],
+            ".{ext}"
+        );
     }
     // The file holds x and y only.
     assert!(std::fs::read_to_string(dir.join("wells.geojson")).unwrap().contains("[1.0,2.0]"));
@@ -24529,7 +25771,7 @@ fn exporting_a_table_says_its_dropped_z_values() {
     let out = dir.join("opened.geojson").display().to_string();
     let mark = t.notice_mark();
     t.run("share.exportTable", &json!({"table": "wells", "path": out})).unwrap();
-    assert_eq!(said(&t, mark), [format!("{out}: its geometry has no Z or M values, which were dropped when wells was read")]);
+    assert_eq!(said(&t, mark), [format!("{out}: its geometry lacks the Z or M values that were dropped when wells was read")]);
     // A write that fails says nothing of what the file would have lacked.
     let missing = dir.join("missing").join("wells.geojson").display().to_string();
     let mark = s.notice_mark();
@@ -24868,7 +26110,10 @@ fn projection_review_zarr_parameters_report_the_formula_choice() {
                 .run("layer.addZarr", &json!({"path":path,"variable":"t","index":{"time":0},"crs":definition,"time":following}))
                 .unwrap();
             let layer = session.map().layer(result["layer"].as_u64().unwrap() as u32).unwrap();
-            assert_eq!(layer.raster.as_ref().unwrap().data.as_ref().unwrap().crs, rustgis_data::raster::Crs::parse(definition).unwrap());
+            assert_eq!(
+                layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap().crs,
+                rustgis_data::raster::Crs::parse(definition).unwrap()
+            );
             assert_eq!(
                 session.notices.iter().filter(|notice| notice.text.contains("EPSG method 1028")).count(),
                 expected,
@@ -25120,7 +26365,7 @@ fn geocoding_places_and_addresses() {
     let refusing = format!("{}/missing", serve(ANSWER, 2));
     let e = s.run("layer.geocode", &json!({"table": "sites", "address": ["street", "city"], "url": refusing})).unwrap_err();
     assert!(e.contains("none of the addresses"), "{e}");
-    assert!(s.notices.iter().any(|n| n.error && n.text.contains("2 addresses couldn't be looked up")));
+    assert!(s.notices.iter().any(|n| n.error && n.text.contains("2 addresses couldn't be looked up (5 Av. Anatole, Paris: ")));
     // A public server takes a hundred addresses a run.
     let g = Geocoder::new(None, None).unwrap();
     assert!(crate::cmd::geocode::check_batch(&g, 101).unwrap_err().contains("100"));
@@ -25284,10 +26529,16 @@ fn geocoding_skips_addresses_too_long_for_the_server() {
     let r = s
         .run("layer.geocode", &json!({"table": "lang", "address": "address", "provider": "locatieserver", "url": format!("{base}/free")}))
         .unwrap();
-    assert_eq!((r["matched"].as_u64(), r["unmatched"].as_u64()), (Some(1), Some(6)), "{r}");
+    assert_eq!((r["matched"].as_u64(), r["unmatched"].as_u64(), r["failed"].as_u64()), (Some(1), Some(0), Some(6)), "{r}");
+    let ds = &s.map().layer_by_name("lang (geocoded)").unwrap().dataset;
+    let status = ds.field_index("match_status").unwrap();
+    assert_eq!((ds.value(0, status).to_string(), ds.value(6, status).to_string()), ("failed".into(), "matched".into()));
     let failed: Vec<_> = s.notices.iter().filter(|n| n.text.contains("couldn't be looked up")).map(|n| n.text.clone()).collect();
     assert_eq!(failed.len(), 1, "{failed:?}");
-    assert!(failed[0].starts_with("6 addresses") && failed[0].contains("401 characters"), "{failed:?}");
+    assert!(
+        failed[0].starts_with("6 addresses") && failed[0].contains("(ffff") && failed[0].contains("f…: a query of 401 characters"),
+        "{failed:?}"
+    );
     // Only the address that fits was sent.
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
@@ -25654,7 +26905,7 @@ fn a_static_collection_by_date_as_a_data_cube() {
     // read through the slope. Pixel (x, y) stores (x + y) % 256, the same at every date.
     let t = s.run("cube.reduce", &json!({"url": url, "collection": "jaxa.cube", "asset": "V", "bbox": [10, 45, 11, 46], "start": "2024-04-01", "end": "2024-06-30", "stat": "mean"})).unwrap();
     let id = t["layers"][0].as_u64().or(t["layer"].as_u64()).unwrap() as u32;
-    let data = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let data = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     let at = |x: usize, y: usize| data.bands[0].data[y * data.width as usize + x];
     assert!(at(2, 3).is_nan(), "(2 + 3) is the code: {}", at(2, 3));
     assert_eq!(at(3, 3), 3.0, "6 through the slope");
@@ -26377,7 +27628,7 @@ fn a_trend_over_a_stac_collection() {
     let run = |s: &mut Session, p: &Value| {
         let r = s.run("cube.trend", p).unwrap();
         let ids: Vec<u32> = r["layers"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
-        let raster = |id: u32| s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+        let raster = |id: u32| s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
         (r["dates"].as_u64(), ids.iter().map(|id| raster(*id)).collect::<Vec<_>>())
     };
     let (n, whole) = run(&mut s, &params);
@@ -26456,7 +27707,15 @@ fn a_trend_over_a_stac_collection() {
     let mut mean = json!({"url": api, "collection": "mod", "asset": "NDVI", "bbox": [10, 45, 11, 46], "start": "2024-01-01", "end": "2024-03", "stat": "mean"});
     let summary = |s: &mut Session, p: &Value| {
         let r = s.run("cube.reduce", p).unwrap();
-        s.map().layer(r["layers"][0].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap()
+        s.map()
+            .layer(r["layers"][0].as_u64().unwrap() as u32)
+            .unwrap()
+            .raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .cloned()
+            .unwrap()
     };
     // Every key a summary of a collection takes is read, none said to be ignored.
     let mark = s.notice_mark();
@@ -26591,7 +27850,7 @@ fn cloud_optimised_geotiffs_are_read_in_place() {
     let l = s.map().layers.iter().find(|l| l.name == "scene").unwrap().clone();
     let rl = l.raster.as_ref().unwrap();
     assert!(rl.in_place && rl.path.as_deref() == Some(&*format!("{base}/scene.tif")));
-    let d = rl.data.as_ref().unwrap();
+    let d = rl.preview_ok("test fixture").unwrap();
     assert_eq!((d.width, d.overview), (1024, Some((2048, 2048))));
     assert!(d.bands[0].stats.count > 0 && d.bands[0].stats.max > 200.0);
     // Framed on the file: 10–11° E, 45–46° N.
@@ -26756,7 +28015,7 @@ fn cog_layers_are_rasters_with_the_same_defaults_as_local_files() {
         let id = r["layer"].as_u64().unwrap() as u32;
         let rl = s.map().layer(id).and_then(|l| l.raster.clone()).unwrap();
         assert!(rl.in_place, "{name}");
-        assert_eq!(rl.data.as_ref().map(|d| d.band_count()), Some(bands), "{name}");
+        assert_eq!(rl.preview_ok("test fixture").map(|d| d.band_count()), Some(bands), "{name}");
         match renderer {
             Some(want) => assert_eq!(rl.style.renderer, want, "{name}"),
             None => assert!(matches!(rl.style.renderer, RasterRenderer::Stretch { band: 0, .. }), "{name}: {:?}", rl.style.renderer),
@@ -27144,7 +28403,7 @@ fn an_overview_of_more_tiles_than_the_fetch_queue_holds_lands() {
     s.run("layer.addUrl", &json!({"url": format!("{base}/flat.tif"), "name": "Flat"})).unwrap();
     let rl = s.map().layer_by_name("Flat").and_then(|l| l.raster.as_ref()).unwrap();
     assert!(rl.in_place);
-    let d = rl.data.as_ref().unwrap();
+    let d = rl.preview_ok("test fixture").unwrap();
     assert_eq!((d.width, d.height), (1024, 1024));
     // Every tile, not a stand-in: pixel (x, y) of band 0 is (x + y) % 256.
     let at = |x: u32, y: u32| d.bands[0].data[(y * d.width + x) as usize];
@@ -27207,7 +28466,7 @@ fn a_palette_overview_under_a_grey_full_image_is_read_grey_as_the_full_image_is(
     let mut s = Session::new(Project::default());
     s.run("layer.addUrl", &json!({"url": format!("{base}/stray.tif"), "name": "Stray"})).unwrap();
     let rl = s.map().layer_by_name("Stray").and_then(|l| l.raster.as_ref()).unwrap();
-    let d = rl.data.as_ref().unwrap();
+    let d = rl.preview_ok("test fixture").unwrap();
     assert_eq!((d.width, d.overview), (1024, Some((4096, 4096))), "the overview held");
     assert!(matches!(rl.style.renderer, RasterRenderer::Stretch { band: 0, .. }), "{:?}", rl.style.renderer);
     assert!(!s.notices.iter().any(|n| n.text.contains("colour table")), "{:?}", s.notices);
@@ -27325,7 +28584,7 @@ fn a_cog_added_before_its_header_is_in_says_it_is_being_read() {
         s.notice_landed_rasters();
     }
     let rl = layer(&s);
-    assert_eq!(rl.data.as_ref().map(|d| (d.width, d.band_count())), Some((512, 1)), "{:?}", rl.error);
+    assert_eq!(rl.preview_ok("test fixture").map(|d| (d.width, d.band_count())), Some((512, 1)), "{:?}", rl.error);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -27539,6 +28798,8 @@ fn cancel_stops_a_cogs_overview_after_tile_requests_start() {
     gate.1.notify_all();
     let error = rl.wait_for_overview().unwrap_err();
     assert!(error.contains("cancelled"), "{error}");
+    // The wait ends at the Cancel (#4777): the requests in flight finish after it.
+    crate::render::rustgis_tiles::cache::wait(std::time::Duration::from_secs(30));
     let tile_bytes = sent.load(Ordering::Relaxed);
     assert!(tile_bytes > 0, "in-flight tile requests should finish");
     // First batch is 256 tiles (262,144 bytes); the second batch (remaining 144 tiles, 409,600 total) must not be fetched.
@@ -27706,7 +28967,7 @@ fn a_cog_added_without_waiting_lands_as_the_map_draws() {
         draw(&mut s);
     }
     let rl = layer(&s, "Scene");
-    assert_eq!(rl.data.as_ref().map(|d| (d.width, d.height)), Some((512, 512)), "{:?}", rl.error);
+    assert_eq!(rl.preview_ok("test fixture").map(|d| (d.width, d.height)), Some((512, 512)), "{:?}", rl.error);
     // One whose header reads (the first request) but whose tiles can't be is added, and says so
     // once its read fails.
     let (broken, _) = serve_refusing_from(rustgis_data::raster::cog::example(512, 256), 2);
@@ -27774,7 +29035,7 @@ fn binding_a_connection_reads_its_in_place_rasters_together() {
     t.run("project.openText", &json!({"text": text})).unwrap();
     for (name, width) in [("A", 512), ("B", 256)] {
         let rl = t.map().layer_by_name(name).and_then(|l| l.raster.clone()).unwrap();
-        assert_eq!(rl.data.as_ref().map(|d| d.width), Some(width), "{name}: {:?}", rl.error);
+        assert_eq!(rl.preview_ok("test fixture").map(|d| d.width), Some(width), "{name}: {:?}", rl.error);
     }
     assert!(start.elapsed() < Duration::from_secs(60), "read one after the other: {:?}", start.elapsed());
     t.run("connection.remove", &json!({"id": "Together"})).unwrap();
@@ -27828,7 +29089,7 @@ fn a_connection_chosen_without_waiting_counts_its_in_place_rasters_as_reading() 
         t.notice_landed_rasters();
     }
     for (name, width) in [("A", 512), ("B", 256)] {
-        assert_eq!(layer(&t, name).data.as_ref().map(|d| d.width), Some(width), "{name}: {:?}", layer(&t, name).error);
+        assert_eq!(layer(&t, name).preview_ok("test fixture").map(|d| d.width), Some(width), "{name}: {:?}", layer(&t, name).error);
     }
     t.run("connection.remove", &json!({"id": id})).unwrap();
     // Waiting, the choice answers once the overviews are in.
@@ -27930,7 +29191,7 @@ fn a_project_an_older_rustgis_saved_again_reads_its_cog_in_place() {
     s.run("project.openText", &json!({"text": text.to_string()})).unwrap();
     let rl = s.map().layer_by_name("Scene").and_then(|l| l.raster.clone()).unwrap();
     assert!(rl.in_place && rl.error.is_none(), "{:?}", rl.error);
-    assert_eq!(rl.data.as_ref().map(|d| d.width), Some(512));
+    assert_eq!(rl.preview_ok("test fixture").map(|d| d.width), Some(512));
 }
 
 /// In-place COGs retain header losses and what applying GDAL metadata leaves out (#1812).
@@ -27951,7 +29212,7 @@ fn in_place_cog_metadata_losses_are_preserved_and_said_once() {
         let (base, _) = serve_ranges(file);
         let mut s = Session::new(Project::default());
         s.run("layer.addUrl", &json!({"url": format!("{base}/metadata.tif")})).unwrap();
-        let data = s.map().layers.iter().find_map(|l| l.raster.as_ref()?.data.as_ref()).unwrap();
+        let data = s.map().layers.iter().find_map(|l| l.raster.as_ref()?.preview_ok("test fixture")).unwrap();
         assert_eq!(data.lost.len(), expected.len(), "{:?}", data.lost);
         for message in expected {
             assert!(data.lost.iter().any(|l| l.contains(message)), "{:?}", data.lost);
@@ -28142,7 +29403,7 @@ fn a_raster_added_by_path_is_in_physical_units() {
     let mut s = Session::new(Project::default());
     let pixels = |s: &Session, name: &str| {
         let r = s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap();
-        let d = r.data.clone().unwrap();
+        let d = r.preview_ok("test fixture").cloned().unwrap();
         (r.scaled, d.data_type.clone(), d.bands[0].data.clone())
     };
     let mark = s.notice_mark();
@@ -28193,6 +29454,305 @@ fn a_raster_added_by_path_is_in_physical_units() {
     assert!(s.map().layer_by_name("stored").is_none());
 }
 
+/// `raster.scaled` reads a raster layer again with its band's scale applied or as stored (#3954):
+/// both ways, with Undo, Redo and a project saved and opened again; a style that names values is
+/// kept and said so; with nothing to switch, or a source that lost its scale, the layer is left.
+#[test]
+fn raster_scaled_switches_a_layer_between_stored_values_and_physical_units() {
+    use rustgis_data::loss::LossCode;
+    let guard = scaled_dir("switch-units");
+    let dir = guard.0.clone();
+    let path = scaled_tiff(&dir, "aeti", [28.0, -9999.0, 46.0, 3.0]);
+    let physical = (true, vec![2.8, -9999.0, 4.6, 0.3]);
+    let stored = (false, vec![28.0, -9999.0, 46.0, 3.0]);
+    let layer = |s: &Session, name: &str| s.map().layer_by_name(name).unwrap().raster.clone().unwrap();
+    let pixels = |s: &Session, name: &str| {
+        let r = layer(s, name);
+        let d = r.preview_ok("test fixture").cloned().unwrap();
+        (r.scaled, d.bands[0].data.clone())
+    };
+    let said = |s: &Session, mark, text: &str| s.notices_since(mark).iter().any(|n| n.text.contains(text));
+    let opened = |s: &Session| {
+        let mut again = Session::new(Project::default());
+        again.run("project.openText", &json!({"text": serde_json::to_string(&s.project).unwrap()})).unwrap();
+        again
+    };
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
+
+    let mark = s.notice_mark();
+    let answer = s.run("raster.scaled", &json!({"layer": "aeti", "scaled": false})).unwrap();
+    assert_eq!((answer["scaled"].clone(), answer["changed"].clone()), (json!(false), json!(true)), "{answer}");
+    assert_eq!(pixels(&s, "aeti"), stored);
+    assert!(said(&s, mark, "aeti: showing stored values"), "{:?}", s.notices_since(mark));
+    assert!(s.notices_since(mark).iter().any(|n| n.loss() == Some(LossCode::DroppedScale)), "{:?}", s.notices_since(mark));
+    // The default stretch names no values: nothing is said of the style.
+    assert!(!said(&s, mark, "were kept as set"), "{:?}", s.notices_since(mark));
+    let text = serde_json::to_string(&s.project).unwrap();
+    assert!(!text.contains("\"scaled\":true") && !text.contains("raster-scaled"), "{text}");
+    assert_eq!(pixels(&opened(&s), "aeti"), stored);
+    assert!(s.undo());
+    assert_eq!(pixels(&s, "aeti"), physical);
+    assert_eq!(s.map().layer_by_name("aeti").unwrap().raster.as_ref().unwrap().other_units(), Some(false));
+    assert!(s.redo());
+    assert_eq!(pixels(&s, "aeti"), stored);
+
+    // Left out: the other of the two.
+    let mark = s.notice_mark();
+    s.run("raster.scaled", &json!({"layer": "aeti"})).unwrap();
+    assert_eq!(pixels(&s, "aeti"), physical);
+    assert!(said(&s, mark, "aeti: showing physical units"), "{:?}", s.notices_since(mark));
+    let text = serde_json::to_string(&s.project).unwrap();
+    assert!(text.contains("\"scaled\":true") && text.contains("raster-scaled"), "{text}");
+    assert_eq!(pixels(&opened(&s), "aeti"), physical);
+
+    // Already so: no Undo step.
+    let (depth, mark) = (s.undo_depth(), s.notice_mark());
+    let answer = s.run("raster.scaled", &json!({"layer": "aeti", "scaled": true})).unwrap();
+    assert_eq!(answer["changed"], false, "{answer}");
+    assert!(said(&s, mark, "already shows physical units"), "{:?}", s.notices_since(mark));
+    assert_eq!(s.undo_depth(), depth);
+    assert!(s.run("raster.scaled", &json!({"layer": "aeti", "scaled": "maybe"})).unwrap_err().contains("true or false"));
+
+    // A range typed in one unit is kept, and said.
+    s.run("raster.stretch", &json!({"layer": "aeti", "type": "custom", "min": 0, "max": 3})).unwrap();
+    let style = layer(&s, "aeti").style;
+    let mark = s.notice_mark();
+    s.run("raster.scaled", &json!({"layer": "aeti", "scaled": false})).unwrap();
+    assert!(layer(&s, "aeti").style == style);
+    assert!(said(&s, mark, "were kept as set"), "{:?}", s.notices_since(mark));
+
+    // A source that no longer gives the scale: switching would be one way, so the layer is left.
+    s.run("raster.scaled", &json!({"layer": "aeti", "scaled": true})).unwrap();
+    std::fs::remove_file(dir.join("aeti.tif.aux.xml")).unwrap();
+    let error = s.run("raster.scaled", &json!({"layer": "aeti", "scaled": false})).unwrap_err();
+    assert!(error.contains("no scale or offset"), "{error}");
+    assert_eq!(pixels(&s, "aeti"), physical);
+
+    // A file without a scale.
+    let plain = scaled_tiff(&dir, "plain", [28.0, -9999.0, 46.0, 3.0]);
+    std::fs::remove_file(dir.join("plain.tif.aux.xml")).unwrap();
+    s.run("layer.addData", &json!({"path": plain.display().to_string()})).unwrap();
+    for p in [json!({"layer": "plain"}), json!({"layer": "plain", "scaled": false})] {
+        let (depth, mark) = (s.undo_depth(), s.notice_mark());
+        let answer = s.run("raster.scaled", &p).unwrap();
+        assert_eq!(answer["changed"], false, "{answer}");
+        assert!(said(&s, mark, "no band has a scale or offset to switch"), "{:?}", s.notices_since(mark));
+        assert_eq!(s.undo_depth(), depth);
+    }
+
+    // A scale that can't be applied: said, and the values stay stored.
+    let zero = scaled_tiff(&dir, "zero", [28.0, -9999.0, 46.0, 3.0]);
+    std::fs::write(dir.join("zero.tif.aux.xml"), r#"<PAMDataset><PAMRasterBand band="1"><Scale>0</Scale></PAMRasterBand></PAMDataset>"#)
+        .unwrap();
+    s.run("layer.addData", &json!({"path": zero.display().to_string(), "scaled": false})).unwrap();
+    let (depth, mark) = (s.undo_depth(), s.notice_mark());
+    // No button for it, and the command says why without reading it again.
+    assert_eq!(layer(&s, "zero").other_units(), None);
+    let answer = s.run("raster.scaled", &json!({"layer": "zero"})).unwrap();
+    assert_eq!(answer["changed"], false, "{answer}");
+    assert!(said(&s, mark, "no band has a scale or offset that can be switched"), "{:?}", s.notices_since(mark));
+    assert_eq!((s.undo_depth(), pixels(&s, "zero")), (depth, stored.clone()));
+    // Added by default, every scale refused already: there is none to switch.
+    s.run("layer.addData", &json!({"path": zero.display().to_string(), "name": "refused"})).unwrap();
+    let (depth, mark) = (s.undo_depth(), s.notice_mark());
+    let answer = s.run("raster.scaled", &json!({"layer": "refused"})).unwrap();
+    assert_eq!(answer["changed"], false, "{answer}");
+    assert!(said(&s, mark, "no band has a scale or offset that can be switched"), "{:?}", s.notices_since(mark));
+    assert_eq!(s.undo_depth(), depth);
+
+    // A scale that became one that can't be applied since the layer was read.
+    let sidecar = |name: &str, scale: &str| {
+        let text = format!(r#"<PAMDataset><PAMRasterBand band="1"><Scale>{scale}</Scale></PAMRasterBand></PAMDataset>"#);
+        std::fs::write(dir.join(format!("{name}.tif.aux.xml")), text).unwrap();
+    };
+    let turns = scaled_tiff(&dir, "turns", [28.0, -9999.0, 46.0, 3.0]);
+    s.run("layer.addData", &json!({"path": turns.display().to_string(), "scaled": false})).unwrap();
+    s.run("layer.addData", &json!({"path": turns.display().to_string(), "name": "turned"})).unwrap();
+    sidecar("turns", "0");
+    let (depth, mark) = (s.undo_depth(), s.notice_mark());
+    let answer = s.run("raster.scaled", &json!({"layer": "turns"})).unwrap();
+    assert_eq!(answer["changed"], false, "{answer}");
+    assert!(
+        s.notices_since(mark).iter().any(|n| n.loss() == Some(LossCode::DroppedScale) && n.text.contains("its scale is 0")),
+        "{:?}",
+        s.notices_since(mark)
+    );
+    assert_eq!((s.undo_depth(), pixels(&s, "turns")), (depth, stored.clone()));
+    // Stored values could not be switched back: the layer is left.
+    let error = s.run("raster.scaled", &json!({"layer": "turned"})).unwrap_err();
+    assert!(error.contains("no scale or offset"), "{error}");
+    assert_eq!((s.undo_depth(), pixels(&s, "turned")), (depth, physical.clone()));
+
+    // A raster kept in the project (an upload), its scale in the file's own tag.
+    use base64::Engine;
+    let bytes = rustgis_data::raster::cog::example_with(&rustgis_data::raster::cog::Example {
+        size: 16,
+        tile: 16,
+        no_overviews: true,
+        scaled: true,
+        ..Default::default()
+    });
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    s.run("layer.addDataBytes", &json!({"fileName": "upload.tif", "data": data})).unwrap();
+    let applied = pixels(&s, "upload").1;
+    s.run("raster.scaled", &json!({"layer": "upload"})).unwrap();
+    let (scaled, values) = pixels(&s, "upload");
+    assert!(!scaled && values[5] == 5.0 && applied[5] == 0.5, "{} {}", values[5], applied[5]);
+    s.run("raster.scaled", &json!({"layer": "upload"})).unwrap();
+    assert_eq!(pixels(&s, "upload").1, applied);
+}
+
+/// A `raster.scaled` asked while there was nothing to read (a run queued behind another switch)
+/// makes no read as it lands, which would be on the window's thread (#3954).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn raster_scaled_asked_with_nothing_to_read_does_not_read_as_it_lands() {
+    let guard = scaled_dir("switch-queued");
+    let dir = guard.0.clone();
+    let path = scaled_tiff(&dir, "aeti", [28.0, -9999.0, 46.0, 3.0]);
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
+    let shown = |s: &Session| s.map().layers[0].raster.as_ref().unwrap().preview_ok("test fixture").unwrap().in_physical_units;
+    let asked = crate::cmd::reads::read_ahead(&mut s, "raster.scaled", &json!({"layer": "aeti", "scaled": true})).unwrap();
+    assert!(!asked.reads());
+    s.run("raster.scaled", &json!({"layer": "aeti", "scaled": false})).unwrap();
+    let depth = s.undo_depth();
+    let read = asked.run(&rustgis_analysis::control::Control::new()).unwrap();
+    let error = crate::cmd::reads::read_land(&mut s, read).unwrap_err();
+    assert!(error.contains("aeti: the layer changed since this was asked; run the command again"), "{error}");
+    assert_eq!((s.undo_depth(), shown(&s)), (depth, false));
+}
+
+/// A read that has no pixels yet, as the browser's by address, is not installed (#3954).
+#[test]
+fn raster_scaled_installs_no_read_still_under_way() {
+    let guard = scaled_dir("switch-pending");
+    let path = scaled_tiff(&guard.0, "aeti", [28.0, -9999.0, 46.0, 3.0]);
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
+    let mut layer = s.map().layers[0].raster.clone().unwrap();
+    assert!(crate::cmd::raster::units_pixels("aeti", &layer).is_ok());
+    layer.data = None;
+    let error = crate::cmd::raster::units_pixels("aeti", &layer).unwrap_err();
+    assert!(error.starts_with("aeti: ") && error.contains("the layer was not changed"), "{error}");
+}
+
+/// In the web app a raster read from its address as the map draws is refused before anything is
+/// fetched (#3954).
+#[test]
+fn raster_scaled_refuses_a_web_read_by_address_before_it_starts() {
+    let guard = scaled_dir("switch-web");
+    let path = scaled_tiff(&guard.0, "aeti", [28.0, -9999.0, 46.0, 3.0]);
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
+    let file = s.map().layers[0].raster.clone().unwrap();
+    let p = json!({"layer": "aeti"});
+    // Neither address can be requested, should the refusal ever be lost.
+    let signed_in = format!("{}aeti", rustgis_data::login_address::PREFIX);
+    for (address, in_place) in [(signed_in.as_str(), false), ("https://example.invalid/aeti.tif", true)] {
+        let mut layer = file.clone();
+        layer.path = Some(address.into());
+        layer.in_place = in_place;
+        assert!(layer.reads_later_in_browser(), "{address}");
+        s.map_mut().layers[0].raster = Some(layer);
+        let depth = s.undo_depth();
+        let error = crate::cmd::raster::scaled_units_on(&mut s, &p, true).unwrap_err();
+        assert!(error.contains("aeti: the web app reads this raster from its address"), "{error}");
+        assert_eq!(s.undo_depth(), depth);
+    }
+    assert!(!file.reads_later_in_browser());
+    s.map_mut().layers[0].raster = Some(file);
+    assert_eq!(crate::cmd::raster::scaled_units_on(&mut s, &p, true).unwrap()["changed"], true);
+}
+
+/// A file written again with fewer bands than the layer's style draws is refused, not installed
+/// under a style naming a band it lacks (#3954).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn raster_scaled_leaves_a_layer_whose_style_names_a_band_the_file_lost() {
+    use rustgis_data::raster::{ColorHint, Crs, GeoTransform, Raster, geotiff};
+    let guard = scaled_dir("switch-bands");
+    let dir = guard.0.clone();
+    let path = dir.join("rgb.tif");
+    let write = |bands: usize, hint: ColorHint| {
+        let gt = GeoTransform { origin_x: -43.0, origin_y: -20.7, pixel_width: 0.1, pixel_height: -0.1 };
+        let r = Raster::new("rgb", 2, 2, vec![vec![28.0; 4]; bands], gt, Crs::LonLat, None, hint, "Int16").unwrap();
+        std::fs::write(&path, geotiff::write(&r, 0).unwrap()).unwrap();
+        let scaled: String = (1..=bands).map(|b| format!(r#"<PAMRasterBand band="{b}"><Scale>0.1</Scale></PAMRasterBand>"#)).collect();
+        std::fs::write(dir.join("rgb.tif.aux.xml"), format!("<PAMDataset>{scaled}</PAMDataset>")).unwrap();
+    };
+    write(3, ColorHint::Rgb { alpha: false });
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
+    let layer = |s: &Session| s.map().layers[0].raster.clone().unwrap();
+    let (style, data) = (layer(&s).style, layer(&s).preview_ok("test fixture").cloned().unwrap());
+    assert_eq!(style.renderer.bands().len(), 3);
+    write(1, ColorHint::Gray);
+    let depth = s.undo_depth();
+    let error = s.run("raster.scaled", &json!({"layer": "rgb"})).unwrap_err();
+    assert!(error.contains("draws band 3"), "{error}");
+    assert!(layer(&s).style == style && std::sync::Arc::ptr_eq(&layer(&s).preview_ok("test fixture").cloned().unwrap(), &data));
+    assert_eq!(s.undo_depth(), depth);
+}
+
+/// A zip member whose `.aux.xml` sidecar overrides the file's own scale keeps only the file in the
+/// project: read again it would give other values, so `raster.scaled` leaves it, either way (#3954).
+#[test]
+fn raster_scaled_leaves_a_raster_whose_sidecar_the_project_lost() {
+    use base64::Engine;
+    let tif = rustgis_data::raster::cog::example_with(&rustgis_data::raster::cog::Example {
+        size: 16,
+        tile: 16,
+        no_overviews: true,
+        scaled: true,
+        ..Default::default()
+    });
+    let sidecar = br#"<PAMDataset><PAMRasterBand band="1"><Scale>0.5</Scale></PAMRasterBand></PAMDataset>"#;
+    let zip = rustgis_data::zip::write(&[("over.tif".into(), tif), ("over.tif.aux.xml".into(), sidecar.to_vec())]).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(zip);
+    for (scaled, fifth) in [(true, 2.5), (false, 5.0)] {
+        let mut s = Session::new(Project::default());
+        s.run("layer.addDataBytes", &json!({"fileName": "over.zip", "data": data, "layer": "over.tif", "scaled": scaled})).unwrap();
+        let value = |s: &Session| s.map().layers[0].raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data[5];
+        assert_eq!(value(&s), fifth);
+        let depth = s.undo_depth();
+        let error = s.run("raster.scaled", &json!({"layer": s.map().layers[0].id})).unwrap_err();
+        assert!(error.contains("another scale or offset"), "{error}");
+        assert_eq!((value(&s), s.undo_depth()), (fifth, depth));
+    }
+}
+
+/// A GeoPackage coverage's scale and offset are always applied when it is read, so `raster.scaled`
+/// says so and leaves it, on disk or uploaded (#3954).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn raster_scaled_leaves_a_geopackage_coverage_as_it_is() {
+    use base64::Engine;
+    let guard = scaled_dir("switch-gpkg");
+    let path = guard.0.join("r_scaled.gpkg");
+    add_scaled_uint16_coverage_table(&rusqlite::Connection::open(&path).unwrap());
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).unwrap());
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path, "layer": "r_scaled", "name": "disk"})).unwrap();
+    s.run("layer.addDataBytes", &json!({"fileName": "r_scaled.gpkg", "data": data, "layer": "r_scaled", "name": "upload"})).unwrap();
+    for name in ["disk", "upload"] {
+        // Neither the menu nor the Source tab offers it.
+        assert_eq!(s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().other_units(), None, "{name}");
+        for p in [json!({"layer": name}), json!({"layer": name, "scaled": false})] {
+            let (depth, mark) = (s.undo_depth(), s.notice_mark());
+            let answer = s.run("raster.scaled", &p).unwrap();
+            assert_eq!(answer["changed"], false, "{answer}");
+            let said = s.notices_since(mark);
+            let why = format!("{name}: a GeoPackage coverage's scale and offset are always applied");
+            assert!(said.iter().any(|n| n.text.contains(&why)), "{said:?}");
+            assert_eq!(s.undo_depth(), depth);
+            let read = s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
+            assert_eq!(read.value(0, 1, 0), Some(100.5));
+        }
+    }
+}
+
 /// `"scaled"` given for data with no raster bands (a table) is said to be ignored, as a plain
 /// notice the interface translates; for a layer file, that it keeps the settings it was saved
 /// with; not given, or given for a raster, nothing is said of it (#3882).
@@ -28235,12 +29795,12 @@ fn a_cog_window_is_in_physical_units() {
     let mut s = Session::new(Project::default());
     // A window: in physical units. Cell (x, y) holds (x + y) % 256 at full resolution.
     s.run("layer.addUrl", &json!({"url": url, "name": "window", "bbox": [10.0, 45.9, 10.1, 46.0]})).unwrap();
-    let w = s.map().layer_by_name("window").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let w = s.map().layer_by_name("window").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!(w.data_type, "Float32");
     assert!(w.bands[0].data.iter().all(|v| (v * 10.0 - (v * 10.0).round()).abs() < 1e-3), "{:?}", &w.bands[0].data[..4]);
     let kept = s.run("layer.addUrl", &json!({"url": url, "name": "kept", "bbox": [10.0, 45.9, 10.1, 46.0], "scaled": false})).unwrap();
     assert!(kept.is_object());
-    let k = s.map().layer_by_name("kept").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let k = s.map().layer_by_name("kept").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!(k.data_type, "UInt8");
     assert!(w.bands[0].data.iter().zip(&k.bands[0].data).all(|(a, b)| (a - b * 0.1).abs() < 1e-4));
 }
@@ -29028,6 +30588,48 @@ fn lidar_point_clouds() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A window restores a saved local point cloud off the frame even when no CRS override was
+/// saved, while a headless session opens it directly and never enters the bounded pending wait.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn saved_point_cloud_without_lidar_crs_follows_session_open_policy() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(std::env::temp_dir().join(format!("rustgis-lidar-no-crs-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let cloud = dir.0.join("survey.las");
+    std::fs::write(&cloud, las_bytes(&[(10.0, 50.0, 300.0, 2)])).unwrap();
+    let project = dir.0.join("survey.rgis");
+    let mut saved = Session::new(Project::default());
+    saved.run("layer.addData", &json!({"path": cloud})).unwrap();
+    assert!(saved.map().layers[0].source.as_ref().unwrap().lidar_crs.is_none());
+    saved.run("project.save", &json!({"path": project})).unwrap();
+
+    let mut window = Session::new(Project::default());
+    window.in_place_wait = false;
+    window.run("project.open", &json!({"path": project})).unwrap();
+    let window_source = window.map().layers[0].source.as_ref().unwrap();
+    assert!(window_source.is_pending(), "the window must restore the point cloud off the frame");
+    assert!(!window_source.is_open());
+    let window_source = window.map_mut().layers[0].source.as_mut().unwrap();
+    window_source.wait_open(std::time::Duration::from_secs(10)).unwrap();
+    assert!(window_source.is_open(), "the deferred window open must finish");
+    assert!(!window_source.is_pending());
+
+    let mut headless = Session::new(Project::default());
+    headless.run("project.open", &json!({"path": project})).unwrap();
+    let headless_source = headless.map().layers[0].source.as_ref().unwrap();
+    assert!(headless_source.is_open(), "the headless session must restore the point cloud directly");
+    assert!(!headless_source.is_pending());
+
+    drop((saved, window, headless));
+}
+
 /// The fixture `schema/fixtures/vpc_layer.rgis` (a project saved with a `.vpc` layer) reopens its
 /// tiles through the list beside it: every point, and no loss said.
 #[test]
@@ -29049,6 +30651,55 @@ fn a_saved_virtual_point_cloud_reopens_from_its_fixture() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(info["layers"][0]["features"], 3, "{info}");
     assert!(notices.iter().all(|n| n.loss().is_none()), "{notices:?}");
+}
+
+/// The fixture `schema/fixtures/vpc_layer_colours.rgis` (a `.vpc` layer saved with colour fields)
+/// reopens over tiles that have none now: its colour fields are kept, empty and said, rather than
+/// the layer refused as a changed schema (#5004).
+#[test]
+fn a_saved_virtual_point_cloud_keeps_its_colour_fields() {
+    let dir = std::env::temp_dir().join(format!("rustgis-vpc-colours-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.las"), las_bytes(&[(10.0, 50.5, 300.0, 2), (10.1, 50.5, 310.0, 6)])).unwrap();
+    std::fs::write(dir.join("b.las"), las_bytes(&[(10.5, 50.5, 320.0, 2)])).unwrap();
+    let tiles: Vec<_> = ["./a.las", "./b.las"].iter().map(|h| json!({"type": "Feature", "assets": {"data": {"href": h}}})).collect();
+    std::fs::write(dir.join("county.vpc"), json!({"type": "FeatureCollection", "features": tiles}).to_string()).unwrap();
+    let path = dir.join("vpc_layer_colours.rgis");
+    std::fs::write(&path, include_str!("../../../schema/fixtures/vpc_layer_colours.rgis")).unwrap();
+    let mut s = Session::new(Project::default());
+    s.run("project.open", &json!({"path": path.display().to_string()})).unwrap();
+    let info = s.run("info.project", &json!({"nameFilter": "county"})).unwrap();
+    let layer = s.map().layer_by_name("county").unwrap();
+    let (fields, error) = (layer.dataset.fields.len(), layer.source.as_ref().and_then(|src| src.error.clone()));
+    let notes: Vec<String> =
+        layer.source.as_ref().and_then(|src| src.info()).map(|i| i.notes.iter().map(|n| n.text.to_string()).collect()).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((info["layers"][0]["features"].as_u64(), fields, error), (Some(3), 7, None), "{info}");
+    assert!(notes.iter().any(|n| n.contains("kept, empty")), "{notes:?}");
+}
+
+/// A saved point cloud without a system given to it opens as the project is read, in a session
+/// with no window: not through the read off the window, which such a session would wait for under
+/// one deadline for all its point clouds (#5300).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_saved_point_cloud_without_a_system_opens_as_the_project_is_read() {
+    let dir = std::env::temp_dir().join(format!("rustgis-vpc-deferred-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.las"), las_bytes(&[(10.0, 50.5, 300.0, 2), (10.1, 50.5, 310.0, 6)])).unwrap();
+    let tiles = json!({"type": "FeatureCollection", "features": [{"type": "Feature", "assets": {"data": {"href": "./a.las"}}}]});
+    let list = dir.join("county.vpc");
+    std::fs::write(&list, tiles.to_string()).unwrap();
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": list})).unwrap();
+    let text = serde_json::to_string(&s.project).unwrap();
+    let mut t = Session::new(Project::default());
+    t.run("project.openText", &json!({"text": text})).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let source = t.map().layer_by_name("county").unwrap().source.as_ref().unwrap();
+    assert!(!source.reopens_assigned_point_cloud() && !source.is_pending() && source.is_open(), "{:?}", source.error);
 }
 
 /// A virtual point cloud opens as one point cloud layer, kept in a project by the list's path; a
@@ -29455,7 +31106,7 @@ fn a_zarr_windows_series_after_reopening() {
     t.run("project.open", &json!({"path": saved.display().to_string()})).unwrap();
     let id = t.map().layers.iter().find(|l| l.raster.is_some()).unwrap().id;
     // Read again from its GeoTIFF: the window, not the whole slice.
-    let data = t.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let data = t.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((data.width, data.height), (2, 2));
     let r = t.run("zarr.series", &json!({"layer": id, "lon": 1.0, "lat": 20.0})).unwrap();
     assert_eq!(r["values"], json!([4.0, 104.0, 204.0]));
@@ -29624,7 +31275,7 @@ fn zarr_slices_and_series_disclose_the_same_lonlat_fallback() {
             if command == "zarr.series" {
                 assert_eq!(result["values"], json!([8.0, 108.0, 208.0]));
             } else {
-                let r = s.map().layers.last().unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+                let r = s.map().layers.last().unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
                 assert_eq!(r.crs, expected_crs);
                 assert_eq!(r.value(0, 0, 0), Some(8.0));
             }
@@ -29758,6 +31409,142 @@ fn a_zarr_slice_says_a_typed_grid_only_when_it_uses_it() {
     }
 }
 
+/// A folder layer reopened with its project says its typed system's shift again, once, with its
+/// code, as when it was added (#5527); a clean typed system, and a store that gives its own, say
+/// no shift.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_reopened_zarr_layer_says_its_typed_grid_again() {
+    let _cache = zarr_cache_lock();
+    let (bound, _, _) = nad27_bound_by_conus();
+    for (attrs, typed, expected) in
+        [(json!({}), bound.as_str(), 1), (json!({}), "EPSG:32617", 0), (json!({"epsg_code": 32617}), bound.as_str(), 0)]
+    {
+        let (dir, path) = zarr_store_with("reopened-grid", &attrs, true);
+        for following in [false, true] {
+            let mut p = json!({"path": path, "variable": "t", "crs": typed});
+            if following {
+                p["time"] = json!(true);
+            } else {
+                p["index"] = json!({"time": 1});
+            }
+            let project = dir.join("p.rgis").display().to_string();
+            let mut s = Session::new(Project::default());
+            let id = s.run("layer.addZarr", &p).unwrap()["layer"].as_u64().unwrap() as u32;
+            s.run("project.saveAs", &json!({"path": project})).unwrap();
+            let mut t = Session::new(Project::default());
+            let mark = t.notice_mark();
+            t.run("project.open", &json!({"path": project})).unwrap();
+            assert!(t.map().layer(id).unwrap().raster.as_ref().unwrap().data.is_some(), "{attrs} following={following}");
+            let notices = t.notices_since(mark);
+            let said: Vec<_> = notices.iter().filter(|n| n.text.contains("(conus) isn't applied")).collect();
+            assert_eq!(said.len(), expected, "{typed} {attrs} following={following}: {notices:?}");
+            assert!(said.iter().all(|n| n.loss() == Some(rustgis_data::loss::LossCode::ApproximatedTransformation)), "{notices:?}");
+            let shifts = notices.iter().filter(|n| n.text.contains("isn't applied") || n.text.contains("has no conversion")).count();
+            assert_eq!(shifts, expected, "{typed} {attrs} following={following}: {notices:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A slice kept as a GeoTIFF (a window of a folder store, a web store's slice) keeps the system
+/// typed for its store through two reopens, says its shift once and nothing "set aside"; a store
+/// that gives its own system has nothing of the typed one to say, and longitudes and latitudes only
+/// that it isn't used. Heights the typed system gives are said not to be kept (#5540).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_reopened_zarr_geotiff_slice_keeps_its_typed_system() {
+    let _cache = zarr_cache_lock();
+    use rustgis_data::{loss::LossCode, raster};
+    let (bound, geographic, _) = nad27_bound_by_conus();
+    // A datum with no code, which a GeoTIFF reads back as WGS 84, assumed.
+    let local = geographic.replace("North American Datum 1927", "Local Datum").replace(r#",ID["EPSG",6267]"#, "");
+    let utm = raster::wkt::to_wkt(raster::Crs::from_epsg(32617).unwrap()).unwrap();
+    let heights = format!(r#"COMPD_CS["UTM 17N + NAVD88",{utm},VERT_CS["NAVD88",VERT_DATUM["NAVD88",2005],UNIT["metre",1]]]"#);
+    let (none, given) = (json!({}), |code: u32| json!({"epsg_code": code}));
+    for (attrs, projected, typed, shift, other) in [
+        (none.clone(), true, bound.as_str(), 1, None),
+        (none.clone(), true, "EPSG:32617", 0, None),
+        (none.clone(), true, heights.as_str(), 0, Some(LossCode::DroppedVerticalCrs)),
+        (none.clone(), false, bound.as_str(), 0, Some(LossCode::AssumedCrs)),
+        (none.clone(), false, local.as_str(), 0, Some(LossCode::AssumedCrs)),
+        (given(32617), true, bound.as_str(), 0, None),
+        (given(26717), true, bound.as_str(), 0, None),
+    ] {
+        let (dir, path) = zarr_store_with("kept-slice", &attrs, projected);
+        let (mut files, mut folders) = (Vec::new(), vec![std::path::PathBuf::from(&path)]);
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let file = entry.unwrap().path();
+                if file.is_dir() {
+                    folders.push(file);
+                } else {
+                    let key = file.strip_prefix(&path).unwrap().to_str().unwrap().replace('\\', "/");
+                    files.push((format!("/air.zarr/{key}"), std::fs::read(&file).unwrap()));
+                }
+            }
+        }
+        let (base, _) = serve_ranged_files(files);
+        for web in [false, true] {
+            let mut p = json!({"variable": "t", "crs": typed, "index": {"time": 1}});
+            if web {
+                p["url"] = json!(format!("{base}/air.zarr"));
+            } else {
+                p["path"] = json!(path);
+                p["cells"] = json!([0, 0, 3, 3]);
+            }
+            let case = format!("{typed} {attrs} projected={projected} web={web}");
+            let mut s = Session::new(Project::default());
+            let id = s.run("layer.addZarr", &p).unwrap()["layer"].as_u64().unwrap() as u32;
+            // At the grid's second row and column, at each step.
+            let at = json!({"layer": id, "lon": -81.0, "lat": 43.353});
+            let series = typed == "EPSG:32617";
+            if series {
+                assert_eq!(s.run("zarr.series", &at).unwrap()["values"], json!([5.0, 105.0, 205.0]), "{case}");
+            }
+            for open in 1..=2 {
+                let project = dir.join(format!("{open}.rgis")).display().to_string();
+                s.run("project.saveAs", &json!({"path": project})).unwrap();
+                s = Session::new(Project::default());
+                let mark = s.notice_mark();
+                s.run("project.open", &json!({"path": project})).unwrap();
+                let layer = s.map().layer(id).unwrap().raster.as_ref().unwrap();
+                assert!(layer.data.is_some(), "{case} open {open}");
+                assert_eq!(layer.crs.as_deref(), (attrs == none).then_some(typed), "{case} open {open}");
+                let notices = s.notices_since(mark);
+                let said: Vec<_> = notices.iter().filter(|n| n.text.contains("(conus) isn't applied")).collect();
+                assert_eq!(said.len(), shift, "{case} open {open}: {notices:?}");
+                assert!(said.iter().all(|n| n.loss() == Some(LossCode::ApproximatedTransformation)), "{notices:?}");
+                let others = |t: &str| notices.iter().filter(|n| n.text.contains(t)).count();
+                assert_eq!(others("isn't applied") + others("has no conversion"), shift, "{case} open {open}: {notices:?}");
+                assert_eq!((others("is set aside"), others("the definition's")), (0, shift), "{case} open {open}: {notices:?}");
+                let coded = |c| notices.iter().filter(|n| n.loss() == Some(c)).count();
+                for code in [LossCode::DroppedVerticalCrs, LossCode::AssumedCrs] {
+                    assert_eq!(coded(code), usize::from(other == Some(code)), "{case} open {open}: {notices:?}");
+                }
+                // Not a web slice: its project doesn't keep the store's address, so no series reads it.
+                if series && !web {
+                    assert_eq!(s.run("zarr.series", &at).unwrap()["values"], json!([5.0, 105.0, 205.0]), "{case} open {open}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The fixture `schema/fixtures/zarr_slice_crs.rgis` (a web store's slice saved with the system typed
+/// for its store) opens with that system kept and its shift said once, nothing "set aside" (#5540).
+#[test]
+fn the_zarr_slice_crs_fixture_keeps_its_typed_system() {
+    let mut s = Session::new(Project::default());
+    let mark = s.notice_mark();
+    s.run("project.openText", &json!({"text": include_str!("../../../schema/fixtures/zarr_slice_crs.rgis")})).unwrap();
+    let layer = s.map().layers.iter().find_map(|l| l.raster.as_ref()).unwrap();
+    assert!(layer.data.is_some() && layer.crs.as_deref().is_some_and(|c| c.starts_with("BOUNDCRS[")), "{:?}", layer.crs);
+    let said = |t: &str| s.notices_since(mark).iter().filter(|n| n.text.contains(t)).count();
+    assert_eq!((said("(conus) isn't applied"), said("is set aside")), (1, 0), "{:?}", s.notices_since(mark));
+}
+
 /// A store by web address is kept in the project as a GeoTIFF, whose keys say the store's geographic
 /// system: another body's (in an ESRI PE citation) as WGS 84 is (#2008). A system the keys couldn't
 /// say is refused saying so (`zarr::write_project_slice`, tested in `zarr`).
@@ -29788,7 +31575,7 @@ fn a_web_zarr_keeps_its_geographic_system_through_its_geotiff() {
         let mut s = Session::new(Project::default());
         let result = s.run("layer.addZarr", &json!({"url": format!("{base}/{name}.zarr"), "variable": "elev"}));
         let id = result.unwrap_or_else(|e| panic!("{name}: {e}"))["layer"].as_u64().unwrap() as u32;
-        let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+        let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
         assert!(raster.crs.is_geographic() && raster.crs.is_planetary() == planetary, "{name}: {:?}", raster.crs);
         assert_eq!(raster.crs == rustgis_data::raster::Crs::LonLat, !planetary, "{name}");
         // Mars's own ellipsoid, in degrees, not a sphere or another body's.
@@ -29842,7 +31629,7 @@ fn a_zarr_variable_summarised_over_time() {
     // The first pixel (north up) is the stored cell 8: 8, 108 and 208 at the three steps.
     let first = |s: &Session, r: &Value| {
         let l = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap();
-        let d = l.raster.as_ref().unwrap().data.clone().unwrap();
+        let d = l.raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
         d.bands[0].data[0]
     };
     for (stat, want) in [("mean", 108.0), ("min", 8.0), ("max", 208.0), ("sum", 324.0), ("count", 3.0)] {
@@ -29872,7 +31659,8 @@ fn a_zarr_variable_summarised_over_time() {
     let text = serde_json::to_string(&s.project).unwrap();
     let mut t = Session::new(Project::default());
     t.run("project.openText", &json!({"text": text})).unwrap();
-    let again = t.map().layer_by_name("warmest").and_then(|l| l.raster.as_ref()).and_then(|r| r.data.clone()).unwrap();
+    let again =
+        t.map().layer_by_name("warmest").and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!(again.bands[0].data[0], 208.0);
     // A step never written (its chunk absent) is Zarr's fill value: no value that step, so the
     // summary goes on with the others.
@@ -29933,7 +31721,7 @@ fn a_trend_where_nothing_waits_tells_its_progress() {
         }
         let band = |s: &Session, r: &Value| {
             let id = r["layers"][0].as_u64().unwrap() as u32;
-            s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap().bands[0].data.clone()
+            s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap().bands[0].data.clone()
         };
         let trend = s.run("cube.trend", &json!({"layers": names})).unwrap();
         let mean = s.run("cube.reduce", &json!({"layers": names, "stat": "mean"})).unwrap();
@@ -30022,7 +31810,8 @@ fn a_trend_over_a_data_cube() {
         names.push(name);
     }
     let value = |s: &Session, id: &Value, cell: usize| {
-        s.map().layer(id.as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap().bands[0].data[cell]
+        s.map().layer(id.as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap().bands[0]
+            .data[cell]
     };
     let r = s.run("cube.trend", &json!({"layers": names})).unwrap();
     let ids = r["layers"].as_array().unwrap().clone();
@@ -30284,7 +32073,9 @@ fn a_trend_over_stacked_and_multiband_geotiffs() {
         names.push(name);
     }
     let band = |s: &Session, id: &Value| {
-        s.map().layer(id.as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap().bands[0].data.clone()
+        s.map().layer(id.as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap().bands[0]
+            .data
+            .clone()
     };
     // The planted trends are found; the noise, and the cell with three values, are left empty.
     let found = |s: &Session, r: &Value| {
@@ -30312,7 +32103,16 @@ fn a_trend_over_stacked_and_multiband_geotiffs() {
     let mut fine_first = names.clone();
     fine_first.swap(0, 5);
     let r = s.run("cube.trend", &json!({"layers": fine_first, "name": "fine"})).unwrap();
-    let fine = s.map().layer(r["layers"][0].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let fine = s
+        .map()
+        .layer(r["layers"][0].as_u64().unwrap() as u32)
+        .unwrap()
+        .raster
+        .as_ref()
+        .unwrap()
+        .preview_ok("test fixture")
+        .cloned()
+        .unwrap();
     assert_eq!((fine.width, fine.height), (8, 4));
     // A scan not yet georeferenced, on another grid, can't be resampled: refused before the run.
     let placed = Raster::new(
@@ -30365,7 +32165,7 @@ fn a_trend_over_stacked_and_multiband_geotiffs() {
     let path = dir.join("ndvi_bands.tif");
     std::fs::write(&path, multiband_tiff(4, 2, &bands, (x0, y0), px, Some(&described))).unwrap();
     s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
-    let file = s.map().layer_by_name("ndvi_bands").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let file = s.map().layer_by_name("ndvi_bands").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((file.bands.len(), file.bands[0].name.as_str()), (12, "NDVI 2013-07-01"));
     let r = s.run("cube.trend", &json!({"layer": "ndvi_bands"})).unwrap();
     assert_eq!(r["dates"], 12, "{r}");
@@ -30376,7 +32176,7 @@ fn a_trend_over_stacked_and_multiband_geotiffs() {
     let sidecar = r#"<PAMDataset><PAMRasterBand band="1"><Description>NDVI 2012-07-01</Description></PAMRasterBand></PAMDataset>"#;
     std::fs::write(dir.join("ndvi_side.tif.aux.xml"), sidecar).unwrap();
     s.run("layer.addData", &json!({"path": path.display().to_string()})).unwrap();
-    let side = s.map().layer_by_name("ndvi_side").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let side = s.map().layer_by_name("ndvi_side").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((side.bands[0].name.as_str(), side.bands[1].name.as_str()), ("NDVI 2012-07-01", "NDVI 2014-07-01"));
     // What a sidecar leaves out is said as the file is added, and again as a project with it opens;
     // a raster read whole says nothing either time. Its scale is left out here by asking for the
@@ -30461,7 +32261,9 @@ fn a_data_cube_summarised_over_time() {
         crate::cmd::raster::add_raster(&mut s, &name, rustgis_map::RasterLayer::from_bytes(r, format!("{name}.tif"), bytes)).unwrap();
         names.push(name);
     }
-    let data = |s: &Session, id: &Value| s.map().layer(id.as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let data = |s: &Session, id: &Value| {
+        s.map().layer(id.as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap()
+    };
     let name = |s: &Session, id: &Value| s.map().layer(id.as_u64().unwrap() as u32).unwrap().name.clone();
     let one = |s: &mut Session, p: Value| {
         let r = s.run("cube.reduce", &p).unwrap();
@@ -30530,7 +32332,8 @@ fn a_data_cube_summarised_over_time() {
     let text = serde_json::to_string(&s.project).unwrap();
     let mut t = Session::new(Project::default());
     t.run("project.openText", &json!({"text": text})).unwrap();
-    let again = t.map().layer_by_name("anos 2020").and_then(|l| l.raster.as_ref()).and_then(|r| r.data.clone()).unwrap();
+    let again =
+        t.map().layer_by_name("anos 2020").and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!(again.bands[0].data[0], 2.0);
     // Cancelled, it says so.
     let job = crate::cmd::cube::reduce_start(&mut s, &json!({"layers": names, "stat": "mean"})).unwrap();
@@ -30591,7 +32394,7 @@ fn a_categorical_stack_summarised_over_time() {
         let r = s.run("cube.reduce", &p).unwrap();
         let id = r["layers"][0].as_u64().unwrap() as u32;
         let l = s.map().layer(id).unwrap();
-        (l.name.clone(), l.raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data.clone())
+        (l.name.clone(), l.raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data.clone())
     };
     let (name, mode) = run(&mut s, json!({"layers": names, "stat": "mode"}));
     assert_eq!(mode, vec![3.0, 15.0, 21.0, 5.0]);
@@ -30616,7 +32419,7 @@ fn a_categorical_stack_summarised_over_time() {
             .iter()
             .map(|id| {
                 let l = s.map().layer(id.as_u64().unwrap() as u32).unwrap();
-                (l.name.clone(), l.raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data.clone())
+                (l.name.clone(), l.raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data.clone())
             })
             .collect()
     };
@@ -30754,7 +32557,9 @@ fn a_stac_collection_summarised_over_time() {
         let p = json!({"url": api, "collection": "mod", "asset": "NDVI", "bbox": [10, 45, 11, 46], "start": "2024-01-01", "end": "2024-03", "stat": "mean", "by": by});
         let r = s.run("cube.reduce", &p).unwrap();
         let ids: Vec<u32> = r["layers"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
-        ids.iter().map(|id| s.map().layer(*id).unwrap().raster.as_ref().unwrap().data.clone().unwrap()).collect::<Vec<_>>()
+        ids.iter()
+            .map(|id| s.map().layer(*id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap())
+            .collect::<Vec<_>>()
     };
     // Pixel (x, y) stores (x + y) % 256; date k reads it at a scale of k + 1 ten-thousandths and
     // an offset of k hundredths, so dates k0 to k1 average to (k0 + k1 + 2) / 2 ten-thousandths
@@ -30790,7 +32595,9 @@ fn a_zarr_variable_follows_the_time_slider() {
     // The slider is on over the variable's three dates, at the first.
     let info = s.run("time.info", &Value::Null).unwrap();
     assert_eq!(info["steps"], 3, "{info}");
-    let first = |s: &Session| s.map().layer(id).and_then(|l| l.raster.as_ref()).and_then(|r| r.data.as_ref()).map(|d| d.bands[0].data[0]);
+    let first = |s: &Session| {
+        s.map().layer(id).and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture")).map(|d| d.bands[0].data[0])
+    };
     // North up: the last latitude row first; step k's values are 100·k + i.
     assert_eq!(first(&s), Some(8.0));
     let rl = s.map().layer(id).unwrap().raster.clone().unwrap();
@@ -30814,7 +32621,7 @@ fn a_zarr_variable_follows_the_time_slider() {
         .iter()
         .find(|l| l.is_raster())
         .and_then(|l| l.raster.as_ref())
-        .and_then(|r| r.data.as_ref())
+        .and_then(|r| r.preview_ok("test fixture"))
         .map(|d| d.bands[0].data[0]);
     assert_eq!(again, Some(108.0));
     // A window with no step of the variable: nothing drawn.
@@ -30896,7 +32703,7 @@ fn manual_zarr_reload_reads_fresh_chunks_and_keeps_the_time_variable() {
     let id = s.run("layer.addZarr", &json!({"path": path, "variable": "t", "time": true})).unwrap()["layer"].as_u64().unwrap() as u32;
     let snapshot =
         s.run("layer.addZarr", &json!({"path": path, "variable": "t[time=0]", "name": "Slice"})).unwrap()["layer"].as_u64().unwrap() as u32;
-    let first = |s: &Session, id| s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data[0];
+    let first = |s: &Session, id| s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data[0];
     assert_eq!(first(&s, id), 8.0);
     s.run("time.goTo", &json!({"step": 1})).unwrap();
     assert_eq!(first(&s, id), 108.0);
@@ -30936,10 +32743,10 @@ fn manual_zarr_reload_reads_fresh_chunks_and_keeps_the_time_variable() {
     let rl = s.map().layer(id).unwrap().raster.as_ref().unwrap();
     assert_eq!(rl.time_zarr.as_ref().unwrap().variable, "t");
     assert_eq!(serde_json::to_value(&rl.style).unwrap(), style);
-    let old = rl.data.clone().unwrap();
+    let old = rl.preview_ok("test fixture").cloned().unwrap();
     std::fs::write(std::path::Path::new(&path).join("t/1.0.0"), b"truncated").unwrap();
     assert!(s.run("layer.reloadData", &json!({"layer": id})).is_err());
-    assert!(std::sync::Arc::ptr_eq(&old, s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap()));
+    assert!(std::sync::Arc::ptr_eq(&old, s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap()));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -30960,7 +32767,9 @@ fn a_zarr_step_is_read_off_the_frame_in_the_app() {
     let mut s = Session::new(Project::default());
     s.zarr_off_frame = true;
     let id = s.run("layer.addZarr", &json!({"path": path, "variable": "t", "time": true})).unwrap()["layer"].as_u64().unwrap() as u32;
-    let first = |s: &Session| s.map().layer(id).and_then(|l| l.raster.as_ref()).and_then(|r| r.data.as_ref()).map(|d| d.bands[0].data[0]);
+    let first = |s: &Session| {
+        s.map().layer(id).and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture")).map(|d| d.bands[0].data[0])
+    };
     assert_eq!(first(&s), Some(8.0));
     let landed = |s: &mut Session, want: Option<f32>| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -31046,7 +32855,7 @@ fn permission_review_zarr_actorless_scoped_moves_wait_for_the_requested_step() {
         // No frame has landed a worker: the actual command must have shown its own requested step.
         let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
         assert_eq!(raster.time_zarr.as_ref().unwrap().shown, Some(1));
-        assert_eq!(raster.data.as_ref().unwrap().bands[0].data[0], 108.0);
+        assert_eq!(raster.preview_ok("test fixture").unwrap().bands[0].data[0], 108.0);
         assert!(s.actor.is_none() && !s.zarr_waiting());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -31137,7 +32946,7 @@ fn permission_review_zarr_worker_rechecks_captured_still_before_a_local_read() {
         }
         let revoked = revoke_before || revoke_after;
         let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
-        let value = raster.data.as_ref().map(|data| data.bands[0].data[0]);
+        let value = raster.preview_ok("test fixture").map(|data| data.bands[0].data[0]);
         if raster.time_zarr.as_ref().unwrap().shown != Some(1) || value != if revoked { None } else { Some(108.0) } {
             failures.push(format!("{tag}: completed read applied {value:?}"));
         }
@@ -31294,7 +33103,7 @@ fn streamed_layer_outside_its_zoom_range_reads_nothing() {
         for j in 0..200u32 {
             let c = rustgis_geom::Coord::new(-179.0 + 1.79 * f64::from(i), -80.0 + 0.8 * f64::from(j));
             let n = u64::from(i * 200 + j);
-            ds.features.push_row(Feature { id: n + 1, geometry: Some(Geometry::Point(c)), attrs: vec![Value::Int(n as i64)] });
+            ds.features.push_row(Feature::new(n + 1, Some(Geometry::Point(c)), vec![Value::Int(n as i64)]));
         }
     }
     let (base, sent) = serve_ranges(rustgis_data::source::fgb::write(&ds).unwrap());
@@ -31329,7 +33138,7 @@ fn load_all_features_waits_for_a_source_still_opening() {
     let mut ds = Dataset::new("pts", GeometryType::Point, vec![]);
     for i in 0..100u32 {
         let c = rustgis_geom::Coord::new(f64::from(i) * 0.1, 1.0);
-        ds.features.push_row(Feature { id: u64::from(i) + 1, geometry: Some(Geometry::Point(c)), attrs: vec![] });
+        ds.features.push_row(Feature::new(u64::from(i) + 1, Some(Geometry::Point(c)), vec![]));
     }
     let fgb = rustgis_data::source::fgb::write(&ds).unwrap();
     let (base, _) = serve_ranges(fgb.clone());
@@ -31364,7 +33173,7 @@ fn flatgeobuf_and_geoparquet_by_address_are_read_in_place() {
         for j in 0..200u32 {
             let c = rustgis_geom::Coord::new(-179.0 + 1.79 * f64::from(i), -80.0 + 0.8 * f64::from(j));
             let n = u64::from(i * 200 + j);
-            ds.features.push_row(Feature { id: n + 1, geometry: Some(Geometry::Point(c)), attrs: vec![Value::Int(n as i64)] });
+            ds.features.push_row(Feature::new(n + 1, Some(Geometry::Point(c)), vec![Value::Int(n as i64)]));
         }
     }
     let fgb = rustgis_data::source::fgb::write(&ds).unwrap();
@@ -32218,7 +34027,7 @@ fn overture_files_are_added_all_or_none() {
     let mut ds = Dataset::new("b", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
     for i in 0..50u32 {
         let c = rustgis_geom::Coord::new(7.0 + 0.01 * f64::from(i), 46.0);
-        ds.features.push_row(Feature { id: u64::from(i) + 1, geometry: Some(Geometry::Point(c)), attrs: vec![Value::Int(i64::from(i))] });
+        ds.features.push_row(Feature::new(u64::from(i) + 1, Some(Geometry::Point(c)), vec![Value::Int(i64::from(i))]));
     }
     let (good, _) = serve_ranges(rustgis_data::source::fgb::write(&ds).unwrap());
     let (bad, _) = serve_ranges(b"not a flatgeobuf at all".to_vec());
@@ -32256,7 +34065,7 @@ fn a_plugin_command_adding_overture_files_runs_again_when_they_are_added() {
     let mut ds = Dataset::new("b", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
     for i in 0..5u32 {
         let c = rustgis_geom::Coord::new(7.0 + 0.01 * f64::from(i), 46.0);
-        ds.features.push_row(Feature { id: u64::from(i) + 1, geometry: Some(Geometry::Point(c)), attrs: vec![Value::Int(i64::from(i))] });
+        ds.features.push_row(Feature::new(u64::from(i) + 1, Some(Geometry::Point(c)), vec![Value::Int(i64::from(i))]));
     }
     let bytes = rustgis_data::source::parquet::write(&ds).unwrap();
     let mut s = world();
@@ -32309,7 +34118,7 @@ fn a_failed_pending_overture_add_says_which_files_stay_in(bad_first: bool) {
     let mut ds = Dataset::new("b", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
     for i in 0..5u32 {
         let c = rustgis_geom::Coord::new(7.0 + 0.01 * f64::from(i), 46.0);
-        ds.features.push_row(Feature { id: u64::from(i) + 1, geometry: Some(Geometry::Point(c)), attrs: vec![Value::Int(i64::from(i))] });
+        ds.features.push_row(Feature::new(u64::from(i) + 1, Some(Geometry::Point(c)), vec![Value::Int(i64::from(i))]));
     }
     let good = rustgis_data::source::parquet::write(&ds).unwrap();
     fn bad_bytes() -> Vec<u8> {
@@ -32350,7 +34159,7 @@ fn a_failed_multi_file_add_leaves_the_map_as_it_was() {
     let mut ds = Dataset::new("b", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
     for i in 0..20u32 {
         let c = rustgis_geom::Coord::new(7.0 + 0.01 * f64::from(i), 46.0);
-        ds.features.push_row(Feature { id: u64::from(i) + 1, geometry: Some(Geometry::Point(c)), attrs: vec![Value::Int(i64::from(i))] });
+        ds.features.push_row(Feature::new(u64::from(i) + 1, Some(Geometry::Point(c)), vec![Value::Int(i64::from(i))]));
     }
     let (good, _) = serve_ranges(rustgis_data::source::fgb::write(&ds).unwrap());
     let (bad, _) = serve_ranges(b"not a flatgeobuf at all".to_vec());
@@ -32587,6 +34396,8 @@ fn params_name_every_key_a_command_reads() {
         ("stac.download", "path"),
         ("sources.remove", "name"),
         ("sources.remove", "extra"),
+        // Checked only for a new group; a refresh names one that exists.
+        ("service.refresh", "name"),
     ];
     let s = Session::new(Project::default());
     let mut missing = Vec::new();
@@ -32728,10 +34539,137 @@ fn remove_shp(p: &std::path::Path) {
     }
 }
 
+/// Copied (`"stream": false`) past the whole reader's cap, a Shapefile with more rows than the
+/// whole-read budget holds is refused before its spatial index is built, both when Add Data opens
+/// it as it runs and when the desktop app opens it ahead: no index goes in the cache for a read
+/// refused anyway (`refuse_whole_read_before_open`).
+#[test]
+fn a_shapefile_copied_over_the_read_budget_is_refused_before_its_index_is_built() {
+    let p = line_of_points_shp("over-budget-shp", 200);
+    let dir = std::env::temp_dir().join(format!("rustgis-engine-{}-over-budget-index", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let held = || std::fs::read_dir(&dir).map_or(0, Iterator::count);
+    let rows = 200 * std::mem::size_of::<rustgis_data::Feature>() as u64;
+    let args = json!({"path": p.display().to_string(), "stream": false});
+    rustgis_data::io::with_max_bytes(64, || {
+        rustgis_data::source::shp::with_index_dir(dir.clone(), || {
+            rustgis_data::source::read_budget::with_bytes_for_test(rows - 1, || {
+                // As it runs (the command line, Python, MCP).
+                let mut s = Session::new(Project::default());
+                let e = s.run("layer.addData", &args).unwrap_err();
+                assert!(e.contains("whole-read budget"), "{e}");
+                assert_eq!(held(), 0, "no index built as it runs");
+                // Ahead, as the desktop app reads it.
+                let mut s = Session::new(Project::default());
+                let ahead = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &args).unwrap();
+                let read = ahead.run(&rustgis_analysis::control::Control::new()).unwrap();
+                let e = crate::cmd::reads::read_land(&mut s, read).unwrap_err();
+                assert!(e.contains("whole-read budget"), "{e}");
+                assert_eq!(held(), 0, "no index built ahead");
+            })
+        })
+    });
+    remove_shp(&p);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_shapefile_copied_past_the_whole_readers_cap_says_a_record_it_skips() {
+    // A record longer than the in-place reader reads is skipped (#1055); copied, the layer says
+    // the row it left out, with its code, and a clean copy says none.
+    use rustgis_data::loss::LossCode;
+    let p = line_of_points_shp("copied-skips", 2);
+    // Removed however the test ends.
+    struct Gone<'a>(&'a std::path::Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            remove_shp(self.0);
+        }
+    }
+    let _gone = Gone(&p);
+    let path = p.display().to_string();
+    let copy = |s: &mut Session| {
+        rustgis_data::io::with_max_bytes(rustgis_data::io::BYTES_FLOOR, || {
+            s.run("layer.addData", &json!({"path": path, "stream": false})).unwrap()
+        })
+    };
+    let left = |s: &Session| s.notices.iter().filter(|n| n.loss() == Some(LossCode::DroppedFeature)).count();
+    // Past the cap by its .dbf, every record read.
+    let dbf = p.with_extension("dbf");
+    let rows = std::fs::metadata(&dbf).unwrap().len();
+    std::fs::OpenOptions::new().write(true).open(&dbf).unwrap().set_len(rustgis_data::io::BYTES_FLOOR + 1).unwrap();
+    let mut s = Session::new(Project::default());
+    let r = copy(&mut s);
+    assert_eq!(r["features"], 2, "{r}");
+    assert_eq!(left(&s), 0, "{:?}", s.notices);
+    std::fs::OpenOptions::new().write(true).open(&dbf).unwrap().set_len(rows).unwrap();
+    // The second record's header is at 100 + 28; its length (16-bit words) at +4: past what is read.
+    let bytes = rustgis_data::io::BYTES_FLOOR + 2;
+    let mut shp = std::fs::read(&p).unwrap();
+    shp.splice(132..136, i32::try_from(bytes / 2).unwrap().to_be_bytes());
+    std::fs::write(&p, &shp).unwrap();
+    std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(136 + bytes).unwrap();
+    let mut s = Session::new(Project::default());
+    let r = copy(&mut s);
+    assert_eq!(r["features"], 1, "{r}");
+    let layer = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap();
+    assert!(!layer.is_streamed() && layer.dataset.features.len() == 1, "copied: {r}");
+    let first = layer.name.clone();
+    assert_eq!(left(&s), 1, "{:?}", s.notices);
+    // Copied again beside it, the notice names the new layer, not the one there already.
+    let r = copy(&mut s);
+    let named = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().name.clone();
+    assert_ne!(named, first, "{r}");
+    let said: Vec<_> = s.notices.iter().filter(|n| n.loss() == Some(LossCode::DroppedFeature)).map(|n| n.text.clone()).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].starts_with(&format!("{named}: 1 row couldn't be read")), "{said:?}");
+    // Read ahead of the command, as the desktop app reads it: said the same.
+    use rustgis_analysis::control::Control;
+    let mut s = Session::new(Project::default());
+    let p = json!({"path": path, "stream": false});
+    rustgis_data::io::with_max_bytes(rustgis_data::io::BYTES_FLOOR, || {
+        let ahead = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &p).unwrap();
+        assert!(ahead.reads(), "read ahead");
+        let read = ahead.run(&Control::new()).unwrap();
+        crate::cmd::reads::read_land(&mut s, read).unwrap();
+    });
+    assert_eq!(left(&s), 1, "read ahead: {:?}", s.notices);
+}
+
+#[test]
+fn a_geojson_copy_says_its_unreadable_geometry_once() {
+    // The reader says the feature it skips; the copy doesn't say it again.
+    use rustgis_data::loss::LossCode;
+    // Removed however the test ends.
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("rustgis-engine-{}-unreadable-sites.geojson", std::process::id()));
+    let _gone = Gone(path.clone());
+    std::fs::write(
+        &path,
+        r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","properties":{"n":1},"geometry":{"type":"Point","coordinates":[1,2]}},
+            {"type":"Feature","properties":{"n":2},"geometry":{"type":"Point","coordinates":["x",2]}}]}"#,
+    )
+    .unwrap();
+    for stream in [json!(false), json!(null)] {
+        let mut s = Session::new(Project::default());
+        let r = s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": stream})).unwrap();
+        assert_eq!(r["features"], 1, "{r}");
+        let said: Vec<_> = s.notices.iter().filter(|n| n.loss() == Some(LossCode::DroppedFeature)).map(|n| n.text.clone()).collect();
+        assert_eq!(said.len(), 1, "{stream}: {said:?}");
+    }
+}
+
 #[test]
 fn shapefiles_too_large_to_load_whole_still_open() {
     // Few records, but a .shp or .dbf past what the whole-file reader takes (#1055): opened and
-    // kept in place, so it never has to fit in memory whole, rather than refused as too large.
+    // kept in place, so it never has to fit in memory whole, rather than refused as too large;
+    // copied, read a part at a time.
     // Grown sparse where the file system allows.
     for grown in ["dbf", "shp"] {
         let p = line_of_points_shp(&format!("wide-{grown}"), 20);
@@ -32745,13 +34683,16 @@ fn shapefiles_too_large_to_load_whole_still_open() {
             assert_eq!(r["streamed"], true, "{grown}: {r}");
             assert!(s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().is_streamed());
         }
-        // "stream": false still asks for the whole-file reader, which refuses it where it takes
-        // no more than the floor (it would read it whole on a computer whose reader takes more).
+        // "stream": false copies it through its in-place reader, within the whole-read budget,
+        // where the whole-file reader takes no more than the floor: not refused for the size of
+        // its files (#4678 B7).
         let mut s = Session::new(Project::default());
-        let e = rustgis_data::io::with_max_bytes(rustgis_data::io::BYTES_FLOOR, || {
-            s.run("layer.addData", &json!({"path": path, "stream": false})).unwrap_err()
+        let r = rustgis_data::io::with_max_bytes(rustgis_data::io::BYTES_FLOOR, || {
+            s.run("layer.addData", &json!({"path": path, "stream": false})).unwrap()
         });
-        assert!(e.contains("too large"), "{grown}: {e}");
+        assert_eq!(r["features"], 20, "{grown}: {r}");
+        let layer = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap();
+        assert!(!layer.is_streamed() && layer.dataset.features.len() == 20, "{grown}: copied: {r}");
         remove_shp(&p);
     }
 }
@@ -33134,6 +35075,585 @@ fn renamed_project_state(s: &Session) -> Value {
     value
 }
 
+fn add_editing_and_project_references(s: &mut Session) {
+    s.run("report.new", &json!({"layer": "Countries", "name": "Report", "fields": ["name"]})).unwrap();
+    let graph = json!({
+        "nodes": [
+            {"id": "i1", "kind": "input", "x": 0, "y": 0, "layer": "Countries"},
+            {"id": "o1", "kind": "output", "x": 240, "y": 0, "name": "Kept"}
+        ],
+        "edges": [{"from": "i1", "fromPort": "out", "to": "o1", "toPort": "in"}]
+    });
+    s.run("model.new", &json!({"name": "Model", "graph": graph})).unwrap();
+    s.run("data.relate", &json!({"name": "Country of city", "origin": "Countries", "originKey": "name", "destination": "Cities", "destinationKey": "adm0name"}))
+        .unwrap();
+    s.run("topology.rules", &json!({"add": {"rule": "mustBeCoveredBy", "layer": "Cities", "by": "Countries"}})).unwrap();
+    s.run("edit.elevation", &json!({"mode": "surface", "surface": "dem"})).unwrap();
+    s.run("imagery.workspace", &json!({"kind": "reality", "name": "Heights", "images": ["dem"]})).unwrap();
+}
+
+#[test]
+fn removal_distinguishes_literal_list_names_from_step_references() {
+    for (inputs, literal) in [(json!("%1;Countries"), true), (json!(["%1", "Countries"]), false), (json!("%1"), false)] {
+        let mut s = world();
+        s.run("layer.rename", &json!({"layer":"Lakes","name":"%1"})).unwrap();
+        s.run(
+            "model.new",
+            &json!({"name":"Merged","steps":[
+                {"tool":"buffer","params":{"input":"Cities","distance":10}},
+                {"tool":"merge","params":{"inputs":inputs}}
+            ]}),
+        )
+        .unwrap();
+        let mark = s.notice_mark();
+        s.run("layer.remove", &json!({"layer":"%1"})).unwrap();
+        assert_eq!(s.notices_since(mark).iter().any(|n| n.text.contains("1 model input")), literal, "{inputs}");
+    }
+}
+
+#[test]
+fn removal_counts_array_inputs_in_saved_steps() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Merged", "steps":[
+            {"tool":"merge","params":{"inputs":["Countries"," Cities ","countries"]}}
+        ]}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":["Countries","Cities"]})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("2 model inputs")));
+}
+
+#[test]
+fn removal_counts_only_effective_join_field_aliases_in_steps() {
+    let mut s = world();
+    s.run("layer.rename", &json!({"layer":"Lakes","name":"%1"})).unwrap();
+    s.run(
+        "model.new",
+        &json!({"name":"Joined","steps":[
+            {"tool":"joinField","params":{
+                "target":" ", "input":"Cities", "target_layer":"Rivers", "targetField":"name",
+                "joinTable":null, "join":"", "source":"Countries", "join_table":"Rivers"
+            }},
+            {"tool":"joinField","params":{
+                "input":"%1", "target_layer":"Rivers", "targetField":"name",
+                "joinTable":"%1", "source":"Rivers"
+            }}
+        ]}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":["Rivers","%1"]})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+    s.run("layer.remove", &json!({"layer":["Cities","Countries"]})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("2 model inputs")));
+}
+
+#[test]
+fn removal_counts_literal_step_inputs_once_per_model() {
+    let mut s = world();
+    s.run("layer.rename", &json!({"layer":"Lakes", "name":"%1"})).unwrap();
+    s.run(
+        "model.new",
+        &json!({"name":"Buffers", "steps":[
+            {"tool":"buffer","params":{"input":"Cities","distance":10,"output":"Countries"}},
+            {"tool":"buffer","params":{"input":"%1","distance":20}},
+            {"tool":"buffer","params":{"input":"cities","distance":30}}
+        ]}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":["%1","Countries","Cities"]})).unwrap();
+    let messages: Vec<_> = s.notices_since(mark).iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(messages, ["These settings still refer to removed layers ('Cities') — 1 model input."]);
+}
+
+#[test]
+fn removal_counts_trimmed_graph_inputs_and_ignores_overridden_params() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Connected","graph":{
+            "nodes":[
+                {"id":"i","kind":"input","x":0,"y":0,"layer":" Countries "},
+                {"id":"m","kind":"tool","x":240,"y":0,"tool":"merge","params":{"inputs":["Cities"]}}
+            ],
+            "edges":[{"from":"i","fromPort":"out","to":"m","toPort":"inputs"}]
+        }}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":"Cities"})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+    s.run("layer.remove", &json!({"layer":"Countries"})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("1 model input")));
+}
+
+#[test]
+fn removal_counts_literal_graph_ports_without_connections() {
+    for inputs in [json!([" Countries ", "%1"]), json!("Countries;%1")] {
+        let mut s = world();
+        s.run("layer.rename", &json!({"layer":"Lakes","name":"%1"})).unwrap();
+        s.run(
+            "model.new",
+            &json!({"name":"Direct","graph":{
+                "nodes":[{"id":"m","kind":"tool","x":0,"y":0,"tool":"merge","params":{"inputs":inputs}}],
+                "edges":[]
+            }}),
+        )
+        .unwrap();
+        let mark = s.notice_mark();
+        s.run("layer.remove", &json!({"layer":["Countries","%1"]})).unwrap();
+        assert!(s.notices_since(mark).iter().any(|n| n.text.contains("2 model inputs")), "{inputs}");
+    }
+}
+
+#[test]
+fn layer_rename_follows_only_effective_graph_inputs() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Buffered","graph":{
+            "nodes":[
+                {"id":"i","kind":"input","x":0,"y":0,"layer":" Cities "},
+                {"id":"b","kind":"tool","x":240,"y":0,"tool":"buffer","params":{"input":"Cities","distance":10}},
+                {"id":"o","kind":"output","x":480,"y":0,"name":"Buffered","layer":"Cities"}
+            ],
+            "edges":[{"from":"i","fromPort":"out","to":"b","toPort":"input"},{"from":"b","fromPort":"out","to":"o","toPort":"in"}]
+        }}),
+    )
+    .unwrap();
+    let before = renamed_project_state(&s);
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    let nodes = &s.project.models.last().unwrap().graph.as_ref().unwrap().nodes;
+    assert_eq!(nodes[0].layer.as_deref(), Some("Towns"));
+    assert_eq!(nodes[1].params["input"], "Cities");
+    assert_eq!(nodes[2].layer.as_deref(), Some("Cities"));
+    assert!(s.notices_since(mark).is_empty());
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(renamed_project_state(&s), before);
+    s.run("edit.redo", &Value::Null).unwrap();
+    s.run("model.run", &json!({"name":"Buffered"})).unwrap();
+    assert!(s.map().layer_by_name("Buffered").is_some());
+}
+
+#[test]
+fn layer_rename_keeps_a_semicolon_name_literal_on_a_many_port() {
+    let mut s = world();
+    let count = s.map().layer_by_name("Cities").unwrap().dataset.features.len();
+    for name in ["First", "Second", "Third"] {
+        let mut data = rustgis_data::Dataset::new(name, rustgis_data::GeometryType::Point, vec![]);
+        data.push_next(Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(0.0, 0.0))), vec![]);
+        s.map_mut().add_dataset(data);
+    }
+    s.run(
+        "model.new",
+        &json!({"name":"Combine","graph":{
+            "nodes":[{"id":"i","kind":"input","x":0,"y":0,"layer":" Cities "},
+                     {"id":"j","kind":"input","x":0,"y":100,"layer":"Third"},
+                     {"id":"m","kind":"tool","x":240,"y":0,"tool":"merge"},
+                     {"id":"o","kind":"output","x":480,"y":0,"name":"Combined"}],
+            "edges":[{"from":"i","fromPort":"out","to":"m","toPort":"inputs"},
+                     {"from":"j","fromPort":"out","to":"m","toPort":"inputs"},
+                     {"from":"m","fromPort":"out","to":"o","toPort":"in"}]
+        }}),
+    )
+    .unwrap();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"First;Second"})).unwrap();
+    let graph = s.project.models.last().unwrap().graph.clone().unwrap();
+    s.run("model.run", &json!({"graph":graph})).unwrap();
+    assert_eq!(s.map().layer_by_name("Combined").unwrap().dataset.features.len(), count + 1);
+}
+
+#[test]
+fn a_step_output_with_a_semicolon_is_one_merge_input() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Combine","steps":[
+            {"tool":"buffer","params":{"input":"Cities","distance":10,"output":"First;Second"}},
+            {"tool":"merge","params":{"inputs":"%1","output":"Combined"}}
+        ]}),
+    )
+    .unwrap();
+    s.run("model.run", &json!({"name":"Combine"})).unwrap();
+    let source = s.map().layer_by_name("First;Second").unwrap();
+    assert_eq!(s.map().layer_by_name("Combined").unwrap().dataset.features.len(), source.dataset.features.len());
+}
+
+#[test]
+fn model_conversion_distinguishes_literal_layer_names_from_step_outputs() {
+    let convert = |inputs: Value| {
+        let steps = [
+            crate::project::ModelStep { tool: "buffer".into(), params: json!({"input":"Cities","distance":10}) },
+            crate::project::ModelStep { tool: "merge".into(), params: json!({"inputs":inputs}) },
+        ];
+        crate::model::checked_steps_to_graph(&steps)
+    };
+    for literal in [json!([" %1 "]), json!("%1;Countries")] {
+        let graph = convert(literal.clone()).unwrap();
+        let merge = graph.nodes.iter().find(|n| n.tool.as_deref() == Some("merge")).unwrap();
+        assert_eq!(merge.params["inputs"], literal);
+        assert!(!graph.edges.iter().any(|e| e.to == merge.id));
+    }
+    assert!(convert(json!([" %1 ", "%1"])).unwrap_err().contains("cannot be wired"));
+    let graph = convert(json!(["%1", "Countries"])).unwrap();
+    let steps = crate::model::graph_to_steps(&graph);
+    assert_eq!(steps[1].params["inputs"], json!(["%1", "Countries"]));
+    let mut s = world();
+    let web = crate::model::to_web_tool_file("Combined", &steps);
+    s.run("model.import", &json!({"text":web.to_string()})).unwrap();
+    assert_eq!(s.project.models.last().unwrap().steps, steps);
+    // Imported Merge is subject to the file-access policy. Exercise step
+    // substitution separately with a model built from our own test data.
+    s.run("model.new", &json!({"name":"Local","steps":steps})).unwrap();
+    let result = s.run("model.run", &json!({"name":"Local"})).unwrap();
+    assert_eq!(result["ran"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn web_tool_refuses_a_renamed_input_that_would_become_a_step_output() {
+    let mut s = world();
+    let graph = json!({
+        "nodes":[{"id":"i","kind":"input","layer":"Cities"},{"id":"b","kind":"tool","tool":"buffer","params":{"distance":10}}],
+        "edges":[{"from":"i","fromPort":"out","to":"b","toPort":"input"}]
+    });
+    s.run("model.new", &json!({"name":"Zones","graph":graph})).unwrap();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"%1"})).unwrap();
+    let error = s.run("share.webTool", &json!({"model":"Zones"})).unwrap_err();
+    assert!(error.contains("step output"), "{error}");
+}
+
+#[test]
+fn web_tool_exports_renamed_graph_inputs_and_checks_tool_ports() {
+    let mut s = world();
+    let graph = json!({
+        "nodes":[{"id":"i","kind":"input","layer":"Cities"},{"id":"b","kind":"tool","tool":"buffer","params":{"distance":10}}],
+        "edges":[{"from":"i","fromPort":"out","to":"b","toPort":"input"}]
+    });
+    s.run("model.new", &json!({"name":"Zones","graph":graph})).unwrap();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    let out = std::env::temp_dir().join(format!("rustgis_web_tool_rename_{}.rgistool", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    s.run("share.webTool", &json!({"model":"Zones","path":out.to_string_lossy()})).unwrap();
+    let exported: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let _ = std::fs::remove_file(&out);
+    assert_eq!(exported["steps"][0]["params"]["input"], "Towns");
+
+    // An unwired bare "%1" on a tool layer port is refused before exporting.
+    let unwired = json!({
+        "nodes":[{"id":"b","kind":"tool","tool":"buffer","params":{"input":"%1","distance":10}}],
+        "edges":[]
+    });
+    s.run("model.new", &json!({"name":"UnwiredRef","graph":unwired})).unwrap();
+    let error = s.run("share.webTool", &json!({"model":"UnwiredRef"})).unwrap_err();
+    assert!(error.contains("step output"), "{error}");
+}
+
+#[test]
+fn layer_rename_many_port_round_trips_literal_names_in_steps_and_files() {
+    let mut s = world();
+    let graph = json!({
+        "nodes":[{"id":"i","kind":"input","layer":"First;Second"},
+                 {"id":"m","kind":"tool","tool":"merge"}],
+        "edges":[{"from":"i","fromPort":"out","to":"m","toPort":"inputs"}]
+    });
+    s.run("model.new", &json!({"name":"Combine","graph":graph})).unwrap();
+    let steps = &s.project.models.last().unwrap().steps;
+    assert_eq!(steps[0].params["inputs"], json!(["First;Second"]));
+    let web = crate::model::to_web_tool_file("Combine", steps);
+    assert_eq!(web["requires"], json!(["model-layer-lists"]));
+    s.run("model.import", &json!({"text":web.to_string()})).unwrap();
+    let restored = crate::model::checked_steps_to_graph(&s.project.models.last().unwrap().steps).unwrap();
+    assert_eq!(restored.edges.len(), 1);
+    assert!(restored.nodes.iter().any(|n| n.layer.as_deref() == Some("First;Second")));
+    let file = s.run("model.export", &json!({"name":"Combine"})).unwrap();
+    s.run("model.import", &json!({"text":file["text"]})).unwrap();
+    assert_eq!(s.project.models.last().unwrap().steps[0].params["inputs"], json!(["First;Second"]));
+}
+
+#[test]
+fn model_revision_tracks_saves_and_undo_without_changing_project_files() {
+    let mut s = world();
+    let graph = json!({"nodes":[{"id":"i","kind":"input","x":0,"y":0,"layer":"Cities"}],"edges":[]});
+    s.run("model.new", &json!({"name":"Places","graph":graph})).unwrap();
+    let first = s.project.model_revision("places");
+    assert_ne!(first, 0);
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    assert_eq!(s.project.model_revision("Places"), first);
+    s.run("model.save", &json!({"name":"Places","rename":"Other","graph":graph})).unwrap();
+    assert_eq!(s.project.model_revision("Places"), 0);
+    let second = s.project.model_revision("Other");
+    assert_ne!(second, first);
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.project.model_revision("Places"), first);
+    s.run("model.save", &json!({"name":"Places","graph":graph})).unwrap();
+    assert_ne!(s.project.model_revision("Places"), first);
+    assert_ne!(s.project.model_revision("Places"), second);
+    assert!(serde_json::to_value(&s.project).unwrap().get("model_revisions").is_none());
+    s.run("model.remove", &json!({"name":"Places"})).unwrap();
+    assert_eq!(s.project.model_revision("Places"), 0);
+}
+
+#[test]
+fn layer_rename_preserves_ambiguous_model_input_spelling() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Shared","graph":{
+            "nodes":[{"id":"i","kind":"input","x":0,"y":0,"layer":" Cities "}],
+            "edges":[]
+        }}),
+    )
+    .unwrap();
+    let mut second = s.map().clone();
+    second.name = "Second".into();
+    s.project.maps.push(second);
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("1 project reference(s)")));
+    assert_eq!(s.project.models.last().unwrap().graph.as_ref().unwrap().nodes[0].layer.as_deref(), Some(" Cities "));
+
+    let table = rustgis_data::Dataset::new("People", rustgis_data::GeometryType::Point, vec![]);
+    s.project.tables.push(crate::project::Table::new(9001, table));
+    s.project.models.last_mut().unwrap().graph.as_mut().unwrap().nodes[0].layer = Some(" Towns ".into());
+    let destination = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Towns","name":"9001"})).unwrap();
+    assert_eq!(s.project.models.last().unwrap().graph.as_ref().unwrap().nodes[0].layer.as_deref(), Some(" Towns "));
+    assert!(s.notices_since(destination).iter().any(|n| n.text.contains("standalone table")));
+    s.project.models.last_mut().unwrap().graph.as_mut().unwrap().nodes[0].layer = Some(" 9001 ".into());
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"9001","name":"Places"})).unwrap();
+    assert_eq!(s.project.models.last().unwrap().graph.as_ref().unwrap().nodes[0].layer.as_deref(), Some(" 9001 "));
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("standalone table")));
+}
+
+#[test]
+fn layer_rename_preserves_a_temporarily_shadowed_table_id_on_one_map() {
+    let mut s = world();
+    let table = rustgis_data::Dataset::new("People", rustgis_data::GeometryType::Point, vec![]);
+    s.project.tables.push(crate::project::Table::new(9001, table));
+    s.run(
+        "model.new",
+        &json!({"name":"People model","graph":{
+            "nodes":[{"id":"i","kind":"input","x":0,"y":0,"layer":" 9001 "}],"edges":[]
+        }}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"9001"})).unwrap();
+    let after = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"9001","name":"Towns"})).unwrap();
+    assert_eq!(s.project.models.last().unwrap().graph.as_ref().unwrap().nodes[0].layer.as_deref(), Some(" 9001 "));
+    assert_eq!(s.notices_since(mark).iter().filter(|n| n.text.contains("standalone table")).count(), 2);
+    assert!(s.notices_since(after).iter().any(|n| n.text.contains("9001")));
+}
+
+#[test]
+fn layer_rename_warns_when_saved_tools_would_read_a_layer_instead_of_a_table() {
+    let mut s = world();
+    let table = rustgis_data::Dataset::new("Towns", rustgis_data::GeometryType::Point, vec![]);
+    s.project.tables.push(crate::project::Table::new(9001, table));
+    s.run(
+        "model.new",
+        &json!({"name":"Steps","steps":[
+            {"tool":"summaryStatistics","params":{"input":"Towns","field":"population"}}
+        ]}),
+    )
+    .unwrap();
+    s.run(
+        "model.new",
+        &json!({"name":"Graph","graph":{
+            "nodes":[
+                {"id":"t","x":0,"y":0,"kind":"tool","tool":"summaryStatistics","params":{"input":"Towns","field":"population"}},
+                {"id":"r","x":0,"y":100,"kind":"tool","tool":"lidarGrid","params":{"grid":"Towns"}}
+            ],
+            "edges":[]
+        }}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Rivers","name":"Streams"})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    let notices = s.notices_since(mark);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].text.contains("2 saved model input") && notices[0].text.contains("standalone table"));
+}
+
+#[test]
+fn layer_rename_reports_a_shared_raster_destination_even_with_a_namesake_table() {
+    let mut s = with_raster();
+    let table = rustgis_data::Dataset::new("Towns", rustgis_data::GeometryType::Point, vec![]);
+    s.project.tables.push(crate::project::Table::new(9001, table));
+    let mut second = s.map().clone();
+    second.name = "Second".into();
+    let raster = second.layers.iter_mut().find(|l| l.is_raster()).unwrap();
+    let old = std::mem::replace(&mut raster.name, "Towns".into());
+    s.project.maps.push(second);
+    s.run(
+        "model.new",
+        &json!({"name":"Grid","graph":{
+            "nodes":[{"id":"r","x":0,"y":0,"kind":"tool","tool":"lidarGrid","params":{"grid":"Towns"}}],
+            "edges":[]
+        }}),
+    )
+    .unwrap();
+    s.run("model.new", &json!({"name":"Stats","steps":[{"tool":"summaryStatistics","params":{"input":"Towns","field":"population"}}]}))
+        .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":old,"name":"Towns"})).unwrap();
+    let notices = s.notices_since(mark);
+    assert!(notices.iter().any(|n| n.text.contains("1 layer or project reference(s) already name 'Towns'")));
+    assert!(notices.iter().any(|n| n.text.contains("1 saved model input") && n.text.contains("standalone table")));
+}
+
+#[test]
+fn layer_rename_reports_a_duplicate_when_the_destination_already_hides_a_table() {
+    let mut s = world();
+    let table = rustgis_data::Dataset::new("Countries", rustgis_data::GeometryType::Point, vec![]);
+    s.project.tables.push(crate::project::Table::new(9001, table));
+    s.run(
+        "model.new",
+        &json!({"name":"Graph","graph":{
+            "nodes":[{"id":"i","x":0,"y":0,"kind":"input","layer":"Countries"}],"edges":[]
+        }}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Countries"})).unwrap();
+    let notices = s.notices_since(mark);
+    assert!(notices.iter().any(|n| n.text.contains("already name 'Countries'")));
+    assert!(notices.iter().all(|n| !n.text.contains("standalone table")));
+}
+
+#[test]
+fn layer_rename_warns_when_a_saved_tool_cannot_be_checked() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Offline","graph":{
+            "nodes":[
+                {"id":"i","kind":"input","x":0,"y":0,"layer":"Countries"},
+                {"id":"t","kind":"tool","x":200,"y":0,"tool":"unavailable_tool","params":{"source":" Cities ","wired":"Rivers"}}
+            ],
+            "edges":[{"from":"i","fromPort":"out","to":"t","toPort":"wired"}]
+        }}),
+    )
+    .unwrap();
+    // Steps can outlive a provider that was present when the model was made.
+    s.project.models.push(crate::project::Model {
+        name: "Offline steps".into(),
+        graph: None,
+        steps: vec![crate::project::ModelStep { tool: "unavailable_tool".into(), params: json!({"layers":["Cities","Lakes"]}) }],
+    });
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Rivers","name":"Streams"})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    let notices = s.notices_since(mark);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].text.contains("2 saved tool parameters"));
+    assert!(notices[0].text.contains("unavailable"));
+}
+
+#[test]
+fn layer_rename_reports_saved_tool_inputs_without_rewriting_them() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Joined","steps":[
+            {"tool":"joinField","params":{"input":"Cities","source":"Countries","targetField":"name","output":"Rivers"}}
+        ]}),
+    )
+    .unwrap();
+    s.run(
+        "model.new",
+        &json!({"name":"Merged","graph":{
+            "nodes":[{"id":"m","kind":"tool","x":0,"y":0,"tool":"merge","params":{"inputs":["Cities","Lakes"]}}],
+            "edges":[]
+        }}),
+    )
+    .unwrap();
+    let models = serde_json::to_value(&s.project.models).unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Rivers","name":"Streams"})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+    s.run("layer.rename", &json!({"layer":"Cities","name":"Towns"})).unwrap();
+    let notices = s.notices_since(mark);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].text.contains("2 layer inputs in saved tool parameters still name 'Cities'"));
+    let mark = s.notice_mark();
+    s.run("layer.rename", &json!({"layer":"Countries","name":"Nations"})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("1 layer input in saved tool parameters still names 'Countries'")));
+    assert_eq!(serde_json::to_value(&s.project.models).unwrap(), models);
+}
+
+#[test]
+fn removal_ignores_a_layer_field_on_a_model_output() {
+    let mut s = world();
+    s.run(
+        "model.new",
+        &json!({"name":"Copy","graph":{
+            "nodes":[
+                {"id":"i","kind":"input","x":0,"y":0,"layer":"Cities"},
+                {"id":"o","kind":"output","x":240,"y":0,"name":"Copy","layer":"Countries"}
+            ],
+            "edges":[{"from":"i","fromPort":"out","to":"o","toPort":"in"}]
+        }}),
+    )
+    .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":"Countries"})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+}
+
+#[test]
+fn removal_reports_kept_layer_references_once() {
+    let mut s = world();
+    s.run("layer.addDataBytes", &json!({"fileName": "dem.tif", "data": dem_b64()})).unwrap();
+    add_editing_and_project_references(&mut s);
+    let before = renamed_project_state(&s);
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":["Countries","Cities","dem"]})).unwrap();
+    let notices = s.notices_since(mark);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].loss(), None);
+    assert_eq!(
+        notices[0].text,
+        concat!(
+            "These settings still refer to removed layers ('Cities', 'Countries', 'dem') — ",
+            "1 relationship, 1 topology rule, 1 elevation surface, 1 report, 1 model input, 1 workspace image."
+        )
+    );
+    assert_eq!(s.project.reports[0].layer, "Countries");
+    assert_eq!(s.map().editing.relationships[0].destination, "Cities");
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(renamed_project_state(&s), before);
+
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":"Rivers"})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+
+    // Undo restored the raster first. The renamed vector survives its removal.
+    s.run("layer.rename", &json!({"layer":"Lakes","name":"dem"})).unwrap();
+    let raster = s.map().layer_by_name("dem").unwrap();
+    assert!(raster.is_raster());
+    let id = raster.id;
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":id})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("1 elevation surface, 1 workspace image")));
+
+    s.run("layer.rename", &json!({"layer":"dem","name":"Countries"})).unwrap();
+    let id = s.map().layer_by_name("Countries").unwrap().id;
+    let mark = s.notice_mark();
+    s.run("layer.remove", &json!({"layer":id})).unwrap();
+    assert!(s.notices_since(mark).is_empty());
+}
+
 /// Everything a project keeps that names a layer follows the layer's rename, as the map frames
 /// follow a map's.
 #[test]
@@ -33164,20 +35684,7 @@ fn what_names_a_layer_follows_its_rename() {
     s.run("layout.series", &json!({"layer": "Countries", "nameField": "name"})).unwrap();
     s.run("layer.mask", &json!({"layer": "Cities", "mask": "Countries"})).unwrap();
     s.run("map.terrain", &json!({"layer": "dem"})).unwrap();
-    s.run("report.new", &json!({"layer": "Countries", "name": "Report", "fields": ["name"]})).unwrap();
-    let graph = json!({
-        "nodes": [
-            {"id": "i1", "kind": "input", "x": 0, "y": 0, "layer": "Countries"},
-            {"id": "o1", "kind": "output", "x": 240, "y": 0, "name": "Kept"}
-        ],
-        "edges": [{"from": "i1", "fromPort": "out", "to": "o1", "toPort": "in"}]
-    });
-    s.run("model.new", &json!({"name": "Model", "graph": graph})).unwrap();
-    s.run("data.relate", &json!({"name": "Country of city", "origin": "Countries", "originKey": "name", "destination": "Cities", "destinationKey": "adm0name"}))
-        .unwrap();
-    s.run("topology.rules", &json!({"add": {"rule": "mustBeCoveredBy", "layer": "Cities", "by": "Countries"}})).unwrap();
-    s.run("edit.elevation", &json!({"mode": "surface", "surface": "dem"})).unwrap();
-    s.run("imagery.workspace", &json!({"kind": "reality", "name": "Heights", "images": ["dem"]})).unwrap();
+    add_editing_and_project_references(&mut s);
 
     let before = renamed_project_state(&s);
     s.run("layer.rename", &json!({"layer": "Countries", "name": "Nations"})).unwrap();
@@ -33255,12 +35762,25 @@ fn layer_rename_keeps_case_sensitive_selectors_current() {
     }
     s.project.layouts.push(other_layout);
     s.map_mut().editing.settings.elevation = Elevation::Surface("Countries".into());
+    s.run(
+        "model.new",
+        &json!({"name":"Case","graph":{
+            "nodes":[
+                {"id":"i","kind":"input","x":0,"y":0,"layer":"Countries"},
+                {"id":"b","kind":"tool","x":240,"y":0,"tool":"buffer","params":{"distance":10}}
+            ],"edges":[{"from":"i","fromPort":"out","to":"b","toPort":"input"}]
+        }}),
+    )
+    .unwrap();
     let before = renamed_project_state(&s);
     let mark = s.notice_mark();
     s.run("layer.rename", &json!({"layer": "Countries", "name": "countries"})).unwrap();
     assert_eq!(s.map().editing.settings.elevation, Elevation::Surface("countries".into()));
     assert_eq!(s.project.layouts[0].series.as_ref().unwrap().layer, "countries");
     assert_eq!(s.project.layouts[1].series.as_ref().unwrap().layer, "Countries");
+    let graph = s.project.models.last().unwrap().graph.as_ref().unwrap();
+    assert_eq!(graph.nodes[0].layer.as_deref(), Some("Countries"));
+    assert!(crate::model::validate(&s, graph).is_empty());
     assert!(s.notices_since(mark).is_empty());
     s.run("edit.undo", &Value::Null).unwrap();
     assert_eq!(renamed_project_state(&s), before);
@@ -33276,14 +35796,21 @@ fn layer_rename_reports_references_already_using_a_duplicate_destination() {
             second.name = "Second".into();
             second.layers.iter_mut().find(|l| l.name == "Countries").unwrap().name = "Nations".into();
             s.project.maps.push(second);
-            ("Countries", "Nations", 1)
+            ("Countries", "Nations", 2)
         } else {
             s.run("layer.mask", &json!({"layer": "Rivers", "mask": "Countries"})).unwrap();
             s.run("layout.new", &json!({"page": "a4"})).unwrap();
             s.run("layout.addElement", &json!({"kind": "table", "layer": "Countries"})).unwrap();
-            ("Cities", "Countries", 3)
+            ("Cities", "Countries", 4)
         };
         s.run("report.new", &json!({"layer": new, "name": "Report", "fields": ["name"]})).unwrap();
+        s.run(
+            "model.new",
+            &json!({"name":"Buffers","steps":[
+                {"tool":"buffer","params":{"input":new,"distance":10}}
+            ]}),
+        )
+        .unwrap();
         let before = renamed_project_state(&s);
         let mark = s.notice_mark();
         s.run("layer.rename", &json!({"layer": layer, "name": new})).unwrap();
@@ -34079,6 +36606,47 @@ fn ogc_group_import_refresh_and_persistence() {
     assert_eq!(server.requests()[before..].iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), [ROOT, CATALOG, ITEMS, LINE_ITEMS]);
     assert_eq!(s.map().service_groups[0].children.iter().map(|c| c.layer).collect::<Vec<_>>(), [points, lines]);
     assert!(!s.map().layer(points).unwrap().visible);
+}
+
+/// A service group's name over 200 characters is refused with its length, not cut without a word.
+#[test]
+fn a_service_groups_long_name_is_refused() {
+    use crate::map::{ServiceChild, ServiceGroup};
+    let mut s = Session::new(sample::world_project());
+    let layer = s.map().layers[0].id;
+    let group = s.map_mut().add_service_group(ServiceGroup {
+        id: 0,
+        name: "Survey".into(),
+        url: String::new(),
+        kind: "wms".into(),
+        anonymous: false,
+        expanded: true,
+        children: vec![ServiceChild { layer, collection: "a".into(), source_url: String::new() }],
+    });
+    let was = s.map().layers[0].visible;
+    let refused = |s: &mut Session, name: Value| {
+        let e = s.run("service.group", &json!({"group": group, "name": name, "visible": !was, "expanded": false})).unwrap_err();
+        // A refused name changes nothing else.
+        let g = &s.map().service_groups[0];
+        assert_eq!((g.name.as_str(), g.expanded), ("Survey", true));
+        assert_eq!(s.map().layers[0].visible, was);
+        // Nor does it remove the group.
+        let removing = s.run("service.group", &json!({"group": group, "name": name, "remove": true})).unwrap_err();
+        assert_eq!(removing.to_string(), e.to_string());
+        assert_eq!((s.map().service_groups.len(), s.map().layers[0].id), (1, layer));
+        e.to_string()
+    };
+    let e = refused(&mut s, json!("x".repeat(201)));
+    assert!(e.contains("201 characters") && e.contains("at most 200"), "{e}");
+    let e = refused(&mut s, json!(" "));
+    assert!(e.contains("name is required"), "{e}");
+    let e = refused(&mut s, json!(5));
+    assert!(e.contains("name must be text"), "{e}");
+    // 200 characters, counted without the spaces around them, are taken.
+    let name = "é".repeat(200);
+    s.run("service.group", &json!({"group": group, "name": format!(" {name} "), "visible": !was})).unwrap();
+    assert_eq!(s.map().service_groups[0].name, name);
+    assert_eq!(s.map().layers[0].visible, !was);
 }
 
 /// Importing a service group frames the first one on an empty map and leaves the view where it is
@@ -35193,13 +37761,13 @@ fn raster_stretch_custom_bounds_per_band() {
     let ranges = [[0.0, 100.0], [0.0, 200.0], [10.0, 50.0]];
     {
         let rl = s.map_mut().layers.first_mut().and_then(|l| l.raster.as_mut()).unwrap();
-        let mut d = (**rl.data.as_ref().unwrap()).clone();
+        let mut d = (**rl.preview_ok("test fixture").unwrap()).clone();
         assert!(d.bands.len() >= 3);
         for (b, [lo, hi]) in d.bands.iter_mut().zip(ranges) {
             b.stats.min = lo;
             b.stats.max = hi;
         }
-        rl.data = Some(std::sync::Arc::new(d));
+        rl.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(d)));
     }
     s.run("raster.symbology", &json!({"type": "rgb"})).unwrap();
     s.run("raster.stretch", &json!({"type": "minMax"})).unwrap();
@@ -35269,7 +37837,7 @@ fn raster_stretch_custom_bounds() {
     // One band: a missing bound is that band's own statistic (on RGB it is the range drawn now).
     s.run("raster.symbology", &json!({"type": "stretch", "band": 1})).unwrap();
     let stretch = |s: &Session| s.map().layers.first().unwrap().raster.as_ref().unwrap().style.stretch;
-    let stats = s.map().layers.first().unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].stats.clone();
+    let stats = s.map().layers.first().unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].stats.clone();
     s.run("raster.stretch", &json!({"type": "custom", "min": 10, "max": 200})).unwrap();
     assert_eq!(stretch(&s), Stretch::custom(10.0, 200.0));
     // A missing bound is the layer's own statistic.
@@ -35293,20 +37861,20 @@ fn raster_stretch_custom_bounds() {
     flat.run("raster.symbology", &json!({"type": "stretch", "band": 1})).unwrap();
     {
         let rl = flat.map_mut().layers.first_mut().and_then(|l| l.raster.as_mut()).unwrap();
-        let mut d = (**rl.data.as_ref().unwrap()).clone();
+        let mut d = (**rl.preview_ok("test fixture").unwrap()).clone();
         d.bands[0].stats.min = 7.0;
         d.bands[0].stats.max = 7.0;
-        rl.data = Some(std::sync::Arc::new(d));
+        rl.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(d)));
     }
     flat.run("raster.stretch", &json!({"type": "custom"})).unwrap();
     assert_eq!(stretch(&flat), Stretch::custom(6.5, 7.5));
     // The padding follows the value's size, and statistics that aren't numbers are refused.
     let set_stats = |s: &mut Session, v: f64| {
         let rl = s.map_mut().layers.first_mut().and_then(|l| l.raster.as_mut()).unwrap();
-        let mut d = (**rl.data.as_ref().unwrap()).clone();
+        let mut d = (**rl.preview_ok("test fixture").unwrap()).clone();
         d.bands[0].stats.min = v;
         d.bands[0].stats.max = v;
-        rl.data = Some(std::sync::Arc::new(d));
+        rl.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(d)));
     };
     set_stats(&mut flat, 9007199254740992.0);
     flat.run("raster.stretch", &json!({"type": "custom"})).unwrap();
@@ -35408,7 +37976,7 @@ const POINT: &str =
 /// Layer's Overlay) over the map's layers, and a later layer over it. A basemap stays under them.
 #[test]
 fn new_layers_go_on_top_whatever_their_kind() {
-    let mut s = world();
+    let mut s = four_layer_world();
     assert_eq!(stack_names(&s), ["Cities", "Rivers", "Lakes", "Countries"]);
     s.run("layer.addDataText", &json!({"fileName": "p.geojson", "text": SQUARE, "name": "Square"})).unwrap();
     assert_eq!(stack_names(&s)[0], "Square", "a polygon layer over the points");
@@ -35429,7 +37997,7 @@ fn new_layers_go_on_top_whatever_their_kind() {
 /// place when the layer under it moves or goes.
 #[test]
 fn tile_layers_move_among_the_map_layers() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("map.addTiles", &json!({"url": "https://wms.example.org/{z}/{x}/{y}.png", "name": "Depths", "overlay": true})).unwrap();
     let mv = |s: &mut Session, to: Value| s.run("map.setTiles", &json!({"name": "Depths", "move": to})).map(|_| stack_names(s));
     assert!(mv(&mut s, json!("up")).is_err(), "already on top");
@@ -35471,7 +38039,7 @@ fn tile_layers_move_among_the_map_layers() {
 /// on top) whatever moves them.
 #[test]
 fn tile_layers_keep_their_place_when_groups_change() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("map.addTiles", &json!({"url": "https://base.example.org/{z}/{x}/{y}.png", "name": "Streets"})).unwrap();
     s.run("map.addTiles", &json!({"url": "https://wms.example.org/{z}/{x}/{y}.png", "name": "Depths", "overlay": true})).unwrap();
     s.run("group.add", &json!({"name": "Water", "layers": ["Rivers", "Lakes"]})).unwrap();
@@ -35497,7 +38065,7 @@ fn tile_layers_keep_their_place_when_groups_change() {
 /// them in their places: only a move hands them to the layer below.
 #[test]
 fn tile_layers_stay_over_a_layer_or_group_that_stays() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("map.addTiles", &json!({"url": "https://wms.example.org/{z}/{x}/{y}.png", "name": "Depths", "overlay": true})).unwrap();
     s.run("map.setTiles", &json!({"name": "Depths", "to": 2})).unwrap();
     let before = stack_names(&s);
@@ -35520,7 +38088,7 @@ fn tile_layers_stay_over_a_layer_or_group_that_stays() {
 /// a move leaves the layers where they were.
 #[test]
 fn tile_layers_without_ids_keep_their_places_when_nothing_moves() {
-    let mut s = world();
+    let mut s = four_layer_world();
     for name in ["Upper", "Lower"] {
         s.run("map.addTiles", &json!({"url": format!("https://{name}.example.org/{{z}}/{{x}}/{{y}}.png"), "name": name, "overlay": true}))
             .unwrap();
@@ -35562,7 +38130,7 @@ fn tile_layers_are_listed_in_drawing_order_after_a_move_in_place() {
 /// before (as a change to the groups can leave it).
 #[test]
 fn tile_layers_keep_their_drawing_order_when_their_places_merge_in_place() {
-    let mut s = world();
+    let mut s = four_layer_world();
     for (i, (name, to)) in [("Over Rivers", 1), ("Over Lakes", 3)].into_iter().enumerate() {
         let url = format!("https://tiles{i}.example.org/{{z}}/{{x}}/{{y}}.png");
         s.run("map.addTiles", &json!({"url": url, "name": name, "overlay": true})).unwrap();
@@ -35580,7 +38148,7 @@ fn tile_layers_keep_their_drawing_order_when_their_places_merge_in_place() {
 /// one of them hands the tile layer over it on, as any move does.
 #[test]
 fn a_move_among_layers_sharing_an_id_still_hands_tile_layers_on() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("map.addTiles", &json!({"url": "https://wms.example.org/{z}/{x}/{y}.png", "name": "Depths", "overlay": true})).unwrap();
     s.run("map.setTiles", &json!({"name": "Depths", "to": 0})).unwrap();
     assert_eq!(stack_names(&s), ["~Depths", "Cities", "Rivers", "Lakes", "Countries"]);
@@ -35597,7 +38165,7 @@ fn a_move_among_layers_sharing_an_id_still_hands_tile_layers_on() {
 /// that was the top before the move.
 #[test]
 fn a_tile_layer_over_a_group_stays_when_its_bottom_layer_leaves_in_place() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("group.add", &json!({"name": "Water", "layers": ["Rivers", "Lakes"]})).unwrap();
     s.run("map.addTiles", &json!({"url": "https://wms.example.org/{z}/{x}/{y}.png", "name": "Depths", "overlay": true})).unwrap();
     s.run("map.setTiles", &json!({"name": "Depths", "to": 1})).unwrap();
@@ -35622,7 +38190,7 @@ fn a_tile_layer_added_as_data_goes_on_top() {
 /// is saved and read back.
 #[test]
 fn a_saved_projects_tile_layers_keep_their_place() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("map.addTiles", &json!({"url": "https://wms.example.org/{z}/{x}/{y}.png", "name": "Depths", "overlay": true})).unwrap();
     s.run("map.setTiles", &json!({"name": "Depths", "to": 2})).unwrap();
     let placed = stack_names(&s);
@@ -35650,7 +38218,7 @@ fn group_named(s: &Session, name: &str) -> u32 {
 #[test]
 fn nested_groups_apply_down_the_chain_and_move_whole() {
     use rustgis_map::Outline;
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("group.add", &json!({"name": "Base", "layers": ["Rivers", "Lakes", "Countries"]})).unwrap();
     s.run("group.add", &json!({"name": "Water", "parent": "Base", "layers": ["Rivers", "Lakes"]})).unwrap();
     let (base, water) = (group_named(&s, "Base"), group_named(&s, "Water"));
@@ -35704,7 +38272,7 @@ fn nested_groups_apply_down_the_chain_and_move_whole() {
 
 #[test]
 fn outline_commands_indent_and_outdent_one_level_in_one_step() {
-    let mut s = world();
+    let mut s = four_layer_world();
     s.run("group.add", &json!({"name": "G", "layers": ["Rivers"]})).unwrap();
     let g = group_named(&s, "G");
     let group_of = |s: &Session, n: &str| s.map().group_of(s.map().layer_by_name(n).unwrap().id).map(|g| g.id);
@@ -35760,6 +38328,41 @@ fn outline_commands_indent_and_outdent_one_level_in_one_step() {
     assert_eq!(top.iter().rev().take(2).collect::<Vec<_>>(), [&rustgis_map::Outline::Group(e1), &rustgis_map::Outline::Group(e2)]);
 }
 
+/// Strict script planning binds `group.indent` without rejecting a nesting depth that an earlier
+/// step in the same script reduces, while `can_indent` still reports the current map's limit.
+#[test]
+fn assistant_script_outdent_then_indent_plans_and_runs_at_depth_limit() {
+    use crate::policy::{Call, Effects, Outcome, Revocation, Scope};
+    struct Live;
+    impl Revocation for Live {
+        fn allows(&self, _: Effects) -> bool {
+            true
+        }
+    }
+    let mut s = world();
+    s.run("group.add", &json!({"name": "Towns", "layers": ["Cities"]})).unwrap();
+    s.run("group.add", &json!({"name": "Water", "layers": ["Rivers"]})).unwrap();
+    let mut parent = "Water".to_string();
+    for level in 2..=rustgis_map::MAX_GROUP_DEPTH {
+        let name = format!("Level {level}");
+        s.run("group.add", &json!({"name": name, "parent": parent})).unwrap();
+        parent = name;
+    }
+    let towns = group_named(&s, "Towns");
+    let water = group_named(&s, "Water");
+    assert!(!crate::cmd::group::can_indent(s.map(), rustgis_map::Outline::Group(water)));
+    let deepest = format!("Level {}", rustgis_map::MAX_GROUP_DEPTH);
+    let script = format!("group.outdent {{\"group\":\"{deepest}\"}}\ngroup.indent {{\"group\":\"Water\"}}");
+    let scope = Scope::assistant(552401, std::sync::Arc::new(Live));
+    let call = Call::command("script.run", json!({"script": script}));
+    match s.review(&scope, &call) {
+        Outcome::Allowed => s.run_scoped(scope, &call).unwrap(),
+        Outcome::NeedsApproval(pending) => s.run_permitted(scope, pending.allow(), &call).unwrap(),
+        Outcome::Refused(e) => panic!("script should plan and run, got refusal: {e}"),
+    };
+    assert_eq!(s.map().group(water).unwrap().parent, Some(towns));
+}
+
 /// Large elevation models come as tiles in a projected coordinate system (#155): mosaic them on
 /// their own grid, clip by a polygon layer, share one stretch, and say when a raster is an overview.
 #[test]
@@ -35797,8 +38400,9 @@ fn dem_tiles_mosaic_clip_by_polygon_share_a_stretch_and_report_overviews() {
         let bytes = geotiff::write(&r, 0).unwrap();
         crate::cmd::raster::add_raster(&mut s, name, rustgis_map::RasterLayer::from_bytes(r, format!("{name}.tif"), bytes)).unwrap();
     }
-    let raster =
-        |s: &Session, v: &Value| s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let raster = |s: &Session, v: &Value| {
+        s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap()
+    };
 
     // Mosaic: one grid in the tiles' own CRS and cell size; the first input wins where they overlap.
     let dir = std::env::temp_dir().join(format!("rustgis-mosaic-{}", std::process::id()));
@@ -35819,10 +38423,10 @@ fn dem_tiles_mosaic_clip_by_polygon_share_a_stretch_and_report_overviews() {
     let over = s.map().layer_by_name("over").unwrap().id;
     let named = |s: &mut Session, band: &str| {
         let data = s.map_mut().layer_mut(over).unwrap().raster.as_mut().unwrap().data.as_mut().unwrap();
-        std::sync::Arc::make_mut(data).bands[0].name = band.into();
+        data.update("preparing raster test data", |raster| raster.bands[0].name = band.into());
     };
     let band_of = |s: &Session, layer: &str| {
-        s.map().layer_by_name(layer).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].name.clone()
+        s.map().layer_by_name(layer).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].name.clone()
     };
     let (west_band, over_band) = (band_of(&s, "west"), band_of(&s, "over"));
     named(&mut s, "Altitude");
@@ -35838,7 +38442,7 @@ fn dem_tiles_mosaic_clip_by_polygon_share_a_stretch_and_report_overviews() {
     // So is one giving its band another wavelength; the mosaic keeps the first's.
     let wavelength = |s: &mut Session, nm: Option<f64>| {
         let data = s.map_mut().layer_mut(over).unwrap().raster.as_mut().unwrap().data.as_mut().unwrap();
-        std::sync::Arc::make_mut(data).bands[0].wavelength = nm;
+        data.update("preparing raster test data", |raster| raster.bands[0].wavelength = nm);
     };
     wavelength(&mut s, Some(842.0));
     let mark = s.notice_mark();
@@ -35849,13 +38453,13 @@ fn dem_tiles_mosaic_clip_by_polygon_share_a_stretch_and_report_overviews() {
     // Inputs of one wavelength: the mosaic has it, and nothing is said.
     let west = s.map().layer_by_name("west").unwrap().id;
     let data = s.map_mut().layer_mut(west).unwrap().raster.as_mut().unwrap().data.as_mut().unwrap();
-    std::sync::Arc::make_mut(data).bands[0].wavelength = Some(842.0);
+    data.update("preparing raster test data", |raster| raster.bands[0].wavelength = Some(842.0));
     let mark = s.notice_mark();
     let v = s.run("raster.mosaic", &json!({"inputs": ["west", "over"], "name": "nir both"})).unwrap();
     assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("band names, classes")), "{:?}", s.notices_since(mark));
     assert_eq!(raster(&s, &v).bands[0].wavelength, Some(842.0));
     let data = s.map_mut().layer_mut(west).unwrap().raster.as_mut().unwrap().data.as_mut().unwrap();
-    std::sync::Arc::make_mut(data).bands[0].wavelength = None;
+    data.update("preparing raster test data", |raster| raster.bands[0].wavelength = None);
     wavelength(&mut s, None);
     // A file given by path says what its reading left out (here a sidecar's scale); one read whole
     // says nothing.
@@ -35980,6 +38584,82 @@ fn dem_tiles_mosaic_clip_by_polygon_share_a_stretch_and_report_overviews() {
     std::fs::remove_file(&out).ok();
     let e = s.run("raster.mosaic", &json!({"inputs": ["big", "east"]})).unwrap_err();
     assert!(e.to_string().contains("overview"), "{e}");
+}
+
+/// `raster.process` clips to the polygons the tools read: the selection or every one, as
+/// `selectedOnly` says, less those the layer's definition query hides.
+#[test]
+fn a_raster_is_not_clipped_to_polygons_a_definition_query_hides() {
+    use rustgis_data::loss::LossCode;
+    use rustgis_data::{Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+    use rustgis_geom::Coord;
+    let mut s = world();
+    let add = |s: &mut Session, name: &str, boxes: &[(f64, f64)]| {
+        let mut ds = Dataset::new(name, GeometryType::Polygon, vec![Field::new("n", FieldType::Integer)]);
+        for (n, &(x0, x1)) in boxes.iter().enumerate() {
+            let ring = [(x0, 0.0), (x1, 0.0), (x1, 2.0), (x0, 2.0), (x0, 0.0)].map(|(x, y)| Coord::new(x, y));
+            ds.push(Some(Geometry::Polygon(vec![vec![ring.to_vec()]])), vec![V::Int(n as i64)]);
+        }
+        crate::cmd::layer::add_dataset(s, ds);
+    };
+    // A raster of 22 × 2 cells of 1°, and three plots of 2 × 2 of them, 10° apart.
+    add(&mut s, "ground", &[(0.0, 22.0)]);
+    s.run("raster.rasterize", &json!({"layer": "ground", "cellSize": 1, "name": "dem"})).unwrap();
+    add(&mut s, "plots", &[(0.0, 2.0), (10.0, 12.0), (20.0, 22.0)]);
+    let id = s.map().layer_by_name("plots").unwrap().id;
+    // The clip's width and cells with a value, its messages, and the notices.
+    let mut clip = |query: &str, selection: &[usize], selected_only: Value| {
+        let l = s.map_mut().layer_mut(id).unwrap();
+        l.definition_query = Some(query.into());
+        l.selection = selection.to_vec();
+        let mark = s.notice_mark();
+        let v =
+            s.run("raster.process", &json!({"layer": "dem", "operation": "clip", "polygon": "plots", "selectedOnly": selected_only}))?;
+        let r = out_raster(&s, &v);
+        let said: Vec<_> = s.notices_since(mark).iter().map(|n| (n.text.clone(), n.loss(), n.translated(|key, _| key.into()))).collect();
+        Ok::<_, String>(((r.width, r.bands[0].stats.count), v["messages"].clone(), said))
+    };
+
+    // The hidden plot is neither kept nor in the clip's extent, selected or not.
+    for (selection, selected_only, kept) in
+        [(&[][..], Value::Null, (12, 8)), (&[0, 2], Value::Null, (2, 4)), (&[0, 2], json!(true), (2, 4)), (&[2], json!(false), (12, 8))]
+    {
+        let (clipped, messages, said) = clip("n < 2", selection, selected_only.clone()).unwrap();
+        assert_eq!(clipped, kept, "{selection:?} {selected_only}");
+        assert!(messages.is_null() && said.is_empty(), "a query's own doing is no loss: {messages} {said:?}");
+    }
+    // With nothing left to clip to, the run is refused, in the tools' words.
+    for (query, selection, selected_only) in [("n > 5", &[][..], Value::Null), ("n < 2", &[2], Value::Null), ("n < 2", &[2], json!(true))] {
+        let e = clip(query, selection, selected_only).unwrap_err();
+        assert!(e.contains("plots: its definition query hides every feature the tool would read"), "{query}: {e}");
+    }
+    // A query that can't be read isn't applied, as on the map, and that is said with its code.
+    let (clipped, messages, said) = clip("no_such_field = 1", &[], Value::Null).unwrap();
+    assert_eq!(clipped, (22, 12));
+    assert!(
+        matches!(&said[..], [(text, Some(LossCode::AssumedNoQuery), Some(key))]
+            if messages == json!([text]) && text.contains("plots: ")
+                && key == "{count} layer with an unreadable definition query; reading without that query: {layers}"),
+        "{messages} {said:?}"
+    );
+}
+
+/// A polygon clip matches the layer's definition query in its work, off the window's thread, and
+/// looks at Cancel there: cancelled as it starts, it stops before the query is found to hide all.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_raster_clip_matches_its_query_in_the_work_and_stops_on_cancel() {
+    use rustgis_analysis::control::Control;
+    let mut s = world();
+    s.run("layer.addDataBytes", &json!({"fileName": "dem.tif", "data": dem_b64()})).unwrap();
+    let dem = s.map().layers.iter().find(|l| l.is_raster()).unwrap().name.clone();
+    s.run("layer.definitionQuery", &json!({"layer": "Countries", "where": "1 = 0"})).unwrap();
+    let p = json!({"layer": dem, "operation": "clip", "polygon": "Countries"});
+    let mut run = |control| crate::cmd::workflows::raster_start(&mut s, "raster.process", &p).unwrap().run(&control).err().unwrap();
+    let e = run(std::sync::Arc::new(Control::default()));
+    assert!(e.contains("Countries: its definition query hides every feature the tool would read"), "{e}");
+    let e = run(Control::cancelled_once_started());
+    assert!(e.contains("cancelled"), "{e}");
 }
 
 /// Model Designer graphs: validated, run in flow order, intermediate results dropped, outputs named.
@@ -36993,6 +39673,36 @@ fn timed_events() -> Session {
     s
 }
 
+#[test]
+fn time_bind_field_parameter_type_is_checked() {
+    for bad in [json!(5), json!(true)] {
+        let mut s = timed_events();
+        assert_eq!(
+            s.run("time.bind", &json!({"field": bad})).unwrap_err(),
+            format!("[error.invalid-parameter] field must be text, not {bad}")
+        );
+    }
+    let mut s = timed_events();
+    assert!(s.run("time.bind", &json!({"field": Value::Null})).is_ok());
+}
+
+#[test]
+fn symbology_field_parameter_type_is_checked() {
+    for bad in [json!(5), json!(true)] {
+        let mut s = timed_events();
+        let refused = format!("[error.invalid-parameter] field must be text, not {bad}");
+        for kind in [json!("unique"), json!("single"), Value::Null] {
+            assert_eq!(s.run("layer.symbology", &json!({"layer": "Events", "type": kind, "field": bad})).unwrap_err(), refused, "{kind}");
+        }
+        assert_eq!(
+            s.run("layer.symbology", &json!({"layer": "Events", "type": "unique", "field": bad, "expression": "1"})).unwrap_err(),
+            refused
+        );
+    }
+    let mut s = timed_events();
+    assert!(s.run("layer.symbology", &json!({"layer": "Events", "type": "unique", "field": Value::Null})).is_ok());
+}
+
 fn shown(s: &Session) -> Vec<String> {
     let l = s.map().layer_by_name("Events").unwrap();
     let fi = l.dataset.field_index("name").unwrap();
@@ -37283,7 +39993,7 @@ fn rasters_without_coordinates_open_laid_over_the_view() {
         assert!(r["note"].as_str().is_some_and(|t| t.contains("no coordinates")), "{r}");
         assert!(s.notices.iter().any(|n| n.text.contains(stem) && n.text.contains("no coordinates")));
         let rl = s.map().layer_by_name(stem).unwrap().raster.clone().unwrap();
-        let data = rl.data.clone().unwrap();
+        let data = rl.preview_ok("test fixture").cloned().unwrap();
         assert!(!data.georeferenced);
         let e = data.extent();
         assert!(e.min_x >= view.min_x && e.max_x <= view.max_x && e.min_y >= view.min_y && e.max_y <= view.max_y, "{e:?} in {view:?}");
@@ -37295,18 +40005,18 @@ fn rasters_without_coordinates_open_laid_over_the_view() {
         assert_eq!((r["georeferenced"].clone(), r["width"].as_u64()), (json!(false), Some(*w)), "{r}");
     }
     // The project lays a reopened scan where it was.
-    let before = s.map().layer_by_name("plate").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().extent();
+    let before = s.map().layer_by_name("plate").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().extent();
     let text = serde_json::to_string(&s.project).unwrap();
     let mut t = Session::new(Project::default());
     t.run("project.openText", &json!({"text": text})).unwrap();
-    let again = t.map().layer_by_name("plate").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let again = t.map().layer_by_name("plate").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert!(!again.georeferenced);
     let (a, b) = (again.extent(), before);
     assert!((a.min_x - b.min_x).abs() < 1e-9 && (a.max_y - b.max_y).abs() < 1e-9, "{a:?} vs {b:?}");
     // Georeferencing it gives it coordinates for real.
     let l = s.run("raster.georeference", &json!({"layer": "plate", "extent": [10.0, 40.0, 12.0, 41.0]})).unwrap();
     assert!(l["extent"].is_array());
-    assert!(s.map().layer_by_name("plate").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().georeferenced);
+    assert!(s.map().layer_by_name("plate").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().georeferenced);
     // Damaged ones are errors, and add nothing.
     let count = s.map().layers.len();
     for (name, bytes, _) in &files {
@@ -37381,12 +40091,12 @@ fn scans_have_no_coordinates_to_give_away() {
     assert!(missed.is_empty(), "{missed:#?}");
     let l = s.map().layer_by_name("flat").unwrap().raster.clone().unwrap();
     assert_eq!(l.placement, before);
-    assert!(!l.data.as_ref().unwrap().georeferenced, "still a scan");
+    assert!(!l.preview_ok("test fixture").unwrap().georeferenced, "still a scan");
     // The project opens it as a scan, laid where it was, not as the GeoTIFF it came from.
     let text = serde_json::to_string(&s.project).unwrap();
     let mut t = Session::new(Project::default());
     t.run("project.openText", &json!({"text": text})).unwrap();
-    let again = t.map().layer_by_name("flat").unwrap().raster.clone().unwrap().data.unwrap();
+    let again = t.map().layer_by_name("flat").unwrap().raster.clone().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert!(!again.georeferenced);
     // Georeferencing it gives it coordinates, and then it exports.
     s.run("raster.georeference", &json!({"layer": "flat", "extent": [10.0, 40.0, 12.0, 41.0]})).unwrap();
@@ -38007,7 +40717,11 @@ fn geopackage_edits_save_back() {
         let l = s.map_mut().layer_mut(id).unwrap();
         // The layer holds the table's own Web Mercator coordinates.
         assert_eq!(l.dataset.coord_crs(), Crs::from_epsg(3857).unwrap());
-        l.dataset.features.set_geometry(r2, Some(Geometry::Line(vec![moved.iter().copied().map(rustgis_geom::lonlat_to_merc).collect()])));
+        l.dataset.features.set_geometry(
+            r2,
+            Some(Geometry::Line(vec![moved.iter().copied().map(rustgis_geom::lonlat_to_merc).collect()])),
+            &mut rustgis_data::ZmDrops::default(),
+        );
         l.touch_geometry();
     }
     let r3 = row_of(&s, 3);
@@ -38165,7 +40879,7 @@ fn geopackage_edits_save_back() {
         let r1 = row_of(&s, 1);
         {
             let l = s.map_mut().layer_mut(id).unwrap();
-            l.dataset.features.set_geometry(r1, Some(Geometry::Line(vec![moved.clone()])));
+            l.dataset.features.set_geometry(r1, Some(Geometry::Line(vec![moved.clone()])), &mut rustgis_data::ZmDrops::default());
             l.touch_geometry();
         }
         let blob: Vec<u8> = db.query_row("SELECT geom FROM roads WHERE fid = 1", [], |r| r.get(0)).unwrap();
@@ -38210,7 +40924,7 @@ fn geopackage_edits_save_back() {
     }
     let r1 = row_of(&s, 1);
     let l = s.map_mut().layer_mut(id).unwrap();
-    l.dataset.features.set_geometry(r1, Some(Geometry::Line(vec![moved.clone()])));
+    l.dataset.features.set_geometry(r1, Some(Geometry::Line(vec![moved.clone()])), &mut rustgis_data::ZmDrops::default());
     l.touch_geometry();
     let e = s.run("gpkg.saveEdits", &p).unwrap_err();
     assert!(e.contains("row 1 has an edited shape"), "{e}");
@@ -38322,6 +41036,27 @@ fn data_interop_reads_the_whole_source() {
     }
     let error = s.run("data.convert", &json!({"layer": id, "format": "geojson"})).unwrap_err();
     assert!(error.contains("path"), "{error}");
+}
+
+/// A conversion to a file refuses a non-text `nameField` before it reads or writes anything, also
+/// for a streamed layer's chunked GeoJSON and CSV, which never name features.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn data_convert_to_a_file_refuses_a_non_text_name_field() {
+    let fixture = GpkgRegressionFixture::new("interop-name-field");
+    let mut s = Session::new(Project::default());
+    let id = s.run("layer.addData", &json!({"path": fixture.path(), "stream": true})).unwrap()["layer"].clone();
+    for format in ["geojson", "csv", "kml", "gpx", "wkt"] {
+        for bad in [json!(5), json!(true)] {
+            let path = fixture.dir.join(format!("{format}-{bad}.txt"));
+            let error = s.run("data.convert", &json!({"layer": id, "format": format, "path": path, "nameField": bad})).unwrap_err();
+            assert!(error.contains(&format!("[error.invalid-parameter] nameField must be text, not {bad}")), "{format}: {error}");
+            assert!(!path.exists(), "{format}: a refused conversion wrote {}", path.display());
+        }
+        let path = fixture.dir.join(format!("{format}-null.txt"));
+        s.run("data.convert", &json!({"layer": id, "format": format, "path": path, "nameField": Value::Null})).unwrap();
+        assert!(path.exists(), "{format}");
+    }
 }
 
 /// A streamed point layer converted to CSV in chunks says, as a whole conversion does, when its
@@ -38716,7 +41451,11 @@ fn geopackage_trigger_rebuild_rejects_a_valid_envelope_with_unreadable_wkb() {
     assert_eq!((loaded["features"].as_u64(), loaded["skipped"].as_u64()), (Some(2), Some(1)));
     let id = loaded["layer"].as_u64().unwrap() as u32;
     // Ordinary saves leave the skipped row and its existing index entry untouched.
-    s.map_mut().layer_mut(id).unwrap().dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(10.0, 20.0))));
+    s.map_mut().layer_mut(id).unwrap().dataset.features.set_geometry(
+        0,
+        Some(Geometry::Point(Coord::new(10.0, 20.0))),
+        &mut rustgis_data::ZmDrops::default(),
+    );
     s.run("gpkg.saveEdits", &json!({"layer":"R"})).unwrap();
     assert_eq!(index().last(), Some(&(3, 3.0, 3.0, 20.0, 20.0)));
     db.execute_batch(
@@ -39211,7 +41950,7 @@ fn geopackage_discard_refreshes_renamed_key_and_geometry() {
     let moved = Geometry::Point(Coord::new(15.0, 25.0));
     {
         let layer = s.map_mut().layer_mut(id).unwrap();
-        layer.dataset.features.set_geometry(row, Some(moved.clone()));
+        layer.dataset.features.set_geometry(row, Some(moved.clone()), &mut rustgis_data::ZmDrops::default());
         layer.touch_geometry();
     }
     assert_eq!(s.run("gpkg.saveEdits", &p).unwrap()["updated"], 1);
@@ -39285,7 +42024,7 @@ fn raster_tools_read_projected_zone_files_without_reprojecting_twice() {
                 assert!(s.undo());
                 s.run("raster.process", &json!({"layer": raster, "operation": "clip", "polygon": "loaded_zones", "name": "clipped"}))
                     .unwrap();
-                let clipped = s.map().layer_by_name("clipped").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+                let clipped = s.map().layer_by_name("clipped").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
                 assert_eq!((clipped.width, clipped.height, clipped.bands[0].stats.count), (2, 2, 4), "{epsg}, {ext}, {raster}");
                 assert_eq!(clipped.bands[0].data.iter().sum::<f32>(), 34.0, "{epsg}, {ext}, {raster}");
                 assert!(s.undo());
@@ -39468,7 +42207,7 @@ fn gp_zonal_stats_end_to_end_and_undo() {
 
 #[test]
 fn layer_commands_act_on_the_whole_layer_selection() {
-    let mut s = world();
+    let mut s = four_layer_world();
     let names = |s: &Session| s.map().layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&s), ["Cities", "Rivers", "Lakes", "Countries"]);
     // Hidden and shown layers swap to one state: the opposite of the active layer's (the last
@@ -39514,6 +42253,59 @@ fn layer_commands_act_on_the_whole_layer_selection() {
     // A list with an unknown layer removes nothing.
     assert!(s.run("layer.remove", &json!({"layer": ["Rivers", "Nope"]})).is_err());
     assert_eq!(names(&s).len(), 4);
+}
+
+/// Another number of classes or method keeps the symbol the classes share: a line's width, a
+/// marker's size and shape, an outline's width and a fill's opacity (#5535).
+#[test]
+fn changing_the_classes_keeps_the_rest_of_the_symbol() {
+    use rustgis_map::{Renderer, Symbol, symbology::Marker};
+    let mut s = world();
+    for (name, first, change) in [
+        ("Rivers", json!({"type": "unique", "field": "name"}), json!({"type": "unique", "maxClasses": 8})),
+        ("Cities", json!({"type": "graduated", "field": "pop_max"}), json!({"type": "graduated", "classes": 6})),
+        ("Countries", json!({"type": "graduated", "field": "pop_est"}), json!({"type": "graduated", "method": "quantile"})),
+    ] {
+        let id = s.map().layer_by_name(name).unwrap().id;
+        let run = |s: &mut Session, mut p: Value| {
+            p["layer"] = json!(id);
+            s.run("layer.symbology", &p).unwrap();
+        };
+        run(&mut s, first);
+        s.map_mut().layer_mut(id).unwrap().renderer.map_symbols(|sym| {
+            *sym = Symbol { fill: sym.fill.with_alpha(90), stroke_width: 4.0, size: 14.0, marker: Marker::Square, ..*sym };
+        });
+        let before = s.map().layer(id).unwrap().renderer.clone();
+        run(&mut s, change);
+        let after = &s.map().layer(id).unwrap().renderer;
+        assert_ne!(*after, before, "{name}: classed again");
+        let symbols: Vec<Symbol> = match after {
+            Renderer::Unique { classes, .. } => classes.iter().map(|c| c.1).collect(),
+            Renderer::Graduated { symbols, .. } => symbols.clone(),
+            _ => panic!("{name}"),
+        };
+        for sym in symbols {
+            assert_eq!((sym.stroke_width, sym.size, sym.marker), (4.0, 14.0, Marker::Square), "{name}");
+            assert!(name != "Countries" || sym.fill.a() == 90, "{name}: {:?}", sym.fill);
+        }
+    }
+}
+
+/// What the classes differ in goes back to the default; what they share stays (#5535).
+#[test]
+fn changing_the_classes_resets_only_what_they_differ_in() {
+    use rustgis_map::{Renderer, symbology::Marker};
+    let mut s = world();
+    let id = s.map().layer_by_name("Cities").unwrap().id;
+    s.run("layer.symbology", &json!({"layer": id, "type": "graduated", "field": "pop_max"})).unwrap();
+    let mut size = 10.0;
+    s.map_mut().layer_mut(id).unwrap().renderer.map_symbols(|sym| {
+        size += 1.0;
+        (sym.size, sym.marker) = (size, Marker::Square);
+    });
+    s.run("layer.symbology", &json!({"layer": id, "type": "graduated", "classes": 6})).unwrap();
+    let Renderer::Graduated { symbols, .. } = &s.map().layer(id).unwrap().renderer else { panic!("graduated") };
+    assert!(symbols.len() == 6 && symbols.iter().all(|sym| (sym.size, sym.marker) == (7.0, Marker::Square)), "{symbols:?}");
 }
 
 #[test]
@@ -40891,7 +43683,7 @@ fn geolibre_local_source_kinds_and_archives() {
     assert_eq!(out["layers"].as_array().unwrap().len(), sources.len(), "{out}");
     assert_eq!(s.map().layers.len(), 6);
     assert_eq!(s.map().tiles.len(), 2);
-    let raster = s.map().layer_by_name("zarr").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let raster = s.map().layer_by_name("zarr").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert!(raster.bands[0].data.iter().all(|v| *v >= 101.0 && *v <= 104.0), "saved time slice must survive native import");
     // The archives stay open while the session draws them (MBTiles metadata is read on a
     // background thread), and Windows refuses to delete an open file: release them, and treat
@@ -41400,7 +44192,7 @@ fn a_window_read_with_callbacks_lands_and_is_added() {
     // The raster the command line reads, waiting for it.
     let mut t = Session::new(Project::default());
     t.run("layer.addUrl", &json!({"url": url, "bbox": bbox, "name": "Window"})).unwrap();
-    let data = |s: &Session| s.map().layer_by_name("Window").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let data = |s: &Session| s.map().layer_by_name("Window").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     let (a, b) = (data(&s), data(&t));
     assert_eq!((a.width, a.height, a.transform), (b.width, b.height, b.transform));
     let cells = |r: &rustgis_data::raster::Raster| {
@@ -41453,7 +44245,8 @@ fn a_white_is_zero_raster_stays_one() {
     let mut s = Session::new(Project::default());
     s.run("layer.addUrl", &json!({"url": url, "name": "Scene"})).unwrap();
     s.run("layer.addUrl", &json!({"url": url, "name": "Window", "window": {"bbox": [10.25, 45.5, 10.5, 45.75]}})).unwrap();
-    let data = |s: &Session, name: &str| s.map().layer_by_name(name).and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let data =
+        |s: &Session, name: &str| s.map().layer_by_name(name).and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     // The window's corner is pixel (256, 256), (x + y) % 256; stored, not 255 less.
     assert_eq!((data(&s, "Window").value(0, 0, 0), data(&s, "Window").value(0, 10, 5)), (Some(0.0), Some(15.0)));
     assert!(data(&s, "Scene").white_is_zero && data(&s, "Window").white_is_zero);
@@ -41518,7 +44311,7 @@ fn a_cog_windows_read_is_apart_from_adding_it() {
     assert!(s.landed_windows.is_empty());
     let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
     assert!(said.iter().any(|n| n.starts_with("Window: a 256 × 256 window of the full image")), "{said:?}");
-    let w = s.map().layer_by_name("Window").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let w = s.map().layer_by_name("Window").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((w.value(0, 0, 0), w.value(0, 10, 5)), (Some(0.0), Some(15.0)));
     assert_eq!(s.map().layer(r["layer"].as_u64().unwrap() as u32).map(|l| l.name.as_str()), Some("Window"));
     // A download that isn't a window isn't added as one.
@@ -41585,7 +44378,7 @@ fn a_bottom_up_cog_window_comes_in_north_up() {
     let url = format!("{base}/aef.tif");
     let r = s.run("layer.addUrl", &json!({"url": url, "bbox": [10.25, 45.5, 10.5, 45.75], "name": "Up"})).unwrap();
     assert_eq!(r["window"]["columns"], json!([256, 512]));
-    let w = s.map().layer_by_name("Up").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let w = s.map().layer_by_name("Up").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((w.width, w.height, w.band_count()), (256, 256, 2));
     assert_eq!((w.transform.origin_x, w.transform.origin_y), (10.25, 45.75));
     assert!(w.transform.pixel_height < 0.0);
@@ -41593,7 +44386,7 @@ fn a_bottom_up_cog_window_comes_in_north_up() {
     assert_eq!((w.value(0, 0, 0), w.value(1, 0, 0), w.value(0, 10, 5)), (Some(-27.0), Some(-17.0), Some(-22.0)));
     // At the file's south-west corner, the window's bottom-left cell is the file's no-data.
     s.run("layer.addUrl", &json!({"url": url, "bbox": [10.0, 45.0, 10.01, 45.01], "name": "Corner"})).unwrap();
-    let c = s.map().layer_by_name("Corner").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let c = s.map().layer_by_name("Corner").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((c.value(0, 0, i64::from(c.height) - 1), c.value(0, 1, i64::from(c.height) - 1)), (None, Some(-49.0)));
     assert_eq!(c.transform.origin_y, 45.0 + f64::from(c.height) / 1024.0);
 }
@@ -41611,15 +44404,61 @@ fn a_window_of_a_geotiff_in_strips_comes_in_as_a_raster() {
     let r = s.run("layer.addUrl", &json!({"url": url, "bbox": [10.505, 45.005, 11.005, 45.505], "name": "Strips"})).unwrap();
     let (c0, r0) = (r["window"]["columns"][0].as_i64().unwrap(), r["window"]["rows"][0].as_i64().unwrap());
     assert!((49..=51).contains(&c0) && (49..=51).contains(&r0), "{r}");
-    let w = s.map().layer_by_name("Strips").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let w = s.map().layer_by_name("Strips").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert!((50..=52).contains(&w.width) && (50..=52).contains(&w.height), "{} × {}", w.width, w.height);
     assert_eq!(w.data_type, "Int16");
     for (x, y) in [(0, 0), (10, 5), (i64::from(w.width) - 1, i64::from(w.height) - 1)] {
         assert_eq!(w.value(0, x, y), Some((7 * (c0 + x) - 3 * (r0 + y)) as f32), "cell ({x}, {y})");
     }
     s.run("layer.addUrl", &json!({"url": url, "name": "Whole"})).unwrap();
-    let whole = s.map().layer_by_name("Whole").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let whole = s.map().layer_by_name("Whole").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((whole.width, whole.height), (300, 200));
+}
+
+/// A box (`import`, a `layer.addUrl` with `"bbox"` naming its layer `Box`) as a step of a task,
+/// script or notebook on the window's thread is refused, whether or not the app leaves downloads,
+/// with nothing asked of the server, queued or added; off that thread the step reads it (#5311).
+#[cfg(not(target_arch = "wasm32"))]
+fn a_box_step_waits_only_off_the_window(import: Value, asked: &std::sync::Mutex<Vec<(String, String)>>) {
+    let mut s = world();
+    s.run("task.new", &json!({"name": "Box", "steps": [{"title": "Box", "command": "layer.addUrl", "params": import}]})).unwrap();
+    s.run("notebook.new", &json!({"name": "Box"})).unwrap();
+    let cell = s.run("notebook.addCell", &json!({"source": format!("layer.addUrl {import}")})).unwrap()["cell"].clone();
+    let layers = s.map().layers.len();
+    s.on_window_thread = true;
+    let steps = [("task.run", json!({"task": "Box"})), ("script.run", json!({"script": format!("layer.addUrl {import}")}))];
+    for left in [false, true] {
+        let run = |s: &mut Session, command: &str, p: &Value| {
+            if left { s.with_deferred_downloads(|s| s.run(command, p)) } else { s.run(command, p) }
+        };
+        for (command, p) in &steps {
+            let before = serde_json::to_value(&s.project).unwrap();
+            let answer = run(&mut s, command, p);
+            let error = answer.expect_err(&format!("{command}, downloads left: {left}"));
+            assert!(error.contains("a box is read off the window") && error.contains("can't wait for"), "{command}: {error}");
+            assert_eq!(serde_json::to_value(&s.project).unwrap(), before, "{command}, downloads left: {left}");
+        }
+        // A notebook keeps its cell's error as the cell's output.
+        assert_eq!(run(&mut s, "notebook.run", &json!({"cell": cell})).unwrap()["error"], cell, "downloads left: {left}");
+        let at = usize::try_from(cell.as_u64().unwrap()).unwrap();
+        assert!(s.project.notebooks[0].cells[at].output.as_deref().is_some_and(|o| o.contains("a box is read off the window")));
+    }
+    assert_eq!(s.map().layers.len(), layers);
+    assert!(s.take_url_requests().is_empty());
+    assert_eq!(*asked.lock().unwrap(), Vec::<(String, String)>::new(), "nothing is fetched before the refusal");
+    s.on_window_thread = false;
+    s.run("task.run", &json!({"task": "Box"})).unwrap();
+    assert!(s.map().layer_by_name("Box").is_some_and(|l| l.is_raster()));
+    assert!(!asked.lock().unwrap().is_empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_window_step_of_a_cog_is_refused_on_the_window_thread() {
+    let file = rustgis_data::raster::cog::example_strips(300, 200, 1);
+    let (base, asked) = serve_ranged_files(vec![("/cbers.tif".into(), file)]);
+    let url = format!("{base}/cbers.tif");
+    a_box_step_waits_only_off_the_window(json!({"url": url, "bbox": [10.505, 45.005, 11.005, 45.505], "name": "Box"}), &asked);
 }
 
 /// A file in strips without overviews: a cellSize coarser than its cells takes one strip and
@@ -41637,7 +44476,7 @@ fn a_cell_size_steps_over_the_strips_of_a_file_in_strips() {
         s.run("layer.addUrl", &json!({"url": url, "bbox": [10.505, 45.005, 11.005, 45.505], "cellSize": 4000, "name": "Coarse"})).unwrap();
     let at = |k: &str, i: usize| u32::try_from(r["window"][k][i].as_u64().unwrap()).unwrap();
     let (c0, c1, r0, r1) = (at("columns", 0), at("columns", 1), at("rows", 0), at("rows", 1));
-    let w = s.map().layer_by_name("Coarse").and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let w = s.map().layer_by_name("Coarse").and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((w.width, w.height), ((c1 - c0).div_ceil(3), (r1 - r0).div_ceil(3)), "one cell in 3: {r}");
     assert!((w.transform.pixel_width - 0.03).abs() < 1e-9 && (w.transform.pixel_height + 0.03).abs() < 1e-9);
     assert!((w.transform.origin_x - (10.0 + 0.01 * f64::from(c0))).abs() < 1e-9);
@@ -41715,7 +44554,8 @@ fn a_cog_window_comes_in_as_a_raster() {
     // pixel (x, y) is (x + y) % 256.
     let (base, sent) = serve_ranges(example(1024, 256));
     let mut s = world();
-    let raster = |s: &Session, name: &str| s.map().layer_by_name(name).and_then(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let raster =
+        |s: &Session, name: &str| s.map().layer_by_name(name).and_then(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     let mark0 = s.notice_mark();
     let r =
         s.run("layer.addUrl", &json!({"url": format!("{base}/scene.tif"), "bbox": [10.25, 45.5, 10.5, 45.75], "name": "Window"})).unwrap();
@@ -42886,6 +45726,229 @@ fn shapefile_exports_say_which_vertices_they_leave_out() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A table without a key numbers its features as it reads them, so another definition query gives
+/// the same ids to other features. A background selection of such a layer renumbered while the tool
+/// ran, or after it, before it is finished, selects nothing and says why, whether the run read the
+/// window or the whole layer.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_background_selection_of_a_layer_renumbered_meanwhile_selects_nothing() {
+    use crate::cmd::gp::{tool_complete, tool_start};
+    use rustgis_analysis::control::Control;
+    use rustgis_data::source::{Applied, Batch, FeatureSource, Narrowed, Request, SourceInfo};
+    use rustgis_data::{Coord, Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+    fn weeks(keep: impl Fn(i64) -> bool) -> Box<dyn FeatureSource> {
+        let mut ds = Dataset::new("weeks", GeometryType::Point, vec![Field::new("week", FieldType::Integer)]);
+        for i in (0..400).filter(|i| keep(i % 4)) {
+            ds.push(Some(Geometry::Point(Coord::new(i as f64 * 0.01, 0.0))), vec![V::Int(i % 4)]);
+        }
+        rustgis_data::source::open_bytes("weeks.fgb", rustgis_data::io::write_bytes(&ds, "fgb").unwrap().0, None).unwrap()
+    }
+    /// A table without a key that applies `week = n` as it reads, numbering what it keeps anew.
+    struct Numbered(Box<dyn FeatureSource>);
+    impl FeatureSource for Numbered {
+        fn info(&self) -> &SourceInfo {
+            self.0.info()
+        }
+        fn read(&self, req: &Request) -> rustgis_data::Result<Batch> {
+            self.0.read(req)
+        }
+        fn narrowed(&self, query: &rustgis_data::query::Expr, _: &[Field]) -> Option<Narrowed> {
+            let rustgis_data::query::Expr::Cmp { lit: V::Int(week), .. } = *query else { return None };
+            Some(Narrowed { source: weeks(move |w| w == week), applied: Applied::Exactly })
+        }
+        fn numbers_rows(&self) -> bool {
+            true
+        }
+    }
+    let mut s = Session::new(Project::default());
+    let id = s
+        .map_mut()
+        .add_streamed("weeks", rustgis_map::source::SourceLayer::from_path("weeks.fgb", None, Box::new(Numbered(weeks(|_| true)))));
+    let mut area = Dataset::new("Area", GeometryType::Polygon, Vec::new());
+    let ring = vec![Coord::new(-0.5, -0.5), Coord::new(4.5, -0.5), Coord::new(4.5, 0.5), Coord::new(-0.5, 0.5), Coord::new(-0.5, -0.5)];
+    area.push(Some(Geometry::Polygon(vec![vec![ring]])), Vec::new());
+    crate::cmd::layer::add_dataset(&mut s, area);
+    let render_at = |s: &mut Session, e: rustgis_geom::Extent| {
+        let v = view_of(s, e);
+        crate::render::render_png(s.map_mut(), &v).unwrap();
+    };
+    let render = |s: &mut Session| render_at(s, rustgis_geom::Extent::new(-1.0, -1.0, 5.0, 1.0));
+    let params = json!({"input": "weeks", "select": "Area", "relationship": "Intersects", "mode": "new"});
+    // Renumbered while it ran, then the window moved after it ended, before it is finished: the
+    // ids it read still aren't the features with those ids under the new numbering.
+    for (selected, after) in [(true, false), (false, false), (true, true)] {
+        let query = if after { "week = 1" } else { "week = 2" };
+        let l = s.map_mut().layer_mut(id).unwrap();
+        l.definition_query = after.then(|| "week = 3".to_string());
+        render(&mut s);
+        // A selection keeps the run in the window; without one it reads the whole layer.
+        s.map_mut().layer_mut(id).unwrap().selection = if selected { vec![0] } else { Vec::new() };
+        let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+        let (run_id, done) = (run.id, run.run(&Control::new()));
+        let renumber = |s: &mut Session| {
+            s.map_mut().layer_mut(id).unwrap().definition_query = Some(query.to_string());
+            render(s);
+        };
+        if !after {
+            renumber(&mut s);
+        }
+        tool_complete(&mut s, run_id, done).unwrap();
+        if after {
+            renumber(&mut s);
+        } else {
+            render_at(&mut s, rustgis_geom::Extent::new(1.0, -1.0, 3.0, 1.0));
+        }
+        let finished = s.run("gp.finish", &json!({"id": run_id}));
+        let when = if after { "removed or replaced after" } else { "removed or replaced while" };
+        assert!(finished.as_ref().is_err_and(|e| e.contains(when)), "{selected} {after}: {finished:?}");
+        assert!(s.map().layer(id).unwrap().selection.is_empty(), "{selected} {after}");
+    }
+}
+
+/// A background selection on a streamed layer whose window moved between the run's end and
+/// `gp.finish` lands on the features it chose, where they are in the window then: not on the rows
+/// they had in the window it ended with. Those outside the new window are said; a layer replaced
+/// meanwhile gets no selection, and that is said too.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_background_selection_follows_a_window_moved_before_it_is_finished() {
+    use crate::cmd::gp::{tool_complete, tool_start};
+    use rustgis_analysis::control::Control;
+    use rustgis_data::{Coord, Dataset, Geometry, GeometryType};
+    let path = grid_fgb("bgmoved", 50);
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+    // The area it selects with: a box over x 0..40, y 0..40.
+    let mut area = Dataset::new("Area", GeometryType::Polygon, Vec::new());
+    area.crs = Some(rustgis_data::raster::Crs::LonLat);
+    let ring = vec![Coord::new(0.0, 0.0), Coord::new(40.0, 0.0), Coord::new(40.0, 40.0), Coord::new(0.0, 40.0), Coord::new(0.0, 0.0)];
+    area.push(Some(Geometry::Polygon(vec![vec![ring]])), Vec::new());
+    crate::cmd::layer::add_dataset(&mut s, area);
+    let render = |s: &mut Session, e: rustgis_geom::Extent| {
+        let v = view_of(s, e);
+        crate::render::render_png(s.map_mut(), &v).unwrap();
+    };
+    let ids_of = |s: &Session, rows: &[usize]| -> Vec<u64> {
+        let l = s.map().layer_by_name("bgmoved").unwrap();
+        let mut ids: Vec<u64> = rows.iter().map(|&r| l.dataset.features[r].id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let inside = |s: &Session| -> Vec<u64> {
+        let l = s.map().layer_by_name("bgmoved").unwrap();
+        let p = |f: &rustgis_data::Feature| match &f.geometry {
+            Some(Geometry::Point(c)) => (0.0..=40.0).contains(&c.x) && (0.0..=40.0).contains(&c.y),
+            _ => false,
+        };
+        let mut ids: Vec<u64> = l.dataset.features.iter().filter(|f| p(f)).map(|f| f.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let params = json!({"input": "bgmoved", "select": "Area", "relationship": "Intersects", "mode": "new"});
+
+    // The window holds the area's corner when the run ends, and the far side of the world, which
+    // the area doesn't reach, by the time it is finished.
+    render(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 30.0, 30.0));
+    let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+    let (id, done) = (run.id, run.run(&Control::new()));
+    tool_complete(&mut s, id, done).unwrap();
+    render(&mut s, rustgis_geom::Extent::new(-170.0, -70.0, -100.0, -10.0));
+    assert!(inside(&s).is_empty(), "the area's features are out of this window");
+    s.run("gp.finish", &json!({"id": id})).unwrap();
+    let l = s.map().layer_by_name("bgmoved").unwrap();
+    assert!(l.selection.is_empty(), "selected {:?}, none of which the run chose", ids_of(&s, &l.selection.clone()));
+    let said = &s.project.gp_history.last().unwrap().messages;
+    assert!(said.iter().any(|m| m.contains("outside the part of it read for the view")), "{said:?}");
+
+    // Moved to take in the whole area: every feature it chose is selected where it now is.
+    render(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 30.0, 30.0));
+    let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+    let (id, done) = (run.id, run.run(&Control::new()));
+    tool_complete(&mut s, id, done).unwrap();
+    render(&mut s, rustgis_geom::Extent::new(-10.0, -10.0, 60.0, 60.0));
+    let expected = inside(&s);
+    s.run("gp.finish", &json!({"id": id})).unwrap();
+    let selection = s.map().layer_by_name("bgmoved").unwrap().selection.clone();
+    assert!(!expected.is_empty());
+    assert_eq!(ids_of(&s, &selection), expected);
+
+    // Window-read selection (layer already has a selection, so it reads the window rather than the
+    // whole source): panned away before `tool_complete` and back before `gp.finish` still selects
+    // the features it chose, without a stale "no longer there" message.
+    render(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 30.0, 30.0));
+    let expected_corner = inside(&s);
+    assert!(!expected_corner.is_empty());
+    let bg_id = s.map().layer_by_name("bgmoved").unwrap().id;
+    let l = s.map_mut().layer_mut(bg_id).unwrap();
+    l.selection = (0..l.dataset.features.len()).collect();
+    let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+    let (id, done) = (run.id, run.run(&Control::new()));
+    render(&mut s, rustgis_geom::Extent::new(-170.0, -70.0, -100.0, -10.0));
+    tool_complete(&mut s, id, done).unwrap();
+    render(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 30.0, 30.0));
+    s.run("gp.finish", &json!({"id": id})).unwrap();
+    let selection = s.map().layer_by_name("bgmoved").unwrap().selection.clone();
+    assert_eq!(ids_of(&s, &selection), expected_corner);
+    let said = &s.project.gp_history.last().unwrap().messages;
+    assert!(!said.iter().any(|m| m.contains("no longer there")), "{said:?}");
+    s.map_mut().layer_mut(bg_id).unwrap().selection.clear();
+
+    // The layer's contents replaced or renumbered before the finish (same id and instance, newer
+    // replacement revision): `gp.finish` refuses with the replacement error and selects nothing.
+    render(&mut s, rustgis_geom::Extent::new(-10.0, -10.0, 60.0, 60.0));
+    let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+    let (id, done) = (run.id, run.run(&Control::new()));
+    tool_complete(&mut s, id, done).unwrap();
+    s.map_mut().layer_mut(bg_id).unwrap().touch_replacement();
+    let finished = s.run("gp.finish", &json!({"id": id}));
+    assert!(finished.as_ref().is_err_and(|e| e.contains("removed or replaced")), "{finished:?}");
+    let selected = s.map().layer_by_name("bgmoved").map_or(0, |l| l.selection.len());
+    assert_eq!(selected, 0, "{finished:?}");
+
+    // The layer removed and another added under its name before the finish: refused and no
+    // selection there.
+    let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+    let (id, done) = (run.id, run.run(&Control::new()));
+    tool_complete(&mut s, id, done).unwrap();
+    s.run("layer.remove", &json!({"layer": "bgmoved"})).unwrap();
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+    render(&mut s, rustgis_geom::Extent::new(-10.0, -10.0, 60.0, 60.0));
+    let finished = s.run("gp.finish", &json!({"id": id}));
+    // Refused by the run's continuation, which pinned the layer's source when it started.
+    assert!(finished.as_ref().is_err_and(|e| e.contains("the live source or account changed")), "{finished:?}");
+    let selected = s.map().layer_by_name("bgmoved").map_or(0, |l| l.selection.len());
+    assert_eq!(selected, 0, "{finished:?}");
+
+    // A plugin's selection is completed the same way. The test plugin selects rows 0 and 2 of
+    // "Cities", read whole: the file's first features, found here by their field `i`, finished in
+    // a window around them.
+    let bg_id = s.map().layer_by_name("bgmoved").unwrap().id;
+    let (whole, _) = rustgis_data::io::read_path(&path).unwrap();
+    let first: Vec<_> = [0, 2].iter().map(|&r| (whole.features.value(r, 0), whole.features[r].geometry.clone())).collect();
+    let mut around = rustgis_geom::Extent::EMPTY;
+    for (_, g) in &first {
+        around = around.union(&g.as_ref().unwrap().extent());
+    }
+    s.map_mut().layer_mut(bg_id).unwrap().selection.clear();
+    s.map_mut().layer_mut(bg_id).unwrap().name = "Cities".into();
+    plugin("eng-bgmoved", &[]);
+    render(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 30.0, 30.0));
+    let run = crate::cmd::gp::plugin_start(&mut s, "plugin:eng-bgmoved/x", &json!({"input": "Cities"})).unwrap();
+    let done = run.run(&rustgis_plugins::tools::Control::default());
+    crate::cmd::gp::plugin_complete(&mut s, run.id, done).unwrap();
+    render(&mut s, around.padded(0.1, 2.0));
+    s.run("gp.finish", &json!({"id": run.id})).unwrap();
+    let l = s.map().layer(bg_id).unwrap();
+    let mut selected: Vec<String> = l.selection.iter().map(|&r| format!("{:?}", l.dataset.features.value(r, 0))).collect();
+    let mut chosen: Vec<String> = first.iter().map(|(i, _)| format!("{i:?}")).collect();
+    selected.sort();
+    chosen.sort();
+    assert_eq!(selected, chosen);
+    rustgis_plugins::unload("eng-bgmoved");
+    let _ = std::fs::remove_file(path);
+}
+
 /// A background selection on a streamed layer renamed while it ran selects the features it chose
 /// where they are in the layer's window; a run whose map moved (one before it was deleted) still
 /// lands on it.
@@ -42950,6 +46013,42 @@ fn background_runs_follow_renamed_streamed_layers_and_moved_maps() {
     assert!(e.contains("was deleted or is no longer the active one"), "{e}");
     assert!(s.map().layer_by_name("Points").unwrap().selection.is_empty());
     let _ = (std::fs::remove_file(path), std::fs::remove_file(other));
+}
+
+/// Select By Location's Add and Remove on a streamed layer whose view moved while they ran say the
+/// features gone from the view are left as they were, not that they aren't selected (#5183).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_moved_window_leaves_add_and_remove_selections_as_they_were() {
+    use crate::cmd::gp::{tool_complete, tool_start};
+    use rustgis_analysis::control::Control;
+    let path = grid_fgb("bgkept", 50);
+    for mode in ["add", "remove"] {
+        let mut s = Session::new(Project::default());
+        let ring = [(0.0, 0.0), (90.0, 0.0), (90.0, 80.0), (0.0, 80.0), (0.0, 0.0)].map(|(x, y)| rustgis_data::Coord::new(x, y)).to_vec();
+        let mut area = rustgis_data::Dataset::new("Area", rustgis_data::GeometryType::Polygon, Vec::new());
+        area.push(Some(rustgis_data::Geometry::Polygon(vec![vec![ring]])), Vec::new());
+        s.map_mut().add_dataset(area);
+        s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true, "name": "Points"})).unwrap();
+        let v = view_of(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 30.0, 30.0));
+        crate::render::render_png(s.map_mut(), &v).unwrap();
+        let id = s.map().layer_by_name("Points").unwrap().id;
+        let l = s.map_mut().layer_mut(id).unwrap();
+        l.selection = (0..l.dataset.features.len()).collect();
+        let params = json!({"input": "Points", "select": "Area", "relationship": "Intersects", "mode": mode});
+        let run = tool_start(&mut s, "selectByLocation", &params).unwrap();
+        // The view moved: the window, read again, holds part of what it did.
+        let l = s.map_mut().layer_mut(id).unwrap();
+        l.dataset.features = l.dataset.features.iter().filter(|f| f.id % 3 != 0).cloned().collect();
+        l.selection.clear();
+        let (run_id, done) = (run.id, run.run(&Control::new()));
+        tool_complete(&mut s, run_id, done).unwrap();
+        s.run("gp.finish", &json!({"id": run_id})).unwrap();
+        let said = &s.project.gp_history.last().unwrap().messages;
+        assert!(said.iter().any(|m| m.contains("no longer there") && m.ends_with("so they are left as they were")), "{mode}: {said:?}");
+        assert!(said.iter().all(|m| !m.contains("aren't selected")), "{mode}: {said:?}");
+    }
+    let _ = std::fs::remove_file(path);
 }
 
 /// A background run's result lands on its map renamed while it ran; its selection of a streamed
@@ -43369,7 +46468,7 @@ fn a_grib_files_byte_range_is_added_as_the_file() {
     ] {
         let r = s.run("layer.addUrl", &p).unwrap();
         let layer = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap();
-        let raster = layer.raster.as_ref().unwrap().data.as_ref().unwrap();
+        let raster = layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
         assert_eq!(raster.bands[0].data, vec![3.0, 4.0], "{p}");
     }
     assert_eq!(sent.load(std::sync::atomic::Ordering::Relaxed), 176, "the range alone, twice");
@@ -43451,7 +46550,7 @@ fn a_plugin_commands_grib_range_is_added_when_the_app_completes_it() {
     let add = json!({"id": id, "url": crate::cmd::layer::ranged_address(&url, (88, 175)), "name": "Rain"});
     s.complete_download(id, &add).unwrap();
     let layer = s.map().layer_by_name("Rain").filter(|l| l.is_raster()).unwrap();
-    assert_eq!(layer.raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data, vec![3.0, 4.0]);
+    assert_eq!(layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data, vec![3.0, 4.0]);
 }
 
 /// A GRIB1 message of a 60 × 40 grid of 1° cells from 60° N, 10° E, north to south: value `k` is
@@ -43490,7 +46589,7 @@ fn the_rows_of_a_box_keep_their_address_range_and_box() {
     let id = r["layer"].as_u64().unwrap() as u32;
     let rows = |s: &Session| s.map().layers.iter().find_map(|l| l.raster.as_ref()?.rows.clone());
     let cells = |s: &Session| {
-        let d = s.map().layers.iter().find_map(|l| l.raster.as_ref()?.data.clone()).unwrap();
+        let d = s.map().layers.iter().find_map(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
         (d.width, d.height, d.transform.origin_x, d.transform.origin_y, d.bands[0].data.clone())
     };
     assert_eq!(rows(&s), Some(rustgis_map::RowsOf { url: url.clone(), bytes: [88, 4971], bbox }));
@@ -43580,7 +46679,16 @@ fn the_rows_of_a_box_of_a_grib_record_are_asked_for_alone() {
     let mut s = Session::new(Project::default());
     let url = format!("{base}/run/PREC.grb");
     let cells = |s: &Session, r: &Value| {
-        let raster = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+        let raster = s
+            .map()
+            .layer(r["layer"].as_u64().unwrap() as u32)
+            .unwrap()
+            .raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .cloned()
+            .unwrap();
         (raster.width, raster.height, raster.transform.origin_x, raster.transform.origin_y, raster.bands[0].data.clone())
     };
     // Rows 35 to 37 of 40, columns 1 and 2: the record's first 4,096 octets and three rows of 120.
@@ -43709,7 +46817,7 @@ fn a_plugin_commands_grib_rows_are_read_off_the_frame() {
     s.complete_download(id, &add).unwrap();
     let layer = s.map().layer_by_name("Rain").filter(|l| l.is_raster()).unwrap();
     let added = layer.id;
-    let data = layer.raster.as_ref().unwrap().data.clone().unwrap();
+    let data = layer.raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((data.width, data.height), (2, 3));
     assert_eq!(data.bands[0].data, vec![2101.0, 2102.0, 2161.0, 2162.0, 2221.0, 2222.0]);
     let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
@@ -43721,6 +46829,17 @@ fn a_plugin_commands_grib_rows_are_read_off_the_frame() {
     assert!(s.take_url_requests().is_empty() && !s.plugin_retries_waiting());
     assert_eq!(sent.load(Relaxed), 4096 + 360, "nothing read again");
     rustgis_plugins::unload("eng-grib-rows-app");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_box_step_of_grib_rows_is_refused_on_the_window_thread() {
+    let mut file = grib1_message(1, 2);
+    file.extend(grib1_grid_message());
+    let (base, asked) = serve_ranged_files(vec![("/run/PREC.grb".into(), file)]);
+    let url = format!("{base}/run/PREC.grb");
+    let import = json!({"url": url, "bytes": [88, 4971], "bbox": [10.6, 22.7, 12.4, 25.3], "name": "Box"});
+    a_box_step_waits_only_off_the_window(import, &asked);
 }
 
 /// A GRIB1 message of a 200 × 200 grid of 0.5° cells from 60° N, 10° E, north to south, with a
@@ -43769,7 +46888,8 @@ fn the_rows_of_a_grib_record_with_a_bitmap_are_read_alone() {
     let mark = s.notice_mark();
     let p = json!({"url": url, "bytes": [0, last], "bbox": bbox, "name": "Masked"});
     let r = s.run("layer.addUrl", &p).unwrap();
-    let got = s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let got =
+        s.map().layer(r["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     let want = grib::cut(grib::read_bytes(&file, "t").unwrap(), bbox).unwrap();
     assert_eq!((got.width, got.height, got.transform), (want.width, want.height, want.transform));
     assert_eq!((got.width, got.height), (10, 10));
@@ -43869,7 +46989,7 @@ fn a_pdf_with_layers_is_added_as_a_group_of_them() {
     type Kept = (String, rustgis_geom::Extent, usize, Option<String>, Option<String>);
     let kept = |l: &rustgis_map::Layer| -> Kept {
         let r = l.raster.as_ref().unwrap();
-        let d = r.data.as_ref().unwrap();
+        let d = r.preview_ok("test fixture").unwrap();
         assert!(d.georeferenced, "{}", l.name);
         (l.name.clone(), d.extent(), d.band_count(), r.path.clone(), r.subdataset.clone())
     };
@@ -44171,7 +47291,7 @@ fn analysis_workflows_run_on_another_thread() {
     };
     let pixels = |s: &Session, v: &Value| -> Vec<u32> {
         let l = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap();
-        l.raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data.iter().map(|x| x.to_bits()).collect()
+        l.raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data.iter().map(|x| x.to_bits()).collect()
     };
     for (command, p) in [
         ("analysis.viewshed", json!({"layer": dem, "lon": 10.0055, "lat": 45.0395, "height": 2})),
@@ -44464,6 +47584,91 @@ fn polygons_burned_onto_a_chosen_grid() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// `raster.rasterize` burns the features the tools read: the selection, else every one, less those
+/// the layer's definition query hides, which size no grid and get no code either.
+#[test]
+fn polygons_a_definition_query_hides_are_not_burned() {
+    use rustgis_data::loss::LossCode;
+    use rustgis_data::{Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+    use rustgis_geom::Coord;
+    // Squares of 2 × 2 cells, 10° apart: two depths, and a code for a missing one.
+    let all = [(0.0, "clay", 5.5), (10.0, "sand", 7.5), (20.0, "none", -9997.0)];
+    let plots = |of: &[(f64, &str, f64)]| {
+        let mut s = world();
+        let fields = vec![Field::new("soil", FieldType::Text), Field::new("depth", FieldType::Double)];
+        let mut ds = Dataset::new("plots", GeometryType::Polygon, fields);
+        for &(x, soil, depth) in of {
+            let ring = [(x, 0.0), (x + 2.0, 0.0), (x + 2.0, 2.0), (x, 2.0), (x, 0.0)].map(|(x, y)| Coord::new(x, y));
+            ds.push(Some(Geometry::Polygon(vec![vec![ring.to_vec()]])), vec![V::Text(soil.into()), V::Float(depth)]);
+        }
+        crate::cmd::layer::add_dataset(&mut s, ds);
+        s
+    };
+    // The answer, the raster's place and pixels, and the notices with their codes and what is
+    // translated of them, burned from `field`.
+    let burn = |s: &mut Session, field: &str| {
+        let mark = s.notice_mark();
+        let v = s.run("raster.rasterize", &json!({"layer": "plots", "field": field, "cellSize": 1}))?;
+        let r = out_raster(s, &v);
+        let pixels: Vec<_> =
+            (0..r.height as i64).flat_map(|y| (0..r.width as i64).map(move |x| (x, y))).map(|(x, y)| r.value(0, x, y)).collect();
+        let said: Vec<_> = s.notices_since(mark).iter().map(|n| (n.text.clone(), n.loss(), n.translated(|key, _| key.into()))).collect();
+        Ok::<_, String>((v, (r.width, r.height, r.transform, pixels), said))
+    };
+    let narrowed = |query: &str, selection: &[usize], field: &str| {
+        let mut s = plots(&all);
+        let id = s.map().layer_by_name("plots").unwrap().id;
+        let l = s.map_mut().layer_mut(id).unwrap();
+        l.definition_query = Some(query.into());
+        l.selection = selection.to_vec();
+        burn(&mut s, field)
+    };
+    let of = |of: &[(f64, &str, f64)], field: &str| burn(&mut plots(of), field).unwrap();
+
+    // The hidden square is neither burned nor in the grid's extent, as if it weren't there.
+    let (v, raster, said) = narrowed("depth <> -9997", &[], "depth").unwrap();
+    assert_eq!((v["features"].as_u64(), v["cells"].as_u64(), v["width"].as_u64()), (Some(2), Some(8), Some(12)), "{v}");
+    assert_eq!(raster, of(&all[..2], "depth").1);
+    assert!(said.is_empty() && v.get("skipped").is_none(), "a query's own doing is no loss: {said:?} {v}");
+    // Nor does its text get a code.
+    let (v, raster, _) = narrowed("soil <> 'none'", &[], "soil").unwrap();
+    assert_eq!(v["classes"], json!([{"code": 1, "value": "clay"}, {"code": 2, "value": "sand"}]));
+    assert_eq!(raster, of(&all[..2], "soil").1);
+    // A selection is cut to what the query shows.
+    let (v, raster, _) = narrowed("depth <> -9997", &[0, 2], "depth").unwrap();
+    assert_eq!(v["features"].as_u64(), Some(1), "{v}");
+    assert_eq!(raster, of(&all[..1], "depth").1);
+    // With nothing left to burn, the run is refused, in the tools' words.
+    for (query, selection) in [("depth > 100", &[][..]), ("depth <> -9997", &[2])] {
+        let e = narrowed(query, selection, "depth").unwrap_err();
+        assert!(e.contains("plots: its definition query hides every feature the tool would read"), "{query}: {e}");
+    }
+    // But not where the query shows a feature that has no polygon: that one was read.
+    let mut s = plots(&all);
+    let id = s.map().layer_by_name("plots").unwrap().id;
+    let l = s.map_mut().layer_mut(id).unwrap();
+    l.dataset.push(None, vec![V::Text("unmapped".into()), V::Float(1.0)]);
+    l.definition_query = Some("soil = 'unmapped'".into());
+    let e = burn(&mut s, "depth").unwrap_err();
+    assert!(e.contains("plots has no polygons with a value to burn"), "{e}");
+    // A query that can't be read isn't applied, as on the map, and that is said with its code, in
+    // the words other commands use, which are translated.
+    let (_, raster, said) = narrowed("no_such_field = 1", &[], "depth").unwrap();
+    assert_eq!(raster, of(&all, "depth").1);
+    assert!(
+        matches!(&said[..], [(text, Some(LossCode::AssumedNoQuery), Some(key))]
+            if text.starts_with("1 layer with an unreadable definition query; reading without that query: plots: ")
+                && key == "{count} layer with an unreadable definition query; reading without that query: {layers}"),
+        "{said:?}"
+    );
+    // A run that then fails says it with its error.
+    let mut s = plots(&[(0.0, "clay", 5.5)]);
+    let id = s.map().layer_by_name("plots").unwrap().id;
+    s.map_mut().layer_mut(id).unwrap().definition_query = Some("no_such_field = 1".into());
+    let e = s.run("raster.rasterize", &json!({"layer": "plots", "cellSize": 1, "extent": [50, 50, 60, 60]})).unwrap_err();
+    assert!(e.contains("no cell centre") && e.contains("reading without that query: plots: "), "{e}");
+}
+
 /// Georeferencing, projecting and rasterizing need a plugin's `files` only when given a `path`: a
 /// null one is no path, and writes no file. A place named another way still needs it.
 #[test]
@@ -44546,7 +47751,15 @@ fn raster_tools_run_on_another_thread() {
     s.run("imagery.workspace", &json!({"kind": "ortho", "name": "Valley", "images": [dem, "dem_later"], "cellSize": 0.002})).unwrap();
     let pixels = |s: &Session, v: &Value| -> Vec<u32> {
         let l = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap();
-        l.raster.as_ref().unwrap().data.as_ref().unwrap().bands.iter().flat_map(|b| b.data.iter().map(|x| x.to_bits())).collect()
+        l.raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .unwrap()
+            .bands
+            .iter()
+            .flat_map(|b| b.data.iter().map(|x| x.to_bits()))
+            .collect()
     };
     let ranges = json!([[f64::MIN, 300.0, 1], [300.0, f64::MAX, 10]]);
     for (command, p) in [
@@ -44825,7 +48038,15 @@ fn raster_classes_run_on_another_thread() {
     s.run("layer.addDataText", &json!({"fileName": "training.geojson", "text": training.to_string()})).unwrap();
     let pixels = |s: &Session, v: &Value| -> Vec<u32> {
         let l = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap();
-        l.raster.as_ref().unwrap().data.as_ref().unwrap().bands.iter().flat_map(|b| b.data.iter().map(|x| x.to_bits())).collect()
+        l.raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .unwrap()
+            .bands
+            .iter()
+            .flat_map(|b| b.data.iter().map(|x| x.to_bits()))
+            .collect()
     };
     let dl = json!({"layer": "scene", "training": "training", "classField": "class", "bands": [1, 2], "epochs": 20, "model": "landcover"});
     for (command, p) in [("raster.classify", json!({"layer": "scene", "classes": 3})), ("dl.classify", dl)] {
@@ -44923,6 +48144,19 @@ fn mixed_mesh_session() -> Session {
         mesh_feature(json!({"type": "LineString", "coordinates": [[0.0, 0.02], [0.01, 0.02]]}), 5.0),
         mesh_feature(json!({"type": "MultiPoint", "coordinates": [[0.03, 0.02], [0.04, 0.02]]}), 20.0),
     ]))
+}
+
+#[test]
+fn export_3d_height_field_parameter_type_is_checked() {
+    for bad in [json!(5), json!(true)] {
+        let mut s = mixed_mesh_session();
+        assert_eq!(
+            crate::cmd::items::item_bytes(&mut s, "obj", &json!({"heightField": bad})).unwrap_err(),
+            format!("[error.invalid-parameter] heightField must be text, not {bad}")
+        );
+    }
+    let mut s = mixed_mesh_session();
+    assert!(crate::cmd::items::item_bytes(&mut s, "obj", &json!({"heightField": Value::Null})).is_ok());
 }
 
 #[test]
@@ -45483,7 +48717,7 @@ fn rgbi_mosaics_keep_nir_without_alpha_and_reject_mixed_band_roles() {
         assert!(result.get("messages").is_none(), "{result}");
         let layer = s.map().layer(result["layer"].as_u64().unwrap() as u32).unwrap();
         let rl = layer.raster.as_ref().unwrap();
-        let r = rl.data.as_ref().unwrap();
+        let r = rl.preview_ok("test fixture").unwrap();
         assert_eq!(r.band_count(), 4);
         assert_eq!(r.color, ColorHint::Rgb { alpha });
         assert_eq!(r.value(3, 0, 0), Some(0.0));
@@ -45508,7 +48742,7 @@ fn rgbi_mosaics_keep_nir_without_alpha_and_reject_mixed_band_roles() {
         }
         assert!(!message.contains("'rgb':"), "{message}");
         let layer = s.map().layer(result["layer"].as_u64().unwrap() as u32).unwrap();
-        let r = layer.raster.as_ref().unwrap().data.as_ref().unwrap();
+        let r = layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
         assert_eq!(r.band_count(), 3);
         assert_eq!(r.color, ColorHint::Rgb { alpha: false });
     }
@@ -45526,7 +48760,8 @@ fn rgbi_mosaics_keep_nir_without_alpha_and_reject_mixed_band_roles() {
     }
     // Matching roles still mosaic, keeping them.
     let v = s.run("raster.mosaic", &json!({"inputs": ["nir", "nir2"], "name": "nir raster"})).unwrap();
-    let r = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let r =
+        s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((r.band_count(), r.color.clone()), (4, ColorHint::Rgb { alpha: false }));
 }
 
@@ -45572,6 +48807,72 @@ fn an_opening_made_ahead_of_a_file_changed_since_is_made_again() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A virtual point cloud opened ahead whose tile changed before Add Data lands it is refused, not
+/// opened again on the window thread; one unchanged is taken (#5004, #4998).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_point_cloud_opened_ahead_and_changed_since_is_refused() {
+    use rustgis_analysis::control::Control;
+    let dir = std::env::temp_dir().join(format!("rustgis-vpc-ahead-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.las"), las_bytes(&[(10.0, 50.5, 300.0, 2)])).unwrap();
+    let tiles = json!({"type": "FeatureCollection", "features": [{"type": "Feature", "assets": {"data": {"href": "./a.las"}}}]});
+    let list = dir.join("county.vpc");
+    std::fs::write(&list, tiles.to_string()).unwrap();
+    let p = json!({"path": list.display().to_string()});
+    let mut s = Session::new(Project::default());
+    let read = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &p).unwrap().run(&Control::new()).unwrap();
+    assert!(crate::cmd::reads::read_land(&mut s, read).is_ok());
+    let read = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &p).unwrap().run(&Control::new()).unwrap();
+    // The tile, not the list, changes.
+    std::fs::write(dir.join("a.las"), las_bytes(&[(10.0, 50.5, 300.0, 2), (10.1, 50.5, 310.0, 2)])).unwrap();
+    let why = crate::cmd::reads::read_land(&mut s, read).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(why.contains("changed while it was being opened"), "{why}");
+}
+
+/// A list that can't be read, opened ahead, gives its own error, not "changed while it was being
+/// opened", which adding it again can't fix (#5300).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_point_cloud_that_cant_be_opened_ahead_gives_its_own_error() {
+    use rustgis_analysis::control::Control;
+    let dir = std::env::temp_dir().join(format!("rustgis-vpc-broken-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = dir.join("county.vpc");
+    std::fs::write(&list, "{}").unwrap();
+    let p = json!({"path": list.display().to_string()});
+    let mut s = Session::new(Project::default());
+    let read = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &p).unwrap().run(&Control::new()).unwrap();
+    let why = crate::cmd::reads::read_land(&mut s, read).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!why.contains("changed while it was being opened") && why.contains("county.vpc"), "{why}");
+}
+
+/// An engineering point cloud, which Add Data always copies, is read whole on the read thread,
+/// not when it lands (#5004).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_engineering_point_cloud_is_copied_ahead() {
+    use rustgis_analysis::control::Control;
+    let dir = std::env::temp_dir().join(format!("rustgis-engineering-ahead-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("plant.las");
+    std::fs::write(&path, las_bytes(&[(10.0, 50.5, 300.0, 2), (12.0, 52.5, 310.0, 2)])).unwrap();
+    let mut s = Session::new(Project::default());
+    let p = json!({"path": path.display().to_string(), "crs": "ENGINEERING"});
+    let read = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &p).unwrap().run(&Control::new()).unwrap();
+    let opened = crate::cmd::reads::prepared::<crate::cmd::layer::Opened>(&read).expect("an opening made ahead");
+    let whole = opened.whole.as_ref().expect("read whole ahead").as_ref().unwrap();
+    assert_eq!(whole.0.features.len(), 2);
+    let id = crate::cmd::reads::read_land(&mut s, read).unwrap()["layer"].as_u64().unwrap() as u32;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!s.map().layer(id).unwrap().is_streamed());
+}
+
 /// A GeoJSON file past the size read whole, but of few enough features that Add Data loads it
 /// rather than keeping it in place, is read whole on the read thread too (#2446): the command
 /// lands a loaded layer of all its features.
@@ -45591,12 +48892,11 @@ fn a_large_file_of_few_features_is_loaded_ahead() {
     let mut s = Session::new(Project::default());
     let ahead = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &json!({"path": path.display().to_string()})).unwrap();
     assert!(ahead.reads(), "opened ahead");
-    let read = ahead.run(&Control::new()).unwrap();
-    // Read whole on the read thread, before the command lands it.
-    let opened = crate::cmd::reads::prepared::<crate::cmd::layer::Opened>(&read).expect("an opening made ahead");
-    let whole = opened.whole.as_ref().expect("read whole ahead").as_ref().unwrap();
-    assert_eq!(whole.0.features.len(), 1000);
+    let mut read = ahead.run(&Control::new()).unwrap();
+    read.inputs.clear();
+    let capture = rustgis_data::provenance::Capture::start();
     let id = crate::cmd::reads::read_land(&mut s, read).unwrap()["layer"].as_u64().unwrap() as u32;
+    assert!(capture.inputs().is_empty(), "the features must be loaded ahead");
     assert!(s.read_ahead.is_none(), "the read was taken");
     let layer = s.map().layer(id).unwrap();
     assert!(!layer.is_streamed(), "loaded, not kept in place");
@@ -46171,7 +49471,7 @@ fn zarr_reload_rejects_wholly_unreachable_dates_but_allows_a_reachable_current_g
     assert_eq!(s.map().time, slider);
     assert!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.is_none());
     s.run("time.goTo", &json!({"step": 1})).unwrap();
-    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0), Some(8.0));
+    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0), Some(8.0));
     // A bounding range alone is insufficient: monthly windows can leave calendar gaps.
     let (gap_dir, gap_path) = zarr_store_at("reload-calendar-dates", &[86, 87, 88]);
     let mut s = Session::new(Project::default());
@@ -46200,22 +49500,22 @@ fn zarr_reload_preserves_selected_dates_when_earlier_steps_are_inserted_and_refu
     let prior = s.map().layer(id).unwrap().raster.as_ref().unwrap().time_zarr.clone().unwrap();
     assert_eq!(prior.offset, 1);
     assert_eq!(prior.dates.len(), 2);
-    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0), Some(108.0));
+    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0), Some(108.0));
     zarr_store_at(tag, &[-31, 0, 31, 59]);
     let slider = s.map().time.clone();
     s.run("layer.reloadData", &json!({"layer": id})).unwrap();
     let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
     assert_eq!(raster.time_zarr.as_ref().unwrap().offset, 2);
     assert_eq!(raster.time_zarr.as_ref().unwrap().dates, prior.dates);
-    assert_eq!(raster.data.as_ref().unwrap().value(0, 0, 0), Some(208.0), "February moved to the third chunk");
+    assert_eq!(raster.preview_ok("test fixture").unwrap().value(0, 0, 0), Some(208.0), "February moved to the third chunk");
     assert_eq!(s.map().time, slider);
     s.run("time.goTo", &json!({"step": 1})).unwrap();
-    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0), Some(308.0));
+    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0), Some(308.0));
     for days in [&[-31, 0, 32, 59][..], &[-31, 0, 31, 60][..], &[-31, 0, 31, 45, 59][..], &[-31, 0, 31][..]] {
         zarr_store_at(tag, days);
         let before = serde_json::to_value(s.map().layer(id).unwrap()).unwrap();
         let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
-        let pixels = raster.data.clone().unwrap();
+        let pixels = raster.preview_ok("test fixture").cloned().unwrap();
         let selected = raster.time_zarr.clone();
         let slider = s.map().time.clone();
         let depth = s.undo_depth();
@@ -46224,7 +49524,7 @@ fn zarr_reload_preserves_selected_dates_when_earlier_steps_are_inserted_and_refu
         assert_eq!(serde_json::to_value(s.map().layer(id).unwrap()).unwrap(), before);
         let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
         assert_eq!(raster.time_zarr, selected);
-        assert!(std::sync::Arc::ptr_eq(&pixels, raster.data.as_ref().unwrap()));
+        assert!(std::sync::Arc::ptr_eq(&pixels, raster.preview_ok("test fixture").unwrap()));
         assert_eq!(s.map().time, slider);
         assert_eq!(s.undo_depth(), depth);
     }
@@ -46303,7 +49603,7 @@ fn prepared_zarr_reload_uses_worker_pixels_and_refuses_configuration_time_or_ope
             }
             _ => panic!("unexpected reload scenario"),
         }
-        let before = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone();
+        let before = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned();
         let depth = s.undo_depth();
         std::fs::write(
             std::path::Path::new(&path).join("t/0.0.0"),
@@ -46313,13 +49613,13 @@ fn prepared_zarr_reload_uses_worker_pixels_and_refuses_configuration_time_or_ope
         let result = crate::cmd::reads::read_land(&mut s, read);
         if change == "camera" {
             result.unwrap();
-            assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0), Some(8.0));
+            assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0), Some(8.0));
         } else {
             assert!(result.unwrap_err().contains("changed while reading"));
             assert_eq!(s.undo_depth(), depth);
             assert!(std::sync::Arc::ptr_eq(
                 before.as_ref().unwrap(),
-                s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap()
+                s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap()
             ));
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -46386,7 +49686,7 @@ fn reopening_zarr_twice_does_not_reuse_cached_or_late_reads_from_the_previous_op
         std::thread::sleep(std::time::Duration::from_millis(2)); // test-wait: legacy polling for reads from the old Zarr opening
     }
     assert_eq!(crate::cmd::zarr::kept_slice(&old_key).unwrap().value(0, 0, 0), Some(208.0), "the late completion contains old pixels");
-    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0), Some(502.0));
+    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0), Some(502.0));
     s.run("time.goTo", &json!({"step": 1})).unwrap();
     while s.zarr_waiting() {
         assert!(std::time::Instant::now() < end, "the fresh cached-step replacement never landed");
@@ -46394,7 +49694,7 @@ fn reopening_zarr_twice_does_not_reuse_cached_or_late_reads_from_the_previous_op
         std::thread::sleep(std::time::Duration::from_millis(2)); // test-wait: legacy polling for the replacement Zarr step
     }
     assert_eq!(crate::cmd::zarr::kept_slice(&cached_key).unwrap().value(0, 0, 0), Some(108.0));
-    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0), Some(501.0));
+    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0), Some(501.0));
     assert!(!s.notices_since(mark).iter().any(|notice| notice.error));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -46415,7 +49715,7 @@ fn a_zarr_step_requested_after_reload_does_not_join_a_pending_read_of_the_old_st
     let mut s = Session::new(Project::default());
     s.zarr_off_frame = true;
     let id = s.run("layer.addZarr", &json!({"path": path, "variable": "t", "time": true})).unwrap()["layer"].as_u64().unwrap() as u32;
-    let first = |s: &Session| s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(0, 0, 0);
+    let first = |s: &Session| s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(0, 0, 0);
     assert_eq!(first(&s), Some(8.0));
     let caller = std::thread::current().id();
     let checks = AtomicUsize::new(0);
@@ -46537,7 +49837,16 @@ fn interpolation_in_a_projected_coordinate_system() {
         let mark = s.notice_mark();
         let v = s.run("analysis.interpolate", &p).unwrap_or_else(|e| panic!("{p}: {e}"));
         let notices: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
-        let r = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+        let r = s
+            .map()
+            .layer(v["layer"].as_u64().unwrap() as u32)
+            .unwrap()
+            .raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .cloned()
+            .unwrap();
         (r.crs, r.transform.pixel_width, notices)
     };
     let assumed = |notices: &[String]| {
@@ -46689,7 +49998,7 @@ fn interpolation_in_a_projected_coordinate_system() {
     s.run("gp.run", &json!({"tool": "buffer", "params": {"input": "dateline", "distance": 10, "output": "dateline buffers"}})).unwrap();
     assert_eq!(s.map().layer_by_name("dateline buffers").unwrap().dataset.features.len(), 3);
     surface(&mut s, json!({"layer": "dateline", "field": "depth", "crs": "EPSG:4326", "cellSize": 2}));
-    let grid = s.map().layer_by_name("dateline_depth_idw").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let grid = s.map().layer_by_name("dateline_depth_idw").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert!((grid.transform.origin_x - 170.0).abs() < 1e-6 && grid.width == 95, "{} + {}", grid.transform.origin_x, grid.width);
     s.map_mut().camera.center = centre;
     (s.view_size, s.map_mut().camera.res) = (size, res);
@@ -46738,7 +50047,7 @@ fn interpolation_in_a_projected_coordinate_system() {
     let (crs, _, _) = surface(&mut s, json!({"layer": "polar", "field": "depth", "crs": "EPSG:3857"}));
     assert_eq!(crs, Crs::WebMercator);
     // Both points left make it: its values reach from near one's to near the other's.
-    let polar = s.map().layer_by_name("polar_depth_idw").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let polar = s.map().layer_by_name("polar_depth_idw").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     let values: Vec<f32> = polar.bands[0].data.iter().copied().filter(|v| polar.is_valid(*v)).collect();
     let (low, high) = values.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
     assert!(low < 12.0 && high > 18.0 && high <= 20.0, "{low}..{high}");
@@ -47221,6 +50530,8 @@ fn pages_for_a_printer_that_takes_pictures() {
 #[cfg(not(target_arch = "wasm32"))]
 mod archive_render_revision;
 
+mod value_edit_copies;
+
 /// `gp.threads` sets the shared count every place that starts threads for CPU work takes (#1562),
 /// says it, the default's and the cores, refuses what it can't take, and `null` goes back to the
 /// default. No undo step and no change to the project: it is the process's, not the project's.
@@ -47254,6 +50565,161 @@ fn the_thread_setting_is_the_whole_process() {
     assert_eq!(s.run("gp.threads", &json!({"threads": null})).unwrap()["threads"], Value::Null);
     assert_eq!(rustgis_data::threads::max(), default);
     assert!(!s.dirty() && !s.can_undo(), "nothing to undo, nothing to save");
+}
+
+/// A saved model edited, replaced, removed, renamed or superseded (for an unnamed run) while its
+/// prepared run is waiting or under way is refused instead of running the newer definition on the
+/// window's thread (#5877).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_model_changed_while_running_is_refused_instead_of_running_on_the_window_thread() {
+    use crate::cmd::reads::{read_ahead, read_land};
+    use rustgis_analysis::control::Control;
+
+    let session = || {
+        let mut s = Session::new(Project::default());
+        let p = Some(rustgis_data::Geometry::Point(rustgis_geom::Coord::new(10.0, 45.0)));
+        s.map_mut().add_dataset(rustgis_data::Dataset::new("Points", rustgis_data::GeometryType::Point, Vec::new()));
+        s.map_mut().layers[0].dataset.push_next(p, Vec::new());
+        s
+    };
+    let graph = |distance: i64, output: &str| {
+        json!({"nodes": [
+            {"id": "points", "kind": "input", "layer": "Points"},
+            {"id": "buf", "kind": "tool", "tool": "buffer", "params": {"distance": distance}},
+            {"id": "out", "kind": "output", "name": output}
+        ], "edges": [
+            {"from": "points", "fromPort": "out", "to": "buf", "toPort": "input"},
+            {"from": "buf", "fromPort": "out", "to": "out", "toPort": "in"}
+        ]})
+    };
+
+    // 1. Named graph model saved again with a different parameter while read_ahead ran.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Pipe", "graph": graph(1000, "Rings")})).unwrap();
+    let depth = s.undo_depth();
+    let read = read_ahead(&mut s, "model.run", &json!({"name": "Pipe"})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.save", &json!({"name": "Pipe", "graph": graph(5000, "Rings")})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("changed while its run was under way"), "{err}");
+    assert_eq!(s.tools_taken, 0);
+    assert!(s.map().layer_by_name("Rings").is_none());
+    assert!(s.project.gp_history.is_empty());
+    assert_eq!(s.undo_depth(), depth + 1, "only model.save added an Undo step");
+
+    // 2. Queued ReadAhead whose saved model changes before the worker starts.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Pipe", "graph": graph(1000, "Rings")})).unwrap();
+    let ahead = read_ahead(&mut s, "model.run", &json!({"name": "Pipe"})).unwrap();
+    s.run("model.save", &json!({"name": "Pipe", "graph": graph(3000, "Rings")})).unwrap();
+    let err = ahead.refresh_table_input(&mut s).err().unwrap();
+    assert!(err.contains("changed while its run was under way"), "{err}");
+
+    // 2b. Queued ReadAhead whose saved model is unchanged still passes refresh_table_input and lands.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Pipe", "graph": graph(1000, "Rings")})).unwrap();
+    let ahead = read_ahead(&mut s, "model.run", &json!({"name": "Pipe"})).unwrap();
+    let ahead = ahead.refresh_table_input(&mut s).unwrap();
+    let read = ahead.run(&Control::stoppable()).unwrap();
+    read_land(&mut s, read).unwrap();
+    assert!(s.tools_taken > 0);
+    assert!(s.map().layer_by_name("Rings").is_some());
+
+    // 3. Named steps model replaced while running.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Steps", "steps": [{"tool": "buffer", "params": {"input": "Points", "distance": 1000}}]})).unwrap();
+    let read = read_ahead(&mut s, "model.run", &json!({"name": "Steps"})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.save", &json!({"name": "Steps", "graph": graph(2000, "Rings")})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("changed while its run was under way"), "{err}");
+    assert_eq!(s.tools_taken, 0);
+    assert!(s.map().layer_by_name("Rings").is_none());
+
+    // 4. Named model removed or renamed while running.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Gone", "graph": graph(1000, "Rings")})).unwrap();
+    let read = read_ahead(&mut s, "model.run", &json!({"name": "Gone"})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.remove", &json!({"name": "Gone"})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("removed or renamed"), "{err}");
+    assert_eq!(s.tools_taken, 0);
+
+    // 5. Unnamed model.run (targeting last model) when another model is added while running.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "First", "graph": graph(1000, "FirstOut")})).unwrap();
+    let read = read_ahead(&mut s, "model.run", &json!({})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.new", &json!({"name": "Second", "graph": graph(2000, "SecondOut")})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("now the last model"), "{err}");
+    assert_eq!(s.tools_taken, 0);
+    assert!(s.map().layer_by_name("FirstOut").is_none() && s.map().layer_by_name("SecondOut").is_none());
+
+    // 5b. Unnamed model.run when the targeted last model is renamed while running.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "First", "graph": graph(1000, "FirstOut")})).unwrap();
+    let read = read_ahead(&mut s, "model.run", &json!({})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.save", &json!({"name": "First", "rename": "Renamed", "graph": graph(1000, "FirstOut")})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("is no longer the last model"), "{err}");
+    assert_eq!(s.tools_taken, 0);
+    assert!(s.map().layer_by_name("FirstOut").is_none());
+
+    // 6. Named model replaced with an imported (untrusted) model of identical graph.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Trust", "graph": graph(1000, "Rings")})).unwrap();
+    let read = read_ahead(&mut s, "model.run", &json!({"name": "Trust"})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.save", &json!({"name": "Trust", "graph": graph(1000, "Rings"), "imported": true})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("changed while its run was under way"), "{err}");
+    assert_eq!(s.tools_taken, 0);
+
+    // 7. Inline graph run is unaffected when a project model is added or edited.
+    let mut s = session();
+    let read = read_ahead(&mut s, "model.run", &json!({"graph": graph(1000, "InlineOut")})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.new", &json!({"name": "Other", "graph": graph(2000, "OtherOut")})).unwrap();
+    read_land(&mut s, read).unwrap();
+    assert!(s.tools_taken > 0);
+    assert!(s.map().layer_by_name("InlineOut").is_some());
+
+    // 8. script.run containing gp.run followed by model.run rolls back cleanly on model change.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Pipe", "graph": graph(1000, "PipeOut")})).unwrap();
+    let script = format!(
+        "gp.run {}\nmodel.run {}",
+        json!({"tool": "buffer", "params": {"input": "Points", "distance": 500, "output": "PreBuf"}}),
+        json!({"name": "Pipe"})
+    );
+    let read = read_ahead(&mut s, "script.run", &json!({"script": script})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("model.save", &json!({"name": "Pipe", "graph": graph(4000, "PipeOut")})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("changed while its run was under way"), "{err}");
+    assert!(s.map().layer_by_name("PreBuf").is_none(), "earlier gp.run step must roll back");
+    assert!(s.map().layer_by_name("PipeOut").is_none());
+    assert!(s.project.gp_history.is_empty());
+
+    // 9. script.run still refuses a changed nested model after an earlier tool falls back due to
+    // a selection change, rolling back the live tool's output too.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Pipe", "graph": graph(1000, "PipeOut")})).unwrap();
+    let read = read_ahead(&mut s, "script.run", &json!({"script": script})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("select.all", &json!({"layer": "Points"})).unwrap();
+    s.run("model.save", &json!({"name": "Pipe", "graph": graph(4000, "PipeOut")})).unwrap();
+    let err = read_land(&mut s, read).unwrap_err();
+    assert!(err.contains("changed while its run was under way"), "{err}");
+    assert_eq!(s.tools_taken, 0, "selection change forced the earlier tool to fall back");
+    assert!(s.map().layer_by_name("PreBuf").is_none(), "earlier live gp.run step must roll back");
+    assert!(s.map().layer_by_name("PipeOut").is_none());
+    assert!(s.project.gp_history.is_empty());
+
+    // 10. script.run still preserves selection-change fallback when the nested model did not change.
+    let mut s = session();
+    s.run("model.new", &json!({"name": "Pipe", "graph": graph(1000, "PipeOut")})).unwrap();
+    let read = read_ahead(&mut s, "script.run", &json!({"script": script})).unwrap().run(&Control::stoppable()).unwrap();
+    s.run("select.all", &json!({"layer": "Points"})).unwrap();
+    read_land(&mut s, read).unwrap();
+    assert_eq!(s.tools_taken, 0, "selection change forced tools to run live");
+    assert!(s.map().layer_by_name("PreBuf").is_some());
+    assert!(s.map().layer_by_name("PipeOut").is_some());
 }
 
 /// A long command stops when it is cancelled while it runs (#1562): every command the app runs
@@ -47685,7 +51151,7 @@ fn see_through_cells_are_left_out_of_an_rgba_rasters_statistics() {
     )
     .unwrap();
     for name in ["ortho", "projected", "clipped"] {
-        let r = s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+        let r = s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
         // The cells its alpha shows: alpha above half a 256th of opaque (Float32's 1).
         let shown = r.bands[3].data.iter().filter(|a| **a >= 0.5 / 255.0).count();
         assert!(shown > 0 && shown < r.bands[3].data.len(), "{name}: {shown}");
@@ -47759,7 +51225,7 @@ fn change_detection_leaves_out_see_through_cells() {
     for after in ["after", "after shifted"] {
         let out = format!("{after} change");
         s.run("raster.change", &json!({"before": "before", "after": after, "method": "difference", "name": out})).unwrap();
-        let r = s.map().layer_by_name(&out).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+        let r = s.map().layer_by_name(&out).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
         let kept: Vec<f32> = r.bands[0].data.iter().copied().filter(|v| r.is_valid(*v)).collect();
         // Opaque in both: columns 10 to 39 of rows 0 to 29. The shift of 0.4 m east keeps each
         // cell's centre in the same column of the second.
@@ -47780,7 +51246,7 @@ fn change_detection_leaves_out_see_through_cells() {
         .map(|n| n.text.clone())
         .collect();
     assert_eq!(outside, Vec::<String>::new());
-    let r = s.map().layer_by_name("moved change").unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let r = s.map().layer_by_name("moved change").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     let kept: Vec<usize> = (0..1600).filter(|i| r.is_valid(r.bands[0].data[*i])).collect();
     assert_eq!(kept.len(), 25 * 40);
     assert!(
@@ -47788,6 +51254,105 @@ fn change_detection_leaves_out_see_through_cells() {
         "{:?}",
         kept.iter().find(|i| r.bands[0].data[**i] != 5.0)
     );
+}
+
+/// An uploaded GeoParquet keeps its own rows and no record, whatever `"path"` its parameters
+/// carry: the path names no file of the upload's, so the file there is never read for it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_upload_with_a_path_keeps_its_own_rows() {
+    use base64::Engine;
+    let dir = std::env::temp_dir().join(format!("rustgis-engine-upload-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (on_disk, uploaded) = (dir.join("on-disk.parquet"), dir.join("uploaded.parquet"));
+    let mut s = world();
+    s.run("share.exportLayer", &json!({"layer": "Cities", "path": on_disk})).unwrap();
+    let cities = s.map().layers.iter().find(|l| l.name == "Cities").unwrap().id;
+    s.run("edit.setValue", &json!({"layer": cities, "row": 0, "field": "name", "value": "Uploaded"})).unwrap();
+    s.run("share.exportLayer", &json!({"layer": "Cities", "path": uploaded})).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&uploaded).unwrap());
+    let p = json!({"fileName": "uploaded.parquet", "data": data, "stream": false, "path": on_disk});
+    let id = s.run("layer.addDataBytes", &p).unwrap()["layer"].as_u64().unwrap() as u32;
+    let layer = s.map().layer(id).unwrap();
+    assert!(layer.synced.is_none());
+    let name = layer.dataset.fields.iter().position(|f| f.name == "name").unwrap();
+    assert_eq!(layer.dataset.value(0, name), rustgis_data::ValueRef::Text("Uploaded"));
+    // Its state says it has no record, without a reason that is only true of a file's copy.
+    let e = s.run("source.syncState", &json!({"layer": id})).unwrap_err().to_string();
+    assert!(e.contains("keeps no record of the file it was read from, so it can't be published back"), "{e}");
+    assert!(!e.contains("chosen columns"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A layer with no record of its file, whose source a project from elsewhere names as a network
+/// share, has that path never looked at: Source File State and Publish to Source say it has no
+/// record, not how large the file is. (On this computer two leading slashes name a local folder,
+/// so the file's size would be found, and said, were the path looked at.)
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_source_on_a_network_share_isnt_looked_at_to_explain_a_refusal() {
+    let dir = std::env::temp_dir().join(format!("rustgis-engine-share-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("roads.geojson");
+    std::fs::write(&file, format!(r#"{{"type":"FeatureCollection","features":[],"pad":"{}"}}"#, " ".repeat(4096))).unwrap();
+    let local = file.display().to_string();
+    let share = format!("/{local}");
+    let mut s = world();
+    for (path, past) in [(&local, true), (&share, false)] {
+        s.map_mut().layers[0].dataset.source = Some(path.clone());
+        s.map_mut().layers[0].synced = None;
+        let id = s.map().layers[0].id;
+        for command in ["source.syncState", "source.publish"] {
+            let e = rustgis_data::io::with_max_bytes(1024, || s.run(command, &json!({"layer": id}))).unwrap_err().to_string();
+            assert_eq!(e.contains("past the 0 MiB Publish to Source reads"), past, "{command} {path}: {e}");
+            if !past {
+                assert!(e.contains("has no record of its file as it was read"), "{command} {path}: {e}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A layer copied from a GeoParquet publishes its edits to the file: the file then holds them and
+/// the layer reads `inSync`; one read in place has no record to publish with.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_layer_copied_from_a_geoparquet_publishes_its_edits_to_it() {
+    let dir = std::env::temp_dir().join(format!("rustgis-engine-publish-parquet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("towns.parquet");
+    let mut s = world();
+    s.run("share.exportLayer", &json!({"layer": "Cities", "path": path})).unwrap();
+    let id = s.run("layer.addData", &json!({"path": path, "name": "towns", "stream": false})).unwrap()["layer"].as_u64().unwrap();
+    let state = |s: &mut Session| s.run("source.syncState", &json!({"layer": id})).unwrap()["state"].clone();
+    assert_eq!(state(&mut s), "inSync");
+    s.run("edit.setValue", &json!({"layer": id, "row": 0, "field": "name", "value": "Renamed"})).unwrap();
+    assert_eq!(state(&mut s), "edited");
+    let out = s.run("source.publish", &json!({"layer": id})).unwrap();
+    assert_eq!(out["published"], true);
+    assert_eq!(state(&mut s), "inSync");
+    let (read, _) = rustgis_data::io::read_path(&path).unwrap();
+    let name = read.fields.iter().position(|f| f.name == "name").unwrap();
+    assert_eq!(read.value(0, name), rustgis_data::ValueRef::Text("Renamed"));
+    let linked = s.run("layer.addData", &json!({"path": path, "name": "linked", "stream": true})).unwrap()["layer"].as_u64().unwrap();
+    assert!(s.run("source.publish", &json!({"layer": linked})).is_err());
+    // A Parquet table has no GeoParquet to publish to: it is a standalone table, which holds no
+    // record, and no layer takes one for it.
+    let mut table = rustgis_data::Dataset::new(
+        "t",
+        rustgis_data::GeometryType::None,
+        vec![rustgis_data::Field::new("n", rustgis_data::FieldType::Integer)],
+    );
+    table.features.push_row(rustgis_data::Feature::new(1, None, vec![rustgis_data::Value::Int(7)]));
+    let table_path = dir.join("table.parquet");
+    std::fs::write(&table_path, rustgis_data::source::parquet::write(&table).unwrap()).unwrap();
+    let out = s.run("layer.addData", &json!({"path": table_path, "name": "table", "stream": false})).unwrap();
+    assert!(s.project.tables.iter().any(|t| t.dataset.name == "table"), "{out}");
+    assert!(s.project.maps.iter().flat_map(|m| &m.layers).all(|l| l.name != "table"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A layer read from a Shapefile publishes its edits to the file (#1385): the file then holds
@@ -48052,7 +51617,7 @@ fn a_layer_read_from_a_file_says_whether_it_and_the_file_are_in_step() {
         let id = s.map().layer_by_name("towns.shp").unwrap().id;
         s.map_mut().layer_mut(id).unwrap().dataset.source = Some(path.into());
         let e = s.run("source.syncState", &json!({"layer": id})).unwrap_err();
-        assert!(e.contains("isn't a Shapefile or .geojson file on this computer"), "{path}: {e}");
+        assert!(e.contains("isn't a Shapefile, .geojson or GeoParquet file on this computer"), "{path}: {e}");
         // Nor read on a thread of its own: the desktop's check makes no read, and refuses as it lands.
         let ahead = crate::cmd::reads::read_ahead(&mut s, "source.syncState", &json!({"layer": id})).unwrap();
         assert!(!ahead.reads(), "{path}");
@@ -48147,6 +51712,7 @@ fn the_footer_lines_up_with_a_legend_at_the_right() {
         case: Default::default(),
         halo: Default::default(),
         outline: None,
+        markup: false,
         fill: Default::default(),
     };
     let card = || ElementKind::Rectangle {
@@ -48740,7 +52306,7 @@ fn a_zarr_window_reads_only_its_chunks_by_range() {
     let url = format!("{base}/s.zarr");
     let pixels = |s: &Session, r: &Value| {
         let id = r["layer"].as_u64().unwrap() as u32;
-        let data = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+        let data = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
         (data.width, data.height, data.bands[0].data.clone(), data.transform)
     };
     let mut s = Session::new(Project::default());
@@ -48938,7 +52504,7 @@ fn a_zarr_window_follows_the_time_slider() {
         .as_u64()
         .unwrap() as u32;
     let cells = |s: &Session| {
-        let d = s.map().layer(id).and_then(|l| l.raster.as_ref()).and_then(|r| r.data.clone()).unwrap();
+        let d = s.map().layer(id).and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture").cloned()).unwrap();
         (d.width, d.height, d.bands[0].data.clone())
     };
     let step = |t: f32| (2..4).flat_map(|r| (3..6).map(move |c| t * 1000.0 + (r * 100 + c) as f32)).collect::<Vec<f32>>();
@@ -48962,7 +52528,7 @@ fn a_zarr_window_follows_the_time_slider() {
     assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["requires"], json!(["zarr-window"]));
     let mut t = Session::new(Project::default());
     t.run("project.openText", &json!({"text": text})).unwrap();
-    let again = t.map().layers.iter().find_map(|l| l.raster.as_ref()?.data.clone()).unwrap();
+    let again = t.map().layers.iter().find_map(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()).unwrap();
     assert_eq!((again.width, again.height, again.bands[0].data.clone()), (3, 2, step(1.0)));
     // A window edited by hand to one cell wide isn't widened to the whole map: the step is
     // refused, and said.
@@ -48970,14 +52536,14 @@ fn a_zarr_window_follows_the_time_slider() {
     let mark = u.notice_mark();
     let narrow = text.replace("\"window\":[3,2,6,4]", "\"window\":[3,2,4,4]");
     let opened = u.run("project.openText", &json!({"text": narrow}));
-    let data = u.map().layers.iter().find_map(|l| l.raster.as_ref()?.data.clone());
+    let data = u.map().layers.iter().find_map(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned());
     assert!(data.is_none_or(|d| (d.width, d.height) != (6, 4)), "the whole map was read");
     let said: Vec<String> = u.notices_since(mark).iter().map(|n| n.text.clone()).collect();
     assert!(opened.is_err() || said.iter().any(|n| n.contains("2 × 2")), "{opened:?} {said:?}");
     // A folder: the same cells, by cells.
     let mut f = Session::new(Project::default());
     let r = f.run("layer.addZarr", &json!({"path": dir.join("s.zarr"), "variable": "v", "time": true, "cells": [3, 2, 6, 4]}));
-    let got = r.as_ref().ok().and_then(|_| f.map().layers.iter().find_map(|l| l.raster.as_ref()?.data.clone()));
+    let got = r.as_ref().ok().and_then(|_| f.map().layers.iter().find_map(|l| l.raster.as_ref()?.preview_ok("test fixture").cloned()));
     let _ = std::fs::remove_dir_all(&dir);
     let got = got.unwrap_or_else(|| panic!("{r:?}"));
     assert_eq!((got.width, got.height, got.bands[0].data.clone()), (3, 2, step(0.0)));
@@ -49114,7 +52680,7 @@ fn a_zarr_box_on_a_spatial_transform_reads_no_coordinates() {
     assert_eq!(info["window"]["cells"], json!([0, 0, 5, 2]));
     let r = s.run("layer.addZarr", &json!({"url": url, "variable": "v", "index": {"time": 0}, "bbox": [0.5, 6.5, 4.5, 7.5]})).unwrap();
     let id = r["layer"].as_u64().unwrap() as u32;
-    let data = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let data = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!((data.width, data.height, data.crs), (5, 2, rustgis_data::raster::Crs::Epsg(32723)));
     assert_eq!((data.transform.origin_x, data.transform.origin_y, data.transform.pixel_width), (0.0, 8.0, 1.0));
     assert_eq!(data.bands[0].data, (0..2).flat_map(|r| (0..5).map(move |c| (r * 100 + c) as f32)).collect::<Vec<_>>());
@@ -49243,6 +52809,10 @@ fn lists_past_their_limit_are_refused_or_said() {
     let out = s.run("profile.alongSelected", &json!({"layer": dem, "lines": "Trails"})).unwrap();
     assert_eq!(out.as_array().map(Vec::len), Some(50));
     assert_eq!(said(&s, mark, "Profile Along Selected Lines"), ["Profile Along Selected Lines: the first 50 of the 51 lines are profiled"]);
+    assert!(s.notices_since(mark).iter().any(|n| {
+        n.loss() == Some(rustgis_data::loss::LossCode::DroppedOverLimit)
+            && n.text == "Profile Along Selected Lines: the first 50 of the 51 lines are profiled"
+    }));
     s.run("layer.template", &json!({"template": "lines", "name": "Fifty"})).unwrap();
     for i in 0..50 {
         let y = 45.002 + i as f64 * 0.0005;
@@ -49253,6 +52823,7 @@ fn lists_past_their_limit_are_refused_or_said() {
     let mark = s.notice_mark();
     assert_eq!(s.run("profile.alongSelected", &json!({"layer": dem, "lines": "Fifty"})).unwrap().as_array().map(Vec::len), Some(50));
     assert!(said(&s, mark, "Profile Along").is_empty());
+    assert!(s.notices_since(mark).iter().all(|n| n.loss() != Some(rustgis_data::loss::LossCode::DroppedOverLimit)));
     // A route of 201 steps: the answer lists 200 and says so; the steps layer has 201.
     let step = r#"{"geometry":"g~idcBwjpoXl@InGo@","name":"Main St","distance":10.0,"duration":2.0,"maneuver":{"instruction":"Go on.","type":"continue","location":[13.378236,52.51634]}}"#;
     let route = |n: usize| {
@@ -49419,9 +52990,9 @@ fn an_animation_export_says_its_missing_cast_shadows_once() {
     // Read in place with only its overview held: no whole grid to trace.
     let rl = s.map_mut().layers.iter_mut().find_map(|l| l.raster.as_mut()).unwrap();
     rl.in_place = true;
-    let mut r = (**rl.data.as_ref().unwrap()).clone();
+    let mut r = (**rl.preview_ok("test fixture").unwrap()).clone();
     r.overview = Some((800, 600));
-    rl.data = Some(std::sync::Arc::new(r));
+    rl.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(r)));
     let dir = std::env::temp_dir().join(format!("rustgis-orbit-shadows-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (command, what) in [("map.exportOrbit", "The orbit: scene: "), ("time.export", "The time animation: scene: ")] {
@@ -49739,6 +53310,37 @@ fn similar_zoom_keeps_results_until_the_active_filter_set_changes() {
             assert!(!s.notices.iter().any(|n| n.text.contains("without replacing the current selection")));
         }
     }
+}
+
+/// Find Similar prepared ahead for a partly read streamed layer says how much of the layer it
+/// ranked once, when the read lands.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_similar_on_a_streamed_layer_says_how_much_it_looked_at_once() {
+    use crate::cmd::reads::{read_ahead, read_land};
+    use rustgis_analysis::control::Control;
+    let path = grid_fgb("streamedsimilar", 50);
+    let _file = scopeguard_remove(&path);
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true})).unwrap();
+    let layer = s.map().layers[0].id;
+    let v = view_of(&mut s, rustgis_geom::Extent::new(0.0, 0.0, 60.0, 40.0));
+    crate::render::render_png(s.map_mut(), &v).unwrap();
+    let read_count = s.map().layer(layer).unwrap().dataset.features.len();
+    assert!(read_count > 0 && read_count < 2500, "part of the layer is read: {read_count}");
+    let p = json!({"layer": layer, "row": 0, "fields": ["x"], "select": false});
+    let mark = s.notice_mark();
+    let read = read_ahead(&mut s, "data.similar", &p).unwrap().run(&Control::stoppable()).unwrap();
+    assert!(s.notices_since(mark).is_empty(), "prepared work says nothing until it lands");
+    read_land(&mut s, read).unwrap();
+    let notices: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+    assert_eq!(notices.len(), 1, "landing: {notices:?}");
+    assert!(
+        notices[0].contains("streamedsimilar")
+            && notices[0].contains(&format!("only {read_count} of its 2500 features read for the view were analyzed"))
+            && notices[0].contains("layer.loadAll"),
+        "{notices:?}"
+    );
 }
 
 #[test]
@@ -50164,7 +53766,7 @@ fn parquet_without_geometry_is_added_as_a_standalone_table() {
             Cell::Date(rustgis_data::Date::from_days(20_727 + i).unwrap()),
             Cell::DateTime(rustgis_data::DateTime::local(1_790_856_000_000_000 + i).unwrap()),
         ];
-        ds.features.push_row(Feature { id: i as u64 + 1, geometry: None, attrs });
+        ds.features.push_row(Feature::new(i as u64 + 1, None, attrs));
     }
     let dir = std::env::temp_dir().join(format!("rustgis-parquet-table-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -50195,11 +53797,7 @@ fn parquet_without_geometry_is_added_as_a_standalone_table() {
     assert!(app.read_ahead.is_none() && app.map().layers.is_empty(), "{r}");
 
     let mut points = Dataset::new("pts", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
-    points.features.push_row(Feature {
-        id: 1,
-        geometry: Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))),
-        attrs: vec![Cell::Int(7)],
-    });
+    points.features.push_row(Feature::new(1, Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))), vec![Cell::Int(7)]));
     let geo = dir.join("pts.parquet");
     std::fs::write(&geo, rustgis_data::source::parquet::write(&points).unwrap()).unwrap();
     let r = s.run("layer.addData", &json!({"path": geo})).unwrap();
@@ -50218,7 +53816,7 @@ fn a_parquet_table_reads_only_the_fields_named() {
     let mut ds = Dataset::new("srag", GeometryType::None, fields);
     for i in 0..3i64 {
         let attrs = vec![Cell::Int(3_106_200 + i), Cell::Float(0.5 * i as f64), Cell::Text(format!("m{i}"))];
-        ds.features.push_row(Feature { id: i as u64 + 1, geometry: None, attrs });
+        ds.features.push_row(Feature::new(i as u64 + 1, None, attrs));
     }
     let dir = std::env::temp_dir().join(format!("rustgis-parquet-fields-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -50248,11 +53846,7 @@ fn a_parquet_table_reads_only_the_fields_named() {
     assert!(e.contains("\"fields\" is a list of column names"), "{e}");
     // A GeoParquet layer and a CSV file aren't read by column.
     let mut points = Dataset::new("pts", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
-    points.features.push_row(Feature {
-        id: 1,
-        geometry: Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))),
-        attrs: vec![Cell::Int(7)],
-    });
+    points.features.push_row(Feature::new(1, Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))), vec![Cell::Int(7)]));
     let geo = dir.join("pts.parquet");
     std::fs::write(&geo, rustgis_data::source::parquet::write(&points).unwrap()).unwrap();
     let csv = dir.join("t.csv");
@@ -50320,7 +53914,7 @@ fn fields_is_refused_where_it_isnt_read_and_null_is_left_out() {
         rustgis_data::GeometryType::None,
         vec![rustgis_data::Field::new("n", rustgis_data::FieldType::Integer)],
     );
-    ds.features.push_row(rustgis_data::Feature { id: 1, geometry: None, attrs: vec![rustgis_data::Value::Int(7)] });
+    ds.features.push_row(rustgis_data::Feature::new(1, None, vec![rustgis_data::Value::Int(7)]));
     let table = dir.join("t.parquet");
     std::fs::write(&table, rustgis_data::source::parquet::write(&ds).unwrap()).unwrap();
     s.run("layer.addData", &json!({"path": table, "fields": null})).unwrap();
@@ -50355,7 +53949,7 @@ fn a_parquet_table_by_address_fetches_only_the_columns_named() {
                 char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[(seed >> 58) as usize])
             })
             .collect();
-        ds.features.push_row(Feature { id: i, geometry: None, attrs: vec![Cell::Int(i as i64), Cell::Text(big)] });
+        ds.features.push_row(Feature::new(i, None, vec![Cell::Int(i as i64), Cell::Text(big)]));
     }
     let file = rustgis_data::source::parquet::write(&ds).unwrap();
     let size = file.len();
@@ -50380,11 +53974,7 @@ fn fields_on_a_remote_geoparquet_is_refused_and_text_says_it_ignores_it() {
     use rustgis_data::{Dataset, Feature, Field, FieldType, Geometry, GeometryType, Value as Cell};
     let mut points =
         Dataset::new("pts", GeometryType::Point, vec![Field::new("n", FieldType::Integer), Field::new("m", FieldType::Integer)]);
-    points.features.push_row(Feature {
-        id: 1,
-        geometry: Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))),
-        attrs: vec![Cell::Int(7), Cell::Int(8)],
-    });
+    points.features.push_row(Feature::new(1, Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))), vec![Cell::Int(7), Cell::Int(8)]));
     let (base, _) = serve_ranges(rustgis_data::source::parquet::write(&points).unwrap());
     let mut s = Session::new(Project::default());
     let e = s.run("layer.addUrl", &json!({"url": format!("{base}/pts.parquet"), "fields": ["n"]})).unwrap_err();
@@ -50402,11 +53992,7 @@ fn fields_on_a_remote_geoparquet_is_refused_and_text_says_it_ignores_it() {
 fn a_linked_geoparquet_that_lost_its_geometry_is_not_reopened() {
     use rustgis_data::{Dataset, Feature, Field, FieldType, Geometry, GeometryType, Value as Cell};
     let mut points = Dataset::new("pts", GeometryType::Point, vec![Field::new("n", FieldType::Integer)]);
-    points.features.push_row(Feature {
-        id: 1,
-        geometry: Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))),
-        attrs: vec![Cell::Int(7)],
-    });
+    points.features.push_row(Feature::new(1, Some(Geometry::Point(rustgis_geom::Coord::new(1.0, 2.0))), vec![Cell::Int(7)]));
     let dir = std::env::temp_dir().join(format!("rustgis-parquet-lost-geometry-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("pts.parquet");
@@ -50415,7 +54001,7 @@ fn a_linked_geoparquet_that_lost_its_geometry_is_not_reopened() {
     s.run("layer.addData", &json!({"path": path, "stream": true})).unwrap();
     let mut saved = s.map().layers.iter().find(|l| l.is_streamed()).expect("a linked layer").source.clone().unwrap();
     let mut table = Dataset::new("pts", GeometryType::None, vec![Field::new("n", FieldType::Integer)]);
-    table.features.push_row(Feature { id: 1, geometry: None, attrs: vec![Cell::Int(7)] });
+    table.features.push_row(Feature::new(1, None, vec![Cell::Int(7)]));
     std::fs::write(&path, rustgis_data::source::parquet::write(&table).unwrap()).unwrap();
     let e = saved.open().unwrap_err();
     assert!(e.contains("no geometry column any more") && e.contains("Add Data"), "{e}");
@@ -50867,7 +54453,7 @@ fn cog_window_saves_and_reopens_all_rgb_bands() {
     let mut reopened = Session::new(Project::default());
     reopened.run("project.openText", &json!({"text":serde_json::to_string(&s.project).unwrap()})).unwrap();
     let layer = reopened.map().layer_by_name("Window").unwrap().raster.as_ref().unwrap();
-    let read = layer.data.as_ref().unwrap();
+    let read = layer.preview_ok("test fixture").unwrap();
     assert_eq!(read.band_count(), 4, "the saved RGB window contains all the samples");
     assert_eq!(layer.style.renderer, RasterRenderer::Rgb { red: 0, green: 1, blue: 2 });
     assert_eq!((0..4).map(|b| read.value(b, 0, 0)).collect::<Vec<_>>(), [Some(10.25), Some(20.5), Some(30.75), Some(40.0)]);
@@ -51441,7 +55027,8 @@ fn line_of_sight_sees_the_wall_a_viewshed_sees_on_a_long_line() {
     // The viewshed from the same eye: the far end's cell (column 2,000 of the middle row) hidden.
     let vs =
         s.run("analysis.viewshed", &json!({"layer": "wall", "lon": eye.get(0), "lat": eye.get(1), "height": 60, "name": "vs"})).unwrap();
-    let vs = s.map().layer(vs["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let vs =
+        s.map().layer(vs["layer"].as_u64().unwrap() as u32).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap();
     assert_eq!(vs.bands.first().unwrap().data.get(10 * 2001 + 2000), Some(&0.0));
     // 10,000 cells: the cap, a point a cell and no more, so the notice; 9,999 cells: none. Rows
     // enough for the line, which bows some 230 m from the middle one over its 100 km.
@@ -51860,7 +55447,9 @@ fn stretch_values_and_band_numbers_a_raster_cant_use_are_refused() {
     assert_eq!(aside(&s, mark), ["blue, swir left aside: the NDVI index doesn't read them"]);
     assert_eq!(s.map().layers.len(), layers + 7);
     let cells = |s: &Session, name: &str| {
-        s.map().layer_by_name(name).and_then(|l| l.raster.as_ref()).and_then(|r| r.data.as_ref()).unwrap().bands[0].data.clone()
+        s.map().layer_by_name(name).and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture")).unwrap().bands[0]
+            .data
+            .clone()
     };
     assert_ne!(cells(&s, "slope2"), cells(&s, "slope1"), "band 2 is read, not band 1");
 }
@@ -52117,10 +55706,15 @@ fn database_login_codes_reach_saved_connection_commands() {
     use rustgis_data::{DataError, error::ErrorCode, source::postgis};
     let server = HeldPostgres::starting(0, true);
     let address = server.dsn();
+    // `connect` takes the address without its `postgres:`. With it, the host isn't read and `localhost`
+    // serves instead: where that is also `::1`, its refused connection hides the server's answer.
+    let rustgis_data::source::duckdb::Database::Postgres(key) = rustgis_data::source::duckdb::Database::parse(&address) else {
+        panic!("the fixture must name PostgreSQL");
+    };
     // The mock's first connection drops without replying: transport isn't a login refusal.
-    let transport = postgis::connect(&address, false).err().unwrap();
+    let transport = postgis::connect(&key, false).err().unwrap();
     assert_eq!(transport.code(), None);
-    let missing = postgis::connect(&address, false).err().unwrap();
+    let missing = postgis::connect(&key, false).err().unwrap();
     assert!(missing.to_string().contains("password missing"), "{missing}");
     assert_eq!(missing.code(), Some(ErrorCode::SourceAccessDenied));
     assert!(!missing.to_string().starts_with("[error."));
@@ -52129,9 +55723,6 @@ fn database_login_codes_reach_saved_connection_commands() {
     assert_eq!(ErrorCode::from_message(&plain.with_context("source")), None);
 
     // Command paths use only the fixture credential, including Browse's fallback.
-    let rustgis_data::source::duckdb::Database::Postgres(key) = rustgis_data::source::duckdb::Database::parse(&address) else {
-        panic!("the fixture must name PostgreSQL");
-    };
     rustgis_data::source::duckdb::remember_password(&key, "mock-password");
     let mut session = Session::new(Project::default());
     session.run("connection.new", &json!({"kind":"postgres", "name":"Access test", "address":address})).unwrap();
@@ -52202,6 +55793,28 @@ fn database_login_codes_reach_postgis_commands() {
     }
     assert_eq!(*server.passwords.lock().unwrap(), vec!["fixture-retry"; 5]);
     assert!(codes.iter().all(|(_, code)| *code == Some(ErrorCode::SourceAccessDenied)), "{codes:?}");
+}
+
+/// A refused login is reported even when another address of the host cannot be reached, in
+/// either order: libpq stops trying a host's addresses once one reaches authentication (#5371).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn database_login_answer_survives_an_unreachable_address() {
+    let server = HeldPostgres::start(0);
+    for hosts in ["127.0.0.1,::1", "::1,127.0.0.1"] {
+        let address = format!("postgres:host={hosts} port={} dbname=held user=me sslmode=disable", server.port);
+        let mut s = world();
+        let mut params = serde_json::Map::new();
+        params.insert("connection".into(), serde_json::Value::String(address));
+        params.insert("password".into(), serde_json::Value::String("fixture-wrong".into()));
+        let error = s.run("pg.connect", &serde_json::Value::Object(params)).unwrap_err();
+        assert_eq!(
+            rustgis_data::error::ErrorCode::from_message(&error),
+            Some(rustgis_data::error::ErrorCode::SourceAccessDenied),
+            "{hosts}: {error}"
+        );
+        assert!(error.contains("password authentication failed"), "{hosts}: {error}");
+    }
 }
 
 /// A typed cache failure survives the SQL adapters; ordinary validation and Cancel stay plain.
@@ -52997,7 +56610,7 @@ fn band_math_functions_conditions_and_other_rasters() {
 
     let pixels = |s: &Session, res: &Value| -> Vec<f32> {
         let id = res["layer"].as_u64().unwrap() as u32;
-        s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data.clone()
+        s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data.clone()
     };
     let resampled_notes = |s: &Session, mark: u64| -> Vec<String> {
         s.notices_since(mark).iter().filter(|n| n.loss == Some(LossCode::ApproximatedResampled)).map(|n| n.text.clone()).collect()
@@ -53346,7 +56959,7 @@ fn function_chain_multi_input_overlay_ids_resampling_and_refusals() {
 
     let raster_of_res = |s: &Session, res: &Value| -> Raster {
         let id = res["layer"].as_u64().unwrap() as u32;
-        s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().as_ref().clone()
+        s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().as_ref().clone()
     };
     let pixels = |s: &Session, res: &Value| -> Vec<f32> { raster_of_res(s, res).bands[0].data.clone() };
     let resampled_notes = |s: &Session, mark: u64| -> Vec<String> {
@@ -54137,7 +57750,7 @@ fn function_chain_legacy_quoted_primary_reads_previous_step_and_preserves_raster
 
     let pixels = |s: &Session, res: &Value| -> Vec<f32> {
         let id = res["layer"].as_u64().unwrap() as u32;
-        s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().bands[0].data.clone()
+        s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().bands[0].data.clone()
     };
 
     // Legacy chain (no `id` or `input`): quoting `'dem'` in step 2 reads step 1's output (20 + 1 = 21).
@@ -54380,7 +57993,7 @@ fn function_chain_refuses_non_local_held_cog_overviews_in_inputs_extras_and_resa
         )
         .unwrap();
     let legacy_id = legacy_res["layer"].as_u64().unwrap() as u32;
-    let legacy_raster = s.map().layer(legacy_id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let legacy_raster = s.map().layer(legacy_id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!((legacy_raster.width, legacy_raster.height), (2, 2));
     assert_eq!(legacy_raster.bands[0].data, vec![10.0; 4]);
 }
@@ -54444,7 +58057,7 @@ fn function_refuses_non_local_held_cog_overviews_in_band_math_extras() {
         .run("raster.function", &json!({"layer": "small", "function": "resample", "target": "local_extra", "name": "resampled_ok"}))
         .unwrap();
     let resampled_id = resampled["layer"].as_u64().unwrap() as u32;
-    let resampled_raster = s.map().layer(resampled_id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let resampled_raster = s.map().layer(resampled_id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(resampled_raster.bands[0].data, vec![10.0; 4]);
 
     // 4. Plain local bandMath extra still works (no regression).
@@ -54452,7 +58065,7 @@ fn function_refuses_non_local_held_cog_overviews_in_band_math_extras() {
         .run("raster.function", &json!({"layer": "small", "function": "bandMath", "expression": "b1 + 'local_extra'", "name": "local_ok"}))
         .unwrap();
     let ok_id = ok["layer"].as_u64().unwrap() as u32;
-    let ok_raster = s.map().layer(ok_id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let ok_raster = s.map().layer(ok_id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(ok_raster.bands[0].data, vec![13.0; 4]);
 
     // 5. Without extras, standalone bandMath on a held overview keeps its previous behaviour.
@@ -54460,7 +58073,7 @@ fn function_refuses_non_local_held_cog_overviews_in_band_math_extras() {
         .run("raster.function", &json!({"layer": "remote_ov", "function": "bandMath", "expression": "b1 * 2", "name": "no_extras_ok"}))
         .unwrap();
     let no_extras_id = no_extras["layer"].as_u64().unwrap() as u32;
-    let no_extras_raster = s.map().layer(no_extras_id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let no_extras_raster = s.map().layer(no_extras_id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(no_extras_raster.bands[0].data, vec![10.0; 4]);
 }
 
@@ -54566,7 +58179,7 @@ fn function_chain_refuses_quoted_layer_replaced_after_binding() {
         panic!("script.run must ask for approval");
     };
     s.run_permitted(scope.clone(), pending.allow(), &ok_fn_name_call).unwrap();
-    let ok_fn_name_layer = s.map().layer_by_name("bound_fn_name_ok").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let ok_fn_name_layer = s.map().layer_by_name("bound_fn_name_ok").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(ok_fn_name_layer.bands[0].data, vec![12.0; 4]);
 
     let ok_fn_script = format!(
@@ -54577,7 +58190,7 @@ fn function_chain_refuses_quoted_layer_replaced_after_binding() {
         panic!("script.run must ask for approval");
     };
     s.run_permitted(scope.clone(), pending.allow(), &ok_fn_call).unwrap();
-    let ok_fn_layer = s.map().layer_by_name("bound_fn_ok").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let ok_fn_layer = s.map().layer_by_name("bound_fn_ok").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(ok_fn_layer.bands[0].data, vec![4.0; 4]);
 
     let ok_script = format!(
@@ -54588,7 +58201,7 @@ fn function_chain_refuses_quoted_layer_replaced_after_binding() {
         panic!("script.run must ask for approval");
     };
     s.run_permitted(scope, pending.allow(), &ok_call).unwrap();
-    let ok_layer = s.map().layer_by_name("bound_ok").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let ok_layer = s.map().layer_by_name("bound_ok").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(ok_layer.bands[0].data, vec![4.0; 4]);
 
     // Direct (unbound) calls keep resolving by current name after a rename + name reuse.
@@ -54601,7 +58214,7 @@ fn function_chain_refuses_quoted_layer_replaced_after_binding() {
         )
         .unwrap();
     let direct_id = res["layer"].as_u64().unwrap() as u32;
-    let direct_raster = s.map().layer(direct_id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
+    let direct_raster = s.map().layer(direct_id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
     assert_eq!(direct_raster.bands[0].data, vec![112.0; 4]);
 }
 
@@ -55474,6 +59087,30 @@ fn a_relief_color_taken_by_another_is_a_loss_with_its_code() {
     let mark = s.notices.len();
     relief(&mut s, tones.clone()).unwrap();
     assert_eq!(coded(&s, mark), 1, "{:?}", &s.notices[mark..]);
+    // Tones over a grey relief's colored light (cleared in the same request).
+    relief(&mut s, json!({"grey": true, "tones": null, "sunColor": "#FFFBF3"})).unwrap();
+    let mark = s.notices.len();
+    relief(&mut s, json!({"grey": true, "sunColor": null, "shadowColor": null, "tones": {"flat": "#CCCCCC"}})).unwrap();
+    assert_eq!(coded(&s, mark), 1, "{:?}", &s.notices[mark..]);
+    assert!(s.notices[mark..].iter().any(|n| n.text.contains("colored light was replaced by tones")), "{:?}", &s.notices[mark..]);
+    // Tones over a relief with both a ramp and a colored light: one notice naming both.
+    relief(&mut s, json!({"ramp": "Terrain", "tones": null, "sunColor": "#FFFBF3"})).unwrap();
+    let mark = s.notices.len();
+    relief(&mut s, json!({"grey": true, "sunColor": null, "shadowColor": null, "tones": {"flat": "#CCCCCC"}})).unwrap();
+    assert_eq!(coded(&s, mark), 1, "{:?}", &s.notices[mark..]);
+    assert!(
+        s.notices[mark..].iter().any(|n| n.text.contains("color ramp and colored light were replaced by tones")),
+        "{:?}",
+        &s.notices[mark..]
+    );
+    // Clean cases: clearing colored light without tones, and turning tones on from a plain grey relief.
+    relief(&mut s, json!({"grey": true, "tones": null, "sunColor": "#FFFBF3"})).unwrap();
+    let mark = s.notices.len();
+    relief(&mut s, json!({"grey": true, "sunColor": null, "shadowColor": null})).unwrap();
+    assert_eq!(coded(&s, mark), 0, "{:?}", &s.notices[mark..]);
+    let mark = s.notices.len();
+    relief(&mut s, json!({"grey": true, "tones": {"flat": "#CCCCCC"}})).unwrap();
+    assert_eq!(coded(&s, mark), 0, "{:?}", &s.notices[mark..]);
     // A ramp, or a light color, given with `"tones": null`.
     let mark = s.notices.len();
     relief(&mut s, json!({"ramp": "Terrain", "tones": null})).unwrap();
@@ -55646,4 +59283,353 @@ fn every_unreadable_layer_notice_uses_warning_severity() {
             assert_eq!(record.severity, Severity::Warning, "{record:?}");
         }
     }
+}
+
+/// Getting Started's "Select and export a list": Asian countries selected, the cities that
+/// intersect only those selected, a layer made from them, and that layer written as CSV.
+#[test]
+fn the_getting_started_select_and_export_walkthrough_gives_the_cities_in_the_selected_countries() {
+    let mut s = world();
+    // The folder goes even when an assertion fails.
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Folder(std::env::temp_dir().join(format!("rustgis-walkthrough-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let rows = |s: &Session, layer: &str| s.map().layer_by_name(layer).unwrap().dataset.features.len();
+    let selected = |s: &Session, layer: &str| s.map().layer_by_name(layer).unwrap().selection.len();
+    s.run("select.byAttributes", &json!({"layer": "Countries", "where": "continent = 'Asia'"})).unwrap();
+    let countries = selected(&s, "Countries");
+    assert!(countries > 0 && countries < rows(&s, "Countries"), "{countries} countries");
+    // Each selected country is in Asia.
+    let world = s.map().layer_by_name("Countries").unwrap();
+    let ci = world.dataset.field_index("continent").unwrap();
+    assert!(world.selection.iter().all(|&row| world.dataset.value(row, ci).to_string() == "Asia"), "a selected country is not in Asia");
+    s.run(
+        "gp.run",
+        &json!({"tool": "selectByLocation", "params": {"input": "Cities", "select": "Countries", "relationship": "Intersects", "mode": "new"}}),
+    )
+    .unwrap();
+    let cities = selected(&s, "Cities");
+    assert!(cities > 0 && cities < rows(&s, "Cities"), "{cities} cities selected, not every one");
+    // The cities selected, by name, to compare with the layer made from them.
+    let all = s.map().layer_by_name("Cities").unwrap();
+    let ai = all.dataset.field_index("name").unwrap();
+    let mut chosen: Vec<String> = all.selection.iter().map(|&row| all.dataset.value(row, ai).to_string()).collect();
+    chosen.sort();
+    let before: Vec<u32> = s.map().layers.iter().map(|l| l.id).collect();
+    s.run("select.layerFromSelection", &json!({"layer": "Cities"})).unwrap();
+    let new: Vec<String> = s.map().layers.iter().filter(|l| !before.contains(&l.id)).map(|l| l.name.clone()).collect();
+    assert_eq!(new.len(), 1, "a layer was made: {new:?}");
+    let made = new[0].clone();
+    assert_eq!(rows(&s, &made), cities, "the new layer holds the selected cities");
+    // They are the cities in Asia: Tokyo is among them and Paris is not.
+    let layer = s.map().layer_by_name(&made).unwrap();
+    let ni = layer.dataset.field_index("name").unwrap();
+    let mut names: Vec<String> = (0..layer.dataset.features.len()).map(|i| layer.dataset.value(i, ni).to_string()).collect();
+    names.sort();
+    assert_eq!(names, chosen, "the new layer holds the cities that were selected, no others");
+    assert!(names.iter().any(|n| n == "Tokyo"), "Tokyo is in Asia: {names:?}");
+    assert!(!names.iter().any(|n| n == "Paris"), "Paris isn't in Asia");
+    let path = dir.0.join("cities.csv");
+    s.run("share.exportLayer", &json!({"layer": made, "path": path})).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.lines().count(), cities + 1, "a header and a row for each city");
+}
+
+/// Getting Started's "Edit a layer and save the result": editing on, a named point added to
+/// Cities, a name changed, a city deleted, Undo bringing it back, and the saved project holding
+/// the edits when it is opened again.
+#[test]
+fn the_getting_started_edit_and_save_walkthrough_keeps_the_edits_in_the_saved_project() {
+    let mut s = world();
+    // The folder goes even when an assertion fails.
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Folder(std::env::temp_dir().join(format!("rustgis-edit-walkthrough-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let names = |s: &Session| -> Vec<String> {
+        let layer = s.map().layer_by_name("Cities").unwrap();
+        let i = layer.dataset.field_index("name").unwrap();
+        (0..layer.dataset.features.len()).map(|row| layer.dataset.value(row, i).to_string()).collect()
+    };
+    let start = names(&s);
+    assert!(start.iter().any(|n| n == "Paris") && start.iter().any(|n| n == "Tokyo"));
+    // 1. Turn editing on. 2. Add a point with a name to Cities.
+    s.run("edit.enable", &json!({"on": true})).unwrap();
+    s.run("edit.addPoint", &json!({"layer": "Cities", "x": 14.3, "y": -41.2, "name": "Survey"})).unwrap();
+    assert_eq!(names(&s).len(), start.len() + 1, "one point was added to Cities, not to a new layer");
+    assert_eq!(names(&s).last().map(String::as_str), Some("Survey"));
+    // 3. Change a name in the attribute table.
+    let row = names(&s).iter().position(|n| n == "Paris").unwrap();
+    s.run("edit.setValue", &json!({"layer": "Cities", "row": row, "field": "name", "value": "Paris (capital)"})).unwrap();
+    // 4. Select a city and delete it.
+    s.run("select.byAttributes", &json!({"layer": "Cities", "where": "name = 'Tokyo'"})).unwrap();
+    s.run("edit.delete", &json!({})).unwrap();
+    assert!(!names(&s).iter().any(|n| n == "Tokyo"), "Tokyo was deleted");
+    // 5. Undo brings the deleted city back, and keeps the other two edits.
+    s.run("edit.undo", &json!({})).unwrap();
+    let undone = names(&s);
+    assert!(undone.iter().any(|n| n == "Tokyo"), "Undo restored Tokyo");
+    assert!(undone.iter().any(|n| n == "Survey") && undone.iter().any(|n| n == "Paris (capital)"));
+    // 6. Delete it again and save the project.
+    s.run("select.byAttributes", &json!({"layer": "Cities", "where": "name = 'Tokyo'"})).unwrap();
+    s.run("edit.delete", &json!({})).unwrap();
+    let path = dir.0.join("atlas.rgis");
+    s.run("project.saveAs", &json!({"path": path})).unwrap();
+    let mut reopened = Session::new(Project::default());
+    reopened.run("project.open", &json!({"path": path})).unwrap();
+    let saved = names(&reopened);
+    assert_eq!(saved.len(), start.len(), "one point added, one city deleted");
+    assert!(saved.iter().any(|n| n == "Survey"), "the added point is in the saved project");
+    assert!(saved.iter().any(|n| n == "Paris (capital)") && !saved.iter().any(|n| n == "Paris"), "the changed name is saved");
+    assert!(!saved.iter().any(|n| n == "Tokyo"), "the deleted city is gone from the saved project");
+}
+
+/// Landing a prepared file must not reopen it or read its rows on the calling thread.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn add_data_lands_prepared_files_without_reading_them() {
+    use base64::Engine;
+    use rustgis_analysis::control::Control;
+    use rustgis_data::provenance::Capture;
+    let dir = std::env::temp_dir().join(format!("rustgis-add-data-prepared-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Cleanup(dir);
+    let feature = r#"{"type":"Feature","properties":{"n":1},"geometry":{"type":"Point","coordinates":[8,47]}}"#;
+    let points = format!(r#"{{"type":"FeatureCollection","features":[{feature}]}}"#);
+    let late_type = format!(r#"{{"features":[{}{feature}],"type":"FeatureCollection"}}"#, " ".repeat(65 << 10));
+    let city = br#"{"type":"CityJSON","version":"2.0","transform":{"scale":[1,1,1],"translate":[0,0,0]},"vertices":[[0,0,0],[10,0,0],[10,10,0],[0,10,0]],"CityObjects":{"r":{"type":"Road","geometry":[{"type":"MultiPoint","lod":"0","boundaries":[0,1]}]},"b":{"type":"Building","geometry":[{"type":"MultiSurface","lod":"0","boundaries":[[[0,1,2,3]]]}]}}}"#;
+    let csv = b"name,x,y\nA,8,47\n";
+    let engineering = json!({"crs":"ENGINEERING", "stream":true});
+    let archive = rustgis_data::zip::write(&[("places.csv".into(), csv.to_vec())]).unwrap();
+    let cases = [
+        ("points.geojson", points.as_bytes().to_vec(), json!({})),
+        ("linked.geojson", points.as_bytes().to_vec(), json!({"stream":true})),
+        ("feature.geojson", feature.as_bytes().to_vec(), json!({"stream":true})),
+        ("model.json", city.to_vec(), json!({"stream":true})),
+        ("city-with-options.json", city.to_vec(), json!({"layer":"Building","crs":"EPSG:4326"})),
+        ("late-type.json", late_type.as_bytes().to_vec(), json!({"stream":true,"crs":"EPSG:4326"})),
+        ("late-type-copy.json", late_type.into_bytes(), json!({"layer":"points"})),
+        ("engineering.geojson", points.into_bytes(), engineering.clone()),
+        ("places.csv", csv.to_vec(), json!({})),
+        ("places.zip", archive, json!({})),
+        ("places.xlsx", rustgis_data::sheets::xlsx(&[("Places", &[&["name", "longitude", "latitude"], &["A", "10", "20"]])]), json!({})),
+        ("scene.tif", base64::engine::general_purpose::STANDARD.decode(utm_tiff_b64()).unwrap(), json!({})),
+        ("points.fgb", include_bytes!("../testdata/reading-losses/xy.fgb").to_vec(), json!({"stream":false})),
+        ("engineering.shp", include_bytes!("../testdata/reading-losses/shp-point-xy.shp").to_vec(), engineering.clone()),
+        ("engineering.dbf", include_bytes!("../testdata/reading-losses/shp-row.dbf").to_vec(), engineering),
+    ];
+    for (name, bytes, _) in &cases {
+        std::fs::write(dir.0.join(name), bytes).unwrap();
+    }
+    let mut failures = Vec::new();
+    for (name, _, mut params) in cases {
+        params["path"] = json!(dir.0.join(name));
+        params["qgisStyle"] = json!(false);
+        params["zoom"] = json!(false);
+        let mut s = Session::new(Project::default());
+        let ahead = crate::cmd::reads::read_ahead(&mut s, "layer.addData", &params).unwrap();
+        if !ahead.reads() {
+            failures.push(format!("{name}: no read was prepared"));
+            continue;
+        }
+        let mut read = ahead.run(&Control::new()).unwrap();
+        // Only count opens and reads during delivery. The journal normally includes worker inputs.
+        read.inputs.clear();
+        let capture = Capture::start();
+        let result = crate::cmd::reads::read_land(&mut s, read);
+        let inputs = capture.inputs();
+        if result.is_err() || !inputs.is_empty() {
+            failures.push(format!("{name}: {result:?}, {} inputs read during landing: {inputs:?}", inputs.len()));
+        } else if s.map().layers.is_empty() && s.project.tables.is_empty() {
+            failures.push(format!("{name}: no layer or table was added"));
+        } else if matches!(name, "linked.geojson" | "late-type.json") && !s.map().layers.iter().any(|l| l.is_streamed()) {
+            failures.push(format!("{name}: the layer should be linked"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Geostatistical Wizard reads the rows of a layer that the tools read (#5693): its selection,
+/// else every row, cut by its definition query.
+#[test]
+fn the_geostatistical_wizard_reads_the_rows_the_layer_shows() {
+    use rustgis_data::{Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+    use rustgis_geom::Coord;
+    let wells = |depths: &[f64]| {
+        let mut s = world();
+        let mut ds = Dataset::new("wells", GeometryType::Point, vec![Field::new("depth", FieldType::Double)]);
+        for &depth in depths {
+            // Each depth its own place, so the rows read show in the surface's extent.
+            let at = Coord::new(-90.0 + depth / 100.0, 35.0 + depth * depth / 10_000.0);
+            ds.push(Some(Geometry::Point(at)), vec![V::Float(depth)]);
+        }
+        crate::cmd::layer::add_dataset(&mut s, ds);
+        s
+    };
+    let surface = |s: &mut Session| {
+        let v = s.run("analysis.interpolate", &json!({"layer": "wells", "field": "depth", "cellSize": 0.01}))?;
+        let l = s.map().layer(v["layer"].as_u64().unwrap() as u32).unwrap();
+        let r = l.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
+        Ok::<_, String>((r.width, r.height, r.transform, r.bands[0].data.clone()))
+    };
+    let of = |depths: &[f64]| surface(&mut wells(depths)).unwrap();
+    let narrowed = |query: Option<&str>, select: Option<&str>| {
+        let mut s = wells(&[10.0, 20.0, 30.0, 40.0]);
+        if let Some(clause) = query {
+            s.run("layer.definitionQuery", &json!({"layer": "wells", "where": clause})).unwrap();
+        }
+        if let Some(clause) = select {
+            s.run("select.byAttributes", &json!({"layer": "wells", "where": clause})).unwrap();
+        }
+        surface(&mut s)
+    };
+    assert_ne!(of(&[10.0, 20.0]), of(&[10.0, 20.0, 30.0, 40.0]));
+    // Clean input produces no AssumedNoQuery loss notice.
+    let mut clean = wells(&[10.0, 20.0, 30.0, 40.0]);
+    clean.run("layer.definitionQuery", &json!({"layer": "wells", "where": "depth < 25"})).unwrap();
+    let clean_mark = clean.notice_mark();
+    assert_eq!(surface(&mut clean).unwrap(), of(&[10.0, 20.0]));
+    assert!(
+        clean.notices_since(clean_mark).iter().all(|n| n.loss != Some(rustgis_data::loss::LossCode::AssumedNoQuery)),
+        "clean query must not emit AssumedNoQuery"
+    );
+    let selected = narrowed(None, Some("depth > 15")).unwrap();
+    assert_eq!(selected, of(&[20.0, 30.0, 40.0]));
+    // Independently check the interpolated values so a bug dropping the third selected point
+    // (depth 40) from both sides cannot pass.
+    let min_val = selected.3.iter().copied().filter(|v| v.is_finite()).fold(f32::INFINITY, f32::min);
+    let max_val = selected.3.iter().copied().filter(|v| v.is_finite()).fold(f32::NEG_INFINITY, f32::max);
+    assert!(min_val > 18.0 && min_val < 22.0, "selected min should reflect depth 20, not 10: {min_val}");
+    assert!(max_val > 38.0 && max_val < 42.0, "selected max should reflect depth 40: {max_val}");
+    // A selection is cut to the rows the query keeps.
+    assert_eq!(narrowed(Some("depth < 35"), Some("depth > 15")).unwrap(), of(&[20.0, 30.0]));
+    let e = narrowed(Some("depth > 100"), None).unwrap_err();
+    assert!(e.contains("wells: its definition query hides every feature"), "{e}");
+    // A definition query applied after a selection that hides every selected feature is refused.
+    let mut hidden_sel = wells(&[10.0, 20.0, 30.0, 40.0]);
+    hidden_sel.run("select.byAttributes", &json!({"layer": "wells", "where": "depth > 25"})).unwrap();
+    hidden_sel.run("layer.definitionQuery", &json!({"layer": "wells", "where": "depth < 15"})).unwrap();
+    let e = surface(&mut hidden_sel).unwrap_err();
+    assert!(e.contains("wells: its definition query hides every feature"), "{e}");
+    // A query that can't be read is left aside, and said with LossCode::AssumedNoQuery.
+    let mut s = wells(&[10.0, 20.0]);
+    let id = s.map().layer_by_name("wells").unwrap().id;
+    s.map_mut().layer_mut(id).unwrap().definition_query = Some("nothing_like_it = 1".into());
+    let mark = s.notice_mark();
+    assert_eq!(surface(&mut s).unwrap(), of(&[10.0, 20.0]));
+    let notices = s.notices_since(mark);
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.loss == Some(rustgis_data::loss::LossCode::AssumedNoQuery) && n.text.contains("unreadable definition query")),
+        "{notices:?}"
+    );
+}
+
+/// A layer read in place from a table Save Edits wrote counts the rows the table now has (#5796).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn save_edits_recounts_a_streamed_layer_of_the_same_table() {
+    use rustgis_data::{Coord, Dataset, Geometry, GeometryType};
+    let path = std::env::temp_dir().join(format!("rustgis-5796-{}.gpkg", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+    for x in [1.0, 2.0, 3.0] {
+        ds.push(Some(Geometry::Point(Coord::new(x, 1.0))), Vec::new());
+    }
+    rustgis_data::source::gpkg::write(&ds, &path).unwrap();
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true, "name": "streamed"})).unwrap();
+    s.run("gpkg.addLayer", &json!({"path": path.display().to_string(), "table": "sites", "name": "edited"})).unwrap();
+    s.map_mut().editing.settings.enabled = true;
+    let count = |s: &Session, name: &str| s.map().layer_by_name(name).unwrap().feature_count();
+    assert_eq!(count(&s, "streamed"), Some(3));
+    let edited = s.map().layer_by_name("edited").unwrap().id;
+    s.map_mut().layer_mut(edited).unwrap().selection = vec![0];
+    s.active_layer = Some(edited);
+    s.run("edit.delete", &json!({})).unwrap();
+    s.run("gpkg.saveEdits", &json!({"layer": "edited"})).unwrap();
+    assert_eq!(count(&s, "streamed"), Some(2));
+    assert_eq!(s.map().layer_by_name("streamed").unwrap().source.as_ref().unwrap().saved_count, Some(2));
+    // A reload afterwards has nothing missing to report.
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": "streamed"})).unwrap();
+    assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("before reloading")), "{:?}", s.notices_since(mark));
+    assert_eq!(count(&s, "streamed"), Some(2));
+    // An added row counts too.
+    s.run("edit.addFeature", &json!({"layer": "edited", "geometry": {"type": "Point", "coordinates": [4.0, 1.0]}})).unwrap();
+    s.run("gpkg.saveEdits", &json!({"layer": "edited"})).unwrap();
+    assert_eq!(count(&s, "streamed"), Some(3));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A layer naming no table reads the file's first: a save to another one leaves its count, and a
+/// view that samples it counts what the save left (#5796).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn save_edits_leaves_the_count_of_a_streamed_layer_of_another_table() {
+    use rustgis_data::{Coord, Dataset, Geometry, GeometryType};
+    let path = std::env::temp_dir().join(format!("rustgis-5796-two-{}.gpkg", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut ds = Dataset::new("first", GeometryType::Point, Vec::new());
+    for x in [1.0, 2.0, 3.0] {
+        ds.push(Some(Geometry::Point(Coord::new(x, 1.0))), Vec::new());
+    }
+    rustgis_data::source::gpkg::write(&ds, &path).unwrap();
+    let second = rustgis_data::io::GpkgTable { mode: rustgis_data::io::GpkgMode::AddTable, name: Some("second".into()) };
+    rustgis_data::source::gpkg::write_table_in(&ds, &path, rustgis_data::raster::Crs::LonLat, &second).unwrap();
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true, "name": "streamed"})).unwrap();
+    let streamed = s.map().layer_by_name("streamed").unwrap().id;
+    s.map_mut().layer_mut(streamed).unwrap().source.as_mut().unwrap().table = None;
+    s.run("gpkg.addLayer", &json!({"path": path.display().to_string(), "table": "second", "name": "edited"})).unwrap();
+    s.map_mut().editing.settings.enabled = true;
+    let edited = s.map().layer_by_name("edited").unwrap().id;
+    s.map_mut().layer_mut(edited).unwrap().selection = vec![0];
+    s.active_layer = Some(edited);
+    s.run("edit.delete", &json!({})).unwrap();
+    s.run("gpkg.saveEdits", &json!({"layer": "edited"})).unwrap();
+    assert_eq!(s.map().layer_by_name("streamed").unwrap().feature_count(), Some(3));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The count follows what the save did to the table, a row its trigger deleted included (#5796).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn save_edits_counts_the_rows_a_trigger_removed() {
+    use rustgis_data::{Coord, Dataset, Geometry, GeometryType};
+    let path = std::env::temp_dir().join(format!("rustgis-5796-trigger-{}.gpkg", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+    for x in [1.0, 2.0, 3.0] {
+        ds.push(Some(Geometry::Point(Coord::new(x, 1.0))), Vec::new());
+    }
+    rustgis_data::source::gpkg::write(&ds, &path).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TRIGGER capped AFTER INSERT ON sites BEGIN DELETE FROM sites WHERE fid = 1; END;")
+        .unwrap();
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": path.display().to_string(), "stream": true, "name": "streamed"})).unwrap();
+    s.run("gpkg.addLayer", &json!({"path": path.display().to_string(), "table": "sites", "name": "edited"})).unwrap();
+    s.map_mut().editing.settings.enabled = true;
+    s.run("edit.addFeature", &json!({"layer": "edited", "geometry": {"type": "Point", "coordinates": [4.0, 1.0]}})).unwrap();
+    s.run("gpkg.saveEdits", &json!({"layer": "edited"})).unwrap();
+    assert_eq!(s.map().layer_by_name("streamed").unwrap().feature_count(), Some(3));
+    let _ = std::fs::remove_file(&path);
 }

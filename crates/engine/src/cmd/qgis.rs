@@ -1974,6 +1974,9 @@ struct Series {
     /// Whose first feature has no geometry, or none the map can place: its map kept at QGIS's
     /// saved extent.
     unplaced: usize,
+    /// Whose first feature, past `SERIES_DRAWN_MAX_VERTICES` places on a map in another system,
+    /// was fitted by the box round it, converted as a box.
+    boxed: usize,
     /// Landed over several pages, each page's series stepping on its own where QGIS draws every
     /// page for the same feature.
     paged: usize,
@@ -1997,16 +2000,35 @@ impl Series {
             (self.points, "atlases of points, zoomed to an area around each where QGIS keeps its map's scale"),
             (self.texts, qgis::ATLAS_TEXTS_LEFT),
             (self.small, "maps following an atlas whose first feature is too small for a frame's largest scale (2:1), shown at 2:1"),
-            (
-                self.unplaced,
-                "atlases whose first feature has no geometry, or none the map can place, their map at its extent in QGIS until a page with one",
-            ),
             (self.paged, "atlases over several pages, a map series on each page stepping through their features on its own"),
         ];
         for (n, what) in approximated {
             if n > 0 {
                 report.approximated("", format!("its print layouts' {what} ({n})"));
             }
+        }
+        // As stepping the series says them (`changed.series-frame`, `approximated.series-fit`).
+        if self.unplaced > 0 {
+            report.lost(
+                "",
+                NoteKind::Approximated,
+                LossCode::ChangedSeriesFrame,
+                format!(
+                    "its print layouts' atlases whose first feature has no geometry, or none the map can place, their map at its extent in QGIS until a page with one ({})",
+                    self.unplaced
+                ),
+            );
+        }
+        if self.boxed > 0 {
+            report.lost(
+                "",
+                NoteKind::Approximated,
+                LossCode::ApproximatedSeriesFit,
+                format!(
+                    "its print layouts' atlases whose first feature has more than 20,000 places or places the map can't convert, its map fitted to the box round it, with more room round it than its margin ({})",
+                    self.boxed
+                ),
+            );
         }
     }
 }
@@ -2070,10 +2092,20 @@ fn land_series(
     // geometry leaves the frame where it is). A series whose frame is gone is removed by the
     // layout's clamp, said there.
     if let Some(e) = layout.element_mut(read.frame) {
-        let extent = shown.rows_extent([0]);
-        let padded = rustgis_map::layout::series_extent(&extent, read.margin);
-        let fit = (!extent.is_empty()).then(|| rustgis_map::layout::fit_scale(map, &padded, e.w, e.h)).flatten();
+        let placeable = shown.dataset.features.row(0).is_some_and(|f| !f.extent().is_empty());
+        let fit = placeable
+            .then(|| {
+                let bearing = match &e.kind {
+                    ElementKind::MapFrame { bearing, .. } => *bearing,
+                    _ => 0.0,
+                };
+                let plane = rustgis_map::layout::series_plane(shown, &map.flat(), 0, read.margin);
+                rustgis_map::layout::fit_scale_plane_exact(map, &plane.extent, (e.w, e.h), bearing).map(|fit| (fit, plane.boxed))
+            })
+            .flatten();
         series.unplaced += once * usize::from(fit.is_none());
+        series.boxed += once * usize::from(fit.is_some_and(|(_, boxed)| boxed));
+        let fit = fit.map(|(fit, _)| fit);
         if let (ElementKind::MapFrame { center, scale, .. }, Some((c, sc))) = (&mut e.kind, fit) {
             *center = c;
             *scale = sc;
@@ -2393,6 +2425,24 @@ fn check_fields(
     if let Some(f) = field.filter(|f| l.dataset.field_index(f).is_none()) {
         report.approximated(name, format!("classes by the field {f}, which the layer hasn't: every feature draws as the rest"));
     }
+    // Its sizes (or a line's widths) by a field's range of values.
+    let sized = match &l.renderer {
+        rustgis_map::Renderer::Proportional { field, .. } => Some(field.clone()),
+        _ => l.size_by.as_ref().map(|by| by.field.clone()),
+    };
+    if let Some(f) = sized.filter(|f| l.dataset.field_index(f).is_none()) {
+        let what = if rustgis_map::symbol_by::SizeBy::sets_widths(l) { "widths" } else { "sizes" };
+        report.lost(
+            name,
+            NoteKind::Approximated,
+            LossCode::ApproximatedQgisImport,
+            format!("its {what} by the values of the field {f}, which the layer hasn't: drawn at its symbols' own"),
+        );
+        l.size_by = None;
+        if let rustgis_map::Renderer::Proportional { base, .. } = &l.renderer {
+            l.renderer = rustgis_map::Renderer::Single(*base);
+        }
+    }
     // The symbol's data-defined settings: an expression that doesn't read here (a QGIS function
     // or variable RustGIS lacks, a field the layer hasn't) is left out.
     let by = &mut l.symbol_by;
@@ -2486,7 +2536,7 @@ fn note_overlapping_rules(l: &rustgis_map::Layer, name: &str, rules: &[qgis::Rul
     // (Only the features its definition query keeps are drawn.)
     let shown = l.visible_rows();
     let n = (0..ds.features.len())
-        .filter(|row| shown.get(*row).copied().unwrap_or(false) && ds.features.geometry(*row).is_some())
+        .filter(|row| shown.get(*row).copied().unwrap_or(false) && ds.features.has_geometry(*row))
         .filter(|row| together(compiled.iter().filter(|(_, e)| rustgis_data::query::matches(e, ds, *row, &env)).map(|c| c.0)))
         .count();
     if n > 0 {
@@ -3571,7 +3621,13 @@ pub(crate) fn import_ahead(s: &mut Session, p: &Value, native: bool) -> Option<s
             Ok(Imported { map, base: base.clone(), tables: added, active_layer: copy.active_layer, style_view, made, layouts, answer })
         });
         let losses = std::mem::take(&mut copy.loss_notices);
-        ImportAhead { result, notices: std::mem::take(&mut copy.notices), losses, connections: before, held }
+        ImportAhead {
+            result,
+            notices: copy.take_said(crate::notice_text::NoticeText::term("Import QGIS Project")),
+            losses,
+            connections: before,
+            held,
+        }
     }))
 }
 
@@ -4456,7 +4512,7 @@ mod tests {
         assert_eq!(s.map().projection, rustgis_map::Projection::WebMercator);
         // Check loaded ASCII grid dimensions, values, nodata, and geographic position.
         let layer = s.map().layer_by_name("CustomGrid").expect("CustomGrid loaded");
-        let raster = layer.raster.as_ref().unwrap().data.as_ref().unwrap();
+        let raster = layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
         assert_eq!((raster.width, raster.height), (3, 2));
         assert_eq!(raster.value(0, 0, 0), Some(10.0));
         assert_eq!(raster.value(0, 1, 0), Some(20.0));
@@ -4480,7 +4536,7 @@ mod tests {
         reopened.run("project.open", &json!({"path": saved_path.display().to_string()})).unwrap();
         assert_eq!(reopened.map().projection, rustgis_map::Projection::WebMercator);
         let back = reopened.map().layer_by_name("CustomGrid").expect("CustomGrid reopened");
-        let back_raster = back.raster.as_ref().unwrap().data.as_ref().unwrap();
+        let back_raster = back.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
         assert_eq!(back_raster.crs, custom_crs);
         let back_ext = back.extent();
         assert!((back_ext.min_x - ext.min_x).abs() < 1e-9 && (back_ext.min_y - ext.min_y).abs() < 1e-9, "{back_ext:?} vs {ext:?}");
@@ -4519,7 +4575,7 @@ mod tests {
             "no extra mismatch noise: {out_prj}"
         );
         let utm_layer = s_prj.map().layer_by_name("CustomGrid").unwrap();
-        let utm_raster = utm_layer.raster.as_ref().unwrap().data.as_ref().unwrap();
+        let utm_raster = utm_layer.raster.as_ref().unwrap().preview_ok("test fixture").unwrap();
         assert_eq!(utm_raster.crs, rustgis_data::raster::Crs::Epsg(32637));
 
         // 5. Unusable definition (garbage WKT and proj4) -> map falls back to Web Mercator with

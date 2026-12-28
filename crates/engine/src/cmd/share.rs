@@ -8,9 +8,10 @@ pub(super) use table::table_work;
 use std::path::Path;
 
 use rustgis_data::capped::Limit;
-use rustgis_data::io::{DeclarationChanges, GpkgMode, GpkgTable, GpkgWritten, PathWritten};
-use rustgis_data::loss::Note;
+use rustgis_data::io::{DeclarationChanges, GpkgDropped, GpkgMode, GpkgTable, GpkgWritten, PathWritten};
+use rustgis_data::loss::{LossCode, Note, Notes};
 use rustgis_data::raster::Crs;
+use rustgis_data::source::parquet::ParquetLayout;
 use rustgis_render::View;
 use serde_json::{Value, json};
 
@@ -22,8 +23,11 @@ use crate::{CommandSpec as C, Session, notice_text::NoticeText};
 fn map_inputs(s: &super::InputContext<'_>, p: &Value) -> Result<super::Inputs, String> {
     let map = s.map();
     let mut inputs = super::tiles::render_inputs(map);
-    if map.tiles.is_empty() && map.view.terrain.is_none() && !map.layers.iter().any(|l| l.is_streamed() || l.is_raster()) {
-        inputs.file_places = ps(p, "path").map(|path| vec![path.into()]);
+    // A style or an archive added with its own view is read for it before the map is drawn, shown or
+    // not ([`super::tiles::follow_style_view`]). While that one is hidden, the list of what the map
+    // draws would miss it, so nothing is listed and the export asks.
+    if super::tiles::awaited_view(s).is_none_or(|t| t.draws() && t.opacity > 0.0) {
+        inputs.list_export([map], p);
     }
     Ok(inputs)
 }
@@ -68,7 +72,7 @@ pub fn commands() -> Vec<C> {
             .export("Export Features", layer_work)
             .view()
             .when(need_layer)
-            .params(r#"{"layer"?, "path": "*.geojson|*.csv|*.fgb|*.gpkg|*.parquet|*.shp|*.zip|*.kml|*.kmz|*.gpx", "crs"?: "EPSG:… (or WKT) for a GeoPackage, Shapefile or FlatGeobuf, EPSG:… for a GeoParquet (default: the system the layer was read in, else EPSG:4326), or for a CSV's coordinate columns, x and y in a projected one (default: EPSG:4326)", "mode"?: "newFile (default: refuses an existing file) | addTable | replaceTable, for a GeoPackage", "tableName"?: "the GeoPackage table (default: the layer's name)"} Applies the layer's definition query and reports how many features it leaves out."#),
+            .params(r#"{"layer"?, "path": "*.geojson|*.csv|*.fgb|*.gpkg|*.parquet|*.shp|*.zip|*.kml|*.kmz|*.gpx", "crs"?: "EPSG:… (or WKT) for a GeoPackage, Shapefile or FlatGeobuf, EPSG:… for a GeoParquet (default: the system the layer was read in, else EPSG:4326), or for a CSV's coordinate columns, x and y in a projected one (default: EPSG:4326)", "mode"?: "newFile (default: refuses an existing file) | addTable | replaceTable, for a GeoPackage", "tableName"?: "the GeoPackage table (default: the layer's name)", "geoparquet"?: "1.1 (default, read by more programs) | 2.0 (Parquet's own geometry type, whose row-group statistics let readers skip the parts of the file outside an area), for a GeoParquet", "covering"?: "true to keep the bbox column with each row's box, false to leave it out, for a GeoParquet (default: kept in 1.1, left out in 2.0)", "spatialOrder"?: "true to write the rows reordered by location (a Hilbert curve through their boxes' centres), so reads of an area skip more of the file, false to keep the layer's order, for a GeoParquet (default: reordered in 2.0, kept in 1.1; kept, with a notice, for a layer written from its source a chunk at a time or a definition query that reads @row_number)"} Applies the layer's definition query and reports how many features it leaves out."#),
         C::new("share.exportTable", "Export Table", "Publish › Output", |s, p| super::exports::write_here(s, p, "share.exportTable")).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .export("Export Table", table_work)
         .params(
@@ -76,6 +80,47 @@ pub fn commands() -> Vec<C> {
         )
         .view(),
     ]
+}
+
+/// How a GeoParquet export is laid out, from `geoparquet` (its version, "1.1" or "2.0"),
+/// `covering` (whether it keeps the bbox column) and `spatialOrder` (whether its rows are
+/// reordered by location), which only a GeoParquet (extension `ext`) takes; the front end checks a
+/// request with them before asking for a file.
+pub fn parquet_layout(p: &Value, ext: &str) -> Result<ParquetLayout, String> {
+    use rustgis_data::source::parquet::GeoParquetVersion;
+    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
+    let version = match given("geoparquet") {
+        None => GeoParquetVersion::default(),
+        Some(v) => match v.as_str().map(str::trim) {
+            Some("1.1" | "1.1.0") => GeoParquetVersion::V1_1,
+            Some("2.0" | "2.0.0") => GeoParquetVersion::V2_0,
+            Some(other) => return Err(format!("unknown geoparquet '{other}' (1.1 or 2.0)")),
+            None => return Err("geoparquet must be a string, 1.1 or 2.0".into()),
+        },
+    };
+    let covering = given("covering").map(|v| v.as_bool().ok_or("covering must be true or false")).transpose()?;
+    let spatial_order = given("spatialOrder").map(|v| v.as_bool().ok_or("spatialOrder must be true or false")).transpose()?;
+    if !matches!(ext, "parquet" | "geoparquet") && (given("geoparquet").is_some() || covering.is_some() || spatial_order.is_some()) {
+        return Err("geoparquet, covering and spatialOrder are for a GeoParquet (.parquet) export".into());
+    }
+    Ok(ParquetLayout { version, covering, spatial_order })
+}
+
+/// The GeoParquet options of a layer's export (`share.exportLayer`).
+pub const PARQUET_KEYS: [&str; 3] = ["geoparquet", "covering", "spatialOrder"];
+
+/// Whether `p` gives any of the GeoParquet options.
+pub fn parquet_keys_given(p: &Value) -> bool {
+    PARQUET_KEYS.iter().any(|k| p.get(k).is_some_and(|v| !v.is_null()))
+}
+
+/// Refuses the GeoParquet options for a table's export, which writes plain Parquet, rather than
+/// dropping them without a word.
+pub fn refuse_parquet_keys_for_table(p: &Value) -> Result<(), String> {
+    if parquet_keys_given(p) {
+        return Err("geoparquet, covering and spatialOrder are for a layer's GeoParquet export: a table is written as plain Parquet".into());
+    }
+    Ok(())
 }
 
 /// A GeoPackage export's table, from `mode` and `tableName`, which only a GeoPackage (extension
@@ -199,8 +244,27 @@ fn report_declaration_change(s: &mut Session, note: Option<NoticeText>) {
     }
 }
 
-/// File-only GeoPackage diagnostics, available even if delivery cannot refresh live layers.
-fn table_write_notes(path: &str, gpkg: &GpkgTable, default: &str, table: &GpkgWritten) -> Vec<NoticeText> {
+/// What a replaced table took with it, counted by kind ("2 indexes, 1 trigger"); none when the new
+/// table has all the old one had.
+fn dropped_with_table(dropped: &GpkgDropped) -> Option<NoticeText> {
+    let GpkgDropped { indexes, triggers, descriptions, metadata_links, extensions } = *dropped;
+    let kinds: Vec<NoticeText> = [
+        (indexes, "{count} index", "{count} indexes"),
+        (triggers, "{count} trigger", "{count} triggers"),
+        (descriptions, "{count} title or description record", "{count} title and description records"),
+        (metadata_links, "{count} metadata link", "{count} metadata links"),
+        (extensions, "{count} extension record", "{count} extension records"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| NoticeText::format(if n == 1 { one } else { many }, [("count", n.to_string().into())]))
+    .collect();
+    (!kinds.is_empty()).then(|| NoticeText::list(kinds))
+}
+
+/// File-only GeoPackage diagnostics, available even if delivery cannot refresh live layers, each
+/// with its code when it says a loss.
+fn table_write_notes(path: &str, gpkg: &GpkgTable, default: &str, table: &GpkgWritten) -> Vec<(NoticeText, Option<LossCode>)> {
     let mut notes = Vec::new();
     // A new file's table is said only when it isn't the name asked for, or by default the
     // layer's (a reserved name is prefixed, control characters and edge spaces dropped); one
@@ -218,21 +282,26 @@ fn table_write_notes(path: &str, gpkg: &GpkgTable, default: &str, table: &GpkgWr
                 table.table
             )
         };
-        notes.push(note.into());
+        notes.push((note.into(), None));
     }
     if gpkg.mode != GpkgMode::NewFile {
-        let note = if table.replaced {
-            format!(
-                "{path}: replaced its table {}, dropping the old table's indexes, triggers, column descriptions, metadata links and extension records",
-                table.table
-            )
+        let note = if !table.replaced {
+            let args = [("path", path.to_string().into()), ("table", table.table.clone().into())];
+            (NoticeText::format("{path}: added the table {table}", args), None)
+        } else if let Some(dropped) = dropped_with_table(&table.dropped) {
+            let note = NoticeText::format(
+                "{path}: replaced its table {table}, dropping the old table's {dropped}",
+                [("path", path.to_string().into()), ("table", table.table.clone().into()), ("dropped", dropped)],
+            );
+            (note, Some(LossCode::DroppedTableDetail))
         } else {
-            format!("{path}: added the table {}", table.table)
+            let args = [("path", path.to_string().into()), ("table", table.table.clone().into())];
+            (NoticeText::format("{path}: replaced its table {table}", args), None)
         };
-        notes.push(note.into());
+        notes.push(note);
         if !table.dependents.is_empty() {
             let n = table.dependents.len();
-            notes.push(
+            notes.push((
                 format!(
                     "{path}: {n} view{} or trigger{} naming {} may no longer work if a column it uses is gone: {}",
                     if n == 1 { "" } else { "s" },
@@ -241,24 +310,36 @@ fn table_write_notes(path: &str, gpkg: &GpkgTable, default: &str, table: &GpkgWr
                     table.dependents.join(", ")
                 )
                 .into(),
-            );
+                None,
+            ));
         }
     }
-    notes.extend(declaration_change_note(path, Some(&table.table), &table.declaration_changes));
+    notes.extend(declaration_change_note(path, Some(&table.table), &table.declaration_changes).map(|note| (note, None)));
     notes
+}
+
+/// [`table_write_notes`] in English, with their codes, for an export refused after it wrote.
+fn table_refused_notes(path: &str, gpkg: &GpkgTable, default: &str, table: &GpkgWritten) -> impl Iterator<Item = Note> + use<> {
+    table_write_notes(path, gpkg, default, table).into_iter().map(|(text, loss)| match loss {
+        Some(code) => Note::loss(code, text.english()),
+        None => Note::plain(text.english()),
+    })
 }
 
 /// Reports the committed table and refreshes live sources that read a table it replaced.
 fn report_table(s: &mut Session, path: &str, gpkg: &GpkgTable, default: &str, table: Option<GpkgWritten>, out: &mut Value) {
     let Some(table) = table else { return };
     let mark = s.notice_mark();
-    for note in table_write_notes(path, gpkg, default, &table) {
-        s.notify_text(note, false);
+    for (note, loss) in table_write_notes(path, gpkg, default, &table) {
+        match loss {
+            Some(code) => s.notify_loss(code, note),
+            None => s.notify_text(note, false),
+        }
     }
     s.retain_written_notices(mark);
     if gpkg.mode != GpkgMode::NewFile {
         let (reread, failed) =
-            if table.replaced { super::gpkg::reset_sources(s, Path::new(path), &table.table, true) } else { (0, Vec::new()) };
+            if table.replaced { super::gpkg::reset_sources(s, Path::new(path), &table.table, None) } else { (0, Vec::new()) };
         if reread > 0 {
             let layers = if reread == 1 { "layer reads" } else { "layers read" };
             s.notify(format!("{path}: {reread} {layers} {} in place, now the new table", table.table), false);
@@ -317,10 +398,40 @@ pub fn map_png_fitted(s: &mut Session, dpi: f64) -> Result<Vec<u8>, String> {
 }
 
 /// Renders the active map at the current view (or a requested size) to PNG bytes. Layers drawn
-/// without their cast shadows are said ([`saying_shadows`]).
+/// without their cast shadows are said ([`saying_shadows`]). A picture at a size of its own (a
+/// snapshot, a thumbnail) draws with the label lock the map has and takes none: it would hold the
+/// map's labels at places the user never saw (#5115).
 pub fn map_png(s: &mut Session, width: Option<f64>, height: Option<f64>, dpi: Option<f64>) -> Result<Vec<u8>, String> {
     let view_size = s.view_size;
-    saying_shadows(s, "The map image", |s| png_of(s.map_mut(), view_size, width, height, dpi, &Limit::none()))
+    // (A size that isn't a number asks for none, as in `export_view`.)
+    let sized = [width, height].iter().flatten().any(|v| v.is_finite());
+    let draw = |s: &mut Session| saying_shadows(s, "The map image", |s| png_of(s.map_mut(), view_size, width, height, dpi, &Limit::none()));
+    if sized || s.live_view { keeping_label_lock(s, draw) } else { draw(s) }
+}
+
+/// Runs `draw`, which draws live maps without changing their label locks, leaving every map's lock
+/// as it was, taken or not, whether `draw` succeeds, fails or unwinds (#5115). Every map, as a
+/// layout's or a presentation's frames can show any (#6002). `draw` adds and removes none.
+pub(super) fn keeping_label_lock<T>(s: &mut Session, draw: impl FnOnce(&mut Session) -> T) -> T {
+    type Held = (
+        Option<Vec<(rustgis_map::LabelKey, rustgis_map::LockedPlace)>>,
+        std::collections::HashMap<rustgis_map::LabelKey, rustgis_geom::Coord>,
+    );
+    struct Restore<'a> {
+        session: &'a mut Session,
+        held: Vec<Held>,
+    }
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            for (map, (lock, anchors)) in self.session.project.maps.iter_mut().zip(std::mem::take(&mut self.held)) {
+                map.label_lock = lock;
+                map.label_lock_line_anchors = anchors;
+            }
+        }
+    }
+    let held = s.project.maps.iter().map(|m| (m.label_lock.clone(), m.label_lock_line_anchors.clone())).collect();
+    let guard = Restore { session: s, held };
+    draw(guard.session)
 }
 
 /// [`map_png`] for a caller that draws several frames inside one [`saying_shadows`], which says
@@ -350,12 +461,8 @@ pub(crate) fn saying_shadows<T>(s: &mut Session, what: &str, draw: impl FnOnce(&
 /// file exported there, by a script or while a style's view loads), that some were still being
 /// worked out. What was drawn is written all the same.
 pub(crate) fn shadow_warnings(what: &str, said: rustgis_render::ShadowsSaid) -> Vec<Note> {
-    let to_come = said.to_come_text();
-    let mut out: Vec<_> = said.notices.into_iter().map(|note| note.prefixed(what)).collect();
-    if let Some(text) = to_come {
-        out.push(format!("{what}: {text}").into());
-    }
-    out
+    let to_come = said.to_come_note();
+    said.notices.into_iter().chain(to_come).map(|note| note.prefixed(what)).collect()
 }
 
 /// Renders `map` at its camera in a view of `(vw, vh)` points (or a requested size) to PNG bytes,
@@ -598,7 +705,7 @@ pub fn map_pdf(s: &mut Session, dpi: f64) -> Result<Vec<u8>, String> {
     let revisions = rustgis_render::archive_revisions([s.map()]);
     let name = format!("{}.pdf", s.map().name);
     let out = super::exports::Output::here(s, &name)?;
-    let result = saying_shadows(s, "The map PDF", |s| map_pdf_inner(s, dpi, out));
+    let result = keeping_label_lock(s, |s| saying_shadows(s, "The map PDF", |s| map_pdf_inner(s, dpi, out)));
     revisions.finish_revision(rustgis_render::archive_revisions([s.map()]), Some(result), "could not draw the map")?
 }
 
@@ -621,6 +728,60 @@ fn map_pdf_inner(s: &mut Session, dpi: f64, out: super::exports::Output<'_>) -> 
         rustgis_render::pdf::Page::drawing(drawing, w, h)
     };
     out.held_to(|limit| rustgis_render::pdf::write_within(&[page], &s.map().name, limit))
+}
+
+/// The live map as an export that may keep its label lock found it.
+struct FirstLock {
+    map: u64,
+    revision: u64,
+    camera: rustgis_map::Camera,
+}
+
+/// Where no front end draws the map ([`Session::live_view`]) and Lock is on with no lock held, what
+/// the export about to be drawn must still find to keep its lock (#5115).
+fn first_export_lock(s: &Session) -> Option<FirstLock> {
+    let m = s.map();
+    let open = !s.live_view && m.label_display.locked && !m.label_display.paused && m.label_lock.is_none();
+    open.then(|| FirstLock { map: m.instance_id(), revision: s.revision, camera: m.camera })
+}
+
+/// Keeps the lock `drawn` took for the exports that follow, once the file is written: not where the
+/// map or anything else in the session changed while it was drawn. Missing-label notices are judged
+/// at `drawn_camera` and `drawn_height` (the export's own view), while `first.camera` guards the
+/// live session.
+fn keeping_first_lock(
+    mut wrote: Wrote,
+    first: Option<FirstLock>,
+    drawn: rustgis_map::Map,
+    drawn_camera: rustgis_map::Camera,
+    drawn_height: f64,
+) -> Wrote {
+    if let Some(first) = first {
+        let prev = wrote.then.take();
+        wrote.then = Some(Box::new(move |s, answer| {
+            if let Some(prev) = prev {
+                prev(s, answer)?;
+            }
+            if s.revision == first.revision
+                && let Some(live) = s.project.maps.iter_mut().find(|m| m.instance_id() == first.map && m.camera == first.camera)
+                && live.adopt_label_lock(&drawn)
+            {
+                let loading = super::labels::labels_still_loading(&drawn, &drawn_camera, Some(drawn_height));
+                if !loading.is_empty() {
+                    s.say(Note::loss(
+                        LossCode::DroppedLockedLabel,
+                        format!(
+                            "Labels were locked while these layers were not fully drawn: still loading, unreadable or sampled ({}): {}. Features that appear later have no label; turn Lock off and on once they are drawn (move the view or fix the source of an unreadable one).",
+                            loading.len(),
+                            loading.join(", ")
+                        ),
+                    ));
+                }
+            }
+            Ok(())
+        }));
+    }
+    wrote
 }
 
 /// `share.exportMap`: draws the active map as it is now to a PNG, or a GeoTIFF for a `.tif` or
@@ -672,6 +833,8 @@ pub(crate) fn map_work(s: &Session, p: &Value) -> Result<Work, String> {
         return Err("cog is for a GeoTIFF (.tif or .tiff) export".into());
     }
     let (mut map, view_size) = (s.map().detached(), s.view_size);
+    let export = export_view(map.camera, view_size, width, height, dpi);
+    let first_lock = first_export_lock(s);
     let download = s.download_room()?;
     Ok(Box::new(move || {
         let mut shadows = Vec::new();
@@ -694,7 +857,7 @@ pub(crate) fn map_work(s: &Session, p: &Value) -> Result<Work, String> {
         // file written.
         let sized = if written.is_ok() { sized } else { Vec::new() };
         super::exports::drawn_with_notes(std::slice::from_ref(&map), sized, shadows, written, path)
-            .map(|wrote| Wrote { download: held, ..wrote })
+            .map(|wrote| keeping_first_lock(Wrote { download: held, ..wrote }, first_lock, map, export.camera, export.height))
     }))
 }
 
@@ -735,6 +898,7 @@ fn geotiff_work(
     fits_pixels(&view, turned)?;
     let name = m.name.clone();
     let mut map = m.detached();
+    let first_lock = first_export_lock(s);
     let download = s.download_room()?;
     Ok(Box::new(move || {
         let mut notices = notices;
@@ -796,7 +960,7 @@ fn geotiff_work(
             if let Some(note) = copyright_loss {
                 wrote.notes.insert(0, note);
             }
-            Wrote { download: held, ..wrote }
+            keeping_first_lock(Wrote { download: held, ..wrote }, first_lock, map, view.camera, view.height)
         })
     }))
 }
@@ -822,15 +986,13 @@ fn map_crs(m: &rustgis_map::Map) -> Result<Crs, String> {
                 return Ok(crs);
             }
             let shown = label.clone();
-            let def = rustgis_data::raster::crs::CustomCrs {
-                proj4,
-                label,
-                geokeys: Vec::new(),
-                doubles: Vec::new(),
-                ascii: String::new(),
-                wkt: None,
+            // An ESRI code is drawn by its WKT, so it is written by it too: its PROJ definition can
+            // place points elsewhere (World Miller by 21 km).
+            let esri = label.strip_prefix("ESRI:").and_then(|n| n.parse().ok()).and_then(rustgis_data::raster::crs::esri_crs);
+            let crs = match esri {
+                Some(crs) => crs,
+                None => Crs::custom_typed(rustgis_data::raster::crs::CustomCrs { proj4, label, ..Default::default() })?,
             };
-            let crs = Crs::custom(def)?;
             if !rustgis_data::raster::geotiff::describes(crs) {
                 return Err(format!(
                     "the map's projection, {shown}, can't be described in a GeoTIFF: switch the map to an EPSG projection, or export a PNG"
@@ -890,6 +1052,8 @@ pub(crate) fn layer_work(s: &Session, p: &Value) -> Result<Work, String> {
     // Checked now, so a bad table option is refused before the export starts.
     let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let gpkg = gpkg_table(p, &ext)?;
+    let layout = parquet_layout(p, &ext)?;
+    let parquet_given = parquet_keys_given(p);
     let compatibility = ps(p, "crs").and_then(|text| asked.and_then(|crs| rustgis_data::raster::wkt::typed_crs_note(text, crs)));
     let (boxes, map) = (s.constructions.clone(), s.map().instance_id());
     let project = s.project.coordinate_system;
@@ -907,7 +1071,7 @@ pub(crate) fn layer_work(s: &Session, p: &Value) -> Result<Work, String> {
     }
     Ok(Box::new(move || {
         let note = boxes.export_notes(map, &l)?;
-        let mut wrote = write_layer(&l, &path, &path, asked, project, gpkg, download)?;
+        let mut wrote = write_layer(&l, &path, &path, asked, project, (gpkg, layout, parquet_given), download)?;
         wrote.notes.extend(note);
         if let Some(note) = compatibility {
             wrote.notes.insert(0, note.prefixed("crs"));
@@ -981,7 +1145,7 @@ pub(crate) fn write_layer(
     shown: &str,
     asked: Option<Crs>,
     project: Option<Crs>,
-    gpkg: GpkgTable,
+    (gpkg, layout, parquet_given): (GpkgTable, ParquetLayout, bool),
     download: Option<Room>,
 ) -> Result<Wrote, String> {
     let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1036,6 +1200,13 @@ pub(crate) fn write_layer(
         return Err(format!("{path}: {e}"));
     }
     let parquet = matches!(ext.as_str(), "parquet" | "geoparquet");
+    // A definition query that reads `@row_number` picks rows by their place in the layer, so a
+    // GeoParquet keeps the layer's order on every path, which the export says.
+    let row_order_kept = parquet
+        && layout.spatial_order()
+        && ds.geometry_type != rustgis_data::GeometryType::None
+        && rustgis_data::export::spatial_order_kept_by(query);
+    let layout = if row_order_kept { ParquetLayout { spatial_order: Some(false), ..layout } } else { layout };
     // Whether a CSV has coordinate columns: a streamed layer that declares no type takes its
     // first geometry's, which the chunks written say.
     let mut csv_points = ds.geometry_type == rustgis_data::GeometryType::Point;
@@ -1043,20 +1214,24 @@ pub(crate) fn write_layer(
     let declaration_changes;
     let mut stream_zm_noted = false;
     let streamed_export = chunks.is_some() || stream_in_memory;
+    // The type the file was written with: a streamed layer that declares none takes its first
+    // geometry's.
+    let mut written_geometry = ds.geometry_type;
     let (written, left_out, skipped, table, unfit, null_numbers, moved, format_notes, dates) = if streamed_export {
         let ((e, table), layer) = match &chunks {
             Some((src, layer)) => (
-                rustgis_data::export::write_source_filtered(src.as_ref(), layer, Path::new(&path), crs, &gpkg, query)
+                rustgis_data::export::write_source_filtered(src.as_ref(), layer, Path::new(&path), crs, &gpkg, layout, query)
                     .map_err(|e| super::exports::data_error(&e, path))?,
                 layer,
             ),
             None => (
-                rustgis_data::export::write_dataset_filtered(&l.dataset, Path::new(&path), crs, &gpkg, query)
+                rustgis_data::export::write_dataset_filtered(&l.dataset, Path::new(&path), crs, &gpkg, layout, query)
                     .map_err(|e| super::exports::data_error(&e, path))?,
                 &l.dataset,
             ),
         };
         query_report = e.query;
+        written_geometry = e.written_geometry.unwrap_or(written_geometry);
         declaration_changes = e.declaration_changes;
         let shape_or_xml = matches!(ext.as_str(), "shp" | "kml" | "kmz" | "gpx");
         lonlat_extent = e.lonlat_extent;
@@ -1102,6 +1277,14 @@ pub(crate) fn write_layer(
         // their values.
         format_notes.extend(e.text.notes(&ds.fields, path));
         format_notes.extend(e.format_notes);
+        // A layer read in place is written as its source gives it, a chunk at a time, so its rows
+        // can't be reordered without holding them all.
+        if parquet && chunks.is_some() && layout.spatial_order() && written_geometry != rustgis_data::GeometryType::None {
+            format_notes.push(Note::plain(format!(
+                "{path}: {}: the rows are in the order the layer is read in place, not reordered by location",
+                layer.name
+            )));
+        }
         (e.written, e.left_out, e.skipped, table, unfit, e.null_numbers, moved, format_notes, dates)
     } else {
         let mut format_notes =
@@ -1110,11 +1293,12 @@ pub(crate) fn write_layer(
         // converted for the file when it is written there, so each is converted once.
         let (written, lonlat) = if let Some(room) = download {
             let (bytes, left_out, notes, lonlat) =
-                room.encode(path, |limit| rustgis_data::io::write_bytes_noted_within(ds, &ext, crs, path, limit))?;
+                room.encode(path, |limit| rustgis_data::io::write_bytes_noted_within(ds, &ext, crs, path, layout, limit))?;
             held = Some(std::sync::Arc::new(bytes));
             (PathWritten { left_out, table: None, notes, declaration_changes: DeclarationChanges::Unchanged }, lonlat)
         } else {
-            rustgis_data::io::write_path_placed(ds, Path::new(&path), crs, &gpkg).map_err(|e| super::exports::data_error(&e, path))?
+            rustgis_data::io::write_path_placed(ds, Path::new(&path), crs, &gpkg, layout)
+                .map_err(|e| super::exports::data_error(&e, path))?
         };
         lonlat_extent = Some(lonlat);
         let PathWritten { left_out, table, notes, declaration_changes: changes } = written;
@@ -1139,7 +1323,8 @@ pub(crate) fn write_layer(
         meta
     });
     let notes_ds = streamed_meta.as_ref().unwrap_or(ds);
-    let mut notes: rustgis_data::loss::Notes = rustgis_data::export_notes([(notes_ds, extent)], path, crs);
+    let zm_held = if parquet { layout.zm_held() } else { rustgis_data::ZmHeld::of(&ext) };
+    let mut notes: rustgis_data::loss::Notes = rustgis_data::export_notes_holding([(notes_ds, extent)], path, crs, zm_held);
     coalesce_read_zm(&mut notes, path, notes_ds, &unreadable);
     if stream_zm_noted && let Some(generic) = rustgis_data::zm_export_note([notes_ds], path) {
         notes.retain(|note| *note != generic);
@@ -1166,6 +1351,18 @@ pub(crate) fn write_layer(
     let mut said = rustgis_data::loss::Notes::new();
     said.extend(rustgis_data::io::left_out_note(path, &ext, left_out));
     said.extend(format_notes);
+    if row_order_kept {
+        said.push(Note::plain(format!(
+            "{path}: {}: the rows are in the layer's order, not reordered by location, as the definition query reads @row_number",
+            ds.name
+        )));
+    }
+    // A table without geometry is written as plain Parquet, which has no GeoParquet version.
+    if parquet && written_geometry == rustgis_data::GeometryType::None && parquet_given {
+        said.push(Note::plain(format!(
+            "{path}: the layer has no geometry, so it was written as plain Parquet: geoparquet, covering and spatialOrder don't apply"
+        )));
+    }
     if skipped > 0 {
         said.push(super::whole::unread_note(path, skipped));
     }
@@ -1190,16 +1387,15 @@ pub(crate) fn write_layer(
     let written_path = Some(path.to_string());
     let path = shown.to_string();
     let default = ds.name.clone();
-    let mut refused_notes =
-        table.iter().flat_map(|t| table_write_notes(&path, &gpkg, &default, t)).map(|note| note.english()).collect::<Vec<_>>();
+    let mut refused_notes = table.iter().flat_map(|t| table_refused_notes(&path, &gpkg, &default, t)).collect::<Notes>();
     let declaration_note = declaration_change_note(&path, None, &declaration_changes);
     refused_notes.extend(declaration_note.iter().map(NoticeText::english));
     if let Some(note) = null_numbers_note(&path, null_numbers) {
-        refused_notes.push(note.english());
+        refused_notes.push(Note::loss(LossCode::DroppedValue, note.english()));
     }
     let query_note = query_export_note(&path, &l.name, &query_report);
     if let Some(note) = &query_note {
-        refused_notes.push(note.english());
+        refused_notes.push(note.note());
     }
     let then: Option<super::exports::Then> = if table.is_some() || null_numbers > 0 || query_note.is_some() || declaration_note.is_some() {
         Some(Box::new(move |s: &mut Session, out: &mut Value| {
@@ -1239,8 +1435,8 @@ pub(crate) struct QueryExportNote {
 }
 
 impl QueryExportNote {
-    pub(crate) fn english(&self) -> String {
-        self.text.english()
+    pub(crate) fn note(&self) -> rustgis_data::loss::Note {
+        rustgis_data::loss::Note { loss: self.loss, text: self.text.english(), tally: None }
     }
 }
 
