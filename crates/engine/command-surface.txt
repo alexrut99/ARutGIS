@@ -32,6 +32,8 @@ bookmark.update name map?
 boundaries.add country level? name? text?
 boundaries.countries
 boundaries.thai source level name? text?
+building.library
+building.place model lon? lat? rotation? name?
 buildings.add3d source? heights? bbox? url? name? answer? features?
 cache.auto on?
 cache.cancel

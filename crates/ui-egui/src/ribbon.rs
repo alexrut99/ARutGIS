@@ -7013,6 +7013,7 @@ fn buildings_menu(ui: &mut Ui, app: &mut RustGisApp) {
             crate::buildings3d::start(app);
             ui.close();
         }
+        menu_item(ui, app, "polygon_layer", "Building Library…", "ui.dialog", json!({"name": "buildingLibrary"}));
         if busy {
             ui.horizontal(|ui| {
                 ui.spinner();

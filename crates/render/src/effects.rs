@@ -1396,8 +1396,11 @@ pub(crate) fn extrude_tilted_with_opacity(
     if shapes.is_empty() {
         return;
     }
-    // Far (up the screen) first.
-    shapes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Far first: up the screen, or behind what stands before it.
+    let blocks: Vec<crate::Block> = shapes.iter().map(|s| crate::Block { rings: &s.1, base: s.3, top: s.3 + s.4, depth: s.0 }).collect();
+    let Some(order) = crate::block_order(&cam, w, h, &blocks, &crate::cancel::requested) else { return };
+    drop(blocks);
+    let shapes: Vec<_> = order.into_iter().filter_map(|i| shapes.get_mut(i).map(std::mem::take)).collect();
     let at = |u: f64, v: f64, up: f64| cam.project_raised(u, v, up, w, h).map(|(x, y)| (x as f32 * ppp, y as f32 * ppp));
     let px = |p: (f64, f64)| (p.0 as f32 * ppp, p.1 as f32 * ppp);
     // Compute a tight clamped screen pixel box when an offscreen translucent buffer is needed so

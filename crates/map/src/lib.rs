@@ -4,6 +4,7 @@
 pub mod adapt;
 pub mod antimeridian;
 pub mod arcgis_style;
+pub mod building_models;
 pub mod camera;
 pub mod color;
 pub mod content;

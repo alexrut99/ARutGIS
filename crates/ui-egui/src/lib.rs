@@ -151,6 +151,7 @@ mod scriptcomplete;
 mod scriptfind;
 mod scriptwindow;
 pub use scriptfind::FindChords;
+mod buildinglibui;
 mod searchbox;
 mod serviceui;
 mod sessionlog;

@@ -102,6 +102,16 @@ layers (Style › Extrusion) stand up in perspective on a tilted map, as in MapL
 way they face and darker toward their foot, roofs at their height, with the labels of extruded
 features on their roofs. While a tilted map moves, the picture drawn last is laid over the ground
 and the extrusions and markers are moved with it, and the map is drawn again once it settles.
+
+**Building Library** (View › Scene › 3D Buildings) holds buildings modelled in 3D that come with the
+program. Place Where It Stands puts one at the real building's place and shows it; Place at the
+Map's Centre puts it anywhere else, turned by the degrees you give. A placed building is an ordinary
+polygon layer, a polygon for each piece with its material and heights, so it is styled, saved,
+exported and undone like any other. The models are made by eye, not surveyed: each says how true it
+is. `building.library` lists them and `building.place` places one
+(`{"model": "th-dgr-main", "lon": 100.5, "lat": 13.8, "rotation": 90}`). They stand on flat ground,
+not on the 3D terrain, and the globe draws them flat.
+
 `map.setBearing` sets the bearing (`{"bearing": 90}` puts east at the top; `{"by": 15}` turns it
 further), `map.setPitch` the pitch (`{"pitch": 60}`, or `{"by": 10}`), `map.resetNorth` faces north
 and looks straight down, and `map.goToXY` takes a `bearing` and a `pitch` too. Page layout map

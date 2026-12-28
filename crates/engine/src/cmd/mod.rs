@@ -2,6 +2,7 @@
 
 pub mod arcgis;
 pub(crate) mod block_model;
+pub mod building_models;
 pub mod catalogs;
 pub mod clipboard;
 pub(crate) mod clipboard_source;
@@ -178,6 +179,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(ee::commands());
     v.extend(nldi::commands());
     v.extend(time::commands());
+    v.extend(building_models::commands());
     v.extend(thai_sheets::commands());
     v
 }
