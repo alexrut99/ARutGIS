@@ -12431,8 +12431,7 @@ fn a_legend_takes_a_text_size() {
     let mark = s.notice_mark();
     s.run("layout.update", &json!({"element": id, "textSize": 9})).unwrap();
     assert_eq!(said(&s, mark), "");
-    // Added in a box too small for it: told whenever a text size is given, 9 included, as
-    // `"columns"` is; given nothing, it says nothing, as before.
+    // Added in a box too small for it: told, with a text size given (9 included) or none.
     for pt in [40, 9] {
         let mark = s.notice_mark();
         s.run("layout.addElement", &json!({"kind": "legend", "textSize": pt, "x": 10, "y": 10, "w": 5, "h": 5})).unwrap();
@@ -12440,9 +12439,9 @@ fn a_legend_takes_a_text_size() {
     }
     let mark = s.notice_mark();
     s.run("layout.addElement", &json!({"kind": "legend", "x": 10, "y": 10, "w": 5, "h": 5})).unwrap();
-    assert_eq!(said(&s, mark), "", "nothing given, nothing said");
-    // With a size of its own, a box made too small for it says so too, in one column; at the
-    // default size a resize says nothing, as before.
+    assert!(said(&s, mark).contains("are left out"), "no size given: {}", said(&s, mark));
+    // With a size of its own, a box made too small for it says so too, in one column, and so
+    // does one at the default size.
     s.run("layout.update", &json!({"element": id, "w": 150, "h": 150})).unwrap();
     s.run("layout.update", &json!({"element": id, "textSize": 40})).unwrap();
     let mark = s.notice_mark();
@@ -12450,8 +12449,9 @@ fn a_legend_takes_a_text_size() {
     assert!(said(&s, mark).contains("its last rows or the ends of long labels are left out"), "{}", said(&s, mark));
     s.run("layout.update", &json!({"element": id, "textSize": null, "w": 150, "h": 150})).unwrap();
     let mark = s.notice_mark();
+    s.run("layout.update", &json!({"element": id, "w": 5, "h": 5})).unwrap();
+    assert!(said(&s, mark).contains("are left out"), "at the default size: {}", said(&s, mark));
     s.run("layout.update", &json!({"element": id, "w": 40, "h": 40})).unwrap();
-    assert_eq!(said(&s, mark), "", "a default legend is told on a resize only in columns");
     // `null` columns or missing-value row changes nothing and says nothing; a `null` text size gives
     // 9 points back and is told, as a new size is.
     let mark = s.notice_mark();
