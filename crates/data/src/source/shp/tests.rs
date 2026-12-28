@@ -2040,7 +2040,13 @@ fn a_zipped_shapefile_unpacked_reads_as_unzipped_and_its_copy_goes_with_it() {
         let crate::io::ZipLayerRead::Streamed(streamed) = layers.remove(0) else { panic!("read whole") };
         assert_eq!(streamed.member, "../../evil/sq.shp");
         let dir = streamed.source.workspace_dir().unwrap().to_path_buf();
-        assert!(dir.starts_with(idx.join("zip-shp")), "{}", dir.display());
+        // The copy's folder is resolved on Unix (a symlinked temporary folder, as on macOS), as
+        // `cache::validate_directory` resolves it.
+        #[cfg(unix)]
+        let root = std::fs::canonicalize(idx.join("zip-shp")).unwrap();
+        #[cfg(not(unix))]
+        let root = idx.join("zip-shp");
+        assert!(dir.starts_with(&root), "{}", dir.display());
         assert!(!tmp.path().join("evil").exists());
         #[cfg(unix)]
         {
