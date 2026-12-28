@@ -282,6 +282,12 @@ pub fn wall_clock(utc: u64, offset: i32) -> u64 {
     utc.saturating_add_signed(i64::from(offset))
 }
 
+/// The computer's offset from UTC at `utc` (seconds since 1970), in seconds east: what the
+/// Illumination menu reads its times in, as [`local_now`] does the clock.
+pub fn clock_offset(utc: u64) -> i32 {
+    local_offset(utc)
+}
+
 /// The computer's offset from UTC at `utc`, in seconds east, daylight saving included. chrono's
 /// lookup of a moment always answers here: on Unix a zone it can't read is UTC, and the browser
 /// always gives one.

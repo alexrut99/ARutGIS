@@ -1181,7 +1181,7 @@ pub fn clip_near(pts: &[(f64, f64)], v_max: f64) -> Vec<(f64, f64)> {
 }
 
 /// The part of the segment a–b (ground px) no farther down the view than `v_max`.
-fn clip_segment(a: (f64, f64), b: (f64, f64), v_max: f64) -> Option<((f64, f64), (f64, f64))> {
+pub(crate) fn clip_segment(a: (f64, f64), b: (f64, f64), v_max: f64) -> Option<((f64, f64), (f64, f64))> {
     let at = |p: (f64, f64), q: (f64, f64)| {
         let t = (v_max - p.1) / (q.1 - p.1);
         (p.0 + (q.0 - p.0) * t, v_max)

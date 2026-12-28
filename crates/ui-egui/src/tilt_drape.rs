@@ -20,6 +20,7 @@ use egui::{Color32, Mesh, Painter, Rect, Shape, TextureFilter, TextureHandle, Te
 use rustgis_engine::geom::{Coord, Extent};
 use rustgis_engine::map::camera::{Band, FAR};
 use rustgis_engine::map::{Camera, Map};
+use rustgis_engine::render::sunlit::{self, Lit, Sun};
 use rustgis_engine::render::{self, ExtrudedShape, UprightMarker, View};
 
 use crate::globe_drape::DrapeKey;
@@ -53,6 +54,8 @@ struct Drape {
     relief: Option<(usize, Vec<Vec<f64>>)>,
     /// The extruded features, tessellated; shared with a worker building their mesh.
     shapes: Arc<Vec<ExtrudedShape>>,
+    /// What the sun of the map's hour does to them, with one set.
+    lit: Option<Arc<Lit>>,
     /// The point markers standing upright.
     markers: Vec<UprightMarker>,
     /// Which drape this is (counted up as each is shown): a mesh of its shapes says so.
@@ -205,6 +208,7 @@ struct Drawn {
     patches: Vec<render::TiltPatch>,
     relief: Option<(usize, Vec<Vec<f64>>)>,
     shapes: Vec<ExtrudedShape>,
+    lit: Option<Arc<Lit>>,
     markers: Vec<UprightMarker>,
     archives: render::ArchiveRevision,
     /// The mesh of its extruded features for the view it was drawn for (at the origin, in that
@@ -463,7 +467,7 @@ impl TiltDrape {
                 let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     #[cfg(test)]
                     tests::mesh_panics(panics.as_ref());
-                    extrusion_mesh(&drawn.shapes, rect, &view.camera, fog, stop, true)
+                    extrusion_mesh(&drawn.shapes, drawn.lit.as_deref(), rect, &view.camera, fog, stop, true)
                 }));
                 drawn.extruded = built.ok().flatten().map(|r| (rect, fog, r));
             }
@@ -535,13 +539,13 @@ impl TiltDrape {
                 (p.band, tex)
             })
             .collect();
-        let Drawn { key, ppp, camera, tiles, built, relief, shapes, markers, extruded, .. } = drawn;
+        let Drawn { key, ppp, camera, tiles, built, relief, shapes, lit, markers, extruded, .. } = drawn;
         self.serials += 1;
         let serial = self.serials;
         // Planned once a drape: it reads what the computer has free.
         let mesh_limit = rustgis_engine::data::memory::planned(MESH_FLOOR, usize::MAX, 1);
         let shapes = Arc::new(shapes);
-        self.drape = Some(Drape { key, ppp, res: camera.res, tiles, built, bands, relief, shapes, markers, serial, mesh_limit });
+        self.drape = Some(Drape { key, ppp, res: camera.res, tiles, built, bands, relief, shapes, lit, markers, serial, mesh_limit });
         if let Some((rect, fog, r)) = extruded {
             let of = MeshOf { serial, key, cam: camera, rect, fog };
             self.keep(Extruded { of, mesh: Arc::new(r.mesh), ground: Arc::new(r.ground), up: Arc::new(r.up), id: 0 });
@@ -796,7 +800,7 @@ impl TiltDrape {
         self.standing_in = false;
         let d = self.drape.as_ref()?;
         let of = MeshOf { serial: d.serial, key: d.key, cam: *cam, rect, fog };
-        let shapes = Arc::clone(&d.shapes);
+        let (shapes, lit) = (Arc::clone(&d.shapes), d.lit.clone());
         #[cfg(not(target_arch = "wasm32"))]
         self.take_mesh(&of);
         // The same view at another place on the screen (a drape's own mesh is built at the
@@ -812,13 +816,16 @@ impl TiltDrape {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.mesh_failed != Some(of.serial)
-            && self.extruded.as_ref().is_some_and(|e| e.of.serial == of.serial && e.of.fog == of.fog && moved_not_turned(&e.of, &of))
+            && self
+                .extruded
+                .as_ref()
+                .is_some_and(|e| e.of.serial == of.serial && e.of.fog == of.fog && moves_with(&e.of, &of, lit.is_some()))
         {
             // One build off the UI thread at a time; a drape being drawn comes with its own. One
             // that can't be started leaves the mesh to this frame. One running for a view since
             // left goes on: what it builds is placed as this one is, and stopping each for the
             // next would build none while the map moves.
-            if self.mesh_job.is_some() || self.busy() || self.slot.busy() || self.start_mesh(ctx, Arc::clone(&shapes), of) {
+            if self.mesh_job.is_some() || self.busy() || self.slot.busy() || self.start_mesh(ctx, Arc::clone(&shapes), lit.clone(), of) {
                 let last = self.extruded.as_ref()?;
                 self.standing_in = true;
                 let kept =
@@ -845,7 +852,7 @@ impl TiltDrape {
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
             tests::mesh_panics(self.mesh_panics.as_ref());
-            extrusion_mesh(&shapes, rect, cam, fog, &AtomicBool::new(false), placing)
+            extrusion_mesh(&shapes, lit.as_deref(), rect, cam, fog, &AtomicBool::new(false), placing)
         }));
         let Ok(built) = built else {
             self.mesh_broken = Some(of.serial);
@@ -899,9 +906,9 @@ impl TiltDrape {
     /// worker, waking `ctx` when it is done. False when no thread could be started; true too when
     /// another build took the process's slot first (a later frame starts it).
     #[cfg(not(target_arch = "wasm32"))]
-    fn start_mesh(&mut self, ctx: &egui::Context, shapes: Arc<Vec<ExtrudedShape>>, of: MeshOf) -> bool {
+    fn start_mesh(&mut self, ctx: &egui::Context, shapes: Arc<Vec<ExtrudedShape>>, lit: Option<Arc<Lit>>, of: MeshOf) -> bool {
         self.start_mesh_with(ctx, of, move |stop| {
-            extrusion_mesh(&shapes, of.rect, &of.cam, of.fog, stop, true).map(|r| Extruded {
+            extrusion_mesh(&shapes, lit.as_deref(), of.rect, &of.cam, of.fog, stop, true).map(|r| Extruded {
                 of,
                 mesh: Arc::new(r.mesh),
                 ground: Arc::new(r.ground),
@@ -1068,12 +1075,16 @@ impl Placeable {
 /// next look. The depth sort is one step without a look at `stop`.
 fn extrusion_mesh(
     shapes: &[ExtrudedShape],
+    lit: Option<&Lit>,
     rect: Rect,
     cam: &Camera,
     fog: rustgis_engine::map::Rgba,
     stop: &AtomicBool,
     placing: bool,
 ) -> Option<Placeable> {
+    if let Some(lit) = lit {
+        return sunlit_mesh(shapes, lit, rect, cam, fog, stop, placing);
+    }
     let stopped = |i: usize| i.is_multiple_of(STOP_EVERY) && stop.load(Ordering::Relaxed);
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     let pos = |p: (f64, f64)| pos2(rect.min.x + p.0 as f32, rect.min.y + p.1 as f32);
@@ -1160,6 +1171,61 @@ fn extrusion_mesh(
     Some(out)
 }
 
+/// How far (degrees) a view may turn from the one a mesh in the sun's light was built for and still
+/// show it while the next is built: its light and shadows stay with the ground, and the walls a
+/// turn this far brings round are in it. What stands in front of what is the last view's.
+const TURNED: f64 = 12.0;
+
+/// [`extrusion_mesh`] in the light of the map's hour, as the settled frame stands them up
+/// ([`sunlit::stand_up`]); their shadows are in the drape's own pictures.
+fn sunlit_mesh(
+    shapes: &[ExtrudedShape],
+    lit: &Lit,
+    rect: Rect,
+    cam: &Camera,
+    fog: rustgis_engine::map::Rgba,
+    stop: &AtomicBool,
+    placing: bool,
+) -> Option<Placeable> {
+    let (w, h) = (f64::from(rect.width()), f64::from(rect.height()));
+    let at = |u: f64, v: f64, up: f64| {
+        let (x, y) = cam.project_raised(u, v, up, w, h)?;
+        Some(pos2(rect.min.x + x as f32, rect.min.y + y as f32)).filter(|p| p.x.is_finite() && p.y.is_finite())
+    };
+    let mut out = Placeable { placing, ..Default::default() };
+    sunlit::stand_up(shapes, lit, cam, h, fog, 2.4, TURNED, &|| stop.load(Ordering::Relaxed), |face| match face {
+        sunlit::Face::Wall(q) | sunlit::Face::Window(q) => {
+            let [Some(a), Some(b), Some(c), Some(d)] = q.map(|c| at(c.ground.0, c.ground.1, c.up)) else { return };
+            let k = out.mesh.vertices.len() as u32;
+            for (p, c) in [a, b, c, d].into_iter().zip(q) {
+                out.vertex(p, c.ground, c.up, c32(c.color));
+            }
+            out.mesh.add_triangle(k, k + 1, k + 2);
+            out.mesh.add_triangle(k, k + 2, k + 3);
+        }
+        sunlit::Face::Roof { shape, up, color, .. } => {
+            let Some(s) = shapes.get(shape) else { return };
+            let v_max = cam.near_v(up, h);
+            for [a, b, c] in s.roof_indices.as_chunks::<3>().0 {
+                let ground = |p: &[f32; 2]| cam.ground_px(Coord::new(s.origin.x + f64::from(p[0]), s.origin.y + f64::from(p[1])));
+                let tri: Option<Vec<(f64, f64)>> = [a, b, c].iter().map(|&&k| s.roof.get(k as usize).map(ground)).collect();
+                let Some(tri) = tri else { continue };
+                out.fan(&render::clip_near(&tri, v_max), up, c32(color), at);
+            }
+        }
+    })?;
+    Some(out)
+}
+
+/// Whether `from`'s mesh can stand in for the view `to`: moved without turning
+/// ([`moved_not_turned`]), or, in the sun's light, turned by up to [`TURNED`] degrees.
+#[cfg(not(target_arch = "wasm32"))]
+fn moves_with(from: &MeshOf, to: &MeshOf, lit: bool) -> bool {
+    let turn = (to.cam.bearing - from.cam.bearing + 180.0).rem_euclid(360.0) - 180.0;
+    let unturned = MeshOf { cam: Camera { bearing: from.cam.bearing, ..to.cam }, ..*to };
+    moved_not_turned(from, if lit && turn.abs() <= TURNED { &unturned } else { to })
+}
+
 /// Whether the view `to` is the view `from` moved without turning: panned, zoomed or tilted, the
 /// same bearing and size on screen. Only then is a kept mesh placed (see [`place`]): the walls'
 /// light and the way shadows fall are fixed to the view's bearing, so they don't change with
@@ -1223,7 +1289,7 @@ fn draw(map: &mut Map, view: &View, max_side: u32, key: DrapeKey, tiles: u64, ti
     let cam = view.camera;
     let ppp = view.pixels_per_point as f32;
     let archives = render::archive_revisions([&*map]);
-    let patches = render::render_tilt_drape(map, view, MARGIN, max_side);
+    let mut patches = render::render_tilt_drape(map, view, MARGIN, max_side);
     // What its bands approximated, for the map view to say (Never silent): drawn on a worker.
     relay.hand_over();
     // One stopped part-way (let go: nobody shows it) goes no further.
@@ -1237,6 +1303,7 @@ fn draw(map: &mut Map, view: &View, max_side: u32, key: DrapeKey, tiles: u64, ti
             patches,
             relief: None,
             shapes: Vec::new(),
+            lit: None,
             markers: Vec::new(),
             archives,
             extruded: None,
@@ -1260,12 +1327,22 @@ fn draw(map: &mut Map, view: &View, max_side: u32, key: DrapeKey, tiles: u64, ti
             patches: Vec::new(),
             relief: None,
             shapes: Vec::new(),
+            lit: None,
             markers: Vec::new(),
             archives,
             extruded: None,
         };
     };
     let markers = render::upright_markers(map, &reach, MARGIN);
+    // With an hour set (a tilted view), the sun's shadows drawn on the ground's own pictures, and
+    // its light on the shapes: both stay with the ground as the view moves and turns.
+    let lit = Sun::of(map).filter(|_| cam.pitch != 0.0 && !shapes.is_empty()).and_then(|sun| {
+        let stop = &render::cancel::requested;
+        for p in &mut patches {
+            sunlit::shade_patch(p, &shapes, &sun, stop)?;
+        }
+        Lit::of(&shapes, sun, stop).map(Arc::new)
+    });
     // The ground's height under each vertex, read once.
     let relief = render::terrain::Ground::of(map, &cam).map(|g| {
         let n = TERRAIN_CELLS;
@@ -1284,7 +1361,7 @@ fn draw(map: &mut Map, view: &View, max_side: u32, key: DrapeKey, tiles: u64, ti
             .collect();
         (n, heights)
     });
-    Drawn { key, ppp, camera: cam, tiles, built: time, patches, relief, shapes, markers, archives, extruded: None }
+    Drawn { key, ppp, camera: cam, tiles, built: time, patches, relief, shapes, lit, markers, archives, extruded: None }
 }
 
 /// Adds a convex polygon (screen points, `None` where one couldn't be placed) to `mesh` as a fan
@@ -1904,6 +1981,7 @@ mod tests {
             patches: Vec::new(),
             relief: None,
             shapes: Vec::new(),
+            lit: None,
             markers: Vec::new(),
             archives: Default::default(),
             extruded: None,
@@ -1954,7 +2032,39 @@ mod tests {
     /// The mesh of the drape's shapes built at once for `cam` in `rect`.
     fn at_once(d: &TiltDrape, rect: Rect, cam: &Camera, fog: rustgis_engine::map::Rgba) -> Mesh {
         let shapes = d.drape.as_ref().map(|d| Arc::clone(&d.shapes)).expect("a drape");
-        extrusion_mesh(&shapes, rect, cam, fog, &AtomicBool::new(false), true).expect("not stopped").mesh
+        extrusion_mesh(&shapes, None, rect, cam, fog, &AtomicBool::new(false), true).expect("not stopped").mesh
+    }
+
+    /// In the light of an hour the shadows are the ground's, so a kept mesh follows a small turn
+    /// too, landing where the next one stands; a map with no hour set builds each turned view's.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_mesh_in_the_suns_light_stands_in_while_the_map_turns() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        for (hour, stands_in) in [(None, false), (Some(1_798_362_000.0), true)] {
+            let (mut m, _) = blocks(&ctx);
+            m.view.effects.sun_time = hour;
+            let mut d = TiltDrape::default();
+            assert!(d.prepare(&ctx, &mut m, DrapeKey::new(1, 0), 0, 800.0, 600.0, 1.0, 0.0));
+            assert_eq!(d.drape.as_ref().is_some_and(|d| d.lit.is_some()), hour.is_some());
+            let fog = render::tilt_sky(&m).1;
+            d.extrusions(&ctx, rect, &m.camera, fog).expect("the blocks stand up");
+            let mut cam = m.camera;
+            cam.bearing += 3.0;
+            let placed = d.extrusions(&ctx, rect, &cam, fog).expect("the turned view has them");
+            assert_eq!(d.standing_in(), stands_in, "{hour:?}");
+            if stands_in {
+                let (shapes, lit) = d.drape.as_ref().map(|d| (Arc::clone(&d.shapes), d.lit.clone())).expect("a drape");
+                let exact = extrusion_mesh(&shapes, lit.as_deref(), rect, &cam, fog, &AtomicBool::new(false), true).expect("not stopped");
+                assert!((placed.calc_bounds().center() - exact.mesh.calc_bounds().center()).length() < 1.0);
+                // Turned far, another's walls face the eye: it is built for that view.
+                cam.bearing += 90.0;
+                d.stop_mesh_job();
+                d.extrusions(&ctx, rect, &cam, fog).expect("built");
+                assert!(!d.standing_in());
+            }
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2242,7 +2352,7 @@ mod tests {
         assert!(d.mesh_job.is_none());
         // A build told to stop gives nothing.
         let shapes = d.drape.as_ref().map(|d| Arc::clone(&d.shapes)).expect("a drape");
-        assert!(extrusion_mesh(&shapes, rect, &m.camera, fog(), &AtomicBool::new(true), true).is_none());
+        assert!(extrusion_mesh(&shapes, None, rect, &m.camera, fog(), &AtomicBool::new(true), true).is_none());
     }
 
     /// Waits for the build holding the process's slot (a mesh job stopped) to end.

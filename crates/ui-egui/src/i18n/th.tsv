@@ -8338,3 +8338,9 @@ Zoom To Flagged Feature	ซูมไปที่ฟีเจอร์ที่�
 {n} other files weren't opened: open them again once you've answered about the control points.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องจุดควบคุมแล้ว
 {n} other files weren't opened: open them again once you've answered about the unsaved changes.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
 {tool} is still running: wait for it, or cancel it, before stopping recording.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อนหยุดการบันทึก
+The light of a day and time: on a tilted map, buildings cast the sun's shadows, and windows light up after dark.	แสงตามวันและเวลา บนแผนที่ที่เอียงอยู่ อาคารจะทอดเงาตามดวงอาทิตย์ และเปิดไฟหน้าต่างเมื่อมืด
+Morning	เช้า
+Noon	เที่ยง
+Evening	เย็น
+Night	กลางคืน
+Times are this computer's. Lit windows are made up, not data.	เวลาตามเครื่องนี้ ไฟหน้าต่างเป็นการจำลอง ไม่ใช่ข้อมูลจริง

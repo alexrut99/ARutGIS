@@ -2435,25 +2435,15 @@ fn view_tab(app: &mut RustGisApp, ui: &mut Ui) {
     let v = app.session.map().view.clone();
     group(ui, "Effects", |ui| {
         col(ui, |ui| {
-            let sun = v.effects.sun_time.is_some();
-            small_menu(ui, app, "brightness", "Illumination", "Day and night shading for a time.", move |ui, app| {
-                if ui.radio(!sun, tl!("Off")).clicked() {
-                    let _ = app.run("map.effects", json!({"sunTime": null}));
-                    ui.close();
-                }
-                if ui.button(tl!("Now")).clicked() {
-                    let _ = app.run("map.effects", json!({"sunTime": "now"}));
-                    ui.close();
-                }
-                let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-                let day = (now / 86_400.0).floor() * 86_400.0;
-                for (label, h) in [("06:00 UTC", 6.0), ("12:00 UTC", 12.0), ("18:00 UTC", 18.0), ("00:00 UTC", 0.0)] {
-                    if ui.button(label).clicked() {
-                        let _ = app.run("map.effects", json!({"sunTime": day + h * 3600.0}));
-                        ui.close();
-                    }
-                }
-            });
+            let sun = v.effects.sun_time;
+            small_form_menu(
+                ui,
+                app,
+                "brightness",
+                "Illumination",
+                "The light of a day and time: on a tilted map, buildings cast the sun's shadows, and windows light up after dark.",
+                move |ui, app| illumination_menu(ui, app, sun),
+            );
             let wx = v.effects.weather;
             small_menu(ui, app, "graticule", "Weather", "Haze, fog, rain or snow over the map.", move |ui, app| {
                 for (label, code, w) in [
@@ -6959,6 +6949,57 @@ fn language_menu(app: &mut RustGisApp, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// View › Effects › Illumination: no light but the map's own, now, or a day and a time of day read
+/// in this computer's time zone. A slider's change is drawn when it is let go: each is the whole
+/// map in another light.
+fn illumination_menu(ui: &mut Ui, app: &mut RustGisApp, sun: Option<f64>) {
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    // The clock's offset at that moment, so a time across a daylight saving change reads as it did.
+    let offset = |t: f64| f64::from(rustgis_engine::map::graphics::clock_offset(t.max(0.0) as u64));
+    let set = |app: &mut RustGisApp, wall: f64| {
+        let _ = app.run("map.effects", json!({"sunTime": wall - offset(wall - offset(wall))}));
+    };
+    ui.set_min_width(250.0);
+    if ui.radio(sun.is_none(), tl!("Off")).clicked() {
+        let _ = app.run("map.effects", json!({"sunTime": null}));
+    }
+    let shown = sun.filter(|t| t.is_finite()).unwrap_or(now);
+    let wall = shown + offset(shown);
+    let (day, second) = ((wall / 86_400.0).floor() * 86_400.0, wall.rem_euclid(86_400.0));
+    ui.horizontal(|ui| {
+        for (label, hour) in [("Morning", 8.0), ("Noon", 12.0), ("Evening", 17.0), ("Night", 20.0)] {
+            let on = sun.is_some() && (second - hour * 3600.0).abs() < 60.0;
+            if ui.selectable_label(on, tl!(label)).clicked() {
+                set(app, day + hour * 3600.0);
+            }
+        }
+        if ui.button(tl!("Now")).clicked() {
+            let _ = app.run("map.effects", json!({"sunTime": "now"}));
+        }
+    });
+    // What a slider under the pointer shows, until it is let go.
+    let held = ui.scope_id().with("illumination_minute");
+    let mut minute = ui.data(|d| d.get_temp::<f64>(held)).unwrap_or((second / 60.0).round());
+    ui.horizontal(|ui| {
+        let label = ui.label(tl!("Time"));
+        ui.spacing_mut().slider_width = 170.0;
+        let r = ui
+            .add(egui::Slider::new(&mut minute, 0.0..=1439.0).step_by(5.0).show_value(false).update_while_editing(false))
+            .labelled_by(label.id);
+        let m = minute.max(0.0) as u32;
+        ui.label(format!("{:02}:{:02}", m / 60, m % 60));
+        if r.dragged() {
+            ui.data_mut(|d| d.insert_temp(held, minute));
+        } else {
+            ui.data_mut(|d| d.remove::<f64>(held));
+        }
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            set(app, day + minute * 60.0);
+        }
+    });
+    ui.label(egui::RichText::new(tl!("Times are this computer's. Lit windows are made up, not data.")).small().weak());
 }
 
 /// View › Scene › 3D Buildings: the buildings where the map is, from OpenStreetMap or Overture

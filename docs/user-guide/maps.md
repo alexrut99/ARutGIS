@@ -1244,7 +1244,8 @@ suits a light page (on the Midnight basemap the space stays dark).
 </figure>
 
 The View tab adds effects drawn over the map: **Illumination** (day and night shading for a time,
-with twilight), **Weather** (haze, fog, rain, snow), **Visual Effect** (vignette, edges, the stars around the globe), **Camera
+with twilight; on a tilted map, 3D buildings cast the sun's shadows for that time and place, and
+made-up windows light up after dark), **Weather** (haze, fog, rain, snow), **Visual Effect** (vignette, edges, the stars around the globe), **Camera
 Effect** (tilt-shift blur, film grain) and **Postprocessing** (brightness, contrast, saturation,
 sepia). The **Color Vision** simulator shows the map as people with protanopia, deuteranopia,
 tritanopia or achromatopsia see it (on screen only; exports are untouched). **View › Display ›

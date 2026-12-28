@@ -114,7 +114,7 @@ fn mix(px: &mut PremultipliedColorU8, c: [u8; 3], t: f32) {
 }
 
 /// The day of the year (0-based, fractional) for days since 1970-01-01, from the civil calendar.
-fn day_of_year(days: f64) -> f64 {
+pub(crate) fn day_of_year(days: f64) -> f64 {
     // Days from 1970-01-01 to January 1 of a year (proleptic Gregorian).
     let jan1 = |y: i64| -> i64 {
         let y1 = y - 1;
