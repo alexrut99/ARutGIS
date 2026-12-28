@@ -27,6 +27,11 @@ const MAX_PIECES: usize = 64;
 /// The most cells a side of the grid of heights shadows are read off, and the smallest cell (metres).
 const GRID: usize = 1500;
 const CELL_M: f64 = 3.0;
+/// The cells a side of a block looked at as one when nothing in it is high enough to matter, and how
+/// many steps of [`STEP`] cells stay within the blocks round it.
+const BLOCK: usize = 8;
+const STEP: f64 = 0.8;
+const SKIP: u32 = 9;
 /// The lowest sun a shadow's length is taken from (degrees): lower, shadows would have no end.
 const LOWEST: f64 = 4.0;
 /// A storey's height and a window's bay (metres).
@@ -182,6 +187,8 @@ struct Heights {
     w: usize,
     h: usize,
     top: Vec<f32>,
+    /// The highest in each block of [`BLOCK`] cells a side and in the eight round it.
+    blocks: Vec<f32>,
     tallest: f64,
 }
 
@@ -198,11 +205,11 @@ impl Heights {
         let unit = if unit.is_finite() { unit } else { 1.0 };
         let cell = (CELL_M * unit).max((e.max_x - e.min_x).max(e.max_y - e.min_y) / GRID as f64);
         if e.is_empty() || !cell.is_finite() || cell <= 0.0 {
-            return Some(Heights { min: Coord::new(0.0, 0.0), cell: 1.0, w: 0, h: 0, top: Vec::new(), tallest: 0.0 });
+            return Some(Heights { min: Coord::new(0.0, 0.0), cell: 1.0, w: 0, h: 0, top: Vec::new(), blocks: Vec::new(), tallest: 0.0 });
         }
         let side = |d: f64| ((d / cell).ceil() as usize + 1).min(GRID + 2);
         let (w, h) = (side(e.max_x - e.min_x), side(e.max_y - e.min_y));
-        let mut g = Heights { min: Coord::new(e.min_x, e.min_y), cell, w, h, top: vec![0.0; w * h], tallest: 0.0 };
+        let mut g = Heights { min: Coord::new(e.min_x, e.min_y), cell, w, h, top: vec![0.0; w * h], blocks: Vec::new(), tallest: 0.0 };
         let mut cuts: Vec<f64> = Vec::new();
         for (i, s) in shapes.iter().enumerate().filter(|(_, s)| s.shadows) {
             if i % 512 == 0 && stop() {
@@ -242,7 +249,38 @@ impl Heights {
                 }
             }
         }
+        g.blocks = g.highest_round();
         Some(g)
+    }
+
+    /// The highest of each block and the eight round it.
+    fn highest_round(&self) -> Vec<f32> {
+        let (bw, bh) = (self.w.div_ceil(BLOCK), self.h.div_ceil(BLOCK));
+        let mut out = vec![0.0f32; bw * bh];
+        for (y, row) in self.top.chunks(self.w.max(1)).enumerate() {
+            for (x, cells) in row.chunks(BLOCK).enumerate() {
+                let high = cells.iter().copied().fold(0.0, f32::max);
+                let (by, bx) = (y / BLOCK, x);
+                for ny in by.saturating_sub(1)..=(by + 1).min(bh - 1) {
+                    for nx in bx.saturating_sub(1)..=(bx + 1).min(bw - 1) {
+                        if let Some(c) = out.get_mut(ny * bw + nx) {
+                            *c = c.max(high);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The highest within a block's length of `p`; the tallest of all off the grid.
+    fn round(&self, p: Coord) -> f64 {
+        let (x, y) = ((p.x - self.min.x) / self.cell, (p.y - self.min.y) / self.cell);
+        if x < 0.0 || y < 0.0 || x >= self.w as f64 || y >= self.h as f64 {
+            return self.tallest;
+        }
+        let at = y as usize / BLOCK * self.w.div_ceil(BLOCK) + x as usize / BLOCK;
+        self.blocks.get(at).copied().map_or(self.tallest, f64::from)
     }
 
     fn at(&self, p: Coord) -> f64 {
@@ -260,14 +298,25 @@ impl Heights {
         if reach <= 0.0 || self.tallest <= 0.0 || !p.is_finite() {
             return 0.0;
         }
-        let (mut high, mut d) = (0.0f64, from * self.cell);
+        let mut high = 0.0f64;
         // Past the grid nothing stands.
         let end = (self.w + self.h) as f64 * self.cell;
-        // Nothing stands higher than the tallest: past where its light passes over what is found
-        // already, nothing shades it more.
-        while d < end && self.tallest - d / reach > high {
-            high = high.max(self.at(Coord::new(p.x + sun.toward.0 * d, p.y + sun.toward.1 * d)) - d / reach);
-            d += self.cell * 0.8;
+        let mut k = 0u32;
+        loop {
+            let d = (from + f64::from(k) * STEP) * self.cell;
+            // Nothing stands higher than the tallest: past where its light passes over what is
+            // found already, nothing shades it more.
+            if d >= end || self.tallest - d / reach <= high {
+                break;
+            }
+            let q = Coord::new(p.x + sun.toward.0 * d, p.y + sun.toward.1 * d);
+            // Nor do the next steps, when all that stands near is too low for it.
+            if self.round(q) - d / reach <= high {
+                k += SKIP;
+                continue;
+            }
+            high = high.max(self.at(q) - d / reach);
+            k += 1;
         }
         high
     }
@@ -518,33 +567,50 @@ fn cast(
     let mut mask = Pixmap::new(pm.width(), pm.height())?;
     let (w, h) = (pm.width() as f32, pm.height() as f32);
     let black = paint(Rgba::new(0, 0, 0, 255), 1.0);
-    let mut fill = |pts: &[(f32, f32)]| {
-        let inside = |f: &dyn Fn(&(f32, f32)) -> bool| pts.iter().any(f);
-        if pts.len() < 3 || !(inside(&|p| p.0 >= 0.0) && inside(&|p| p.0 <= w) && inside(&|p| p.1 >= 0.0) && inside(&|p| p.1 <= h)) {
-            return;
-        }
-        if let Some(p) = path(pts) {
-            mask.fill_path(&p, &black, FillRule::Winding, Transform::identity(), None);
-        }
-    };
+    let mut all = PathBuilder::new();
     for (i, s) in shapes.iter().enumerate().filter(|(_, s)| s.shadows) {
         if i % 256 == 0 && stop() {
             return None;
         }
+        // Every piece the same way round, so where two overlap the winding never cancels.
+        let mut add = |pts: &[(f32, f32)]| {
+            let inside = |f: &dyn Fn(&(f32, f32)) -> bool| pts.iter().any(f);
+            if pts.len() < 3 || !(inside(&|p| p.0 >= 0.0) && inside(&|p| p.0 <= w) && inside(&|p| p.1 >= 0.0) && inside(&|p| p.1 <= h)) {
+                return;
+            }
+            let mut put = |p: &(f32, f32), first: bool| if first { all.move_to(p.0, p.1) } else { all.line_to(p.0, p.1) };
+            if turns(pts) >= 0.0 {
+                pts.iter().enumerate().for_each(|(i, p)| put(p, i == 0));
+            } else {
+                pts.iter().rev().enumerate().for_each(|(i, p)| put(p, i == 0));
+            }
+            all.close();
+        };
         let moved = |c: &Coord, up: f64| Coord::new(c.x - sun.toward.0 * up * reach, c.y - sun.toward.1 * up * reach);
         let (low, high) = (s.base_height.max(0.0), s.base_height.max(0.0) + s.height.max(0.0));
         if !high.is_finite() {
             continue;
         }
         for r in &s.rings {
+            let area: f64 = r.iter().enumerate().filter_map(|(k, a)| r.get((k + 1) % r.len()).map(|b| a.x * b.y - b.x * a.y)).sum();
             for (k, a) in r.iter().enumerate() {
                 let Some(b) = r.get((k + 1) % r.len()) else { continue };
-                fill(&at(&[moved(a, low), moved(b, low), moved(b, high), moved(a, high)]));
+                // What the walls toward the sun sweep, and the roof's own shadow at its end, are
+                // the whole shadow: a point the roof's leaves behind, it left through one of them.
+                let toward = (b.y - a.y) * sun.toward.0 - (b.x - a.x) * sun.toward.1;
+                if toward * area < 0.0 {
+                    continue;
+                }
+                add(&at(&[moved(a, low), moved(b, low), moved(b, high), moved(a, high)]));
             }
             let top: Vec<Coord> = r.iter().map(|c| moved(c, high)).collect();
-            fill(&at(&top));
+            add(&at(&top));
         }
     }
+    if let Some(p) = all.finish() {
+        mask.fill_path(&p, &black, FillRule::Winding, Transform::identity(), None);
+    }
+
     pm.draw_pixmap(0, 0, mask.as_ref(), &PixmapPaint { opacity: dark, ..PixmapPaint::default() }, Transform::identity(), None);
     Some(())
 }
@@ -557,6 +623,11 @@ pub fn shade_patch(patch: &mut crate::TiltPatch, shapes: &[ExtrudedShape], sun: 
     cast(&mut patch.pixmap, shapes, sun, stop, |pts| {
         pts.iter().map(|c| b.camera.to_screen(*c, b.width, b.height)).map(|(x, y)| ((x * kx) as f32, (y * ky) as f32)).collect()
     })
+}
+
+/// Twice the area `pts` go round, positive one way round and negative the other.
+fn turns(pts: &[(f32, f32)]) -> f32 {
+    pts.iter().enumerate().filter_map(|(k, a)| pts.get((k + 1) % pts.len()).map(|b| a.0 * b.1 - b.0 * a.1)).sum()
 }
 
 fn path(pts: &[(f32, f32)]) -> Option<tiny_skia::Path> {
@@ -704,6 +775,45 @@ mod tests {
         assert!(lit.shapes[1].0.iter().filter(|p| p.light > 0.0).all(|p| p.shade.iter().all(|s| *s == (0.0, 0.0))));
         let low = [block(0.0, 20.0, 10.0), block(40.0, 20.0, 100.0)];
         assert_eq!(Lit::of(&low, sun, &|| false).unwrap().shapes[0].1, 0.0, "a low roof is in its shadow");
+    }
+
+    /// Skipping blocks too low to matter finds the height that looking at every step does.
+    #[test]
+    fn a_shadow_looked_for_in_blocks_is_the_one_found_step_by_step() {
+        let shapes: Vec<_> = (0..40).map(|i| block(f64::from(i) * 37.0, 20.0, 5.0 + f64::from((i * 53) % 90))).collect();
+        let g = Heights::of(&shapes, &|| false).unwrap();
+        let mut shaded = 0;
+        for (toward, elevation) in [((1.0, 0.0), 12.0), ((-0.8, 0.6), 30.0), ((0.98, 0.199), 5.0)] {
+            let sun = Sun { toward, elevation };
+            for i in 0..600 {
+                let p = Coord::new(f64::from(i) * 2.5, f64::from(i % 20));
+                let mut every = 0.0f64;
+                for k in 0..4000 {
+                    let d = (1.5 + f64::from(k) * STEP) * g.cell;
+                    every = every.max(g.at(Coord::new(p.x + toward.0 * d, p.y + toward.1 * d)) - d / sun.reach());
+                }
+                assert_eq!(g.shadow(&sun, p, 1.5), every, "{sun:?} {p:?}");
+                shaded += usize::from(every > 0.0);
+            }
+        }
+        assert!(shaded > 300, "{shaded}");
+    }
+
+    /// Shadows that overlap lie on the ground once, whichever way round a footprint is drawn.
+    #[test]
+    fn overlapping_shadows_leave_no_gap_and_are_no_darker() {
+        let sun = Sun { toward: (1.0, 0.0), elevation: 45.0 };
+        let mut turned = block(50.0, 20.0, 40.0);
+        turned.rings.iter_mut().for_each(|r| r.reverse());
+        let mut pm = Pixmap::new(80, 20).unwrap();
+        pm.fill(tiny_skia::Color::WHITE);
+        cast(&mut pm, &[block(40.0, 20.0, 30.0), turned], &sun, &|| false, |pts| pts.iter().map(|c| (c.x as f32, c.y as f32)).collect())
+            .unwrap();
+        let at = |x: u32| pm.pixel(x, 10).unwrap().red();
+        assert_eq!(at(5), 255);
+        let dark = at(20);
+        assert!(dark < 200, "{dark}");
+        assert!((12..60).all(|x| at(x) == dark), "{:?}", (0..80).map(at).collect::<Vec<_>>());
     }
 
     #[test]
