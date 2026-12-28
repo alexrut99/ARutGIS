@@ -507,5 +507,6 @@ fn a_section_drawing_lands_on_a_map_of_its_own() {
     assert_eq!(s.project.maps.len(), maps + 1);
     let drawing = s.project.maps.iter().find(|m| m.projection == rustgis_map::Projection::Engineering).unwrap();
     let names: Vec<&str> = drawing.layers.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names.len(), 3, "{names:?}");
+    // The units, the lines between them, the grid and the wells.
+    assert_eq!(names.len(), 4, "{names:?}");
 }

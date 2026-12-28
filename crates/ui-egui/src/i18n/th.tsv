@@ -8364,6 +8364,8 @@ To Depth Field	ฟิลด์ความลึกสิ้นสุด
 The depth an interval ends at, in metres below the wellhead.	ความลึกที่ช่วงชั้นดินสิ้นสุด หน่วยเมตรจากปากบ่อ
 Unit Field	ฟิลด์ชื่อชั้น
 The interval's rock, soil or aquifer.	ชนิดหิน ดิน หรือชั้นน้ำบาดาลของช่วงนั้น
+Join Only Within Field	เชื่อมเฉพาะภายในฟิลด์
+A field of the logs, such as the aquifer, whose value two wells' units must share to be joined: a gravel of one aquifer is then never joined to a gravel of another. Left out, units are joined by their names alone.	ฟิลด์ในตารางบันทึก เช่น ชั้นน้ำบาดาล ที่ต้องมีค่าตรงกันทั้งสองบ่อจึงจะเชื่อมชั้นดินถึงกัน กรวดของชั้นน้ำหนึ่งจึงไม่ถูกเชื่อมกับกรวดของอีกชั้นน้ำ ถ้าไม่ใส่ จะเชื่อมตามชื่อชั้นอย่างเดียว
 Section Line	แนวเส้นตัด
 A line past the wells; each line makes a section. Only the selected lines when some are selected.	เส้นที่ลากผ่านบ่อ แต่ละเส้นได้หนึ่งภาพตัด ถ้าเลือกเส้นไว้ จะใช้เฉพาะเส้นที่เลือก
 Largest Distance (m)	ระยะห่างมากที่สุด (ม.)

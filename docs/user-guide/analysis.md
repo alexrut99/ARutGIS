@@ -3314,15 +3314,43 @@ coloured by its units, as the layer's symbology colours them.
 **Geologic Section** (`geologicSection`) takes the wells within `distance` metres of a section line,
 in order along it, and makes a panel for each unit between each two neighbours, straight from well
 to well. The units both wells show in the same order are joined (as much of the logs' thickness as
-can be, a longest common subsequence); a unit only one shows thins to nothing at the other. `STATUS`
-says how each panel was made: `correlated`, `pinches out`, or `inferred`, below the last unit the
-two wells share, where one of them often ends before the other. The panels are drawn from the logs
+can be, a longest common subsequence). A unit only one shows, between two they share, thins to
+nothing at the other. The section goes no further than the logs do, and `STATUS` says how each panel
+was made:
+
+| `STATUS` | What the logs say | How it is drawn |
+| --- | --- | --- |
+| `correlated` | both wells go through the unit | from well to well |
+| `partly logged` | both show it, but a log ends in it or has a gap next to it | from well to well, its base or top there where the log stops or starts |
+| `pinches out` | one well shows it and the other, logged there, doesn't | thinning to nothing at the other |
+| `not correlated` | the wells show different units, and share none below | from its own well to midway |
+| `no data` | the other well's log ends above it, or has a gap there | from its own well to midway |
+
+A panel that stops midway has no well at that end (`WELL_A` or `WELL_B` is empty). `TOP_LINE` and
+`BASE_LINE` say how sure its top and base are: `certain` (logged at both wells), `inferred` (not
+logged at one) or `questionable` (whether it goes on isn't known). The panels are drawn from the
+logs alone: a fault, a fold or a channel between two wells isn't in them, and a thin bed one log
+leaves out looks like one that pinches out, so a geologist should read a section before it is used.
+Add the layer to a 3D Scene as section panels.
+
+Rock names alone can join the wrong beds: a gravel of one aquifer to a gravel of the next, where one
+well ends early. With `logs_group`, a second field of the logs such as the aquifer, the groups are
+joined first and a unit only to the same unit of the same group. `GROUP` holds
+each panel's. Intervals with no group are joined only to each other,
+and the tool says how many there are.
+
+The panels are drawn from the logs
 alone: a fault, a fold or a channel between two wells isn't in them, so a geologist should read a
 section before it is used. Add the layer to a 3D Scene as section panels.
 
 **Section Drawing** (`sectionDrawing`) lays a section's panels out flat, distance across and height
 up, on a map of its own in metres, with the wells and a grid whose labels give true heights and
-distances. Heights are drawn `exaggeration` times as tall.
+distances. Heights are drawn `exaggeration` times as tall. The `_Contacts` layer holds the lines
+between the units as geologic sections usually show them: solid where both wells logged the contact,
+short dashes where it is inferred, and dashes that end at a `?` where it is questionable (turn on its
+labels by `LABEL`). The dashes and queries follow the FGDC standard for
+[geologic map symbols](https://ngmdb.usgs.gov/fgdc_gds/geolsymstd.php) (FGDC-STD-013-2006, section 4).
+Set the units' outline width to 0, so that their own solid edges don't show under the dashes.
 
 **Groundwater Flow** (`groundwaterFlow`) draws arrows down the slope of a raster of water levels
 (heights above sea level, as Ordinary Kriging makes from water levels in wells), with the hydraulic
@@ -3334,6 +3362,7 @@ recharge, pumping or time.
 ```json
 {"tool":"boreLines","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"UNIT","output":"Bores"}}
 {"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"UNIT","line":"Section line","distance":1000,"output":"Section"}}
+{"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"LITHOLOGY","logs_group":"AQUIFER","line":"Section line","distance":1000,"output":"Rock section"}}
 {"tool":"sectionDrawing","params":{"input":"Section"}}
 {"tool":"groundwaterFlow","params":{"input":"Water level","conductivity":20,"porosity":0.2}}
 ```

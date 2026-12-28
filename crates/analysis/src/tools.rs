@@ -1907,6 +1907,14 @@ pub static TOOLS: &[ToolSpec] = &[
                 help: "The interval's rock, soil or aquifer.",
             },
             P {
+                name: "logs_group",
+                label: "Join Only Within Field",
+                kind: K::Field,
+                required: false,
+                default: "",
+                help: "A field of the logs, such as the aquifer, whose value two wells' units must share to be joined: a gravel of one aquifer is then never joined to a gravel of another. Left out, units are joined by their names alone.",
+            },
+            P {
                 name: "line",
                 label: "Section Line",
                 kind: K::LineLayer,

@@ -18,10 +18,27 @@ const MAX_ARROWS: f64 = 250_000.0;
 /// The most lines of heights, and of distances, a drawing's grid has.
 const GRID_LINES: f64 = 12.0;
 
-/// How a panel of a section was drawn, as its STATUS says.
+/// How a panel of a section was drawn, as its STATUS says. Joined, with its top and base seen at both
+/// wells.
 const CORRELATED: &str = "correlated";
+/// Joined, but a log ends in it, or has a gap next to it, so its base or top there is only where
+/// the log stops or starts.
+const PARTLY_LOGGED: &str = "partly logged";
+/// Logged at one well and not found at the other, between units the two share.
 const PINCHES_OUT: &str = "pinches out";
+/// Logged at one well where the other has other units, and nothing below ties the two together.
+const NOT_CORRELATED: &str = "not correlated";
+/// Logged at one well where the other has no log: it ends above, or has a gap.
+const NO_DATA: &str = "no data";
+
+/// How sure a panel's top or base is, as TOP_LINE and BASE_LINE say, and how Section Drawing draws
+/// it: the usual signs of a geologic section, which the FGDC standard for geologic maps
+/// (FGDC-STD-013-2006, section 4) also uses. Logged at both wells: a solid line.
+const CERTAIN: &str = "certain";
+/// Not logged at one of the wells: short dashes.
 const INFERRED: &str = "inferred";
+/// Whether it goes on at all isn't known: short dashes that end at a question mark.
+const QUESTIONABLE: &str = "questionable";
 
 /// One interval of a well's log, depths in metres below the wellhead.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +46,8 @@ struct Interval {
     from: f64,
     to: f64,
     unit: String,
+    /// What the unit is joined within (its aquifer, say): empty where the log gives none.
+    group: String,
 }
 
 /// A well with its log.
@@ -46,6 +65,10 @@ struct Bores {
     bores: Vec<Bore>,
     /// Whether the wells gave the heights of their heads.
     levelled: bool,
+    /// Whether the logs gave the groups their units are joined within.
+    grouped: bool,
+    /// The intervals with no group, where the others have one.
+    ungrouped: usize,
     losses: Vec<LossMessage>,
 }
 
@@ -84,6 +107,7 @@ fn read_bores(inp: &dyn Inputs, p: &Json) -> Result<Bores, String> {
     let id = need(wells, "wells_id")?;
     let (top, water) = (optional_field(wells, p, "wells_top")?, optional_field(wells, p, "wells_water")?);
     let (log_id, from, to, unit) = (need(logs, "logs_id")?, need(logs, "logs_from")?, need(logs, "logs_to")?, need(logs, "logs_unit")?);
+    let group = optional_field(logs, p, "logs_group")?;
     let convert = wells.lonlat_conversion()?;
     let number = |ds: &Dataset, row: usize, f: usize| ds.value(row, f).as_f64().filter(|v| v.is_finite());
 
@@ -135,7 +159,8 @@ fn read_bores(inp: &dyn Inputs, p: &Json) -> Result<Bores, String> {
         let interval = (|| {
             let (a, b) = (number(logs, row, from)?, number(logs, row, to)?);
             let name = key(logs.value(row, unit))?;
-            (a >= 0.0 && b > a).then_some(Interval { from: a, to: b, unit: name })
+            let group = group.and_then(|f| key(logs.value(row, f))).unwrap_or_default();
+            (a >= 0.0 && b > a).then_some(Interval { from: a, to: b, unit: name, group })
         })();
         let (Some(id), Some(interval)) = (key(logs.value(row, log_id)), interval) else {
             unread += 1;
@@ -202,7 +227,8 @@ fn read_bores(inp: &dyn Inputs, p: &Json) -> Result<Bores, String> {
     );
     say(overlapping, LossCode::DroppedOverlap, "logged interval(s) overlap the one above them: each starts where that one ends".into());
     say(unlogged, LossCode::DroppedFeature, "well(s) have no logged interval: left out".into());
-    Ok(Bores { bores, levelled: top.is_some(), losses })
+    let ungrouped = if group.is_some() { bores.iter().flat_map(|b| &b.log).filter(|i| i.group.is_empty()).count() } else { 0 };
+    Ok(Bores { bores, levelled: top.is_some(), grouped: group.is_some(), ungrouped, losses })
 }
 
 /// What a run says of heights when the wells gave none.
@@ -214,7 +240,7 @@ fn heights_note(levelled: bool) -> Option<String> {
 /// Bore Lines: a point at its well for each logged interval, with its depths, heights, thickness
 /// and unit, for the 3D scene to stand up.
 pub(super) fn bore_lines(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
-    let Bores { bores, levelled, losses } = read_bores(inp, p)?;
+    let Bores { bores, levelled, losses, .. } = read_bores(inp, p)?;
     let field = Field::new;
     let mut out = Dataset::new(
         out_name(p, "Bore_Lines".into()),
@@ -260,53 +286,112 @@ pub(super) fn bore_lines(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, Strin
     Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
 }
 
-/// A stretch of a well for matching: heights above sea level, and its unit (`None` where the log
-/// has a gap).
+/// A stretch of a well for matching: heights above sea level, its unit and what that is joined
+/// within (`None` where the log has a gap).
 #[derive(Clone, Debug, PartialEq)]
 struct Stretch {
     top: f64,
     bottom: f64,
     unit: Option<String>,
+    group: Option<String>,
+    /// Whether the log ends, or breaks off, at its bottom, so its true base isn't known.
+    open: bool,
+    /// Whether the log has a gap right above it, so its true top isn't known.
+    capped: bool,
 }
 
-/// A well's log as stretches that meet from the head to the bottom: neighbours of one unit are
-/// one, and a gap in the log is a stretch with no unit.
+/// A well's log as stretches that meet from the head to the bottom: neighbours of one unit and
+/// group are one, and a gap in the log is a stretch with no unit, in a group only when the
+/// intervals above and below it are both of that group.
 fn stretches(b: &Bore) -> Vec<Stretch> {
     let mut out: Vec<Stretch> = Vec::new();
     let mut end = 0.0;
     for i in &b.log {
         if i.from - end > 1e-9 {
-            out.push(Stretch { top: b.top - end, bottom: b.top - i.from, unit: None });
+            if let Some(l) = out.last_mut() {
+                l.open = true;
+            }
+            let group = out.last().and_then(|l| l.group.clone()).filter(|g| *g == i.group);
+            out.push(Stretch { top: b.top - end, bottom: b.top - i.from, unit: None, group, open: false, capped: false });
         }
         end = i.to;
+        let capped = out.last().is_some_and(|l| l.unit.is_none());
         match out.last_mut() {
-            Some(l) if l.unit.as_deref() == Some(i.unit.as_str()) => l.bottom = b.top - i.to,
-            _ => out.push(Stretch { top: b.top - i.from, bottom: b.top - i.to, unit: Some(i.unit.clone()) }),
+            Some(l) if l.unit.as_deref() == Some(i.unit.as_str()) && l.group.as_deref() == Some(i.group.as_str()) => {
+                l.bottom = b.top - i.to;
+            }
+            _ => out.push(Stretch {
+                top: b.top - i.from,
+                bottom: b.top - i.to,
+                unit: Some(i.unit.clone()),
+                group: Some(i.group.clone()),
+                open: false,
+                capped,
+            }),
         }
+    }
+    if let Some(l) = out.last_mut() {
+        l.open = true;
     }
     out
 }
 
-/// A panel between two wells: a unit's top and bottom at each.
+/// Which part of the ground between two wells a panel takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reach {
+    /// All of it.
+    Across,
+    /// From the first well to midway.
+    FromA,
+    /// From midway to the second well.
+    FromB,
+}
+
+/// A panel between two wells: a unit's top and bottom at each end, an end being a well or midway.
 #[derive(Debug, PartialEq)]
 struct Panel {
     unit: String,
+    group: String,
     a: (f64, f64),
     b: (f64, f64),
+    reach: Reach,
     status: &'static str,
+    /// How sure its top and its base are.
+    lines: (&'static str, &'static str),
 }
 
-/// Joins two wells' logs, unit by unit from the top down. The units found in both, in the same
-/// order, are matched so that as much of the logs' thickness as can be is (a longest common
-/// subsequence, weighted by thickness); a unit found in one thins to nothing at the other, at the
-/// depth between the matched units round it. Together the panels fill the ground between the two
-/// wells with no gap and no overlap. Below the last match, where the wells no longer agree or one
-/// has ended, a panel is inferred.
-fn correlate(a: &[Stretch], b: &[Stretch]) -> Vec<Panel> {
+/// How a stretch of one well, or one of each, runs between the two: which they are, and its top
+/// and bottom at each end.
+struct Join {
+    i: Option<usize>,
+    j: Option<usize>,
+    a: (f64, f64),
+    b: (f64, f64),
+    reach: Reach,
+    status: &'static str,
+    /// How sure its top and its base are.
+    lines: (&'static str, &'static str),
+}
+
+/// The stretches of two wells to join, or some of them, with the heights they start at and, where
+/// the ground below is joined too, the heights they end at.
+struct Span<'a> {
+    a: &'a [Stretch],
+    b: &'a [Stretch],
+    top: (f64, f64),
+    base: (f64, f64),
+    /// Whether each log goes on below, so that what it doesn't show above `base` isn't there.
+    through: (bool, bool),
+}
+
+/// The stretches found in both wells, in the same order, matched so that as much of the logs'
+/// thickness as can be is (a longest common subsequence, weighted by thickness). A gap matches
+/// nothing.
+fn matches(a: &[Stretch], b: &[Stretch]) -> Vec<(usize, usize)> {
     let (n, m) = (a.len(), b.len());
     let score = |x: &Stretch, y: &Stretch| {
         // A match is worth something of itself, so one of two thin beds isn't passed over.
-        (x.unit == y.unit).then(|| 1.0 + (x.top - x.bottom).min(y.top - y.bottom))
+        (x.unit.is_some() && x.unit == y.unit).then(|| 1.0 + (x.top - x.bottom).min(y.top - y.bottom))
     };
     // best[i][j]: the most that a's stretches from i and b's from j can match.
     let mut best = vec![0.0f64; (n + 1) * (m + 1)];
@@ -318,38 +403,184 @@ fn correlate(a: &[Stretch], b: &[Stretch]) -> Vec<Panel> {
         }
     }
     let (mut i, mut j) = (0, 0);
-    // Where the last panel ended at each well.
-    let mut za = a.first().map_or(0.0, |x| x.top);
-    let mut zb = b.first().map_or(0.0, |x| x.top);
     let mut out = Vec::new();
-    while i < n || j < m {
+    while let (Some(x), Some(y)) = (a.get(i), b.get(j)) {
         let left = best[at(i, j)];
-        let single = if left > 0.0 { PINCHES_OUT } else { INFERRED };
-        match (a.get(i), b.get(j)) {
-            (Some(x), Some(y)) if score(x, y).is_some_and(|s| s + best[at(i + 1, j + 1)] >= left - 1e-9) => {
-                (za, zb) = (x.bottom, y.bottom);
-                if let Some(unit) = &x.unit {
-                    out.push(Panel { unit: unit.clone(), a: (x.top, x.bottom), b: (y.top, y.bottom), status: CORRELATED });
-                }
-                i += 1;
-                j += 1;
+        if score(x, y).is_some_and(|s| s + best[at(i + 1, j + 1)] >= left - 1e-9) {
+            out.push((i, j));
+            i += 1;
+            j += 1;
+        } else if best[at(i + 1, j)] >= left - 1e-9 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Where a height between `from`'s two lies between `to`'s two.
+fn carried(z: f64, from: (f64, f64), to: (f64, f64)) -> f64 {
+    let thick = from.0 - from.1;
+    if thick > 0.0 { to.0 + (to.1 - to.0) * ((from.0 - z) / thick).clamp(0.0, 1.0) } else { to.0 }
+}
+
+/// Joins two wells' stretches from the top down, going no further than the logs do. A stretch
+/// found in both runs across. One found in a single well between two that are joined thins to
+/// nothing at the other, at the depth between them, unless the other's log has a gap there. There,
+/// and below the last match, where one log has ended or the two no longer agree, a stretch is
+/// drawn from its own well to midway only, and what lies beyond is left open. No two joins overlap.
+fn joins(span: &Span) -> Vec<Join> {
+    let Span { a, b, top, base, through } = *span;
+    let mut out = Vec::new();
+    let (mut i, mut j, mut z) = (0, 0, top);
+    let found = matches(a, b);
+    for next in found.iter().map(|m| Some(*m)).chain([None]) {
+        let (ie, je) = next.unwrap_or((a.len(), b.len()));
+        let (ra, rb) = (a.get(i..ie).unwrap_or_default(), b.get(j..je).unwrap_or_default());
+        let below = match next.and_then(|(i, j)| Some((a.get(i)?.top, b.get(j)?.top))) {
+            Some(z) => Some(z),
+            // One log ended here. What only the other shows is known to be missing from a log that
+            // goes on, and only then.
+            None if through == (true, true) || (through.0 && ra.is_empty()) || (through.1 && rb.is_empty()) => Some(base),
+            None => None,
+        };
+        unmatched(&mut out, (i, ra), (j, rb), z, below);
+        let Some((x, y)) = next.and_then(|(i, j)| Some((a.get(i)?, b.get(j)?))) else { break };
+        let line = |unseen: bool| if unseen { INFERRED } else { CERTAIN };
+        let lines = (line(x.capped || y.capped), line(x.open || y.open));
+        let status = if lines == (CERTAIN, CERTAIN) { CORRELATED } else { PARTLY_LOGGED };
+        out.push(Join { i: Some(ie), j: Some(je), a: (x.top, x.bottom), b: (y.top, y.bottom), reach: Reach::Across, status, lines });
+        (i, j, z) = (ie + 1, je + 1, (x.bottom, y.bottom));
+    }
+    out
+}
+
+/// Joins the stretches of a run in which the two wells share nothing, from the heights `z` down to
+/// `below` (`None`: nothing under them is joined). Each run comes with its first stretch's index.
+fn unmatched(out: &mut Vec<Join>, (i, a): (usize, &[Stretch]), (j, b): (usize, &[Stretch]), z: (f64, f64), below: Option<(f64, f64)>) {
+    let gap = |v: &[Stretch]| v.iter().any(|s| s.unit.is_none());
+    let rock = |v: &[Stretch]| v.iter().any(|s| s.unit.is_some());
+    let mid = |z: (f64, f64)| (z.0 + z.1) / 2.0;
+    // At the other end: between these heights, or as far down as it is at its own well.
+    let (ends_a, ends_b, status) = match below {
+        Some(d) if (gap(a) && rock(b)) || (gap(b) && rock(a)) => ((mid(z), mid(d)), (mid(z), mid(d)), Some(NO_DATA)),
+        Some(d) => {
+            for (k, s) in a.iter().enumerate() {
+                out.push(Join {
+                    i: Some(i + k),
+                    j: None,
+                    a: (s.top, s.bottom),
+                    b: (z.1, z.1),
+                    reach: Reach::Across,
+                    status: PINCHES_OUT,
+                    lines: (INFERRED, INFERRED),
+                });
             }
-            (Some(x), _) if j >= m || best[at(i + 1, j)] >= left - 1e-9 => {
-                za = x.bottom;
-                if let Some(unit) = &x.unit {
-                    out.push(Panel { unit: unit.clone(), a: (x.top, x.bottom), b: (zb, zb), status: single });
-                }
-                i += 1;
+            for (k, s) in b.iter().enumerate() {
+                out.push(Join {
+                    i: None,
+                    j: Some(j + k),
+                    a: (d.0, d.0),
+                    b: (s.top, s.bottom),
+                    reach: Reach::Across,
+                    status: PINCHES_OUT,
+                    lines: (INFERRED, INFERRED),
+                });
             }
-            (_, Some(y)) => {
-                zb = y.bottom;
-                if let Some(unit) = &y.unit {
-                    out.push(Panel { unit: unit.clone(), a: (za, za), b: (y.top, y.bottom), status: single });
-                }
-                j += 1;
+            return;
+        }
+        None => {
+            let foot = |v: &[Stretch], z: f64| v.last().map_or(z, |s| s.bottom);
+            let fall = |z: f64, bottom: f64, m: f64| (m, m - (z - bottom));
+            (fall(z.0, foot(a, z.0), mid(z)), fall(z.1, foot(b, z.1), mid(z)), None)
+        }
+    };
+    let own = |v: &[Stretch], z: f64, d: Option<f64>| (z, d.unwrap_or_else(|| v.last().map_or(z, |s| s.bottom)));
+    let (own_a, own_b) = (own(a, z.0, below.map(|d| d.0)), own(b, z.1, below.map(|d| d.1)));
+    // Below the last match the other log says something only where it goes on, without a gap.
+    let says = |s: &Stretch, other: &[Stretch]| {
+        status.unwrap_or(match other.last() {
+            Some(l) if !gap(other) && s.top > l.bottom + 1e-9 => NOT_CORRELATED,
+            _ => NO_DATA,
+        })
+    };
+    for (k, s) in a.iter().enumerate() {
+        let far = (carried(s.top, own_a, ends_a), carried(s.bottom, own_a, ends_a));
+        out.push(Join {
+            i: Some(i + k),
+            j: None,
+            a: (s.top, s.bottom),
+            b: far,
+            reach: Reach::FromA,
+            status: says(s, b),
+            lines: (QUESTIONABLE, QUESTIONABLE),
+        });
+    }
+    for (k, s) in b.iter().enumerate() {
+        let far = (carried(s.top, own_b, ends_b), carried(s.bottom, own_b, ends_b));
+        out.push(Join {
+            i: None,
+            j: Some(j + k),
+            a: far,
+            b: (s.top, s.bottom),
+            reach: Reach::FromB,
+            status: says(s, a),
+            lines: (QUESTIONABLE, QUESTIONABLE),
+        });
+    }
+}
+
+/// The stretches of one group next to each other as one stretch, whose unit is the group, with
+/// which stretches they are.
+fn groups(log: &[Stretch]) -> (Vec<Stretch>, Vec<&[Stretch]>) {
+    log.chunk_by(|x, y| x.group == y.group)
+        .filter_map(|run| {
+            let (first, last) = (run.first()?, run.last()?);
+            Some((
+                Stretch {
+                    top: first.top,
+                    bottom: last.bottom,
+                    unit: first.group.clone(),
+                    group: None,
+                    open: last.open,
+                    capped: first.capped,
+                },
+                run,
+            ))
+        })
+        .unzip()
+}
+
+/// Joins two wells' logs into panels, a unit only to the same unit of the same group: the groups
+/// are joined first, then the units inside each. Logs with no groups are one group throughout.
+fn correlate(a: &[Stretch], b: &[Stretch]) -> Vec<Panel> {
+    let ((ga, runs_a), (gb, runs_b)) = (groups(a), groups(b));
+    let top = |s: &[Stretch]| s.first().map_or(0.0, |x| x.top);
+    let mut out = Vec::new();
+    let mut push = |s: Option<&Stretch>, a, b, reach, status, lines| {
+        if let Some(s) = s
+            && let Some(unit) = s.unit.clone()
+        {
+            out.push(Panel { unit, group: s.group.clone().unwrap_or_default(), a, b, reach, status, lines });
+        }
+    };
+    for g in joins(&Span { a: &ga, b: &gb, top: (top(a), top(b)), base: (0.0, 0.0), through: (false, false) }) {
+        let ra = g.i.and_then(|i| runs_a.get(i)).copied().unwrap_or_default();
+        let rb = g.j.and_then(|j| runs_b.get(j)).copied().unwrap_or_default();
+        if g.i.is_some() && g.j.is_some() {
+            let through = |i: Option<usize>, v: &[Stretch]| i.and_then(|i| v.get(i)).is_some_and(|s| !s.open);
+            let through = (through(g.i, &ga), through(g.j, &gb));
+            for v in joins(&Span { a: ra, b: rb, top: (g.a.0, g.b.0), base: (g.a.1, g.b.1), through }) {
+                push(v.i.and_then(|i| ra.get(i)).or_else(|| v.j.and_then(|j| rb.get(j))), v.a, v.b, v.reach, v.status, v.lines);
             }
-            // Not reached: one of the arms above takes every other case.
-            _ => break,
+        } else {
+            for s in ra {
+                push(Some(s), (s.top, s.bottom), (carried(s.top, g.a, g.b), carried(s.bottom, g.a, g.b)), g.reach, g.status, g.lines);
+            }
+            for s in rb {
+                push(Some(s), (carried(s.top, g.b, g.a), carried(s.bottom, g.b, g.a)), (s.top, s.bottom), g.reach, g.status, g.lines);
+            }
         }
     }
     out
@@ -378,7 +609,7 @@ fn along(line: &[Coord], at: Coord) -> Option<(f64, f64)> {
 }
 
 /// A section's panels as a layer holds them: the fields Section Drawing and the 3D scene read.
-const PANEL_FIELDS: [(&str, FieldType); 13] = [
+const PANEL_FIELDS: [(&str, FieldType); 15] = [
     ("SECTION", FieldType::Integer),
     ("UNIT", FieldType::Text),
     ("STATUS", FieldType::Text),
@@ -392,12 +623,17 @@ const PANEL_FIELDS: [(&str, FieldType); 13] = [
     ("BOT_B", FieldType::Double),
     ("THICK_A", FieldType::Double),
     ("THICK_B", FieldType::Double),
+    ("TOP_LINE", FieldType::Text),
+    ("BASE_LINE", FieldType::Text),
 ];
+
+/// The field that holds a panel's group, on a section joined within groups.
+const GROUP_FIELD: &str = "GROUP";
 
 /// Geologic Section: the wells near each section line, in order along it, and between each two of
 /// them a panel for each unit.
 pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
-    let Bores { bores, levelled, mut losses } = read_bores(inp, p)?;
+    let Bores { bores, levelled, grouped, ungrouped, mut losses } = read_bores(inp, p)?;
     let lines = input(inp, p, "line")?;
     if lines.geometry_type != GeometryType::Polyline {
         return Err(format!("'{}' isn't a line layer: draw the section as a line past the wells", lines.name));
@@ -410,11 +646,11 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     let mut out = Dataset::new(
         out_name(p, "Geologic_Section".into()),
         GeometryType::Polyline,
-        PANEL_FIELDS.iter().map(|(n, t)| Field::new(*n, *t)).collect(),
+        PANEL_FIELDS.iter().copied().chain(grouped.then_some((GROUP_FIELD, FieldType::Text))).map(|(n, t)| Field::new(n, t)).collect(),
     );
     let picked = rows(inp, p, "line", lines);
     let logs: Vec<Vec<Stretch>> = bores.iter().map(stretches).collect();
-    let (mut drawn, mut inferred, mut short, mut together) = (0i64, 0usize, 0usize, 0usize);
+    let (mut drawn, mut half, mut unseen, mut short, mut together) = (0i64, 0usize, 0usize, 0usize, 0usize);
     let mut used: HashSet<usize> = HashSet::new();
     crate::control::begin(picked.len());
     for (done, &row) in picked.iter().enumerate() {
@@ -455,26 +691,36 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
                     together += 1;
                     continue;
                 }
+                let mid = Coord::new((a.at.x + b.at.x) / 2.0, (a.at.y + b.at.y) / 2.0);
                 for panel in correlate(la, lb) {
-                    inferred += usize::from(panel.status == INFERRED);
-                    out.push_next(
-                        Some(Geometry::Line(vec![vec![a.at, b.at]])),
-                        vec![
-                            Value::Int(drawn),
-                            Value::Text(panel.unit),
-                            Value::Text(panel.status.into()),
-                            Value::Text(a.id.clone()),
-                            Value::Text(b.id.clone()),
-                            Value::Float(run),
-                            Value::Float(run + len),
-                            Value::Float(panel.a.0),
-                            Value::Float(panel.a.1),
-                            Value::Float(panel.b.0),
-                            Value::Float(panel.b.1),
-                            Value::Float(panel.a.0 - panel.a.1),
-                            Value::Float(panel.b.0 - panel.b.1),
-                        ],
-                    );
+                    half += usize::from(panel.reach != Reach::Across);
+                    unseen += usize::from(panel.status == PARTLY_LOGGED);
+                    // An end midway has no well and no thickness seen.
+                    let (from, to) = (panel.reach != Reach::FromB, panel.reach != Reach::FromA);
+                    let well = |b: &Bore, seen: bool| if seen { Value::Text(b.id.clone()) } else { Value::Null };
+                    let thick = |z: (f64, f64), seen: bool| if seen { Value::Float(z.0 - z.1) } else { Value::Null };
+                    let mut attrs = vec![
+                        Value::Int(drawn),
+                        Value::Text(panel.unit),
+                        Value::Text(panel.status.into()),
+                        well(a, from),
+                        well(b, to),
+                        Value::Float(if from { run } else { run + len / 2.0 }),
+                        Value::Float(if to { run + len } else { run + len / 2.0 }),
+                        Value::Float(panel.a.0),
+                        Value::Float(panel.a.1),
+                        Value::Float(panel.b.0),
+                        Value::Float(panel.b.1),
+                        thick(panel.a, from),
+                        thick(panel.b, to),
+                        Value::Text(panel.lines.0.into()),
+                        Value::Text(panel.lines.1.into()),
+                    ];
+                    if grouped {
+                        attrs.push(if panel.group.is_empty() { Value::Null } else { Value::Text(panel.group) });
+                    }
+                    let ends = vec![if from { a.at } else { mid }, if to { b.at } else { mid }];
+                    out.push_next(Some(Geometry::Line(vec![ends])), attrs);
                 }
                 run += len;
             }
@@ -492,9 +738,26 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         out.features.len(),
         used.len()
     )];
-    if inferred > 0 {
+    if half > 0 {
         messages.push(format!(
-            "{inferred} panel(s) are inferred (STATUS): below the last unit two neighbouring wells share, a unit is drawn thinning to nothing at the well that doesn't show it"
+            "{half} panel(s) stop midway (STATUS '{NO_DATA}' or '{NOT_CORRELATED}'): the next well's log ends above them, has a gap there or shows other units, so the logs don't say how far they go"
+        ));
+    }
+    if unseen > 0 {
+        messages.push(format!(
+            "{unseen} panel(s) have STATUS '{PARTLY_LOGGED}': a log ends in the unit or has a gap next to it, so its base or top is drawn where the log stops or starts, not where the unit does"
+        ));
+    }
+    if grouped {
+        messages.push(format!(
+            "Units are joined only within the same '{}', which GROUP holds: one found under two of them is not joined across",
+            s(p, "logs_group").trim()
+        ));
+    }
+    if ungrouped > 0 {
+        messages.push(format!(
+            "{ungrouped} logged interval(s) have nothing in '{}': they are joined only to each other",
+            s(p, "logs_group").trim()
         ));
     }
     messages.extend(heights_note(levelled));
@@ -517,6 +780,17 @@ fn round_up(v: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].into_iter().map(|k| k * ten).find(|r| *r >= v * (1.0 - 1e-9)).unwrap_or(ten * 10.0)
 }
 
+/// A line as dashes of about `dash`, half as far apart, one at each of its ends. They are drawn
+/// in the line itself, so they show however the layer is styled and wherever it is exported.
+fn dashes(from: Coord, to: Coord, dash: f64) -> Vec<Vec<Coord>> {
+    let len = (to.x - from.x).hypot(to.y - from.y);
+    // n dashes and the n - 1 gaps between them.
+    let n = ((len / dash + 0.5) / 1.5).round().clamp(1.0, 1_000.0);
+    let step = 1.5 / (1.5 * n - 0.5);
+    let at = |t: f64| Coord::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+    (0..n as usize).map(|k| vec![at(k as f64 * step), at((k as f64 * step + step / 1.5).min(1.0))]).collect()
+}
+
 /// Section Drawing: a geologic section's panels laid flat, distance across and height up, as a
 /// drawing in metres of its own (no place on the globe), with its wells and a grid of heights and
 /// distances.
@@ -526,7 +800,8 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     for (slot, (name, _)) in cols.iter_mut().zip(PANEL_FIELDS) {
         *slot = ds.field_index(name).ok_or_else(|| format!("'{}' has no field {name}: give a layer Geologic Section made", ds.name))?;
     }
-    let [section, unit, status, well_a, well_b, dist_a, dist_b, top_a, bot_a, top_b, bot_b, _, _] = cols;
+    let [section, unit, status, well_a, well_b, dist_a, dist_b, top_a, bot_a, top_b, bot_b, _, _, top_line, base_line] = cols;
+    let group = ds.field_index(GROUP_FIELD);
     let asked = num(p, "exaggeration").unwrap_or(0.0);
     if !(0.0..=1_000.0).contains(&asked) {
         return Err("exaggeration is 0 (worked out) to 1000".into());
@@ -594,17 +869,15 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         (d.held_in, d.crs) = (Crs::Engineering, Some(Crs::Engineering));
         d
     };
-    let mut units = layer(
-        "",
-        GeometryType::Polygon,
-        &[
-            ("SECTION", FieldType::Integer),
-            ("UNIT", FieldType::Text),
-            ("STATUS", FieldType::Text),
-            ("WELL_A", FieldType::Text),
-            ("WELL_B", FieldType::Text),
-        ],
-    );
+    let mut fields = vec![
+        ("SECTION", FieldType::Integer),
+        ("UNIT", FieldType::Text),
+        ("STATUS", FieldType::Text),
+        ("WELL_A", FieldType::Text),
+        ("WELL_B", FieldType::Text),
+    ];
+    fields.extend(group.map(|_| (GROUP_FIELD, FieldType::Text)));
+    let mut units = layer("", GeometryType::Polygon, &fields);
     let mut wells = layer(
         "_Wells",
         GeometryType::Polyline,
@@ -620,9 +893,23 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         layer("_Grid", GeometryType::Polyline, &[("KIND", FieldType::Text), ("VALUE", FieldType::Double), ("LABEL", FieldType::Text)]);
     // A well by its section and how far along it is (millimetres): its ID, highest and lowest.
     let mut sticks: BTreeMap<(i64, i64), (String, f64, f64)> = BTreeMap::new();
+    // The panels' tops and bases, by their section and ends (millimetres), each with how sure it is:
+    // two panels share the line between them, and what the surer one says of it holds.
+    let mut contacts: BTreeMap<(i64, [i64; 4]), (u8, bool)> = BTreeMap::new();
+    let mm = |v: f64| (v * 1_000.0).round() as i64;
     for (i, f) in flats.iter().enumerate() {
         if i % 256 == 0 {
             crate::control::check()?;
+        }
+        for (z, line) in [((f.a[0], f.b[0]), top_line), ((f.a[1], f.b[1]), base_line)] {
+            let sure = match ds.value(f.row, line).as_str() {
+                Some(CERTAIN) => 0,
+                Some(QUESTIONABLE) => 2,
+                _ => 1,
+            };
+            let from_b = key(ds.value(f.row, well_a)).is_none();
+            let e = contacts.entry((f.section, [mm(f.x[0]), mm(z.0), mm(f.x[1]), mm(z.1)])).or_insert((sure, from_b));
+            e.0 = e.0.min(sure);
         }
         let dx = shift.get(&f.section).copied().unwrap_or(0.0);
         let at = |x: f64, z: f64| Coord::new(x + dx, z * ve);
@@ -632,9 +919,9 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             ring.pop();
         }
         for (x, z, w) in [(f.x[0], f.a, well_a), (f.x[1], f.b, well_b)] {
-            let stick = sticks
-                .entry((f.section, (x * 1_000.0).round() as i64))
-                .or_insert_with(|| (ds.value(f.row, w).to_string(), f64::NEG_INFINITY, f64::INFINITY));
+            // An end midway has no well.
+            let Some(id) = key(ds.value(f.row, w)) else { continue };
+            let stick = sticks.entry((f.section, (x * 1_000.0).round() as i64)).or_insert_with(|| (id, f64::NEG_INFINITY, f64::INFINITY));
             (stick.1, stick.2) = (stick.1.max(z[0]), stick.2.min(z[1]));
         }
         // A panel with no thickness at either well has nothing to draw.
@@ -645,7 +932,39 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             ring.push(first);
         }
         let v = |c: usize| ds.value(f.row, c).to_value();
-        units.push_next(Some(Geometry::Polygon(vec![vec![ring]])), vec![Value::Int(f.section), v(unit), v(status), v(well_a), v(well_b)]);
+        let mut attrs = vec![Value::Int(f.section), v(unit), v(status), v(well_a), v(well_b)];
+        attrs.extend(group.map(v));
+        units.push_next(Some(Geometry::Polygon(vec![vec![ring]])), attrs);
+    }
+    let mut lines = layer(
+        "_Contacts",
+        GeometryType::Polyline,
+        &[("SECTION", FieldType::Integer), ("KIND", FieldType::Text), ("LABEL", FieldType::Text)],
+    );
+    for (&(id, [x0, z0, x1, z1]), &(sure, from_b)) in &contacts {
+        // Half a line that is there from well to well.
+        let whole = if from_b { [2 * x0 - x1, 2 * z0 - z1, x1, z1] } else { [x0, z0, 2 * x1 - x0, 2 * z1 - z0] };
+        // The middle was rounded, so the far end can be out by two millimetres.
+        let near = |k: &[i64; 4]| k.iter().zip(&whole).all(|(p, q)| (p - q).abs() <= 2);
+        let (low, high) = (whole.map(|v| v - 2), whole.map(|v| v + 2));
+        let drawn = sure == 2 && contacts.range((id, low)..=(id, high)).any(|((_, k), v)| v.0 < 2 && near(k));
+        let dx = shift.get(&id).copied().unwrap_or(0.0);
+        let at = |x: i64, z: i64| Coord::new(x as f64 / 1_000.0 + dx, z as f64 / 1_000.0 * ve);
+        // Away from the well it starts at.
+        let (from, to) = if from_b { (at(x1, z1), at(x0, z0)) } else { (at(x0, z0), at(x1, z1)) };
+        let kind = [CERTAIN, INFERRED, QUESTIONABLE][usize::from(sure.min(2))];
+        if !drawn {
+            let parts = if sure == 0 { vec![vec![from, to]] } else { dashes(from, to, longest * 0.005) };
+            lines.push_next(Some(Geometry::Line(parts)), vec![Value::Int(id), Value::Text(kind.into()), Value::Null]);
+        }
+        if sure == 2 {
+            // A dash past its end, for the question mark to be written at.
+            let out = Coord::new(to.x + longest * if from_b { -0.008 } else { 0.008 }, to.y);
+            lines.push_next(
+                Some(Geometry::Line(vec![vec![to, out]])),
+                vec![Value::Int(id), Value::Text(kind.into()), Value::Text("?".into())],
+            );
+        }
     }
     for ((id, x), (well, top, bottom)) in sticks {
         let x = x as f64 / 1_000.0;
@@ -693,7 +1012,12 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     };
     Ok(ToolResult {
         findings: None,
-        output: Output::Layers(vec![OutputLayer::Vector(units), OutputLayer::Vector(grid), OutputLayer::Vector(wells)]),
+        output: Output::Layers(vec![
+            OutputLayer::Vector(units),
+            OutputLayer::Vector(grid),
+            OutputLayer::Vector(lines),
+            OutputLayer::Vector(wells),
+        ]),
         messages,
         losses,
     })
@@ -939,10 +1263,23 @@ mod tests {
         units
             .iter()
             .map(|(u, thick)| {
-                let s = Stretch { top, bottom: top - thick, unit: Some((*u).to_string()) };
+                let s = Stretch {
+                    top,
+                    bottom: top - thick,
+                    unit: Some((*u).to_string()),
+                    group: Some(String::new()),
+                    open: false,
+                    capped: false,
+                };
                 top -= thick;
                 s
             })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .enumerate()
+            .map(|(k, s)| Stretch { open: k == 0, ..s })
+            .rev()
             .collect()
     }
 
@@ -952,7 +1289,7 @@ mod tests {
         let b = column(&[("clay", 12.0), ("gravel", 8.0), ("clay", 25.0)]);
         let p = correlate(&a, &b);
         let read: Vec<(&str, &str)> = p.iter().map(|p| (p.unit.as_str(), p.status)).collect();
-        assert_eq!(read, [("clay", CORRELATED), ("sand", PINCHES_OUT), ("gravel", PINCHES_OUT), ("clay", CORRELATED)]);
+        assert_eq!(read, [("clay", CORRELATED), ("sand", PINCHES_OUT), ("gravel", PINCHES_OUT), ("clay", PARTLY_LOGGED)]);
         // Sand thins to the gravel's top, gravel to the sand's bottom.
         assert_eq!((p[1].a, p[1].b), ((-10.0, -30.0), (-12.0, -12.0)));
         assert_eq!((p[2].a, p[2].b), ((-30.0, -30.0), (-12.0, -20.0)));
@@ -960,19 +1297,61 @@ mod tests {
         // Joined from the other well it is the same units, joined the same.
         let back = correlate(&b, &a);
         no_gaps(&back);
-        assert_eq!(back.iter().filter(|p| p.status == CORRELATED).count(), 2);
+        assert_eq!(back.iter().filter(|p| p.unit == "clay" && p.reach == Reach::Across).count(), 2);
     }
 
     #[test]
-    fn below_the_last_shared_unit_a_panel_is_inferred() {
+    fn a_unit_below_the_end_of_the_other_log_is_not_joined_to_it() {
         let deep = column(&[("clay", 10.0), ("sand", 20.0), ("shale", 30.0)]);
         let shallow = column(&[("clay", 10.0), ("sand", 5.0)]);
         let p = correlate(&deep, &shallow);
-        assert_eq!(p.iter().map(|p| p.status).collect::<Vec<_>>(), [CORRELATED, CORRELATED, INFERRED]);
-        assert_eq!(p[2].b, (-15.0, -15.0));
-        no_gaps(&p);
-        // Wells that share nothing are all inferred.
-        assert!(correlate(&column(&[("a", 1.0)]), &column(&[("b", 1.0)])).iter().all(|p| p.status == INFERRED));
+        assert_eq!(p.iter().map(|p| p.status).collect::<Vec<_>>(), [CORRELATED, PARTLY_LOGGED, NO_DATA]);
+        // The shale goes on from its own well to midway, as thick as it is there, under the sand.
+        assert_eq!((p[2].reach, p[2].a, p[2].b), (Reach::FromA, (-30.0, -60.0), (-22.5, -52.5)));
+        // From the other side it is the same.
+        let back = correlate(&shallow, &deep);
+        assert_eq!((back[2].reach, back[2].b, back[2].a), (Reach::FromB, p[2].a, p[2].b));
+    }
+
+    #[test]
+    fn units_that_disagree_where_both_wells_were_logged_are_not_joined() {
+        let a = column(&[("clay", 10.0), ("sand", 20.0), ("shale", 40.0)]);
+        let b = column(&[("clay", 10.0), ("gravel", 15.0)]);
+        let p = correlate(&a, &b);
+        let read: Vec<(&str, Reach, &str)> = p.iter().map(|p| (p.unit.as_str(), p.reach, p.status)).collect();
+        // The sand starts where the other well was still logged and shows gravel; the shale doesn't.
+        assert_eq!(
+            read,
+            [
+                ("clay", Reach::Across, CORRELATED),
+                ("sand", Reach::FromA, NOT_CORRELATED),
+                ("shale", Reach::FromA, NO_DATA),
+                ("gravel", Reach::FromB, NOT_CORRELATED)
+            ]
+        );
+        assert!(correlate(&column(&[("a", 1.0)]), &column(&[("b", 1.0)])).iter().all(|p| p.status == NOT_CORRELATED));
+    }
+
+    #[test]
+    fn a_unit_across_from_a_gap_is_not_said_to_pinch_out() {
+        let full = column(&[("clay", 10.0), ("sand", 10.0), ("silt", 10.0), ("clay", 10.0)]);
+        let mut broken = column(&[("clay", 10.0), ("none", 20.0), ("clay", 10.0)]);
+        (broken[0].open, broken[1].unit, broken[2].capped) = (true, None, true);
+        let p = correlate(&full, &broken);
+        let read: Vec<(&str, Reach, &str)> = p.iter().map(|p| (p.unit.as_str(), p.reach, p.status)).collect();
+        assert_eq!(
+            read,
+            [
+                ("clay", Reach::Across, PARTLY_LOGGED),
+                ("sand", Reach::FromA, NO_DATA),
+                ("silt", Reach::FromA, NO_DATA),
+                ("clay", Reach::Across, PARTLY_LOGGED)
+            ]
+        );
+        assert_eq!((p[1].b, p[2].b), ((-10.0, -20.0), (-20.0, -30.0)));
+        assert_eq!((p[0].lines, p[1].lines), ((CERTAIN, INFERRED), (QUESTIONABLE, QUESTIONABLE)));
+        // The last clay's top is under the gap at one well, and its base under both logs.
+        assert_eq!(p[3].lines, (INFERRED, INFERRED));
     }
 
     #[test]
@@ -983,9 +1362,9 @@ mod tests {
             top: 5.0,
             water: None,
             log: vec![
-                Interval { from: 0.0, to: 2.0, unit: "clay".into() },
-                Interval { from: 2.0, to: 4.0, unit: "clay".into() },
-                Interval { from: 6.0, to: 9.0, unit: "sand".into() },
+                Interval { from: 0.0, to: 2.0, unit: "clay".into(), group: String::new() },
+                Interval { from: 2.0, to: 4.0, unit: "clay".into(), group: String::new() },
+                Interval { from: 6.0, to: 9.0, unit: "sand".into(), group: String::new() },
             ],
         };
         let s = stretches(&b);
@@ -993,6 +1372,97 @@ mod tests {
         assert_eq!((s[1].top, s[1].bottom, s[1].unit.as_deref()), (1.0, -1.0, None));
         assert!(correlate(&s, &s).iter().all(|p| !p.unit.is_empty()));
         assert_eq!(correlate(&s, &s).len(), 2);
+    }
+
+    /// A column whose units are each in a group.
+    fn grouped(units: &[(&str, &str, f64)]) -> Vec<Stretch> {
+        let mut out = column(&units.iter().map(|(_, u, thick)| (*u, *thick)).collect::<Vec<_>>());
+        for (s, (g, ..)) in out.iter_mut().zip(units) {
+            s.group = Some((*g).to_string());
+        }
+        out
+    }
+
+    #[test]
+    fn a_unit_is_joined_only_within_its_group() {
+        // The shallow well ends in the upper aquifer's gravel; the deep one has gravel in both.
+        let shallow = [("upper", "sand", 10.0), ("upper", "gravel", 20.0)];
+        let deep = [("upper", "sand", 10.0), ("upper", "gravel", 5.0), ("aquitard", "clay", 5.0), ("lower", "gravel", 20.0)];
+        let plain = |v: &[(&str, &str, f64)]| column(&v.iter().map(|(_, u, t)| (*u, *t)).collect::<Vec<_>>());
+        // By name alone the thicker gravel, the wrong one, is the better match.
+        let p = correlate(&plain(&shallow), &plain(&deep));
+        assert!(p.iter().any(|p| p.reach == Reach::Across && p.unit == "gravel" && p.b == (-20.0, -40.0)), "{p:?}");
+        let p = correlate(&grouped(&shallow), &grouped(&deep));
+        let read: Vec<(&str, &str, &str)> = p.iter().map(|p| (p.group.as_str(), p.unit.as_str(), p.status)).collect();
+        assert_eq!(
+            read,
+            [
+                ("upper", "sand", CORRELATED),
+                ("upper", "gravel", PARTLY_LOGGED),
+                ("aquitard", "clay", NO_DATA),
+                ("lower", "gravel", NO_DATA)
+            ]
+        );
+        assert_eq!(p[1].b, (-10.0, -15.0));
+    }
+
+    #[test]
+    fn a_unit_the_deeper_well_went_through_without_finding_pinches_out() {
+        // The shallow well ends in the aquifer's gravel; the deep one leaves the aquifer without any.
+        let shallow = grouped(&[("aquifer", "sand", 10.0), ("aquifer", "gravel", 10.0)]);
+        let deep = grouped(&[("aquifer", "sand", 12.0), ("aquitard", "clay", 9.0)]);
+        for (p, near) in [(correlate(&deep, &shallow), Reach::FromA), (correlate(&shallow, &deep), Reach::FromB)] {
+            let read: Vec<(&str, Reach, &str)> = p.iter().map(|p| (p.unit.as_str(), p.reach, p.status)).collect();
+            assert_eq!(read, [("sand", Reach::Across, CORRELATED), ("gravel", Reach::Across, PINCHES_OUT), ("clay", near, NO_DATA)]);
+        }
+    }
+
+    #[test]
+    fn dashes_fill_a_line_from_end_to_end() {
+        let d = dashes(Coord::new(0.0, 0.0), Coord::new(100.0, 0.0), 10.0);
+        assert_eq!((d.len(), d[0][0].x), (7, 0.0));
+        assert!((d[6][1].x - 100.0).abs() < 1e-9 && (d[1][0].x - d[0][1].x - d[0][1].x / 2.0).abs() < 1e-9);
+        assert_eq!(dashes(Coord::new(0.0, 0.0), Coord::new(1.0, 0.0), 10.0).len(), 1);
+    }
+
+    #[test]
+    fn units_joined_within_groups_fill_just_what_the_groups_fill() {
+        let a = grouped(&[("A", "clay", 4.0), ("A", "silt", 6.0), ("B", "sand", 9.0), ("C", "clay", 5.0), ("D", "sand", 7.0)]);
+        let b = grouped(&[("A", "clay", 8.0), ("B", "gravel", 3.0), ("B", "silt", 2.0), ("D", "gravel", 5.0), ("D", "sand", 6.0)]);
+        let p = correlate(&a, &b);
+        no_gaps(&p);
+        // B's beds share no rock, so they pinch out, but none leaves B: D is joined below it.
+        assert!(p.iter().filter(|p| p.group == "B").all(|p| p.status == PINCHES_OUT), "{p:?}");
+        for g in joins(&Span { a: &groups(&a).0, b: &groups(&b).0, top: (0.0, 0.0), base: (0.0, 0.0), through: (false, false) }) {
+            let name = g.i.map_or("", |i| ["A", "B", "C", "D"][i]);
+            let of: Vec<&Panel> = p.iter().filter(|p| p.group == name).collect();
+            let (first, last) = (of[0], of[of.len() - 1]);
+            assert_eq!(((first.a.0, last.a.1), (first.b.0, last.b.1)), (g.a, g.b), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_section_keeps_the_groups_its_units_were_joined_within() {
+        let mut inp = ground(FULL);
+        let logs = inp.layers.get_mut("logs").unwrap();
+        let mut with =
+            Dataset::new("logs", GeometryType::None, logs.fields.iter().cloned().chain([Field::new("aq", FieldType::Text)]).collect());
+        for r in 0..logs.features.len() {
+            let mut row: Vec<Value> = (0..4).map(|f| logs.value(r, f).to_value()).collect();
+            row.push(if r == 7 { Value::Null } else { Value::Text(if n(logs, r, "a") < 1.0 { "top" } else { "below" }.into()) });
+            with.push(None, row);
+        }
+        *logs = with;
+        let r = crate::run("geologicSection", &inp, &params(json!({"line": "line", "logs_group": "AQ"}))).unwrap();
+        assert!(r.messages.iter().any(|m| m.starts_with("1 logged interval(s) have nothing in 'AQ'")), "{:?}", r.messages);
+        let ds = layer(&r).clone();
+        let groups: HashSet<String> = (0..ds.features.len()).filter_map(|r| key(ds.value(r, ds.field_index("GROUP").unwrap()))).collect();
+        assert_eq!(groups, HashSet::from(["top".to_string(), "below".to_string()]));
+        inp.layers.insert("panels".into(), ds);
+        let r = crate::run("sectionDrawing", &inp, &json!({"input": "panels"})).unwrap();
+        let Output::Layers(layers) = &r.output else { panic!("layers") };
+        let OutputLayer::Vector(units) = &layers[0] else { panic!("vector") };
+        assert_eq!(t(units, 0, "GROUP"), "top");
     }
 
     #[test]
@@ -1008,7 +1478,11 @@ mod tests {
         assert!((n(&ds, last, "DIST_B") - 2.0 * apart).abs() < 0.01);
         assert_eq!(n(&ds, 0, "TOP_A"), 4.0);
         let fine = |status: &str| (0..ds.features.len()).filter(|r| t(&ds, *r, "STATUS") == status).count();
-        assert_eq!((fine(CORRELATED), fine(PINCHES_OUT), fine(INFERRED)), (4, 2, 1));
+        assert_eq!((fine(CORRELATED), fine(PARTLY_LOGGED), fine(PINCHES_OUT), fine(NO_DATA)), (2, 2, 2, 1));
+        // The second well's lower clay is under the third's foot: it has no well at its other end.
+        let half = (0..ds.features.len()).find(|r| t(&ds, *r, "STATUS") == NO_DATA).unwrap();
+        assert_eq!((key(ds.value(half, ds.field_index("WELL_A").unwrap())), t(&ds, half, "WELL_B")), (None, "W2".to_string()));
+        assert!((n(&ds, half, "DIST_A") - apart / 2.0).abs() < 0.01);
         // Too narrow a reach finds no wells.
         let e = crate::run("geologicSection", &inp, &params(json!({"line": "line", "distance": 50}))).err().unwrap();
         assert!(e.contains("two wells"), "{e}");
@@ -1019,7 +1493,7 @@ mod tests {
         let Output::Layers(layers) = &r.output else { panic!("layers") };
         let ds: Vec<&Dataset> = layers.iter().map(|l| if let OutputLayer::Vector(d) = l { d } else { panic!("vector") }).collect();
         assert!(ds.iter().all(|d| d.coord_crs() == Crs::Engineering));
-        assert_eq!((ds[0].features.len(), ds[2].features.len()), (7, 3), "panels and wells");
+        assert_eq!((ds[0].features.len(), ds[3].features.len()), (7, 3), "panels and wells");
         // Its area is the ground's between the wells, its heights drawn ten times as tall.
         let area: f64 = (0..ds[0].features.len())
             .map(|i| {
@@ -1029,8 +1503,16 @@ mod tests {
             .sum();
         let ground = apart * ((25.0 + 45.0) / 2.0 + (45.0 + 40.0) / 2.0) * 10.0;
         assert!((area - ground).abs() < ground * 1e-3, "{area} {ground}");
+        let count = |k: &str, label: Option<&str>| {
+            let f = |r: &usize| t(ds[2], *r, "KIND") == k && key(ds[2].value(*r, 2)).as_deref() == label;
+            (0..ds[2].features.len()).filter(f).count()
+        };
+        // Its top and base are marked where they end; its top is half the gravel's base, drawn once.
+        assert_eq!((count(QUESTIONABLE, Some("?")), count(QUESTIONABLE, None)), (2, 1));
+        // The ground, the clay's base and what lies on the pinched-out units, and between them.
+        assert_eq!((count(CERTAIN, None), count(INFERRED, None)), (5, 3));
         // The third well stands at the start, its foot at 21 m below sea level.
-        assert_eq!((t(ds[2], 0, "WELL"), n(ds[2], 0, "BOT_ELEV")), ("W3".to_string(), -21.0));
+        assert_eq!((t(ds[3], 0, "WELL"), n(ds[3], 0, "BOT_ELEV")), ("W3".to_string(), -21.0));
         let e = crate::run("sectionDrawing", &inp, &json!({"input": "line"})).err().unwrap();
         assert!(e.contains("Geologic Section"), "{e}");
     }
