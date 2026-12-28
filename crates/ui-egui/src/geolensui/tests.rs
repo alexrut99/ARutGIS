@@ -1928,13 +1928,15 @@ fn a_result_below_the_edge_scrolls_into_view() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let server = GeoLens::new();
     let mut h = harness();
-    h.set_size(egui::vec2(900.0, 560.0));
+    // Tall enough for Analyze to be in the pane before the scroll in taller system faces too
+    // (Windows).
+    h.set_size(egui::vec2(900.0, 600.0));
     ready(&mut h, &server);
     choose_connection(&mut h);
     click(&mut h, "Analyze");
     h.run_steps(60);
     let shown =
-        |h: &Harness<'static, RustGisApp>, label: &str| control(h, label).rect().bottom() < 520.0 && control(h, label).rect().top() > 210.0;
+        |h: &Harness<'static, RustGisApp>, label: &str| control(h, label).rect().bottom() < 560.0 && control(h, label).rect().top() > 210.0;
     assert!(shown(&h, "What would be published") && shown(&h, "Publish"), "{:?}", control(&h, "What would be published").rect());
 }
 
