@@ -49,6 +49,7 @@ mod shadow;
 mod single_image;
 mod square_labels;
 mod stroke_paths;
+pub mod sunlit;
 pub mod svg;
 pub mod terrain;
 /// Test rasters, for this crate's tests and, with the `testing` feature, those over it.
@@ -4461,6 +4462,15 @@ pub fn gpu_may_turn(map: &Map, view: &View) -> bool {
 /// fades into the black of space (#223). A blank basemap's paper colour is both, as it is (#2532):
 /// the block stands on the page's own colour.
 pub fn tilt_sky(map: &Map) -> (Rgba, Rgba) {
+    let (sky, fog) = day_sky(map);
+    match sunlit::Sun::of(map) {
+        Some(sun) => (sun.tinted(sky), sun.tinted(fog)),
+        None => (sky, fog),
+    }
+}
+
+/// [`tilt_sky`] by day, whatever the map's hour.
+fn day_sky(map: &Map) -> (Rgba, Rgba) {
     if let Some(paper) = map.blank_paper() {
         return (paper, paper);
     }
@@ -4609,6 +4619,8 @@ fn extruded_shapes_with(map: &mut Map, view: &View, standing: &Standing, env: &E
     let engineering = map.projection == rustgis_map::Projection::Engineering;
     // Preserve the tighter footprint tolerance used for extruded walls and roofs.
     let tol = view.camera.res * rustgis_map::lod::EXTRUSION_THIN_PX;
+    // A shadow reaches into the view from farther than its building does.
+    let shadow = sunlit::Sun::of(map).map_or(0.0, |s| s.reach());
     let mut order: Vec<usize> = (0..map.layers.len()).rev().collect();
     order.sort_by_key(|i| map.layers.get(*i).map_or(0, |l| l.priority));
     let mut out = Vec::new();
@@ -4658,7 +4670,7 @@ fn extruded_shapes_with(map: &mut Map, view: &View, standing: &Standing, env: &E
             let base_height = base_metres / per_unit;
             // Off the ground the view shows, even by its top: a tall building just off screen
             // still stands up into view.
-            let reach = [height, base_height].iter().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1e9)).sum::<f64>();
+            let reach = [height, base_height].iter().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1e9)).sum::<f64>() * shadow.max(1.0);
             if extents.get(row).is_some_and(|e| !e.padded(0.0, reach).intersects(&cull)) {
                 continue;
             }
@@ -5470,6 +5482,17 @@ fn extrusions_tilted(
     // Read on the frame's own bands, as the GPU frame's are, grown past the view as the drape's are,
     // with the swipe divider where the frame draws it; a middle past those stands up.
     let standing = standing(map, view, TILT_DRAPE_MARGIN, None, true, full_res, failed_source)?;
+    // In the light of the map's hour, as the moving view stands them up.
+    if let Some(sun) = sunlit::Sun::of(map) {
+        let shapes = extruded_shapes_with(map, view, &standing, env);
+        let scale = map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M;
+        for l in map.layers.iter().filter(|l| l.extrusion.is_some() && map.draws_at(l, scale)) {
+            if let Some(b) = shadow::Beneath::of(l.shadow, l.glow) {
+                approximations::shadow_not_stood_up(&l.name, b.what());
+            }
+        }
+        return sunlit::draw(pm, view, &shapes, sun, tilt_sky(map).1);
+    }
     let scale = map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M;
     // Layers a hidden or out-of-scale group holds aren't drawn, as in `render_frame`.
     let held = map.held_by_group(scale);
@@ -10735,7 +10758,15 @@ fn render_frame_attempt(
                 None => flat.inverse(view.camera.to_map(sx, sy, view.width, view.height)),
             }
         };
-        post::apply(pm.pixels(), &map.view.effects, vision, &lonlat);
+        // A tilted view's ground takes the hour's light as its buildings and sky do.
+        match sunlit::Sun::of(map).filter(|_| TILTED.with(std::cell::Cell::get)) {
+            Some(sun) => {
+                sun.light_ground(pm.pixels());
+                let rest = rustgis_map::view::ViewEffects { sun_time: None, ..map.view.effects.clone() };
+                post::apply(pm.pixels(), &rest, vision, &lonlat);
+            }
+            None => post::apply(pm.pixels(), &map.view.effects, vision, &lonlat),
+        }
     }
     let mut labels = placed.labels;
     // The MGRS graticule's names (#1042), over the placed labels and apart from their collisions,
@@ -11410,6 +11441,9 @@ thread_local! {
     /// what a layer filled outside its polygons asks a class's polygons to show in
     /// ([`inverted::invert`]), not the band's alone.
     static TILTED_VIEW: std::cell::Cell<Option<Extent>> = const { std::cell::Cell::new(None) };
+    /// Whether that view is tilted, not only turned: its ground takes the light of the map's hour
+    /// with what stands on it ([`sunlit`]).
+    static TILTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// While held, the bands of a tilted view drawn on this thread make up one view
@@ -11417,6 +11451,7 @@ thread_local! {
 /// dropped, as it was.
 struct TiltedView {
     prev: Option<Extent>,
+    tilted: bool,
     _scale: raster::ScaleView,
 }
 
@@ -11428,13 +11463,18 @@ impl TiltedView {
     /// The bands drawn, each its own `views`' extent (a drape's grown by its margin).
     fn of(view: &View, views: impl Iterator<Item = Extent>) -> Self {
         let whole = views.reduce(|a, b| a.union(&b));
-        Self { prev: TILTED_VIEW.with(|t| t.replace(whole)), _scale: raster::ScaleView::set(view) }
+        Self {
+            prev: TILTED_VIEW.with(|t| t.replace(whole)),
+            tilted: TILTED.with(|t| t.replace(view.camera.pitch != 0.0)),
+            _scale: raster::ScaleView::set(view),
+        }
     }
 }
 
 impl Drop for TiltedView {
     fn drop(&mut self) {
         TILTED_VIEW.with(|t| t.set(self.prev));
+        TILTED.with(|t| t.set(self.tilted));
     }
 }
 
