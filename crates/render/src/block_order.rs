@@ -11,7 +11,7 @@ use std::collections::BinaryHeap;
 
 use rustgis_map::Camera;
 
-/// The most pairs compared; past it, the rest keep the order of their middles.
+/// The most pairs looked at; past it, the rest keep the order of their middles.
 const MAX_PAIRS: usize = 4_000_000;
 /// How far (ground px) past a plane a corner may reach and still count as on its side, against
 /// rounding.
@@ -74,21 +74,30 @@ pub fn block_order(cam: &Camera, w: f64, h: f64, blocks: &[Block], stop: &dyn Fn
     // Which are drawn after each, and how many each still waits for.
     let mut after: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
     let mut waits = vec![0usize; blocks.len()];
+    // Two on the ground keep the order of their middles, so one there looks only at the raised: a
+    // raised feature among many on the ground doesn't make every pair of them count.
+    let raised: Vec<usize> = across.iter().enumerate().filter(|(_, (_, b, _))| b.base > 0.0).map(|(n, _)| n).collect();
     let mut pairs = 0usize;
     'all: for (n, (i, a, ea)) in across.iter().enumerate() {
         if n % 64 == 0 && stop() {
             return None;
         }
-        for (j, b, eb) in across.iter().skip(n + 1) {
+        let later = if a.base > 0.0 { 0..0 } else { raised.partition_point(|r| *r <= n)..raised.len() };
+        let all = if a.base > 0.0 { n + 1..across.len() } else { 0..0 };
+        let others = all.chain(raised.get(later).into_iter().flatten().copied());
+        for (j, b, eb) in others.filter_map(|m| across.get(m)) {
             if eb[0] >= ea[2] {
                 break;
-            }
-            if (a.base <= 0.0 && b.base <= 0.0) || eb[1] >= ea[3] || eb[3] <= ea[1] {
-                continue;
             }
             pairs += 1;
             if pairs > MAX_PAIRS {
                 break 'all;
+            }
+            if pairs.is_multiple_of(4096) && stop() {
+                return None;
+            }
+            if eb[1] >= ea[3] || eb[3] <= ea[1] {
+                continue;
             }
             if let (Some(Some(p)), Some(Some(q))) = (outlines.get(*i), outlines.get(*j))
                 && (apart(p, q) || apart(q, p))
@@ -249,6 +258,28 @@ mod tests {
         assert_eq!(order(&[right, left]).len(), 2);
         assert!(apart(&hull(vec![(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)]), &hull(vec![(8.8, 0.0), (20.0, 0.0), (20.0, 9.0)])));
         assert!(!apart(&hull(vec![(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)]), &[(4.0, 4.0), (6.0, 4.0), (5.0, 6.0)]));
+    }
+
+    #[test]
+    fn one_raised_block_among_many_on_the_ground_is_ordered_without_looking_at_every_pair() {
+        // 4,000 on the ground, all over one another across the screen: 8 million pairs, past the limit.
+        let wall = (square(-50.0, 50.0, 0.0, 60.0), 0.0, 40.0);
+        let mut shapes = vec![(square(-50.0, 50.0, -40.0, 60.0), 40.0, 44.0)];
+        shapes.resize(4001, wall);
+        let blocks: Vec<Block> = shapes
+            .iter()
+            .map(|(r, base, top)| Block { rings: r, base: *base, top: *top, depth: if *base > 0.0 { 10.0 } else { 30.0 } })
+            .collect();
+        let mut cam = Camera::new(Coord::new(0.0, 0.0), 1.0);
+        cam.pitch = 55.0;
+        // `stop` is asked once every 4,096 pairs, and once every 64 blocks.
+        let asked = std::cell::Cell::new(0);
+        let got = block_order(&cam, 800.0, 600.0, &blocks, &|| {
+            asked.set(asked.get() + 1);
+            false
+        });
+        assert_eq!(got.unwrap().last(), Some(&0), "the roof is drawn over every wall");
+        assert!(asked.get() < 100, "asked {} times", asked.get());
     }
 
     #[test]
