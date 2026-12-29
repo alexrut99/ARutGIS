@@ -29,6 +29,14 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the units Section Drawing drew; default: the active layer, or the drawing its map holds), "section"?: 1..26 (which of the drawing's sections; default 1), "line"?: text (its letter, for its ends A and A′; default by its number), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "datum"?: text (what heights are measured from; default mean sea level), "note"?: text, "wells"?: a layer of the wells (default: one Bore Lines made of them with a water field; none: no water is drawn), "wellsId"?: its field of the wells' IDs, "wellsWater"?: its field of the depth to water in metres (both needed with "wells"), "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the section with its axes, wells, ground, water levels, rock patterns, legend, a map of the line, scales, vertical exaggeration, datum, sources, maker and date; draws the units with patterns by their names, sand, clay, gravel and so on in Thai or English, and adds the layers <layer>_Axes, _Lines, _Levels and _Texts to the drawing, which hide its _Grid and _Contacts, and a map <layer>_Location)"#,
             ),
+        C::new("section.fence", "Fence Diagram", "Publish › Layout", super::layout::fence_sheet)
+            .inputs(super::Inputs::single_layer)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_panels)
+            .params(
+                r#"{"layer"? (the panels Geologic Section made from a layer of two lines or more; default: the active layer, or the first such), "heading"?: degrees clockwise from north the eye looks (default: a way that shows every section well), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "wells"?: a layer of the wells (default: one Bore Lines made of them with a water field; none: no water is drawn), "wellsId"?: its field of the wells' IDs, "wellsWater"?: its field of the depth to water in metres (both needed with "wells"), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the sections seen together from above at a slant, those in front hiding those behind, with rock patterns, wells, water levels, a ruler of heights, a legend, a map of the lines, scales and sources; the drawing is a map of its own, <layer>_Fence, and the lines' map <layer>_Lines)"#,
+            ),
         C::new("section.wellSheet", "Well Sheet", "Publish › Layout", super::layout::well_sheet)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -44,6 +52,11 @@ pub fn commands() -> Vec<C> {
                 r#"{"tables"?: [names of well logs added from LAS files, two or more; default: every one the project has], "name"? (default Well_Logs)} (puts the logs of several wells in one table, for Log Curves and Units From Logs to draw and read all at once; readings a probe sends when it lost its signal are left empty)"#,
             ),
     ]
+}
+
+fn need_panels(s: &Session) -> Option<&'static str> {
+    let there = s.project.maps.iter().flat_map(|m| &m.layers).any(|l| super::layout::is_panels(&l.dataset));
+    if there { None } else { Some("the project has no geologic section: make one with Geologic Section first") }
 }
 
 fn need_wells(s: &Session) -> Option<&'static str> {

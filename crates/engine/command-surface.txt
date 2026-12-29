@@ -571,6 +571,7 @@ scene.layer layer kind? depth? from? top? bottom? topEnd? bottomEnd? water? elev
 scene.remove
 scene.set extent? bbox? extentOf? dem? exaggeration? depthExaggeration? groundOpacity? depth? walls? ruler? rulerStep? rulerMin? rulerMax? rulerFrom? grid? gridStep? gridZStep? layers? camera?
 script.run script
+section.fence layer? heading? exaggeration? wells? wellsId? wellsWater? title? subtitle? sources? author? note? page? language? name?
 section.joinLogs tables? name?
 section.redraw layer?
 section.sheet layer? section? line? title? subtitle? sources? author? datum? note? wells? wellsId? wellsWater? page? language? name?

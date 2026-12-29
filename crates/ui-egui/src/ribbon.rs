@@ -3326,6 +3326,16 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 Value::Null,
                 false,
             );
+            small(
+                ui,
+                app,
+                "new_layout",
+                "Fence Diagram",
+                "Make a layout of several geologic sections seen together at a slant, with wells, rock patterns, a legend and a map of the lines.",
+                "section.fence",
+                Value::Null,
+                false,
+            );
         });
     });
     group(ui, "Tools", |ui| {

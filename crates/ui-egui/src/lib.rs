@@ -12580,6 +12580,7 @@ mod record_tests {
             "section.redraw",
             "section.sheet",
             "section.wellSheet",
+            "section.fence",
             // The layer selection, as layer.paste's destination: the Layers pane's menus name the
             // layers they paste on.
             "layer.pasteSymbology",

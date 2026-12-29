@@ -3380,6 +3380,17 @@ FGDC's signs; others keep their colour, and it says which. Units you coloured yo
 colours. Water needs a layer of the wells with a depth-to-water field: Bore Lines made with one is
 found by itself. Every part is an ordinary layout element, to move or edit. `language` is `th` or `en`.
 
+**Several sections together.** Give Geologic Section a layer with several lines, best through shared
+wells, and **Fence Diagram** (Edit › Features, `section.fence`) draws them all on one landscape page as
+they look from above at a slant: heights stand upright, what is in front hides what is behind, and the
+sheet has the wells, water levels, a ruler of heights, a legend, a map of the lines and its
+particulars. It picks the way to look; `heading` turns it (degrees clockwise from north) and
+`exaggeration` sets how tall heights are. Distances away from the eye are drawn 0.55 as long, so
+measure only from left to right. Units named as aquifers (`ชั้นน้ำ…`, `… aquifer`) get a colour each and
+those that confine them (`ชั้นกั้นน้ำ`, `aquitard`) clay's. Where two sections cross with no well there,
+each was drawn from its own wells: it says at how many such places their units are not at the same
+heights. The same panels can be turned freely in a 3D Scene.
+
 **A page for each well.** **Well Sheet** (Edit › Features, `section.wellSheet`) makes an A4 page for each
 selected well, or for every well (30 at most): its beds with rock patterns and their depths, gamma ray
 and one or two resistivity curves, how it is built, its water level, and its place, wellhead height and

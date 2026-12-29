@@ -700,3 +700,46 @@ fn a_well_sheet_is_made_for_each_well_with_something_logged() {
     s.run("section.wellSheet", &json!({"wells": "points", "logs": "beds", "build": "build", "well": "W1"})).unwrap();
     assert_eq!((s.project.maps.len(), s.project.layouts.len()), (maps, 3));
 }
+
+/// Sections that cross are drawn together; one alone is no fence.
+#[test]
+fn a_fence_diagram_is_laid_out_from_several_sections() {
+    let (mut s, _) = with_logs();
+    assert!(s.run("section.fence", &json!({"layer": "Section"})).unwrap_err().contains("two sections"));
+    assert!(s.project.layouts.is_empty());
+    let wells = "WELL_ID,lon,lat,GROUND_M,WATER_DEPTH\nW1,100.5,14.1,5,12\nW2,100.7,14.1,4,\nW3,100.5,14,4,3\nW4,100.7,14,4,3\n";
+    let beds: String = (1..=4).map(|w| format!("W{w},0,20,clay\nW{w},20,{},Aquifer 1\n", if w == 4 { 25 } else { 60 })).collect();
+    s.run("layer.addDataText", &json!({"fileName": "points.csv", "text": wells})).unwrap();
+    s.run("layer.addDataText", &json!({"fileName": "beds.csv", "text": format!("WELL_ID,FROM_M,TO_M,LITHOLOGY\n{beds}")})).unwrap();
+    let line =
+        |a: [f64; 2], b: [f64; 2]| json!({"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [a, b]}});
+    let lines = json!({"type": "FeatureCollection", "features": [line([100.5, 14.1], [100.7, 14.1]), line([100.5, 14.0], [100.7, 14.0]),
+        line([100.5, 14.1], [100.5, 14.0]), line([100.5, 14.0], [100.7, 14.1]), line([100.5, 14.1], [100.7, 14.0])]});
+    s.run("layer.addDataText", &json!({"fileName": "lines.geojson", "text": lines.to_string()})).unwrap();
+    let p = json!({"wells": "points", "wells_id": "WELL_ID", "wells_top": "GROUND_M", "logs": "beds", "logs_id": "WELL_ID", "logs_from": "FROM_M",
+        "logs_to": "TO_M", "logs_unit": "LITHOLOGY", "line": "lines", "distance": 100, "output": "Five"});
+    s.run("gp.run", &json!({"tool": "geologicSection", "params": p})).unwrap();
+    let here = s.project.active_map;
+    let q = json!({"layer": "Five", "wells": "points", "wellsId": "WELL_ID", "wellsWater": "WATER_DEPTH", "language": "en"});
+    for (key, bad) in [("heading", json!("north")), ("exaggeration", json!(0)), ("language", json!("xx")), ("layer", json!("points"))] {
+        let mut r = q.clone();
+        r[key] = bad;
+        assert!(s.run("section.fence", &r).is_err(), "{r}");
+        assert!(s.project.layouts.is_empty(), "nothing made: {r}");
+    }
+    let v = s.run("section.fence", &q).unwrap();
+    assert_eq!((v["crossings"].as_u64(), s.project.active_map), (Some(1), here), "the diagonals cross with no well there: {v}");
+    assert!(s.notices.iter().any(|n| n.text.contains("no well there")));
+    let map = s.project.maps.iter().find(|m| m.name == "Five_Fence").unwrap();
+    let texts = &map.layer_by_name("Five_Texts").unwrap().dataset;
+    let written: Vec<String> = (0..texts.features.len()).map(|r| format!("{} {}", texts.value(r, 0), texts.value(r, 1))).collect();
+    let named = written.iter().filter(|t| t.starts_with("well ")).collect::<Vec<_>>();
+    assert_eq!(named, ["well W1", "well W2", "well W3", "well W4"], "an end with no well has no name");
+    let names: Vec<&str> = s.project.layouts[0].elements.iter().map(|e| e.name.as_str()).collect();
+    for part in ["Title", "Fence", "Legend", "Location Map", "Notes"] {
+        assert!(names.contains(&part), "{part}: {names:?}");
+    }
+    let maps = s.project.maps.len();
+    s.run("section.fence", &q).unwrap();
+    assert_eq!((s.project.maps.len(), s.project.layouts.len()), (maps, 2));
+}

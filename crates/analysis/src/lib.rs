@@ -20,6 +20,7 @@ pub mod control;
 pub mod convert;
 pub mod density;
 pub mod dggs;
+pub mod fence;
 pub mod findings;
 pub mod flood;
 pub mod geodesic;

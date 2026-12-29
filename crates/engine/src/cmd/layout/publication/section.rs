@@ -173,15 +173,15 @@ pub(super) fn tiled(w: u32, h: u32, body: &str) -> Value {
 }
 
 /// One well of the section.
-struct Well {
-    id: String,
+pub(super) struct Well {
+    pub(super) id: String,
     /// Along the section, metres.
-    at: f64,
-    top: f64,
-    bottom: f64,
-    place: Option<Coord>,
+    pub(super) at: f64,
+    pub(super) top: f64,
+    pub(super) bottom: f64,
+    pub(super) place: Option<Coord>,
     /// The height of its water.
-    water: Option<f64>,
+    pub(super) water: Option<f64>,
 }
 
 /// A drawing's section, as its sheet needs it.
@@ -193,8 +193,9 @@ struct Drawn {
 }
 
 pub(super) fn text_of(d: &Dataset, row: usize, f: usize) -> Option<String> {
-    let t = d.value(row, f).to_string().trim().to_string();
-    (!t.is_empty()).then_some(t)
+    let v = d.value(row, f);
+    let t = v.to_string().trim().to_string();
+    (!v.is_null() && !t.is_empty()).then_some(t)
 }
 
 /// Reads the wells of the drawing `units` and how it is laid out.
@@ -239,7 +240,7 @@ fn read(units: &Dataset, sticks: &Dataset, section: i64) -> Result<Drawn, String
 
 /// Gives the wells the heights of their water: from the layer and fields named, else from a layer
 /// Bore Lines made of the same wells. Whether any has one.
-fn read_water(s: &Session, p: &Value, wells: &mut [Well]) -> Result<bool, String> {
+pub(super) fn read_water(s: &Session, p: &Value, wells: &mut [Well]) -> Result<bool, String> {
     let named = ps(p, "wells").map(str::trim).filter(|n| !n.is_empty());
     let mut layers = s.project.maps.iter().flat_map(|m| &m.layers).map(|l| (l.name.as_str(), &l.dataset));
     let (d, id, depth) = if let Some(n) = named {
@@ -771,8 +772,24 @@ pub(crate) fn section_sheet(s: &mut Session, id: u32, p: &Value) -> CmdResult {
     Ok(json!({"layout": index, "name": sheet, "scale": scale, "verticalScale": scale / ve, "exaggeration": ve, "elements": elements}))
 }
 
+/// Whether a unit's name says it is an aquifer, and not what confines one.
+fn is_aquifer(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    n.starts_with("ชั้นน้ำ") || (n.contains("aquifer") && !n.contains("non"))
+}
+
+/// Whether a unit's name says it confines an aquifer.
+fn is_confining(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    n.contains("กั้นน้ำ") || ["confining", "aquitard", "aquiclude"].iter().any(|w| n.contains(w))
+}
+
+/// Aquifers' colours, from the top one down.
+const AQUIFERS: [&str; 8] = ["#F9DC7C", "#8EC3E6", "#F3A868", "#A5D191", "#C8A7DA", "#F2B3BF", "#7FCAC0", "#DCC48A"];
+
 /// Gives the drawing's units their rocks' colours, unless they are classed by unit already, and
-/// patterns. The units with no pattern.
+/// patterns; aquifers named as such are coloured one by one, in the order they come in, and dotted.
+/// The units with no pattern.
 pub(super) fn style_units(s: &mut Session, id: u32) -> Result<Vec<String>, String> {
     let classed = |s: &Session| match s.map().layer(id).map(|l| &l.renderer) {
         Some(Renderer::Unique { field, classes, .. }) if field == "UNIT" => Some(classes.iter().map(|c| c.0.clone()).collect::<Vec<_>>()),
@@ -782,28 +799,45 @@ pub(super) fn style_units(s: &mut Session, id: u32) -> Result<Vec<String>, Strin
     if !own {
         s.run("layer.symbology", &json!({"layer": id, "type": "unique", "field": "UNIT"}))?;
     }
+    let mut met: Vec<String> = Vec::new();
+    if let Some(d) = s.map().layer(id).map(|l| &l.dataset)
+        && let Some(f) = d.field_index("UNIT")
+    {
+        for u in (0..d.features.len()).filter_map(|r| text_of(d, r, f)) {
+            if !met.contains(&u) {
+                met.push(u);
+            }
+        }
+    }
+    let aquifers: Vec<&String> = met.iter().filter(|u| is_aquifer(u)).collect();
     let mut unknown = Vec::new();
     for unit in classed(s).unwrap_or_default() {
-        let Some(rock) = Rock::of(&unit) else {
+        let look = if let Some(i) = aquifers.iter().position(|a| **a == unit) {
+            Some((AQUIFERS[i % AQUIFERS.len()], Rock::Sand))
+        } else if is_confining(&unit) {
+            Some((Rock::Clay.color(), Rock::Clay))
+        } else {
+            Rock::of(&unit).map(|r| (r.color(), r))
+        };
+        let Some((color, rock)) = look else {
             unknown.push(format!("'{unit}'"));
             continue;
         };
         if !own {
-            s.run("layer.classStyle", &json!({"layer": id, "value": unit, "color": format!("{}FF", rock.color())}))?;
+            s.run("layer.classStyle", &json!({"layer": id, "value": unit, "color": format!("{color}FF")}))?;
         }
         s.run("layer.fillLayers", &json!({"layer": id, "value": unit, "fills": rock.fills()}))?;
     }
-    order(s, id, |v| Rock::of(v).map_or(f64::MAX, |r| f64::from(r as u8)));
+    if aquifers.is_empty() {
+        order(s, id, |v| Rock::of(v).map_or(f64::MAX, |r| f64::from(r as u8)));
+    } else {
+        order(s, id, |v| met.iter().position(|m| m == v).map_or(f64::MAX, |i| i as f64));
+    }
     Ok(unknown)
 }
 
-/// Makes, or brings up to date, the map of where the section runs: its wells and its line, on the
-/// basemap of the project's first map with a place on the globe. The map's name and the line's
-/// layer; `None` when the drawing doesn't say where its wells are.
-fn locate(s: &mut Session, base: &str, letter: &str, wells: &[Well], size: f32) -> Result<Option<(String, String)>, String> {
-    let places: Vec<(&str, Coord)> = wells.iter().filter_map(|w| Some((w.id.as_str(), w.place?))).collect();
-    let (Some(start), Some(end), true) = (places.first(), places.last(), places.len() > 1) else { return Ok(None) };
-    let name = format!("{base}_Location");
+/// Opens the map `name` on the globe, made like the project's first such map when it isn't there.
+pub(super) fn globe_map(s: &mut Session, name: &str) -> Result<(), String> {
     let on_globe = |m: &Map| m.projection != Projection::Engineering;
     match s.project.maps.iter().position(|m| m.name == name && on_globe(m)) {
         Some(i) => s.project.active_map = i,
@@ -817,6 +851,17 @@ fn locate(s: &mut Session, base: &str, letter: &str, wells: &[Well], size: f32) 
             }
         }
     }
+    Ok(())
+}
+
+/// Makes, or brings up to date, the map of where the section runs: its wells and its line, on the
+/// basemap of the project's first map with a place on the globe. The map's name and the line's
+/// layer; `None` when the drawing doesn't say where its wells are.
+fn locate(s: &mut Session, base: &str, letter: &str, wells: &[Well], size: f32) -> Result<Option<(String, String)>, String> {
+    let places: Vec<(&str, Coord)> = wells.iter().filter_map(|w| Some((w.id.as_str(), w.place?))).collect();
+    let (Some(start), Some(end), true) = (places.first(), places.last(), places.len() > 1) else { return Ok(None) };
+    let name = format!("{base}_Location");
+    globe_map(s, &name)?;
     let map = s.map().name.clone();
     let mut line = dataset(format!("{name}_Line"), GeometryType::Polyline, None, &["LINE"]);
     line.push_next(Some(Geometry::Line(vec![places.iter().map(|p| p.1).collect()])), vec![Cell::Text(format!("{letter}–{letter}′"))]);
