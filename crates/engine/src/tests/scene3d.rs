@@ -592,3 +592,31 @@ fn logs_of_several_wells_are_joined_and_told_apart_into_units() {
     let found: Vec<String> = (0..units.features.len()).map(|r| format!("{} {}", units.value(r, 0), units.value(r, 3))).collect();
     assert_eq!(found, ["A Clay", "A Sand", "B Clay", "B Sand"]);
 }
+
+#[test]
+fn a_clay_lens_closes_midway_and_is_drawn_and_read_back() {
+    let (mut s, _) = with_logs();
+    let logs = "id,from,to,unit,lens\n1,0,20,sand,\n1,20,30,clay,yes\n1,30,60,sand,no\n2,0,60,sand,\n";
+    s.run("layer.addDataText", &json!({"fileName": "lenses.csv", "text": logs})).unwrap();
+    let mut p = json!({"wells": "bores", "wells_id": "id", "logs": "lenses", "logs_id": "id", "logs_from": "from", "logs_to": "to",
+        "logs_unit": "unit", "line": "line", "logs_lens": "lens", "output": "Marked"});
+    s.run("gp.run", &json!({"tool": "geologicSection", "params": p})).unwrap();
+    p.as_object_mut().unwrap().remove("logs_lens");
+    (p["lens_thickness"], p["output"]) = (json!(12), json!("Thin"));
+    s.run("gp.run", &json!({"tool": "geologicSection", "params": p})).unwrap();
+    let panels = |s: &Session, name: &str| {
+        let layer = s.project.maps.iter().flat_map(|m| &m.layers).find(|l| l.name == name).unwrap();
+        let d = &layer.dataset;
+        let of = |r: usize, f: &str| d.value(r, d.field_index(f).unwrap()).to_string();
+        (0..d.features.len())
+            .map(|r| ["UNIT", "STATUS", "TOP_A", "BOT_A", "TOP_B", "BOT_B"].map(|f| of(r, f)).join(" "))
+            .collect::<Vec<_>>()
+    };
+    let made = panels(&s, "Marked");
+    assert_eq!(made.len(), 4, "{made:?}");
+    assert_eq!(made.last().map(String::as_str), Some("clay lens -20 -30 -25 -25"));
+    assert_eq!(panels(&s, "Thin"), made, "found by its thickness, the same");
+    s.run("gp.run", &json!({"tool": "sectionDrawing", "params": {"input": "Marked", "handles": 1, "output": "Flat"}})).unwrap();
+    s.run("section.redraw", &json!({"layer": "Flat"})).unwrap();
+    assert_eq!(panels(&s, "Flat_3D"), made, "read back as it was drawn");
+}

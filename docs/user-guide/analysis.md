@@ -3326,6 +3326,7 @@ was made:
 | `correlated` | both wells go through the unit | from well to well |
 | `partly logged` | both show it, but a log ends in it or has a gap next to it | from well to well, its base or top there where the log stops or starts |
 | `pinches out` | one well shows it and the other, logged there, doesn't | thinning to nothing at the other |
+| `lens` | one well shows a body the user marks, or a thin bed, inside another unit | from its own well, closing midway, with the units around it joined past it |
 | `not correlated` | the wells show different units, and share none below | from its own well to midway |
 | `no data` | the other well's log ends above it, or has a gap there | from its own well to midway |
 
@@ -3335,6 +3336,14 @@ logged at one) or `questionable` (whether it goes on isn't known). The panels ar
 logs alone: a fault, a fold or a channel between two wells isn't in them, and a thin bed one log
 leaves out looks like one that pinches out, so a geologist should read a section before it is used.
 Add the layer to a 3D Scene as section panels.
+
+Not every clay runs on to the next well: some are lenses. With `lens_thickness`, a bed thinner than
+that many metres, inside one unit, that only one of two neighbouring wells shows is drawn as a lens
+instead of thinning all the way to the other well. Two wells that both show a thin clay may show one
+bed or two lenses, which the logs can't tell: mark the lenses in a field of the logs (any value but
+empty, `0`, `no` or `false`) and name it in `logs_lens`. A marked lens is never joined to the next
+well. It needs a unit above and below it in the log, neither of them a lens; the tool says how many
+marks don't have that. Midway is where a lens is drawn to close, not something the logs show.
 
 Rock names alone can join the wrong beds: a gravel of one aquifer to a gravel of the next, where one
 well ends early. With `logs_group`, a second field of the logs such as the aquifer, the groups are

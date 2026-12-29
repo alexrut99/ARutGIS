@@ -8366,6 +8366,10 @@ Unit Field	ฟิลด์ชื่อชั้น
 The interval's rock, soil or aquifer.	ชนิดหิน ดิน หรือชั้นน้ำบาดาลของช่วงนั้น
 Join Only Within Field	เชื่อมเฉพาะภายในฟิลด์
 A field of the logs, such as the aquifer, whose value two wells' units must share to be joined: a gravel of one aquifer is then never joined to a gravel of another. Left out, units are joined by their names alone.	ฟิลด์ในตารางบันทึก เช่น ชั้นน้ำบาดาล ที่ต้องมีค่าตรงกันทั้งสองบ่อจึงจะเชื่อมชั้นดินถึงกัน กรวดของชั้นน้ำหนึ่งจึงไม่ถูกเชื่อมกับกรวดของอีกชั้นน้ำ ถ้าไม่ใส่ จะเชื่อมตามชื่อชั้นอย่างเดียว
+Lens Field	ฟิลด์ที่ระบุว่าเป็นเลนส์
+A field of the logs that marks the intervals that are lenses, such as a clay lens in a sand: any value but empty, 0, no or false. A lens isn't joined to the next well: it closes midway, and the units around it are joined past it.	ฟิลด์ในตารางบันทึกที่ระบุว่าช่วงไหนเป็นเลนส์ เช่น เลนส์ดินเหนียวในชั้นทราย ใส่ค่าอะไรก็ได้ที่ไม่ใช่ค่าว่าง 0, no หรือ false เลนส์จะไม่ถูกเชื่อมไปถึงบ่อถัดไป แต่ปิดตัวกลางทาง และชั้นรอบ ๆ เชื่อมผ่านไปได้
+Lens Thickness (m)	ความหนาของเลนส์ (ม.)
+A bed thinner than this, inside one unit, that only one of two neighbouring wells shows is drawn as a lens. 0 draws none but those marked.	ชั้นที่บางกว่าค่านี้ อยู่ภายในชั้นเดียวกัน และพบในบ่อเดียวจากสองบ่อที่ติดกัน จะวาดเป็นเลนส์ ใส่ 0 จะวาดเฉพาะเลนส์ที่ระบุไว้
 Section Line	แนวเส้นตัด
 A line past the wells; each line makes a section. Only the selected lines when some are selected.	เส้นที่ลากผ่านบ่อ แต่ละเส้นได้หนึ่งภาพตัด ถ้าเลือกเส้นไว้ จะใช้เฉพาะเส้นที่เลือก
 Largest Distance (m)	ระยะห่างมากที่สุด (ม.)

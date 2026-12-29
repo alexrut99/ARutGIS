@@ -8,7 +8,7 @@
 //! wellhead.
 use super::*;
 use rustgis_data::loss::{LossCode, LossMessage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most logged intervals of one well: two wells' logs are matched every interval of one
 /// against every one of the other.
@@ -30,6 +30,8 @@ const PINCHES_OUT: &str = "pinches out";
 const NOT_CORRELATED: &str = "not correlated";
 /// Logged at one well where the other has no log: it ends above, or has a gap.
 const NO_DATA: &str = "no data";
+/// A body of its own inside another unit, that closes midway to the next well.
+const LENS: &str = "lens";
 
 /// How sure a panel's top or base is, as TOP_LINE and BASE_LINE say, and how Section Drawing draws
 /// it: the usual signs of a geologic section, which the FGDC standard for geologic maps
@@ -48,6 +50,8 @@ struct Interval {
     unit: String,
     /// What the unit is joined within (its aquifer, say): empty where the log gives none.
     group: String,
+    /// Whether the logs mark it as a lens.
+    lens: bool,
 }
 
 /// A well with its log.
@@ -97,6 +101,11 @@ fn optional_field(ds: &Dataset, p: &Json, k: &str) -> Result<Option<usize>, Stri
     }
 }
 
+/// Whether what a log has in its lens field marks a lens: anything but a no.
+fn is_marked(v: &str) -> bool {
+    !["0", "no", "n", "false", "f", "ไม่", "ไม่ใช่"].contains(&v.to_lowercase().as_str())
+}
+
 /// Reads the wells and their logs.
 fn read_bores(inp: &dyn Inputs, p: &Json) -> Result<Bores, String> {
     let (wells, logs) = (input(inp, p, "wells")?, input(inp, p, "logs")?);
@@ -108,6 +117,7 @@ fn read_bores(inp: &dyn Inputs, p: &Json) -> Result<Bores, String> {
     let (top, water) = (optional_field(wells, p, "wells_top")?, optional_field(wells, p, "wells_water")?);
     let (log_id, from, to, unit) = (need(logs, "logs_id")?, need(logs, "logs_from")?, need(logs, "logs_to")?, need(logs, "logs_unit")?);
     let group = optional_field(logs, p, "logs_group")?;
+    let lens = optional_field(logs, p, "logs_lens")?;
     let convert = wells.lonlat_conversion()?;
     let number = |ds: &Dataset, row: usize, f: usize| ds.value(row, f).as_f64().filter(|v| v.is_finite());
 
@@ -160,7 +170,8 @@ fn read_bores(inp: &dyn Inputs, p: &Json) -> Result<Bores, String> {
             let (a, b) = (number(logs, row, from)?, number(logs, row, to)?);
             let name = key(logs.value(row, unit))?;
             let group = group.and_then(|f| key(logs.value(row, f))).unwrap_or_default();
-            (a >= 0.0 && b > a).then_some(Interval { from: a, to: b, unit: name, group })
+            let lens = lens.and_then(|f| key(logs.value(row, f))).is_some_and(|v| is_marked(&v));
+            (a >= 0.0 && b > a).then_some(Interval { from: a, to: b, unit: name, group, lens })
         })();
         let (Some(id), Some(interval)) = (key(logs.value(row, log_id)), interval) else {
             unread += 1;
@@ -298,6 +309,8 @@ struct Stretch {
     open: bool,
     /// Whether the log has a gap right above it, so its true top isn't known.
     capped: bool,
+    /// Whether the log marks it as a lens.
+    lens: bool,
 }
 
 /// A well's log as stretches that meet from the head to the bottom: neighbours of one unit and
@@ -312,12 +325,12 @@ fn stretches(b: &Bore) -> Vec<Stretch> {
                 l.open = true;
             }
             let group = out.last().and_then(|l| l.group.clone()).filter(|g| *g == i.group);
-            out.push(Stretch { top: b.top - end, bottom: b.top - i.from, unit: None, group, open: false, capped: false });
+            out.push(Stretch { top: b.top - end, bottom: b.top - i.from, unit: None, group, open: false, capped: false, lens: false });
         }
         end = i.to;
         let capped = out.last().is_some_and(|l| l.unit.is_none());
         match out.last_mut() {
-            Some(l) if l.unit.as_deref() == Some(i.unit.as_str()) && l.group.as_deref() == Some(i.group.as_str()) => {
+            Some(l) if l.unit.as_deref() == Some(i.unit.as_str()) && l.group.as_deref() == Some(i.group.as_str()) && l.lens == i.lens => {
                 l.bottom = b.top - i.to;
             }
             _ => out.push(Stretch {
@@ -327,6 +340,7 @@ fn stretches(b: &Bore) -> Vec<Stretch> {
                 group: Some(i.group.clone()),
                 open: false,
                 capped,
+                lens: i.lens,
             }),
         }
     }
@@ -348,7 +362,7 @@ enum Reach {
 }
 
 /// A panel between two wells: a unit's top and bottom at each end, an end being a well or midway.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Panel {
     unit: String,
     group: String,
@@ -566,6 +580,7 @@ fn groups(log: &[Stretch]) -> (Vec<Stretch>, Vec<&[Stretch]>) {
                     group: None,
                     open: last.open,
                     capped: first.capped,
+                    lens: false,
                 },
                 run,
             ))
@@ -608,6 +623,156 @@ fn correlate(a: &[Stretch], b: &[Stretch]) -> Vec<Panel> {
         }
     }
     out
+}
+
+/// Whether a stretch can be drawn as a lens: it lies between two units, with no gap and no end of
+/// the log next to it, and neither of them is a lens too.
+fn can_be_lens(log: &[Stretch], lenses: &BTreeSet<usize>, k: usize) -> bool {
+    let rock = |k: Option<usize>| k.filter(|k| !lenses.contains(k)).and_then(|k| log.get(k)).is_some_and(|s| s.unit.is_some());
+    log.get(k).is_some_and(|s| s.unit.is_some() && !s.open && !s.capped) && rock(k.checked_sub(1)) && rock(k.checked_add(1))
+}
+
+/// The lenses a log marks, and how many of its marks are where no lens can be drawn.
+fn marked(log: &[Stretch]) -> (BTreeSet<usize>, usize) {
+    let (mut lenses, mut refused) = (BTreeSet::new(), 0);
+    for (k, _) in log.iter().enumerate().filter(|(_, s)| s.lens) {
+        if can_be_lens(log, &lenses, k) {
+            lenses.insert(k);
+        } else {
+            refused += 1;
+        }
+    }
+    (lenses, refused)
+}
+
+/// A log as it would be without its lenses: the unit above and below one is a single stretch, and
+/// two different units meet at its middle.
+fn without(log: &[Stretch], lenses: &BTreeSet<usize>) -> Vec<Stretch> {
+    let mut out: Vec<Stretch> = Vec::with_capacity(log.len());
+    let mut lens: Option<f64> = None;
+    for (k, s) in log.iter().enumerate() {
+        if lenses.contains(&k) {
+            lens = Some((s.top + s.bottom) / 2.0);
+            continue;
+        }
+        let mut s = s.clone();
+        if let Some(middle) = lens.take()
+            && let Some(l) = out.last_mut()
+        {
+            if l.unit == s.unit && l.group == s.group {
+                (l.bottom, l.open) = (s.bottom, s.open);
+                continue;
+            }
+            (l.bottom, s.top) = (middle, middle);
+        }
+        out.push(s);
+    }
+    out
+}
+
+/// Joins two wells' logs as [`correlate`] does, around their lenses: those marked, and each bed
+/// thinner than `thin` that lies inside one unit and that only one of the two wells shows. A lens
+/// closes midway to the other well, and the units next to it are joined as if it weren't there.
+fn correlate_around_lenses(a: &[Stretch], b: &[Stretch], mut lenses: [BTreeSet<usize>; 2], thin: f64) -> Result<Vec<Panel>, String> {
+    let logs = [a, b];
+    let mut panels = correlate(&without(a, &lenses[0]), &without(b, &lenses[1]));
+    // With a lens out of the way other beds may turn out to be joined, or not to be. The rounds
+    // are few, as each takes every bed it can.
+    for _ in 0..if thin > 0.0 { 8 } else { 0 } {
+        crate::control::check()?;
+        let mut more = false;
+        for (end, (log, lenses)) in logs.iter().zip(&mut lenses).enumerate() {
+            let mut beds: Vec<(f64, usize)> = Vec::new();
+            for (k, w) in log.windows(3).enumerate() {
+                let [above, s, below] = w else { continue };
+                let inside = above.unit == below.unit && above.group == below.group;
+                let alone =
+                    |p: &Panel| p.status == PINCHES_OUT && [p.a, p.b].get(end).is_some_and(|z| *z == (s.top, s.bottom) && s.top > s.bottom);
+                if inside && s.top - s.bottom < thin && !lenses.contains(&(k + 1)) && panels.iter().any(alone) {
+                    beds.push((s.top - s.bottom, k + 1));
+                }
+            }
+            // Of two next to each other, the thinner is in the thicker.
+            beds.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            for (_, k) in beds {
+                more |= can_be_lens(log, lenses, k) && lenses.insert(k);
+            }
+        }
+        if !more {
+            break;
+        }
+        panels = correlate(&without(a, &lenses[0]), &without(b, &lenses[1]));
+    }
+    if lenses.iter().all(BTreeSet::is_empty) {
+        return Ok(panels);
+    }
+    let mut out = Vec::new();
+    // Where each lens closes: told by the first unit it is cut from, so that all agree.
+    let mut closed: [BTreeMap<usize, f64>; 2] = Default::default();
+    for p in panels {
+        let cuts = |end: usize, z: (f64, f64)| -> Vec<(usize, &Stretch)> {
+            let Some((log, lenses)) = logs.get(end).zip(lenses.get(end)) else { return Vec::new() };
+            lenses.iter().filter_map(|k| Some((*k, log.get(*k)?))).filter(|(_, s)| s.top > z.1 + 1e-9 && s.bottom < z.0 - 1e-9).collect()
+        };
+        let (cuts_a, cuts_b) = (cuts(0, p.a), cuts(1, p.b));
+        if (p.reach == Reach::FromB || cuts_a.is_empty()) && (p.reach == Reach::FromA || cuts_b.is_empty()) {
+            out.push(p);
+            continue;
+        }
+        let mid = ((p.a.0 + p.b.0) / 2.0, (p.a.1 + p.b.1) / 2.0);
+        let halves = [
+            (0, Reach::FromA, p.a, if p.reach == Reach::Across { mid } else { p.b }, cuts_a),
+            (1, Reach::FromB, p.b, if p.reach == Reach::Across { mid } else { p.a }, cuts_b),
+        ];
+        // Lenses of one unit at both wells, at about one height, close towards each other.
+        let middles =
+            [&halves[0].4, &halves[1].4].map(|c| c.iter().map(|(_, s)| (s.unit.clone(), (s.top + s.bottom) / 2.0)).collect::<Vec<_>>());
+        let facing = |end: usize, s: &Stretch| {
+            let middle = (s.top + s.bottom) / 2.0;
+            let others = middles.get(1 - end).map(Vec::as_slice).unwrap_or_default();
+            let other =
+                others.iter().filter(|o| o.0 == s.unit).map(|o| o.1).min_by(|x, y| (x - middle).abs().total_cmp(&(y - middle).abs()))?;
+            ((other - middle).abs() <= (mid.0 - mid.1) / 4.0).then_some((other + middle) / 2.0)
+        };
+        for (end, reach, well, far, cuts) in halves {
+            if p.reach != Reach::Across && p.reach != reach {
+                continue;
+            }
+            // From the top down, the unit between one lens and the next.
+            let mut piece = |top: (f64, f64), base: (f64, f64), lines| {
+                let (at_well, at_far) = ((top.0, base.0), (top.1, base.1));
+                let (a, b) = if end == 0 { (at_well, at_far) } else { (at_far, at_well) };
+                out.push(Panel { a, b, reach, lines, ..p.clone() });
+            };
+            let (mut top, mut line) = ((well.0, far.0), p.lines.0);
+            for (k, s) in cuts {
+                let at = closed.get_mut(end).map_or(far.0, |c| {
+                    *c.entry(k).or_insert_with(|| {
+                        let at = facing(end, s).unwrap_or_else(|| carried((s.top + s.bottom) / 2.0, well, far));
+                        // Below the lens above it, and inside its unit.
+                        at.min(top.1).max(far.1)
+                    })
+                });
+                if top.0 > s.top + 1e-9 {
+                    piece(top, (s.top, at), (line, INFERRED));
+                }
+                (top, line) = ((s.bottom, at), INFERRED);
+            }
+            if top.0 > well.1 + 1e-9 || well.0 - well.1 <= 1e-9 {
+                piece(top, (well.1, far.1), (line, p.lines.1));
+            }
+        }
+    }
+    for (end, (log, closed)) in logs.iter().zip(&closed).enumerate() {
+        for (k, at) in closed {
+            let Some((s, unit)) = log.get(*k).and_then(|s| Some((s, s.unit.clone()?))) else { continue };
+            let (well, far) = ((s.top, s.bottom), (*at, *at));
+            let (a, b, reach) = if end == 0 { (well, far, Reach::FromA) } else { (far, well, Reach::FromB) };
+            let group = s.group.clone().unwrap_or_default();
+            out.push(Panel { unit, group, a, b, reach, status: LENS, lines: (INFERRED, INFERRED) });
+        }
+    }
+    Ok(out)
 }
 
 /// How far along a line a place is, and how far from it (metres on the ground, on a plane that
@@ -666,6 +831,10 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     if reach <= 0.0 {
         return Err("distance is metres, above 0".into());
     }
+    let thin = num(p, "lens_thickness").unwrap_or(0.0);
+    if !(0.0..=10_000.0).contains(&thin) {
+        return Err("lens_thickness is 0 (none) to 10000 metres".into());
+    }
     let convert = lines.lonlat_conversion()?;
     let mut out = Dataset::new(
         out_name(p, "Geologic_Section".into()),
@@ -674,6 +843,8 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     );
     let picked = rows(inp, p, "line", lines);
     let logs: Vec<Vec<Stretch>> = bores.iter().map(stretches).collect();
+    let marks: Vec<(BTreeSet<usize>, usize)> = logs.iter().map(|l| marked(l)).collect();
+    let mut lens = 0usize;
     let (mut drawn, mut half, mut unseen, mut short, mut together) = (0i64, 0usize, 0usize, 0usize, 0usize);
     let mut used: HashSet<usize> = HashSet::new();
     crate::control::begin(picked.len());
@@ -716,8 +887,10 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
                     continue;
                 }
                 let mid = Coord::new((a.at.x + b.at.x) / 2.0, (a.at.y + b.at.y) / 2.0);
-                for panel in correlate(la, lb) {
-                    half += usize::from(panel.reach != Reach::Across);
+                let marks = [ia, ib].map(|i| marks.get(i).map(|m| m.0.clone()).unwrap_or_default());
+                for panel in correlate_around_lenses(la, lb, marks, thin)? {
+                    half += usize::from([NO_DATA, NOT_CORRELATED].contains(&panel.status));
+                    lens += usize::from(panel.status == LENS);
                     unseen += usize::from(panel.status == PARTLY_LOGGED);
                     // An end midway has no well and no thickness seen.
                     let (from, to) = (panel.reach != Reach::FromB, panel.reach != Reach::FromA);
@@ -770,6 +943,17 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     if unseen > 0 {
         messages.push(format!(
             "{unseen} panel(s) have STATUS '{PARTLY_LOGGED}': a log ends in the unit or has a gap next to it, so its base or top is drawn where the log stops or starts, not where the unit does"
+        ));
+    }
+    if lens > 0 {
+        messages.push(format!(
+            "{lens} panel(s) are lenses (STATUS '{LENS}'), closed midway to the next well: the logs don't say where a lens ends, so check them"
+        ));
+    }
+    let refused: usize = used.iter().filter_map(|i| marks.get(*i)).map(|m| m.1).sum();
+    if refused > 0 {
+        messages.push(format!(
+            "{refused} interval(s) marked as lenses are joined as other units are: a lens needs a unit above and below it in the log, neither of them a lens"
         ));
     }
     if grouped {
@@ -1038,7 +1222,7 @@ pub fn redraw(units: &Dataset, contacts: String, panels: String) -> Result<Redra
     let (mut unread, mut drawn) = (0usize, 0usize);
     // Tops and bases at wells that are no longer where the log has them: how far, by place.
     let mut moved: BTreeMap<(i64, i64), f64> = BTreeMap::new();
-    let mut wells: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut wells: BTreeSet<String> = BTreeSet::new();
     // The units across a few upright lines between each two wells, to find any that cross.
     let mut across: BTreeMap<i64, Vec<(f64, f64, String)>> = BTreeMap::new();
     for row in 0..units.features.len() {
@@ -1134,7 +1318,7 @@ pub fn redraw(units: &Dataset, contacts: String, panels: String) -> Result<Redra
             moved.values().copied().fold(0.0, f64::max)
         ));
     }
-    let mut crossed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut crossed: BTreeSet<String> = BTreeSet::new();
     for column in across.values_mut() {
         column.sort_by(|x, y| (y.0 + y.1).total_cmp(&(x.0 + x.1)));
         for w in column.windows(2) {
@@ -1968,6 +2152,7 @@ mod tests {
                     group: Some(String::new()),
                     open: false,
                     capped: false,
+                    lens: false,
                 };
                 top -= thick;
                 s
@@ -2060,9 +2245,9 @@ mod tests {
             top: 5.0,
             water: None,
             log: vec![
-                Interval { from: 0.0, to: 2.0, unit: "clay".into(), group: String::new() },
-                Interval { from: 2.0, to: 4.0, unit: "clay".into(), group: String::new() },
-                Interval { from: 6.0, to: 9.0, unit: "sand".into(), group: String::new() },
+                Interval { from: 0.0, to: 2.0, unit: "clay".into(), group: String::new(), lens: false },
+                Interval { from: 2.0, to: 4.0, unit: "clay".into(), group: String::new(), lens: false },
+                Interval { from: 6.0, to: 9.0, unit: "sand".into(), group: String::new(), lens: false },
             ],
         };
         let s = stretches(&b);
@@ -2113,6 +2298,72 @@ mod tests {
             let read: Vec<(&str, Reach, &str)> = p.iter().map(|p| (p.unit.as_str(), p.reach, p.status)).collect();
             assert_eq!(read, [("sand", Reach::Across, CORRELATED), ("gravel", Reach::Across, PINCHES_OUT), ("clay", near, NO_DATA)]);
         }
+    }
+
+    /// What is read of panels: unit, status, reach and heights.
+    fn read(p: &[Panel]) -> Vec<(&str, &'static str, Reach, (f64, f64), (f64, f64))> {
+        p.iter().map(|p| (p.unit.as_str(), p.status, p.reach, p.a, p.b)).collect()
+    }
+
+    #[test]
+    fn a_thin_bed_at_one_well_is_a_lens_when_asked() {
+        // The clay is inside the first well's sand; the second has none.
+        let a = column(&[("top", 10.0), ("sand", 20.0), ("clay", 4.0), ("sand", 16.0), ("rock", 5.0)]);
+        let b = column(&[("top", 10.0), ("sand", 40.0), ("rock", 5.0)]);
+        let none = || [BTreeSet::new(), BTreeSet::new()];
+        assert_eq!(correlate_around_lenses(&a, &b, none(), 0.0).unwrap(), correlate(&a, &b), "off: as before");
+        assert_eq!(correlate_around_lenses(&a, &b, none(), 4.0).unwrap(), correlate(&a, &b), "not thinner");
+        let p = correlate_around_lenses(&a, &b, none(), 5.0).unwrap();
+        assert_eq!(
+            read(&p),
+            [
+                ("top", CORRELATED, Reach::Across, (0.0, -10.0), (0.0, -10.0)),
+                ("sand", CORRELATED, Reach::FromA, (-10.0, -30.0), (-10.0, -32.0)),
+                ("sand", CORRELATED, Reach::FromA, (-34.0, -50.0), (-32.0, -50.0)),
+                ("sand", CORRELATED, Reach::FromB, (-10.0, -50.0), (-10.0, -50.0)),
+                ("rock", PARTLY_LOGGED, Reach::Across, (-50.0, -55.0), (-50.0, -55.0)),
+                ("clay", LENS, Reach::FromA, (-30.0, -34.0), (-32.0, -32.0)),
+            ]
+        );
+        assert_eq!((p[1].lines, p[2].lines, p[5].lines), ((CERTAIN, INFERRED), (INFERRED, CERTAIN), (INFERRED, INFERRED)));
+        // The same from the other side.
+        let p = correlate_around_lenses(&b, &a, none(), 5.0).unwrap();
+        assert!(read(&p).contains(&("clay", LENS, Reach::FromB, (-32.0, -32.0), (-30.0, -34.0))), "{p:?}");
+        // Found at both wells it is joined, however thin: the logs alone can't tell.
+        let p = correlate_around_lenses(&a, &a, none(), 5.0).unwrap();
+        assert!(p.iter().all(|p| p.reach == Reach::Across && p.status != LENS), "{p:?}");
+    }
+
+    #[test]
+    fn a_marked_lens_is_one_at_both_wells_and_between_two_units() {
+        let mut a = column(&[("sand", 20.0), ("clay", 4.0), ("gravel", 16.0)]);
+        a[1].lens = true;
+        let (marks, refused) = marked(&a);
+        assert_eq!((marks.len(), refused), (1, 0));
+        let p = correlate_around_lenses(&a, &a, [marks.clone(), marks], 0.0).unwrap();
+        assert_eq!(p.iter().filter(|p| p.status == LENS).count(), 2, "{p:?}");
+        // The sand and the gravel meet where the lenses close.
+        assert!(read(&p).contains(&("sand", CORRELATED, Reach::FromA, (0.0, -20.0), (0.0, -22.0))), "{p:?}");
+        assert!(read(&p).contains(&("gravel", PARTLY_LOGGED, Reach::FromB, (-22.0, -40.0), (-24.0, -40.0))), "{p:?}");
+        // The panels fill the ground: at the first well as thick as its log, with no overlap.
+        let thick: f64 = p.iter().filter(|p| p.reach != Reach::FromB).map(|p| p.a.0 - p.a.1).sum();
+        assert!((thick - 40.0).abs() < 1e-9, "{p:?}");
+        // Two that face each other close at one height, though the sand around them differs.
+        let log = |head: f64| {
+            let mut c = column(&[("top", head), ("sand", 30.0 - head), ("clay", 4.0), ("sand", 20.0), ("rock", 5.0)]);
+            c[2].lens = true;
+            c
+        };
+        let (x, y) = (log(5.0), log(20.0));
+        let p = correlate_around_lenses(&x, &y, [marked(&x).0, marked(&y).0], 0.0).unwrap();
+        let tips: Vec<f64> = p.iter().filter(|p| p.status == LENS).map(|p| if p.reach == Reach::FromA { p.b.0 } else { p.a.0 }).collect();
+        assert_eq!(tips, [-32.0, -32.0]);
+        // The first and the last of a log, and the second of two in a row, can't be.
+        for s in &mut a {
+            s.lens = true;
+        }
+        assert_eq!(marked(&a).1, 2);
+        assert!(is_marked("yes") && is_marked("x") && !is_marked("No") && !is_marked("0"));
     }
 
     #[test]
@@ -2313,6 +2564,7 @@ mod tests {
                 unit: Some(unit.into()),
                 group: None,
                 open: false,
+                lens: false,
                 capped: false,
             };
             for c in clays {

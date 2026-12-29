@@ -1915,6 +1915,22 @@ pub static TOOLS: &[ToolSpec] = &[
                 help: "A field of the logs, such as the aquifer, whose value two wells' units must share to be joined: a gravel of one aquifer is then never joined to a gravel of another. Left out, units are joined by their names alone.",
             },
             P {
+                name: "logs_lens",
+                label: "Lens Field",
+                kind: K::Field,
+                required: false,
+                default: "",
+                help: "A field of the logs that marks the intervals that are lenses, such as a clay lens in a sand: any value but empty, 0, no or false. A lens isn't joined to the next well: it closes midway, and the units around it are joined past it.",
+            },
+            P {
+                name: "lens_thickness",
+                label: "Lens Thickness (m)",
+                kind: K::Number,
+                required: false,
+                default: "0",
+                help: "A bed thinner than this, inside one unit, that only one of two neighbouring wells shows is drawn as a lens. 0 draws none but those marked.",
+            },
+            P {
                 name: "line",
                 label: "Section Line",
                 kind: K::LineLayer,
