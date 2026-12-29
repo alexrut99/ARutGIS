@@ -165,6 +165,7 @@ pub const CAPABILITIES: &[&str] = &[
     "layout-legend-fit",
     "layout-legend-class-labels",
     "layout-legend-hidden-classes",
+    "layout-legend-headings",
     "layout-legend-counts",
     "layout-legend-subtitle",
     "layout-legend-nested-sizes",

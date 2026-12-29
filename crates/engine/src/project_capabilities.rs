@@ -933,6 +933,7 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layout-legend-fit", command_uses_legend_fit),
     ("layout-legend-class-labels", command_uses_legend_class_labels),
     ("layout-legend-hidden-classes", command_uses_legend_hidden_classes),
+    ("layout-legend-headings", command_uses_legend_headings),
     ("layout-legend-counts", command_uses_legend_counts),
     ("layout-legend-subtitle", command_uses_legend_subtitle),
     ("layout-legend-nested-sizes", command_uses_legend_nested_sizes),
@@ -1894,6 +1895,23 @@ fn command_uses_legend_hidden_classes(id: &str, params: &Value) -> bool {
 /// Whether a layout element is a legend that leaves a class out.
 fn legend_hides_classes(e: &rustgis_map::layout::Element) -> bool {
     e.kind.legend_hides_classes()
+}
+
+/// A layout command that gives a legend headings (#5196): an older reader ignores `headings`, and a
+/// legend saved with them, listing its rows without their blocks. `null` and an empty list only
+/// take them off.
+fn command_uses_legend_headings(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => params.get("headings").and_then(Value::as_array).is_some_and(|h| !h.is_empty()),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"headings\""], legend_has_headings),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_headings)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend with headings.
+fn legend_has_headings(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_has_headings()
 }
 
 /// A layout command that gives a legend its own order of layers (#3279): an older reader ignores
@@ -4502,6 +4520,7 @@ fn layout_capabilities(layouts: &[rustgis_map::layout::Layout]) -> Vec<&'static 
         (elements().any(legends_fitting), "layout-legend-fit"),
         (elements().any(legend_labels_classes), "layout-legend-class-labels"),
         (elements().any(legend_hides_classes), "layout-legend-hidden-classes"),
+        (elements().any(legend_has_headings), "layout-legend-headings"),
         (elements().any(legend_counts_features), "layout-legend-counts"),
         (elements().any(legend_subtitle_features), "layout-legend-subtitle"),
         (elements().any(legend_nested_sizes_features), "layout-legend-nested-sizes"),
@@ -6065,6 +6084,7 @@ mod tests {
             (&["layout-legend-fit"], "layout.update", json!({"element": 1, "fit": "adjustSize"})),
             (&["layout-legend-class-labels"], "layout.update", json!({"element": 1, "classLabels": {"a": {"x": "X"}}})),
             (&["layout-legend-hidden-classes"], "layout.update", json!({"element": 1, "hiddenClasses": {"a": ["x"]}})),
+            (&["layout-legend-headings"], "layout.update", json!({"element": 1, "headings": [{"text": "H"}]})),
             (&["layout-legend-counts"], "layout.update", json!({"element": 1, "showCounts": true})),
             (&["layout-legend-nested-sizes"], "layout.update", json!({"element": 1, "sizes": "nested"})),
             (&["layout-extent-indicators"], "layout.addElement", json!({"kind": "extentIndicator", "frame": 1, "of": 2})),

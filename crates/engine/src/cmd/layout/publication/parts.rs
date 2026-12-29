@@ -286,6 +286,7 @@ impl PublicationLegend {
                     labels: &labels,
                     class_labels: &rustgis_map::layout::ClassLabels::NONE,
                     hidden_classes: &rustgis_map::layout::HiddenClasses::NONE,
+                    headings: &[],
                     show_counts: false,
                     sizes: Default::default(),
                     look: &look,

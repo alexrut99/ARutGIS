@@ -1602,6 +1602,7 @@ impl Layout {
                     show_layer_names,
                     class_labels,
                     hidden_classes,
+                    headings,
                     show_counts,
                     subtitle,
                     sizes,
@@ -1616,6 +1617,7 @@ impl Layout {
                     *sizes = sizes.kept();
                     cut |= class_labels.clamp();
                     cut |= hidden_classes.clamp();
+                    cut |= headings.clamp();
                     *text_size = layout_text_in_range(*text_size, LEGEND_TEXT_PT);
                     // A file's unknown name or wrong kind of value is read as a marker: back to the
                     // default.
@@ -1639,6 +1641,11 @@ impl Layout {
                     column_breaks.truncate(MAX_LEGEND_COLUMNS - 1);
                     cut |= column_breaks.len() < broken;
                     *columns = legend_columns_in_range(*columns);
+                    // Headings lay their blocks in the columns (#5196): the breaks the commands refuse
+                    // beside them go.
+                    if !headings.is_empty() {
+                        column_breaks.clear();
+                    }
                     // The same for the names labelled; a label is cut to its length, and a blank
                     // one shows the name, as it would without.
                     labels.retain(|_, label| !label.trim().is_empty());

@@ -67,6 +67,7 @@ fn a_hidden_class_is_not_measured() {
             labels: &NO_LABELS,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: hidden,
+            headings: &[],
             show_counts: false,
             sizes: Default::default(),
             look: plain(),

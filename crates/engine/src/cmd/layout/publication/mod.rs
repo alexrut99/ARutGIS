@@ -2574,6 +2574,7 @@ fn publication_inner(
                     show_layer_names: LayerNames::Shown,
                     class_labels: Default::default(),
                     hidden_classes: Default::default(),
+                    headings: Default::default(),
                     show_counts: Default::default(),
                     subtitle: Default::default(),
                     sizes: Default::default(),

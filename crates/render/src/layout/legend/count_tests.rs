@@ -144,6 +144,7 @@ fn asked(all_classes: bool, show_no_data: bool, show_counts: bool) -> LegendAske
         labels: &LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        headings: &[],
         show_counts,
         sizes: Default::default(),
     }
@@ -151,7 +152,7 @@ fn asked(all_classes: bool, show_no_data: bool, show_counts: bool) -> LegendAske
 
 /// The text of each row of the legend `asked`, or `None` when it can't be read.
 fn texts(map: &mut Map, asked: &LegendAsked) -> Option<Vec<String>> {
-    asked_rows(map, 1e6, asked, |rows| {
+    asked_rows(map, 1e6, asked, |rows, _| {
         rows.iter()
             .map(|r| match r {
                 LegendRow::Head(_, n) => n.to_string(),

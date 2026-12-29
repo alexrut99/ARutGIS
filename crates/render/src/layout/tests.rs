@@ -35,6 +35,9 @@ thread_local! {
     /// While a test collects them (`Some`): each line of text a legend drew in ink on this
     /// thread, with its size in pixels, as [`legend::legend_text`] was given them.
     pub(super) static LINES_DRAWN: std::cell::RefCell<Option<Vec<(String, f32)>>> = const { std::cell::RefCell::new(None) };
+    /// While a test collects them (`Some`): as [`LINES_DRAWN`], each line with where it was drawn,
+    /// `(text, x, y, px)`.
+    pub(super) static LINES_AT: std::cell::RefCell<Option<Vec<(String, f32, f32, f32)>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// `rows` at 1:`scale`, measured at `size` times the default as the drawing measures them
@@ -47,12 +50,12 @@ fn measured<T>(rows: &[LegendRow], (scale, size): (f64, f32), with: impl FnOnce(
 
 /// [`flow`] of `rows` measured at `at` ([`measured`]).
 fn flow_at(rows: &[LegendRow], columns: usize, limit: f32, at: (f64, f32)) -> (Vec<usize>, bool) {
-    measured(rows, at, |m| flow(m, columns, limit))
+    measured(rows, at, |m| flow(m, columns, limit, limit))
 }
 
 /// [`balanced`] of `rows` measured at `at` ([`measured`]).
 fn balanced_at(rows: &[LegendRow], columns: usize, at: (f64, f32)) -> (Vec<usize>, f32) {
-    measured(rows, at, |m| balanced(m, columns))
+    measured(rows, at, |m| balanced(m, columns, f32::INFINITY))
 }
 
 /// [`widest`] of `rows` measured at `at` ([`measured`]).
@@ -2875,6 +2878,7 @@ fn layer_names_can_be_left_off_a_legend() {
             labels: &NO_LABELS,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            headings: &[],
             show_counts: false,
             sizes: Default::default(),
         };
@@ -3011,6 +3015,7 @@ fn a_legends_fit_is_the_same_at_every_resolution() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
     };
@@ -3055,6 +3060,7 @@ fn a_fitted_legend_exports_as_a_manual_legend_of_its_fitted_size() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
     };
@@ -3418,6 +3424,7 @@ fn a_legend_measured_in_its_own_columns_lays_out_only_those() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
     };
@@ -10352,6 +10359,7 @@ fn a_legend_labels_a_layers_classes_itself() {
             labels: &NO_LABELS,
             class_labels,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            headings: &[],
             show_counts: false,
             sizes: Default::default(),
         };
