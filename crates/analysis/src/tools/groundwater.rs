@@ -1797,7 +1797,8 @@ pub(super) fn curves(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
             stands.push((id, x, top, ve));
         }
     }
-    // Each well's values, down it; a value that is empty, or not above 0 on a log scale, breaks it.
+    // Each well's values, down it; an empty one is left out, and one not above 0 on a log
+    // scale breaks it.
     let mut read: HashMap<String, Vec<(f64, Option<f64>)>> = HashMap::new();
     let (mut unread, mut below) = (0usize, 0usize);
     let picked = rows(inp, p, "logs", logs);
@@ -1821,6 +1822,8 @@ pub(super) fn curves(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
         if log && v.is_some_and(|v| v <= 0.0) {
             below += 1;
             v = None;
+        } else if v.is_none() {
+            continue;
         }
         read.entry(id).or_default().push((d, v));
     }
@@ -1867,7 +1870,12 @@ pub(super) fn curves(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
         values.sort_by(|a, b| a.0.total_cmp(&b.0));
         let from = if left { x - width } else { *x };
         let mut parts: Vec<Vec<Coord>> = vec![Vec::new()];
+        let gap = rustgis_data::welllog::gap_over(values.iter().filter(|v| v.1.is_some()).map(|v| v.0));
+        let mut before = None;
         for (d, v) in values.iter() {
+            if before.replace(*d).is_some_and(|b| d - b > gap) && parts.last().is_some_and(|l| !l.is_empty()) {
+                parts.push(Vec::new());
+            }
             match v {
                 Some(v) => {
                     let t = scaled(*v);
@@ -1961,7 +1969,7 @@ fn beds(log: &[(f64, f64)], cuts: (f64, f64), thinnest: f64) -> Option<(Vec<Bed>
         return None;
     }
     // Further apart than this is a gap in the log.
-    let gap = (step * 5.0).max(1.0);
+    let gap = rustgis_data::welllog::gap_over(log.iter().map(|x| x.0));
     // Parts of the log without a gap, each its beds.
     let mut parts: Vec<Vec<Bed>> = Vec::new();
     let mut last = f64::NEG_INFINITY;
@@ -2834,7 +2842,7 @@ mod tests {
         inp.layers.insert("D_Wells".into(), wells);
         let fields = vec![Field::new("w", FieldType::Text), Field::new("d", FieldType::Double), Field::new("GR", FieldType::Double)];
         let mut logs = Dataset::new("curves", GeometryType::None, fields);
-        for (d, v) in [(0.0, Some(20.0)), (1.0, Some(100.0)), (2.0, None), (3.0, Some(60.0)), (4.0, Some(0.0))] {
+        for (d, v) in [(0.0, Some(20.0)), (1.0, Some(100.0)), (2.0, None), (8.0, Some(60.0)), (9.0, Some(0.0))] {
             logs.push(None, vec![Value::Text("W2".into()), Value::Float(d), v.map_or(Value::Null, Value::Float)]);
         }
         inp.layers.insert("curves".into(), logs);
@@ -2844,10 +2852,18 @@ mod tests {
         assert_eq!((ds.features.len(), t(ds, 1, "LABEL")), (3, "gr 0\u{2013}100".to_string()));
         let Some(Geometry::Line(parts)) = ds.features.geometry(2) else { panic!("line") };
         let apart = rustgis_geom::wgs84_distance_m(Coord::new(100.5, 13.75), Coord::new(100.51, 13.75));
-        // The empty value breaks it. The well's head is 3 m up, and heights are ten times as tall.
+        // The stretch without values breaks it. The well's head is 3 m up, and heights are ten times as tall.
         assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
         assert!((parts[0][0].x - apart * 1.1).abs() < 0.01 && (parts[0][0].y - 30.0).abs() < 1e-9, "{parts:?}");
-        assert!((parts[0][1].x - apart * 1.5).abs() < 0.01 && (parts[1][1].y + 10.0).abs() < 1e-9, "{parts:?}");
+        assert!((parts[0][1].x - apart * 1.5).abs() < 0.01 && (parts[1][1].y + 60.0).abs() < 1e-9, "{parts:?}");
+        // Another curve's rows, empty in this one, don't.
+        let mut both = inp.layers["curves"].clone();
+        for d in [0.5, 1.5] {
+            both.push(None, vec![Value::Text("W2".into()), Value::Float(d), Value::Null]);
+        }
+        inp.layers.insert("curves".into(), both);
+        let again = crate::run("logCurves", &inp, &p).unwrap();
+        assert_eq!(layer(&again).features.geometry(2), ds.features.geometry(2));
         p["side"] = json!("Left");
         p["log"] = json!(true);
         let r = crate::run("logCurves", &inp, &p).unwrap();

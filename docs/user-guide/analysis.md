@@ -3432,7 +3432,10 @@ the scale. Each sheet's drawing is a map of its own, `<well>_Log`.
 **Log Curves** (`logCurves`) draws a geophysical log's curve, such as gamma ray (`GR`) or resistivity,
 beside each well of the drawing, by depth and with its scale over it, to check the units' tops and
 bases against. Run it once for each side of the wells to compare two curves; `log` gives a logarithmic
-scale. The logs are a table with a row for each depth. A
+scale. The logs are a table with a row for each depth. A curve digitized from paper, as CSV or Excel
+with `WELL`, `DEPTH_M` and a column for each curve, is one too: its depths may be uneven, and each
+curve may have its own, with the other's cell left empty. The curve breaks where two of its values lie
+more than five times its usual step apart, and at least a metre. A
 [LAS well log](data-formats.md#well-logs) added with Add Data is one, for one well; **Join Well Logs** (Edit › Features, `section.joinLogs`)
 puts those of several wells in one table, `Well_Logs`, to draw all at once.
 

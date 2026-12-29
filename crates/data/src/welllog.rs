@@ -289,8 +289,26 @@ pub fn join(logs: &[&Dataset], name: &str) -> (Dataset, usize) {
     (out, lost)
 }
 
+/// How far apart, in metres, two readings of a curve lie before there is a gap in the log between
+/// them: five times its usual step, and at least a metre. A digitized curve has its own, uneven
+/// depths, so an empty cell on another curve's row is no gap.
+pub fn gap_over(depths: impl IntoIterator<Item = f64>) -> f64 {
+    let mut depths: Vec<f64> = depths.into_iter().collect();
+    depths.sort_by(f64::total_cmp);
+    let mut steps: Vec<f64> = depths.windows(2).filter_map(|w| Some(w.get(1)? - w.first()?)).filter(|d| *d > 0.0).collect();
+    steps.sort_by(f64::total_cmp);
+    steps.get(steps.len() / 2).map_or(1.0, |s| (s * 5.0).max(1.0))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_gap_is_told_by_the_curves_own_step() {
+        assert_eq!(super::gap_over([0.0, 0.1, 0.2, 9.0]), 1.0);
+        assert_eq!(super::gap_over([30.0, 2.0, 2.0, 1.0, 0.0]), 5.0);
+        assert_eq!(super::gap_over([4.0]), 1.0);
+    }
+
     use super::*;
 
     const LOG: &str = "~Version Information\n VERS.   2.0 : CWLS\n WRAP.   NO  :\n~Well\n STRT.M  10.0 :\n NULL.   -999.25 :\n WELL.   BK-03 : WELL name\n~Curve\n DEPT.M  : depth\n GR .GAPI : gamma\n GR .GAPI : again\n~A  DEPTH GR GR\n 10.0 55.5 1\n# a comment\n 10.5 -999.25 2\n 11.0 60\n";

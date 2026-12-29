@@ -198,6 +198,7 @@ fn spread(at: &[f64], gap: f64, low: f64, high: f64) -> Vec<f64> {
 
 /// A curve's readings evened out to one for each `bin` metres, broken where it has a gap.
 fn evened(readings: &[(f64, f64)], bin: f64) -> Vec<Vec<(f64, f64)>> {
+    let gap = rustgis_data::welllog::gap_over(readings.iter().map(|r| r.0)).max(bin * 4.0).max(1.5);
     let mut bins: BTreeMap<i64, (f64, f64, f64)> = BTreeMap::new();
     for (d, v) in readings {
         let b = bins.entry((d / bin).floor() as i64).or_default();
@@ -208,7 +209,7 @@ fn evened(readings: &[(f64, f64)], bin: f64) -> Vec<Vec<(f64, f64)>> {
     for (d, v, n) in bins.into_values() {
         let point = (d / n, v / n);
         match (lines.last_mut(), last) {
-            (Some(line), Some(before)) if point.0 - before <= (bin * 4.0).max(1.5) => line.push(point),
+            (Some(line), Some(before)) if point.0 - before <= gap => line.push(point),
             _ => lines.push(vec![point]),
         }
         last = Some(point.0);
@@ -769,5 +770,8 @@ mod tests {
     fn a_curve_is_broken_where_it_has_a_gap() {
         let r: Vec<(f64, f64)> = (0..10).chain(40..50).map(|d| (f64::from(d) * 0.5, 1.0)).collect();
         assert_eq!(evened(&r, 0.5).iter().map(Vec::len).collect::<Vec<_>>(), [10, 10]);
+        // Digitized by hand, its readings lie further apart, which is no gap.
+        let r: Vec<(f64, f64)> = (0..20).map(|d| (f64::from(d) * 2.0, 1.0)).collect();
+        assert_eq!(evened(&r, 0.5).len(), 1);
     }
 }
