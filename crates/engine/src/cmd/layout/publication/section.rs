@@ -773,7 +773,7 @@ pub(crate) fn section_sheet(s: &mut Session, id: u32, p: &Value) -> CmdResult {
 }
 
 /// Whether a unit's name says it is an aquifer, and not what confines one.
-fn is_aquifer(name: &str) -> bool {
+pub(super) fn is_aquifer(name: &str) -> bool {
     let n = name.trim().to_lowercase();
     n.starts_with("ชั้นน้ำ") || (n.contains("aquifer") && !n.contains("non"))
 }

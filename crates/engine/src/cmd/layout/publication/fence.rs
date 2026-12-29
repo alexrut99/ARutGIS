@@ -134,18 +134,7 @@ pub(crate) fn fence_sheet(s: &mut Session, p: &Value) -> CmdResult {
     }
     // North, as it lies on the drawing's ground.
     let compass = Coord::new(iw - 2.0 * side - 4.0 * k, view.height - 6.0 * k);
-    let long = drawn.north.x.hypot(drawn.north.y).max(1e-6);
-    let (nx, ny) = (drawn.north.x / long * 6.0, drawn.north.y / long * 6.0);
-    draw(&mut frame, "north", vec![shift(compass, -nx, -ny), shift(compass, nx, ny)]);
-    let (bx, by) = (nx / 6.0, ny / 6.0);
-    for turn in [-1.0, 1.0] {
-        draw(
-            &mut frame,
-            "north",
-            vec![shift(compass, nx, ny), shift(compass, nx - bx * 2.4 - by * 1.2 * turn, ny - by * 2.4 + bx * 1.2 * turn)],
-        );
-    }
-    write(&mut texts, "north", shift(compass, nx + bx * 3.0, ny + by * 3.0), say("น", "N"));
+    north_mark(&mut frame, &mut texts, compass, drawn.north, &say("น", "N"), k);
 
     let unit_layer = put_layer(s, units)?;
     let unpatterned = style_units(s, unit_layer)?;
@@ -204,53 +193,11 @@ pub(crate) fn fence_sheet(s: &mut Session, p: &Value) -> CmdResult {
     let gap = 2.5 * k;
     let (lw, mw) = ((iw - 2.0 * gap) * 0.42, (iw - 2.0 * gap) * 0.27);
     let nw = iw - 2.0 * gap - lw - mw;
-    let boxed = |l: &mut Layout, name: &str, head: String, x: f64, w: f64| -> (f64, f64, f64, f64) {
-        l.add(format!("{name} Box"), (x, by, w, bh), pub_box(clear, ink, 0.6));
-        l.add(
-            format!("{name} Heading"),
-            (x + 2.0 * k, by + 0.8 * k, w - 4.0 * k, 5.5 * k),
-            thai_text(head, 9.5 * k, true, TextAlign::Center),
-        );
-        (x + 2.0 * k, by + 7.0 * k, w - 4.0 * k, bh - 8.5 * k)
-    };
-    let legend_box = boxed(&mut l, "Legend", say("คำอธิบายสัญลักษณ์", "Legend"), ix, lw);
-    let map_box = boxed(&mut l, "Map", say("แผนที่แสดงแนวตัด", "Location of the sections"), ix + lw + gap, mw);
-    let note_box = boxed(&mut l, "Notes", say("ข้อมูลแผนภาพ", "About the diagram"), ix + lw + mw + 2.0 * gap, nw);
-    let mut look = LegendLook::default();
-    look.set_name(&format!("{base}_Units"), &say("ชั้นใต้ดิน", "Units"));
-    look.set_name(&format!("{base}_Bores"), &say("หลุมเจาะ", "Boreholes"));
-    for t in [&mut look.title, &mut look.layer, &mut look.label] {
-        t.font_name = Some(THAI_FONT.into());
-    }
-    (look.layer.bold, look.layer.size, look.label.size) = (true, 9.5 * k, 9.0 * k);
-    (look.patch_width, look.patch_height) = (30.0 * k, 13.0 * k);
-    look.line_patch = rustgis_map::layout::LinePatch::Straight;
-    l.add(
-        "Legend",
-        legend_box,
-        ElementKind::Legend {
-            frame: main,
-            title: String::new(),
-            all_classes: false,
-            hide_other: true,
-            show_no_data: false,
-            exclude: vec![format!("{base}_Ruler"), format!("{base}_Texts")],
-            layer_order: vec![format!("{base}_Units"), format!("{base}_Bores")],
-            column_breaks: Vec::new(),
-            look: Box::new(look),
-            columns: 2,
-            labels: Default::default(),
-            color: None,
-            text_size: rustgis_map::layout::LEGEND_TEXT_PT,
-            fit: LegendFit::AdjustSize,
-            show_layer_names: LayerNames::Shown,
-            class_labels: Default::default(),
-            hidden_classes: Default::default(),
-            show_counts: Default::default(),
-            subtitle: Default::default(),
-            sizes: Default::default(),
-        },
-    );
+    let legend_box = boxed(&mut l, "Legend", say("คำอธิบายสัญลักษณ์", "Legend"), (ix, by, lw, bh), k);
+    let map_box = boxed(&mut l, "Map", say("แผนที่แสดงแนวตัด", "Location of the sections"), (ix + lw + gap, by, mw, bh), k);
+    let note_box = boxed(&mut l, "Notes", say("ข้อมูลแผนภาพ", "About the diagram"), (ix + lw + mw + 2.0 * gap, by, nw, bh), k);
+    let names = [(format!("{base}_Units"), say("ชั้นใต้ดิน", "Units")), (format!("{base}_Bores"), say("หลุมเจาะ", "Boreholes"))];
+    l.add("Legend", legend_box, legend(main, &names, vec![format!("{base}_Ruler"), format!("{base}_Texts")], k));
     let ve = (drawn.exaggeration * 100.0).round() / 100.0;
     let mut notes = vec![
         format!("{} 1:{}", say("มาตราส่วนแนวซ้ายขวา", "Scale from left to right"), commas(drawn.metres * 1000.0)),
@@ -272,22 +219,11 @@ pub(crate) fn fence_sheet(s: &mut Session, p: &Value) -> CmdResult {
     l.add("Notes", note_box, thai_text(notes, 8.5 * k, false, TextAlign::Left));
 
     let (map, line) = lines_map(s, &base, &drawn, pt(6.0))?;
-    let (x, y, mw, mh) = map_box;
-    let mut kind = frame_kind(s, &map, mw, FrameShape::Rectangle);
-    if let ElementKind::MapFrame { bearing, pitch, .. } = &mut kind {
-        (*bearing, *pitch) = (0.0, 0.0);
-    }
-    let f = l.add("Location Map", (x, y, mw, mh - 7.5 * k), kind);
-    l.add("North Arrow", (x + mw - 7.0 * k, y + 0.8 * k, 6.0 * k, 8.0 * k), ElementKind::north_arrow(f));
-    l.add("Scale Bar", (x, y + mh - 7.0 * k, mw, 7.0 * k), ElementKind::scale_bar(f));
+    let f = location(s, &mut l, &map, map_box, k);
     let elements = element_list(&l);
     s.project.layouts.push(l);
     let index = s.project.layouts.len() - 1;
-    s.run("layout.frameZoom", &json!({"layout": index, "element": f, "to": "layer", "layer": line}))?;
-    if let Some(ElementKind::MapFrame { scale, .. }) = s.project.layouts.get_mut(index).and_then(|l| l.element_mut(f)).map(|e| &mut e.kind)
-    {
-        *scale = round_scale(*scale * 1.35);
-    }
+    zoom_location(s, index, f, &line)?;
     (s.project.active_map, s.active_layer) = (here, active);
     s.active_layout = Some(index);
     if let Some(cut) = cut {
@@ -314,6 +250,85 @@ pub(crate) fn fence_sheet(s: &mut Session, p: &Value) -> CmdResult {
     Ok(
         json!({"layout": index, "name": sheet, "heading": drawn.heading, "exaggeration": ve, "crossings": crossings, "differ": differ, "elements": elements}),
     )
+}
+
+/// A box of the sheet with its heading; the room left in it.
+pub(super) fn boxed(l: &mut Layout, name: &str, head: String, (x, y, w, h): (f64, f64, f64, f64), k: f64) -> (f64, f64, f64, f64) {
+    l.add(format!("{name} Box"), (x, y, w, h), pub_box(Rgba::new(0, 0, 0, 0), Rgba::rgb(0x1A, 0x1A, 0x1A), 0.6));
+    l.add(format!("{name} Heading"), (x + 2.0 * k, y + 0.8 * k, w - 4.0 * k, 5.5 * k), thai_text(head, 9.5 * k, true, TextAlign::Center));
+    (x + 2.0 * k, y + 7.0 * k, w - 4.0 * k, h - 8.5 * k)
+}
+
+/// A legend of the layers named, each under its heading, in two columns.
+pub(super) fn legend(frame: u32, names: &[(String, String)], exclude: Vec<String>, k: f64) -> ElementKind {
+    let mut look = LegendLook::default();
+    for (layer, name) in names {
+        look.set_name(layer, name);
+    }
+    for t in [&mut look.title, &mut look.layer, &mut look.label] {
+        t.font_name = Some(THAI_FONT.into());
+    }
+    (look.layer.bold, look.layer.size, look.label.size) = (true, 9.5 * k, 9.0 * k);
+    (look.patch_width, look.patch_height) = (30.0 * k, 13.0 * k);
+    look.line_patch = rustgis_map::layout::LinePatch::Straight;
+    ElementKind::Legend {
+        frame,
+        title: String::new(),
+        all_classes: false,
+        hide_other: true,
+        show_no_data: false,
+        exclude,
+        layer_order: names.iter().map(|n| n.0.clone()).collect(),
+        column_breaks: Vec::new(),
+        look: Box::new(look),
+        columns: 2,
+        labels: Default::default(),
+        color: None,
+        text_size: rustgis_map::layout::LEGEND_TEXT_PT,
+        fit: LegendFit::AdjustSize,
+        show_layer_names: LayerNames::Shown,
+        class_labels: Default::default(),
+        hidden_classes: Default::default(),
+        show_counts: Default::default(),
+        subtitle: Default::default(),
+        sizes: Default::default(),
+    }
+}
+
+/// Puts a map of the place, its north arrow and its scale bar in a box of the sheet.
+pub(super) fn location(s: &Session, l: &mut Layout, map: &str, (x, y, mw, mh): (f64, f64, f64, f64), k: f64) -> u32 {
+    let mut kind = frame_kind(s, map, mw, FrameShape::Rectangle);
+    if let ElementKind::MapFrame { bearing, pitch, .. } = &mut kind {
+        (*bearing, *pitch) = (0.0, 0.0);
+    }
+    let f = l.add("Location Map", (x, y, mw, mh - 7.5 * k), kind);
+    l.add("North Arrow", (x + mw - 7.0 * k, y + 0.8 * k, 6.0 * k, 8.0 * k), ElementKind::north_arrow(f));
+    l.add("Scale Bar", (x, y + mh - 7.0 * k, mw, 7.0 * k), ElementKind::scale_bar(f));
+    f
+}
+
+/// Shows the whole of a layer, and some ground round it, in the map of the place.
+pub(super) fn zoom_location(s: &mut Session, index: usize, f: u32, layer: &str) -> Result<(), String> {
+    s.run("layout.frameZoom", &json!({"layout": index, "element": f, "to": "layer", "layer": layer}))?;
+    if let Some(ElementKind::MapFrame { scale, .. }) = s.project.layouts.get_mut(index).and_then(|l| l.element_mut(f)).map(|e| &mut e.kind)
+    {
+        *scale = round_scale(*scale * 1.35);
+    }
+    Ok(())
+}
+
+/// Draws which way north lies on a drawing's ground, about a point of it.
+pub(super) fn north_mark(frame: &mut Dataset, texts: &mut Dataset, at: Coord, north: Coord, name: &str, k: f64) {
+    let shift = |dx: f64, dy: f64| Coord::new(at.x + dx * k, at.y + dy * k);
+    let long = north.x.hypot(north.y).max(1e-6);
+    let (bx, by) = (north.x / long, north.y / long);
+    let (nx, ny) = (bx * 6.0, by * 6.0);
+    let mut draw = |line: Vec<Coord>| frame.push_next(Some(Geometry::Line(vec![line])), vec![Cell::Text("north".into())]);
+    draw(vec![shift(-nx, -ny), shift(nx, ny)]);
+    for turn in [-1.0, 1.0] {
+        draw(vec![shift(nx, ny), shift(nx - bx * 2.4 - by * 1.2 * turn, ny - by * 2.4 + bx * 1.2 * turn)]);
+    }
+    texts.push_next(Some(Geometry::Point(shift(nx + bx * 3.0, ny + by * 3.0))), vec![Cell::Text("north".into()), Cell::Text(name.into())]);
 }
 
 /// Makes, or brings up to date, the map of where the sections run. Its name and the lines' layer.

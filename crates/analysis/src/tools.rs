@@ -1951,6 +1951,88 @@ pub static TOOLS: &[ToolSpec] = &[
         run: groundwater::section,
     },
     ToolSpec {
+        id: "aquiferBlock",
+        name: "Aquifer Block",
+        toolbox: "Analysis › Groundwater",
+        summary: "Fills the ground between the wells with the units of their logs, a prism for each unit in each triangle of wells, with each unit's thickness, area and volume, for Block Sheet to draw as a solid block.",
+        params: &[
+            P {
+                name: "wells",
+                label: "Wells",
+                kind: K::PointLayer,
+                required: true,
+                default: "",
+                help: "A point for each well. Only the selected wells when some are selected.",
+            },
+            P {
+                name: "wells_id",
+                label: "Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field that names each well, as the logs do.",
+            },
+            P {
+                name: "wells_top",
+                label: "Wellhead Height Field",
+                kind: K::NumericField,
+                required: false,
+                default: "",
+                help: "The wellhead's height above sea level, in metres. Left out, every head is at 0 m and heights are depths below the ground.",
+            },
+            P {
+                name: "logs",
+                label: "Borehole Logs",
+                kind: K::Layer,
+                required: true,
+                default: "",
+                help: "A table with a row for each interval of each well's log.",
+            },
+            P {
+                name: "logs_id",
+                label: "Log Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field of the logs that names the well.",
+            },
+            P {
+                name: "logs_from",
+                label: "From Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth an interval starts at, in metres below the wellhead.",
+            },
+            P {
+                name: "logs_to",
+                label: "To Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth an interval ends at, in metres below the wellhead.",
+            },
+            P {
+                name: "logs_unit",
+                label: "Unit Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The interval's aquifer or confining bed: each only once down a well, and in the same order in every well.",
+            },
+            P {
+                name: "distance",
+                label: "Farthest Neighbour (m)",
+                kind: K::Number,
+                required: false,
+                default: "0",
+                help: "Wells farther apart than this aren't joined, and the ground between them is left empty. 0 sets no limit.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::block,
+    },
+    ToolSpec {
         id: "sectionDrawing",
         name: "Section Drawing",
         toolbox: "Analysis › Groundwater",
@@ -17249,6 +17331,7 @@ mod tests {
                     | "geoidHeights"
                     | "boreLines"
                     | "geologicSection"
+                    | "aquiferBlock"
                     | "sectionDrawing"
                     | "logCurves"
                     | "logUnits"

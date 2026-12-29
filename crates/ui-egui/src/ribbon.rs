@@ -3304,6 +3304,16 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 Value::Null,
                 false,
             );
+            small(
+                ui,
+                app,
+                "new_layout",
+                "Block Sheet",
+                "Make a layout of an aquifer block, whole and with its aquifers lifted apart, with their thickness and volume, a legend and a map.",
+                "section.block",
+                Value::Null,
+                false,
+            );
         });
         col(ui, |ui| {
             small(

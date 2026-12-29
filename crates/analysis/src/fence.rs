@@ -302,7 +302,7 @@ pub fn fence(panels: &Dataset, view: FenceView) -> Result<Fence, String> {
 }
 
 /// An exaggeration that reads easily, no more than `v`.
-fn plain(v: f64) -> f64 {
+pub(crate) fn plain(v: f64) -> f64 {
     let ten = 10f64.powf(v.log10().floor());
     [7.5, 6.0, 5.0, 4.0, 3.0, 2.5, 2.0, 1.5, 1.0].into_iter().map(|k| k * ten).find(|r| *r <= v * (1.0 + 1e-9)).unwrap_or(ten)
 }

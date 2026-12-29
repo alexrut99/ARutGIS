@@ -575,6 +575,7 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Bore Lines | `boreLines` | Analysis › Groundwater |
 | Geologic Section | `geologicSection` | Analysis › Groundwater |
 | Section Drawing | `sectionDrawing` | Analysis › Groundwater |
+| Aquifer Block | `aquiferBlock` | Analysis › Groundwater |
 | Units From Logs | `logUnits` | Analysis › Groundwater |
 | Log Curves | `logCurves` | Analysis › Groundwater |
 | Groundwater Flow | `groundwaterFlow` | Analysis › Groundwater |
@@ -3379,6 +3380,20 @@ exaggeration, datum, sources, author and date. Units named for a soil or rock, i
 FGDC's signs; others keep their colour, and it says which. Units you coloured yourself keep your
 colours. Water needs a layer of the wells with a depth-to-water field: Bore Lines made with one is
 found by itself. Every part is an ordinary layout element, to move or edit. `language` is `th` or `en`.
+
+**A solid block.** **Aquifer Block** (`aquiferBlock`) joins the wells into triangles and fills each with
+the units all three of its logs show, straight from well to well, so that it agrees with a section
+through the same wells. Its layer has a row for each unit in each triangle, with `THICK_M`, `AREA_M2`
+and `VOLUME_M3`, and it says each unit's totals. `logs_unit` must name each unit once down a well and in
+one order in every well: give aquifers and confining beds, not rocks that come again and again. A unit a
+log passes by has no thickness there; one below the end of a log is not known, and is left out of the
+triangles that well is a corner of. `STATUS` is `at least` where a log ends in the unit, so that it may
+go deeper. Nothing is made beyond the outer wells, and `distance` leaves out wells too far apart. The
+volumes are of the ground, grains and water together: how much water can be drawn also takes the specific
+yield or the storage coefficient. **Block Sheet** (Edit › Features, `section.block`) then draws it on a
+landscape page from above at a slant, whole and beside that with the aquifers (`ชั้นน้ำ…`, `… aquifer`;
+every unit when none is named so) lifted apart, each with its mean thickness and volume; `heading` turns
+it and `exaggeration` sets how tall heights are.
 
 **Several sections together.** Give Geologic Section a layer with several lines, best through shared
 wells, and **Fence Diagram** (Edit › Features, `section.fence`) draws them all on one landscape page as

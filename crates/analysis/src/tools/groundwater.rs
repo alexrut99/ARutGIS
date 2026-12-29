@@ -982,6 +982,183 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
 }
 
+/// What a well's log says of one unit: its top and bottom, the same where the well passes it by,
+/// and whether the log ends in it. `None`: the log doesn't say.
+type Found = Option<(f64, f64, bool)>;
+
+/// The units of the wells from the top one down, so that every log has them in this order.
+fn succession(logs: &[Vec<Stretch>], ids: &[&str]) -> Result<Vec<String>, String> {
+    let advice =
+        "give a unit field that has each aquifer and confining bed once down a well, such as the aquifer's name rather than its rock";
+    let mut above: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut depth: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    for (log, id) in logs.iter().zip(ids) {
+        let named: Vec<(&str, f64)> = log.iter().filter_map(|s| Some((s.unit.as_deref()?, s.top + s.bottom))).collect();
+        let mut met: BTreeSet<&str> = BTreeSet::new();
+        for (i, (u, z)) in named.iter().enumerate() {
+            if !met.insert(u) {
+                return Err(format!("well {id} meets '{u}' more than once: {advice}"));
+            }
+            let d = depth.entry(u).or_insert((0.0, 0.0));
+            *d = (d.0 + z, d.1 + 1.0);
+            let over = above.entry(u).or_default();
+            if let Some((o, _)) = i.checked_sub(1).and_then(|i| named.get(i)) {
+                over.insert(o);
+            }
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    while !above.is_empty() {
+        crate::control::check()?;
+        // Of those with nothing left above them, the highest.
+        let high = |u: &str| depth.get(u).map_or(0.0, |d| d.0 / d.1);
+        let next = above.iter().filter(|(_, over)| over.is_empty()).map(|(u, _)| *u).max_by(|a, b| high(a).total_cmp(&high(b)));
+        let Some(next) = next else {
+            let left: Vec<String> = above.keys().take(4).map(|u| format!("'{u}'")).collect();
+            return Err(format!("the wells have {} in different orders: {advice}", left.join(", ")));
+        };
+        above.remove(next);
+        for over in above.values_mut() {
+            over.remove(next);
+        }
+        out.push(next.to_string());
+    }
+    Ok(out)
+}
+
+/// What one log says of each unit of the succession.
+fn found(log: &[Stretch], units: &[String]) -> Vec<Found> {
+    let mut out: Vec<Found> = vec![None; units.len()];
+    let mut next = 0usize;
+    let mut sure = true;
+    let mut z = log.first().map_or(0.0, |s| s.top);
+    for s in log {
+        let Some(k) = s.unit.as_ref().and_then(|u| units.iter().position(|x| x == u)) else {
+            // Anything may lie in a gap of the log.
+            sure = false;
+            continue;
+        };
+        if sure {
+            for f in out.iter_mut().take(k).skip(next) {
+                *f = Some((z, z, false));
+            }
+        }
+        if let Some(f) = out.get_mut(k) {
+            *f = Some((s.top, s.bottom, s.open));
+        }
+        (next, sure, z) = (k + 1, !s.open, s.bottom);
+    }
+    out
+}
+
+/// Aquifer Block: the ground between the wells filled unit by unit, a prism for each unit in each
+/// triangle of wells, with its thickness and volume.
+pub(super) fn block(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
+    let Bores { mut bores, levelled, mut losses, .. } = read_bores(inp, p)?;
+    let reach = num(p, "distance").unwrap_or(0.0);
+    if reach < 0.0 {
+        return Err("distance is metres, 0 for no limit".into());
+    }
+    bores.retain(|b| !b.log.is_empty());
+    let mut together = 0usize;
+    let mut places: HashSet<(i64, i64)> = HashSet::new();
+    bores.retain(|b| {
+        // Two wells at one place make no triangle: about 0.1 m.
+        let own = places.insert(((b.at.x * 1e6).round() as i64, (b.at.y * 1e6).round() as i64));
+        together += usize::from(!own);
+        own
+    });
+    if bores.len() < 3 {
+        return Err("a block takes three wells with logs or more, at different places".into());
+    }
+    if bores.len() > crate::block::MAX_WELLS {
+        return Err(format!("a block is made between {} wells at most: select some of them", crate::block::MAX_WELLS));
+    }
+    let logs: Vec<Vec<Stretch>> = bores.iter().map(stretches).collect();
+    let units = succession(&logs, &bores.iter().map(|b| b.id.as_str()).collect::<Vec<_>>())?;
+    let says: Vec<Vec<Found>> = logs.iter().map(|l| found(l, &units)).collect();
+    let flat = crate::block::flatten(&bores.iter().map(|b| b.at).collect::<Vec<_>>());
+    let triangles = crate::block::triangles(&flat)?;
+    let texts = ["UNIT", "STATUS", "WELL_A", "WELL_B", "WELL_C"].map(|n| Field::new(n, FieldType::Text));
+    let numbers = ["TOP_A", "TOP_B", "TOP_C", "BOT_A", "BOT_B", "BOT_C", "THICK_M", "AREA_M2", "VOLUME_M3"];
+    let fields =
+        std::iter::once(Field::new("ORDER", FieldType::Integer)).chain(texts).chain(numbers.map(|n| Field::new(n, FieldType::Double)));
+    let mut out = Dataset::new(out_name(p, "Aquifer_Block".into()), GeometryType::Polygon, fields.collect());
+    // Of each unit: square metres, cubic metres, whether a log ends in it, square metres not known.
+    let mut sums = vec![(0.0f64, 0.0f64, false, 0.0f64); units.len()];
+    let (mut wide, mut ground) = (0usize, 0.0f64);
+    crate::control::begin(triangles.len());
+    for (done, t) in triangles.iter().enumerate() {
+        crate::control::check()?;
+        crate::control::reached(done);
+        let [Some(a), Some(b), Some(c)] = t.map(|i| bores.get(i).zip(flat.get(i)).zip(says.get(i))) else { continue };
+        let corners = [a, b, c];
+        let far = [(a, b), (b, c), (c, a)].iter().any(|(p, q)| rustgis_geom::wgs84_distance_m(p.0.0.at, q.0.0.at) > reach);
+        if reach > 0.0 && far {
+            wide += 1;
+            continue;
+        }
+        let [p, q, r] = corners.map(|w| *w.0.1);
+        let area = ((q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)).abs() / 2.0;
+        ground += area;
+        for (k, (unit, sum)) in units.iter().zip(&mut sums).enumerate() {
+            let [Some(x), Some(y), Some(z)] = corners.map(|w| w.1.get(k).copied().flatten()) else {
+                sum.3 += area;
+                continue;
+            };
+            let thick = [x, y, z].iter().map(|f| f.0 - f.1).sum::<f64>() / 3.0;
+            if thick <= 1e-9 {
+                continue;
+            }
+            let open = x.2 || y.2 || z.2;
+            let status = if open { crate::block::AT_LEAST } else { "logged" };
+            *sum = (sum.0 + area, sum.1 + area * thick, sum.2 || open, sum.3);
+            let mut row = vec![Value::Int(k as i64 + 1), Value::Text(unit.clone()), Value::Text(status.into())];
+            row.extend(corners.map(|w| Value::Text(w.0.0.id.clone())));
+            row.extend([x.0, y.0, z.0, x.1, y.1, z.1, thick, area, area * thick].map(Value::Float));
+            let ring = vec![a.0.0.at, b.0.0.at, c.0.0.at, a.0.0.at];
+            out.push_next(Some(Geometry::Polygon(vec![vec![ring]])), row);
+        }
+    }
+    crate::control::finish();
+    if out.features.is_empty() {
+        return Err(if wide > 0 {
+            format!("no three wells are within {reach} m of each other: give a larger distance")
+        } else {
+            "the wells make no triangle with a unit all three logs show: they may lie along one line".into()
+        });
+    }
+    let mut messages = vec![format!(
+        "Aquifer Block: {} unit(s) between {} wells over {:.1} km², straight from well to well and nothing beyond the outer ones",
+        sums.iter().filter(|s| s.0 > 0.0).count(),
+        bores.len(),
+        ground / 1e6
+    )];
+    for (unit, (area, volume, open, unknown)) in units.iter().zip(&sums) {
+        if *area <= 0.0 {
+            messages.push(format!("{unit}: not known at three neighbouring wells, so not in the block"));
+            continue;
+        }
+        let least = if *open { "at least " } else { "" };
+        let rest = if *unknown > 0.0 { format!("; not known over {:.1} km²", unknown / 1e6) } else { String::new() };
+        messages.push(format!(
+            "{unit}: {least}{:.1} million m³ over {:.1} km², {:.1} m thick on average{rest}",
+            volume / 1e6,
+            area / 1e6,
+            volume / area
+        ));
+    }
+    messages.push("The volumes are of the ground, grains and water together: not of the water that can be drawn from it".into());
+    if wide > 0 {
+        messages.push(format!("{wide} triangle(s) of wells farther apart than {reach} m are left empty"));
+    }
+    messages.extend(heights_note(levelled));
+    if together > 0 {
+        losses.push(loss(LossCode::DroppedFeature, format!("{together} well(s) are at the place of another: left out")));
+    }
+    Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
+}
+
 /// A plain exaggeration no less than `v`, in steps fine enough for the drawing to fill its page.
 fn round_exaggeration(v: f64) -> f64 {
     let ten = 10f64.powf(v.log10().floor());

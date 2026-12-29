@@ -85,6 +85,9 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     // The survey points as wells: their logs, a section line past them and the section it makes.
     let logs: String = (0..20).map(|i| format!("{i},0,{},clay\n{i},{},60,sand\n", 10 + i, 10 + i)).collect();
     s.run("layer.addDataText", &json!({"fileName": "thai_logs.csv", "text": format!("h,a,b,unit\n{logs}")})).unwrap();
+    // The same wells off one line, for a block between them.
+    let bores: String = (0..20).map(|i| format!("{i},{},{}\n", 100.4 + 0.01 * f64::from(i), 13.7 + 0.01 * f64::from(i % 3))).collect();
+    s.run("layer.addDataText", &json!({"fileName": "thai_bores.csv", "text": format!("h,lon,lat\n{bores}")})).unwrap();
     let line = json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
         "geometry": {"type": "LineString", "coordinates": [[100.39, 13.7], [100.6, 13.7]]}}]});
     s.run("layer.addDataText", &json!({"fileName": "thai_line.geojson", "text": line.to_string()})).unwrap();
@@ -811,6 +814,10 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
             "geologicSection",
             json!({"wells": "thai_survey", "wells_id": "h", "logs": "thai_logs", "logs_id": "h", "logs_from": "a", "logs_to": "b",
                 "logs_unit": "unit", "line": "thai_line"}),
+        ),
+        (
+            "aquiferBlock",
+            json!({"wells": "thai_bores", "wells_id": "h", "logs": "thai_logs", "logs_id": "h", "logs_from": "a", "logs_to": "b", "logs_unit": "unit"}),
         ),
         ("sectionDrawing", json!({"input": "thai_section"})),
         ("groundwaterFlow", json!({"input": "thai_dem"})),

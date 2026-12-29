@@ -8401,6 +8401,13 @@ Section Sheet	แผ่นภาพตัด
 Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.	ทำแผ่นภาพตัดพร้อมแกนระดับและระยะทาง หลุมเจาะ ระดับน้ำ ลายดินหิน คำอธิบายสัญลักษณ์ แผนที่แนวตัด และมาตราส่วน
 Fence Diagram	แผนภาพรั้ว (Fence)
 Make a layout of several geologic sections seen together at a slant, with wells, rock patterns, a legend and a map of the lines.	ทำแผ่นภาพตัดธรณีวิทยาหลายแนวที่เห็นพร้อมกันจากมุมเฉียง มีหลุมเจาะ ลายดินหิน คำอธิบายสัญลักษณ์ และแผนที่แนวตัด
+Make a layout of an aquifer block, whole and with its aquifers lifted apart, with their thickness and volume, a legend and a map.	ทำแผ่นภาพก้อนชั้นใต้ดิน 3 มิติ ทั้งแบบรวมและแบบแยกชั้นน้ำ พร้อมความหนา ปริมาตร คำอธิบายสัญลักษณ์ และแผนที่
+Block Sheet	แผ่นภาพก้อน 3 มิติ
+Aquifer Block	ก้อนชั้นน้ำ 3 มิติ
+Fills the ground between the wells with the units of their logs, a prism for each unit in each triangle of wells, with each unit's thickness, area and volume, for Block Sheet to draw as a solid block.	เติมชั้นดินจากบันทึกหลุมเจาะลงในพื้นที่ระหว่างบ่อ โดยแบ่งเป็นรูปสามเหลี่ยมระหว่างบ่อสามบ่อ พร้อมความหนา พื้นที่ และปริมาตรของแต่ละชั้น ใช้กับแผ่นภาพก้อน 3 มิติ
+The interval's aquifer or confining bed: each only once down a well, and in the same order in every well.	ชั้นน้ำหรือชั้นกั้นน้ำของช่วงความลึกนั้น แต่ละชั้นต้องพบครั้งเดียวในหนึ่งบ่อ และเรียงลำดับเหมือนกันทุกบ่อ
+Farthest Neighbour (m)	ระยะไกลสุดระหว่างบ่อ (ม.)
+Wells farther apart than this aren't joined, and the ground between them is left empty. 0 sets no limit.	บ่อที่ห่างกันเกินระยะนี้จะไม่เชื่อมถึงกัน และเว้นพื้นที่ระหว่างบ่อไว้ ใส่ 0 คือไม่จำกัด
 Well Sheet	แผ่นข้อมูลบ่อ
 Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.	ทำแผ่นข้อมูลหนึ่งหน้าต่อบ่อ สำหรับบ่อที่เลือกหรือทุกบ่อ มีชั้นดิน กราฟ log แบบก่อสร้าง และระดับน้ำตามความลึก พร้อมข้อมูลประจำบ่อ
 Redraw Section	วาดภาพตัดใหม่

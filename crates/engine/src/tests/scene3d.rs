@@ -743,3 +743,44 @@ fn a_fence_diagram_is_laid_out_from_several_sections() {
     s.run("section.fence", &q).unwrap();
     assert_eq!((s.project.maps.len(), s.project.layouts.len()), (maps, 2));
 }
+
+/// The ground between wells is filled, measured and drawn; a log that ends early leaves it open.
+#[test]
+fn an_aquifer_block_is_measured_and_laid_out() {
+    let (mut s, _) = with_logs();
+    assert!(s.run("section.block", &json!({})).is_err(), "no block yet");
+    let wells = "WELL_ID,lon,lat,GROUND_M\nW1,100.5,14.1,5\nW2,100.7,14.1,5\nW3,100.5,14,5\nW4,100.7,14,5\n";
+    // W4 ends in the first aquifer; W3 has no clay between the two.
+    let beds = "W1,0,10,Aquifer 1\nW1,10,20,Aquitard\nW1,20,40,Aquifer 2\nW2,0,10,Aquifer 1\nW2,10,20,Aquitard\nW2,20,40,Aquifer 2\n\
+        W3,0,10,Aquifer 1\nW3,10,40,Aquifer 2\nW4,0,10,Aquifer 1\n";
+    s.run("layer.addDataText", &json!({"fileName": "points.csv", "text": wells})).unwrap();
+    s.run("layer.addDataText", &json!({"fileName": "beds.csv", "text": format!("WELL_ID,FROM_M,TO_M,AQUIFER\n{beds}")})).unwrap();
+    let p = json!({"wells": "points", "wells_id": "WELL_ID", "wells_top": "GROUND_M", "logs": "beds", "logs_id": "WELL_ID", "logs_from": "FROM_M",
+        "logs_to": "TO_M", "logs_unit": "AQUIFER", "output": "Ground"});
+    s.run("gp.run", &json!({"tool": "aquiferBlock", "params": p})).unwrap();
+    let v = s.run("section.block", &json!({"layer": "Ground", "language": "en"})).unwrap();
+    let of = |i: usize, k: &str| v["units"][i][k].as_f64().unwrap();
+    assert_eq!(
+        v["units"].as_array().unwrap().iter().map(|u| u["unit"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["Aquifer 1", "Aquitard", "Aquifer 2"]
+    );
+    assert!((of(0, "volumeM3") / of(0, "areaM2") - 10.0).abs() < 1e-6);
+    assert_eq!((v["units"][0]["atLeast"].as_bool(), v["units"][1]["atLeast"].as_bool()), (Some(true), Some(false)));
+    // Known only between the three deeper wells: half the ground, the clay thinning to nothing.
+    assert!((of(2, "areaM2") / of(0, "areaM2") - 0.5).abs() < 0.01, "{v}");
+    assert!((of(1, "volumeM3") / of(1, "areaM2") - 20.0 / 3.0).abs() < 1e-6);
+    assert!((of(2, "volumeM3") / of(2, "areaM2") - 70.0 / 3.0).abs() < 1e-6);
+    let names: Vec<&str> = s.project.layouts[0].elements.iter().map(|e| e.name.as_str()).collect();
+    for part in ["Title", "Block", "Legend", "Location Map", "Notes"] {
+        assert!(names.contains(&part), "{part}: {names:?}");
+    }
+    let maps = s.project.maps.len();
+    s.run("section.block", &json!({"layer": "Ground"})).unwrap();
+    assert_eq!((s.project.maps.len(), s.project.layouts.len()), (maps, 2));
+    // A rock met twice down a well has no one surface.
+    s.run("layer.addDataText", &json!({"fileName": "rocks.csv", "text": "WELL_ID,FROM_M,TO_M,R\nW1,0,5,sand\nW1,5,9,clay\nW1,9,12,sand\nW2,0,5,sand\nW3,0,5,sand\n"}))
+        .unwrap();
+    let mut q = p.clone();
+    (q["logs"], q["logs_unit"]) = (json!("rocks"), json!("R"));
+    assert!(s.run("gp.run", &json!({"tool": "aquiferBlock", "params": q})).unwrap_err().contains("more than once"));
+}
