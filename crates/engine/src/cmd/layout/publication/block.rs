@@ -375,6 +375,76 @@ pub(crate) fn lithology_sheet(s: &mut Session, p: &Value) -> CmdResult {
         l => return Err(format!("unknown language '{l}' (th, en)")),
     };
     let say = |th: &str, en: &str| if thai { th.to_string() } else { en.to_string() };
+    let Logged { name, wells, left, nameless, grouped } = logged(s, p)?;
+    let room = Room::of(p)?;
+    let view = room.view(p)?;
+    let mut drawn = lithology(&wells, view)?;
+    let guided = grouped && nameless == 0;
+    let all: f64 = drawn.units.iter().map(|u| u.volume).sum();
+    drawn.units.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+    let x = room.right(&view) + view.width + 3.0 * room.k;
+    let gap = (view.height / (drawn.units.len() as f64 + 1.0)).min(12.0 * room.k);
+    let start = view.height / 2.0 + gap * (drawn.units.len() as f64 - 1.0) / 2.0;
+    let mut column = vec![(None, Coord::new(x, start + gap), say("ปริมาตรแต่ละชนิด¦(ล้าน ลบ.ม.)", "Volume of each¦(million m³)"))];
+    for (i, u) in drawn.units.iter().enumerate() {
+        let (share, volume) = (u.volume / all.max(1.0) * 100.0, figure(u.volume / 1e6));
+        let of = format!("{}¦{volume} ({share:.0}%)", u.unit);
+        column.push((None, Coord::new(x, start - gap * i as f64), of));
+    }
+    let (n, m) = (drawn.units.len(), drawn.wells.len());
+    let cover = figure(drawn.units.iter().map(|u| u.area).fold(0.0, f64::max) / 1e6);
+    let words = Words {
+        thai,
+        base: name,
+        suffix: "Lithology",
+        beside: say("ผ่าด้านหน้าให้เห็นข้างใน", "The front cut out"),
+        title: say("แบบจำลองชนิดดินหิน 3 มิติ (Lithology Block)", "Lithology Block Diagram"),
+        subtitle: if thai {
+            format!("ดินหิน {n} ชนิด จากหลุมเจาะ {m} บ่อ พื้นที่ {cover} ตร.กม.")
+        } else {
+            format!("{n} rocks and soils from {m} wells over {cover} km²")
+        },
+        column,
+        notes: vec![
+            say("ระหว่างบ่อเป็นการประมาณจากบ่อใกล้เคียง ไม่ใช่ข้อมูลที่เจาะพบ", "Between the wells: estimated from those near, not logged"),
+            if guided {
+                say("เทียบชนิดดินหินเฉพาะภายในชั้นน้ำเดียวกัน", "Rocks are compared only within the same aquifer")
+            } else {
+                say("เทียบชนิดดินหินที่ระดับเดียวกัน", "Rocks are compared at the same height")
+            },
+            say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
+        ],
+    };
+    let out = publish(s, p, &room, view, &drawn, words)?;
+    say_estimate(s, &left, if grouped { nameless } else { 0 });
+    Ok(out)
+}
+
+/// What a block of the rocks between wells leaves out, and that it is an estimate.
+pub(super) fn say_estimate(s: &mut Session, left: &[String], nameless: usize) {
+    if !left.is_empty() {
+        s.notify(format!("{} well(s) have no beds, place or height and are left out: {}", left.len(), some(left)), false);
+    }
+    if nameless > 0 {
+        s.notify(format!("{nameless} bed(s) name no aquifer, so rocks are compared by height and not within aquifers"), false);
+    }
+    s.notify("What lies between the wells is an estimate from the wells near it: have a geologist check it".to_string(), false);
+}
+
+/// The wells a lithology block is asked of, with their logs.
+pub(super) struct Logged {
+    /// The wells' layer.
+    pub(super) name: String,
+    pub(super) wells: Vec<LithoWell>,
+    /// The IDs of those with no beds, place or height.
+    pub(super) left: Vec<String>,
+    /// How many beds name no aquifer.
+    pub(super) nameless: usize,
+    /// Whether the beds have a field of aquifers.
+    pub(super) grouped: bool,
+}
+
+pub(super) fn logged(s: &Session, p: &Value) -> Result<Logged, String> {
     let layer = wells_layer(s, p)?;
     let (d, picked) = (layer.dataset.clone(), layer.selection.clone());
     let id = field(&d, p, "wellsId", ID)?.ok_or_else(|| format!("'{}' needs wellsId, its field of the wells' IDs", d.name))?;
@@ -418,54 +488,7 @@ pub(crate) fn lithology_sheet(s: &mut Session, p: &Value) -> CmdResult {
             _ => left.push(id),
         }
     }
-    let room = Room::of(p)?;
-    let view = room.view(p)?;
-    let mut drawn = lithology(&wells, view)?;
-    let guided = group.is_some() && nameless == 0;
-    let all: f64 = drawn.units.iter().map(|u| u.volume).sum();
-    drawn.units.sort_by(|a, b| b.volume.total_cmp(&a.volume));
-    let x = room.right(&view) + view.width + 3.0 * room.k;
-    let gap = (view.height / (drawn.units.len() as f64 + 1.0)).min(12.0 * room.k);
-    let start = view.height / 2.0 + gap * (drawn.units.len() as f64 - 1.0) / 2.0;
-    let mut column = vec![(None, Coord::new(x, start + gap), say("ปริมาตรแต่ละชนิด¦(ล้าน ลบ.ม.)", "Volume of each¦(million m³)"))];
-    for (i, u) in drawn.units.iter().enumerate() {
-        let (share, volume) = (u.volume / all.max(1.0) * 100.0, figure(u.volume / 1e6));
-        let of = format!("{}¦{volume} ({share:.0}%)", u.unit);
-        column.push((None, Coord::new(x, start - gap * i as f64), of));
-    }
-    let (n, m) = (drawn.units.len(), drawn.wells.len());
-    let cover = figure(drawn.units.iter().map(|u| u.area).fold(0.0, f64::max) / 1e6);
-    let words = Words {
-        thai,
-        base: d.name.clone(),
-        suffix: "Lithology",
-        beside: say("ผ่าด้านหน้าให้เห็นข้างใน", "The front cut out"),
-        title: say("แบบจำลองชนิดดินหิน 3 มิติ (Lithology Block)", "Lithology Block Diagram"),
-        subtitle: if thai {
-            format!("ดินหิน {n} ชนิด จากหลุมเจาะ {m} บ่อ พื้นที่ {cover} ตร.กม.")
-        } else {
-            format!("{n} rocks and soils from {m} wells over {cover} km²")
-        },
-        column,
-        notes: vec![
-            say("ระหว่างบ่อเป็นการประมาณจากบ่อใกล้เคียง ไม่ใช่ข้อมูลที่เจาะพบ", "Between the wells: estimated from those near, not logged"),
-            if guided {
-                say("เทียบชนิดดินหินเฉพาะภายในชั้นน้ำเดียวกัน", "Rocks are compared only within the same aquifer")
-            } else {
-                say("เทียบชนิดดินหินที่ระดับเดียวกัน", "Rocks are compared at the same height")
-            },
-            say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
-        ],
-    };
-    let out = publish(s, p, &room, view, &drawn, words)?;
-    if !left.is_empty() {
-        s.notify(format!("{} well(s) have no beds, place or height and are left out: {}", left.len(), some(&left)), false);
-    }
-    if group.is_some() && !guided {
-        s.notify(format!("{nameless} bed(s) name no aquifer, so rocks are compared by height and not within aquifers"), false);
-    }
-    s.notify("What lies between the wells is an estimate from the wells near it: have a geologist check it".to_string(), false);
-    Ok(out)
+    Ok(Logged { name: d.name.clone(), wells, left, nameless, grouped: group.is_some() })
 }
 
 /// The first few of some names.

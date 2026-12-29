@@ -572,10 +572,12 @@ scene.remove
 scene.set extent? bbox? extentOf? dem? exaggeration? depthExaggeration? groundOpacity? depth? walls? ruler? rulerStep? rulerMin? rulerMax? rulerFrom? grid? gridStep? gridZStep? layers? camera?
 script.run script
 section.block layer? heading? exaggeration? title? subtitle? sources? author? note? page? language? name?
+section.blockScene layer? aquifersOnly? heading? exaggeration?
 section.fence layer? heading? exaggeration? wells? wellsId? wellsWater? title? subtitle? sources? author? note? page? language? name?
 section.joinLogs tables? name?
 section.levels wells? wellsId? levels? levelsId? levelsDate? levelsDepth? well? title? subtitle? sources? author? note? language? name?
 section.lithology wells? wellsId? wellsTop? logs? logsId? logsFrom? logsTo? logsUnit? logsGroup? heading? exaggeration? title? subtitle? sources? author? note? page? language? name?
+section.lithologyScene wells? wellsId? wellsTop? logs? logsId? logsFrom? logsTo? logsUnit? logsGroup? cut? heading? exaggeration?
 section.redraw layer?
 section.sheet layer? section? line? title? subtitle? sources? author? datum? note? wells? wellsId? wellsWater? page? language? name?
 section.wellSheet wells? wellsId? wellsTop? wellsWater? well? logs? logsId? logsFrom? logsTo? logsUnit? curves? gamma? resistivity? build? buildId? buildFrom? buildTo? buildPart? title? sources? author? note? language?

@@ -508,10 +508,10 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
             field(&sl.height)?,
             field(&sl.label)?,
             field(&sl.from)?,
-            [field(&sl.bottom)?, field(&sl.top_end)?, field(&sl.bottom_end)?],
+            [field(&sl.bottom)?, field(&sl.top_end)?, field(&sl.bottom_end)?, field(&sl.top_third)?, field(&sl.bottom_third)?],
         ))
     })();
-    let (depth, top, water, elevation, height, label, from, [bottom, top_end, bottom_end]) = match fields {
+    let (depth, top, water, elevation, height, label, from, [bottom, top_end, bottom_end, top_third, bottom_third]) = match fields {
         Ok(f) => f,
         Err(e) => {
             notes.push(e);
@@ -660,6 +660,45 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
                     }
                 }
             }
+            (SceneKind::Prism, Geometry::Polygon(polys)) => {
+                for poly in polys {
+                    let mut ring: Vec<Coord> = poly.first().cloned().unwrap_or_default();
+                    if ring.len() > 1 && ring.first() == ring.last() {
+                        ring.pop();
+                    }
+                    let (&[p, q, r], 1) = (ring.as_slice(), poly.len()) else {
+                        missing += 1;
+                        continue;
+                    };
+                    if shown >= MAX_FEATURES {
+                        over += 1;
+                        continue;
+                    }
+                    let (first, floor) = (number(row, top), number(row, bottom));
+                    // A corner's own field with no number in it is a missing height.
+                    let or = |f: Option<usize>, start: Option<f64>| if f.is_some() { number(row, f) } else { start };
+                    let heights =
+                        [(first, floor), (or(top_end, first), or(bottom_end, floor)), (or(top_third, first), or(bottom_third, floor))];
+                    let [(Some(t0), Some(b0)), (Some(t1), Some(b1)), (Some(t2), Some(b2))] = heights else {
+                        missing += 1;
+                        continue;
+                    };
+                    let corners = [(p, t0, b0), (q, t1, b1), (r, t2, b2)];
+                    let deepest = rustgis_map::scene::MAX_HEIGHT;
+                    if corners.iter().any(|c| c.1.abs() > deepest || c.2.abs() > deepest || c.1 < c.2) {
+                        missing += 1;
+                        continue;
+                    }
+                    let corners = corners.map(|(c, top, bottom)| {
+                        let at = local(c);
+                        [at.0, at.1, top, bottom]
+                    });
+                    if let Some(at) = sloped(b, &corners, color) {
+                        placed = Some(at);
+                        shown += 1;
+                    }
+                }
+            }
             (SceneKind::Extrude, Geometry::Polygon(polys)) => {
                 for poly in polys {
                     let Some(outer) = poly.first() else { continue };
@@ -715,12 +754,14 @@ fn stand_up(map: &Map, sl: &SceneLayer, b: &mut Built, at: &Placing, notes: &mut
         SceneKind::Point => "points",
         SceneKind::Extrude => "polygons",
         SceneKind::Panel => "panels",
+        SceneKind::Prism => "blocks",
     };
     if missing > 0 {
         let why = match sl.kind {
             SceneKind::Well if from.is_some() => "no depths from and to (or some out of range)",
             SceneKind::Well => "no depth (or one out of range)",
             SceneKind::Panel => "no top and bottom heights (or a top under its bottom)",
+            SceneKind::Prism => "no top and bottom heights (or a top under its bottom), or aren't triangles",
             SceneKind::Point => "no height",
             SceneKind::Extrude => "no height",
         };
@@ -910,6 +951,75 @@ fn hung(b: &mut Built, line: &[(f64, f64)], start: (f64, f64), end: (f64, f64), 
         }
     }
     middle
+}
+
+/// The part of a convex shape where `keep` is 0 or more, its corners' heights straight between them.
+fn kept(shape: &[[f64; 4]], keep: impl Fn(&[f64; 4]) -> f64) -> Vec<[f64; 4]> {
+    let mut out = Vec::with_capacity(shape.len() + 1);
+    for (p, q) in shape.iter().zip(shape.iter().cycle().skip(1)) {
+        let (a, c) = (keep(p), keep(q));
+        if a >= 0.0 {
+            out.push(*p);
+        }
+        if (a > 0.0 && c < 0.0) || (a < 0.0 && c > 0.0) {
+            let t = a / (a - c);
+            out.push(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * t));
+        }
+    }
+    out
+}
+
+/// A triangle stood up between a top and a bottom height above sea level at each corner (its place
+/// in the box's metres, then the two), the part of it inside the box. Its top and bottom are bent
+/// where they cross the lowest ground, as a panel is; where they are the same all over it is a
+/// sheet. The middle of its top, to label it at; `None` when none of it is inside.
+fn sloped(b: &mut Built, corners: &[[f64; 4]; 3], color: [f32; 3]) -> Option<[f64; 3]> {
+    if !corners.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (hw, hh) = b.half;
+    let mut shape = kept(corners, |p| p[0] + hw);
+    shape = kept(&shape, |p| hw - p[0]);
+    shape = kept(&shape, |p| p[1] + hh);
+    shape = kept(&shape, |p| hh - p[1]);
+    if shape.len() < 3 {
+        return None;
+    }
+    let sheet = shape.iter().all(|p| p[2] - p[3] < 1e-9);
+    let datum = b.datum;
+    for (side, up) in [(2usize, 1.0), (3, -1.0)] {
+        if sheet && side == 3 {
+            continue;
+        }
+        // Its underside is lit as a wall facing the light: it is looked at too.
+        let c = lit(color, if up > 0.0 { [0.0, 0.0, up] } else { [LIGHT[0], LIGHT[1], 0.0] });
+        for over in [1.0, -1.0] {
+            // A side lying in the lowest ground is drawn once.
+            let part = kept(&shape, |p| (p[side] - datum) * over);
+            if part.len() < 3 || (over < 0.0 && part.iter().all(|p| p[side] >= datum)) {
+                continue;
+            }
+            let ids: Vec<u32> = part
+                .iter()
+                .map(|p| {
+                    let z = b.z_of(p[side]);
+                    b.z_range = (b.z_range.0.min(z), b.z_range.1.max(z));
+                    b.solids.vertex([p[0], p[1], z], c)
+                })
+                .collect();
+            if let Some((first, rest)) = ids.split_first() {
+                b.solids.tris.extend(rest.windows(2).filter_map(|w| Some([*first, *w.first()?, *w.last()?])));
+            }
+        }
+    }
+    if !sheet {
+        for (p, q) in shape.iter().zip(shape.iter().cycle().skip(1)) {
+            hung(b, &[(p[0], p[1]), (q[0], q[1])], (p[2], p[3]), (q[2], q[3]), color);
+        }
+    }
+    let n = shape.len() as f64;
+    let mean = |i: usize| shape.iter().map(|p| p[i]).sum::<f64>() / n;
+    Some([mean(0), mean(1), b.z_of(mean(2))])
 }
 
 /// A polygon raised from `z0` to `z1`: its roof and its walls. `false` when the roof couldn't be

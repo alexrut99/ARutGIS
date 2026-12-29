@@ -3407,6 +3407,13 @@ straight from well to well as in Aquifer Block; else beds are compared at the sa
 drawn below the logs or beyond the outer wells. Between the wells it is an estimate: have it checked by a
 geologist, and don't read a lens it draws as one that was drilled.
 
+**The blocks from any side.** **Aquifer Block in 3D** and **Lithology Block in 3D** (Edit › Features,
+`section.blockScene` and `section.lithologyScene`) stand the same blocks up in the 3D scene of a map of
+their own: drag to turn them, scroll to come nearer, and look from below too. The wells stand in them with
+their names, and a ruler marks the heights, which are stretched to show the block well (`exaggeration`, at
+most 50). `aquifersOnly` leaves the units between the aquifers out, and **Lithology Block Cut Open**
+(`cut`) cuts the side of the rocks towards the eye out, to look inside. What lies between the wells is an estimate here as on the sheet.
+
 **Several sections together.** Give Geologic Section a layer with several lines, best through shared
 wells, and **Fence Diagram** (Edit › Features, `section.fence`) draws them all on one landscape page as
 they look from above at a slant: heights stand upright, what is in front hides what is behind, and the

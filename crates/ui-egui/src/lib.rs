@@ -5715,7 +5715,12 @@ impl RustGisApp {
         if reading_a_project(self) && rustgis_engine::cmd::spec(id).is_some_and(changes_project) {
             return Err(self.refused_while_opening(id));
         }
-        self.run_with_prepared(id, params, AppDispatch::Direct)
+        let made = self.run_with_prepared(id, params, AppDispatch::Direct)?;
+        // A block stood up in the scene is shown there.
+        if matches!(id, "section.blockScene" | "section.lithologyScene") {
+            sceneview::back_to_scene(self);
+        }
+        Ok(made)
     }
 
     /// Generic browser Identify uses the popup's asynchronous pixel reader, just as Explore does.
@@ -12582,7 +12587,9 @@ mod record_tests {
             "section.wellSheet",
             "section.fence",
             "section.block",
+            "section.blockScene",
             "section.lithology",
+            "section.lithologyScene",
             "section.levels",
             // The layer selection, as layer.paste's destination: the Layers pane's menus name the
             // layers they paste on.

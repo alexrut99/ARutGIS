@@ -136,6 +136,9 @@ pub enum SceneKind {
     /// Lines as upright panels hung between a top and a bottom height at each of their ends: a
     /// geologic section under the ground.
     Panel,
+    /// Triangles as blocks between a top and a bottom height at each of their corners: the units
+    /// of the ground between wells.
+    Prism,
 }
 
 impl SceneKind {
@@ -145,6 +148,7 @@ impl SceneKind {
             SceneKind::Point => "point",
             SceneKind::Extrude => "extrude",
             SceneKind::Panel => "panel",
+            SceneKind::Prism => "prism",
         }
     }
 
@@ -154,6 +158,7 @@ impl SceneKind {
             "point" => Some(SceneKind::Point),
             "extrude" => Some(SceneKind::Extrude),
             "panel" => Some(SceneKind::Panel),
+            "prism" => Some(SceneKind::Prism),
             _ => None,
         }
     }
@@ -165,11 +170,17 @@ impl Scene {
     pub fn has_sections(&self) -> bool {
         self.layers.iter().any(|l| l.kind == SceneKind::Panel || l.from.is_some())
     }
+
+    /// Whether it stands up blocks with sloping tops, which readers from before them don't know.
+    pub fn has_prisms(&self) -> bool {
+        self.layers.iter().any(|l| l.kind == SceneKind::Prism)
+    }
 }
 
 /// A layer stood up in a scene, its fields named (as the layer has them). Which apply depends on
 /// its kind: a well's `depth`, `from`, `top` and `water`; a point's `elevation` and `offset`; a
-/// raised polygon's `height` and `offset`; a panel's `top`, `bottom`, `top_end` and `bottom_end`.
+/// raised polygon's `height` and `offset`; a panel's `top`, `bottom`, `top_end` and `bottom_end`;
+/// a prism's those, for its first corner and its second, and `top_third` and `bottom_third`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneLayer {
@@ -197,6 +208,13 @@ pub struct SceneLayer {
     /// start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom_end: Option<String>,
+    /// A prism's top at its third corner (metres above sea level), a field. None: as at its first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_third: Option<String>,
+    /// A prism's bottom at its third corner (metres above sea level), a field. None: as at its
+    /// first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_third: Option<String>,
     /// A well's water level: its depth below the head (metres), a field, marked by a ring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<String>,
@@ -244,6 +262,8 @@ impl SceneLayer {
             bottom: None,
             top_end: None,
             bottom_end: None,
+            top_third: None,
+            bottom_third: None,
             water: None,
             elevation: None,
             height: None,
@@ -264,6 +284,8 @@ impl SceneLayer {
             ("bottom", &self.bottom),
             ("topEnd", &self.top_end),
             ("bottomEnd", &self.bottom_end),
+            ("topThird", &self.top_third),
+            ("bottomThird", &self.bottom_third),
             ("water", &self.water),
             ("elevation", &self.elevation),
             ("height", &self.height),

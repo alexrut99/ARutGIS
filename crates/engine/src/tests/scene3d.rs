@@ -821,6 +821,60 @@ fn a_lithology_block_is_laid_out() {
     }
 }
 
+/// Both blocks stand up in a scene of their own, all of them drawn, and are saved with the project.
+#[test]
+fn blocks_stand_in_the_scene_to_be_turned() {
+    let (mut s, _) = with_logs();
+    let wells = "WELL_ID,lon,lat,GROUND_M\nW1,100.5,14.1,5\nW2,100.7,14.1,5\nW3,100.5,14,5\nW4,100.7,14,5\n";
+    let beds: String =
+        (1..=4).map(|w| format!("W{w},0,10,clay,Top clay\nW{w},10,{},sand,Aquifer 1\n", if w == 1 { 40 } else { 30 })).collect();
+    s.run("layer.addDataText", &json!({"fileName": "points.csv", "text": wells})).unwrap();
+    s.run("layer.addDataText", &json!({"fileName": "beds.csv", "text": format!("WELL_ID,FROM_M,TO_M,LITHOLOGY,AQUIFER\n{beds}")})).unwrap();
+    assert!(s.run("section.blockScene", &json!({})).is_err(), "no aquifer block yet");
+    let p = json!({"wells": "points", "wells_id": "WELL_ID", "wells_top": "GROUND_M", "logs": "beds", "logs_id": "WELL_ID", "logs_from": "FROM_M", "logs_to": "TO_M", "logs_unit": "AQUIFER", "output": "Prisms"});
+    s.run("gp.run", &json!({"tool": "aquiferBlock", "params": p})).unwrap();
+    let detail = || rustgis_render::scene3d::Detail { drape_px: 64, cells: 16 };
+    let built = |s: &Session| {
+        let b = rustgis_render::scene3d::build(s.map().detached(), s.map().scene.as_ref().unwrap(), detail()).unwrap();
+        assert!(b.notes.is_empty(), "{:?}", b.notes);
+        // From the wellheads, 5 m, down to the deepest well's foot.
+        let foot = b.height_of(b.z_range.0) + b.depth;
+        assert!((foot + 35.0).abs() < 1e-6, "{foot}");
+    };
+    for bad in [json!({"exaggeration": 51}), json!({"heading": "north"}), json!({"aquifersOnly": 1})] {
+        assert!(s.run("section.blockScene", &bad).is_err(), "{bad}");
+    }
+    let v = s.run("section.blockScene", &json!({"layer": "Prisms", "exaggeration": 20})).unwrap();
+    assert_eq!((v["map"].as_str(), v["wells"].as_u64()), (Some("Prisms_Block_3D"), Some(4)));
+    assert_eq!(s.map().name, "Prisms_Block_3D");
+    built(&s);
+    let count = |s: &Session| s.map().layer_by_name("Prisms_3D_Units").unwrap().dataset.features.len();
+    let all = count(&s);
+    s.run("section.blockScene", &json!({"layer": null, "aquifersOnly": true})).unwrap();
+    assert_eq!(count(&s) * 2, all, "the clay is left out");
+    let q = json!({"wells": "points", "logs": "beds"});
+    s.run("section.lithologyScene", &q).unwrap();
+    built(&s);
+    let ground = |s: &Session| s.map().layer_by_name("points_3D_Ground").unwrap().dataset.features.len();
+    let whole = ground(&s);
+    // The wells it stands up aren't taken for the project's own.
+    let bores = s.map().layer_by_name("points_3D_Wells").unwrap();
+    assert!(["WELL", "WELL_ID"].iter().all(|f| bores.dataset.field_index(f).is_none()));
+    let mut r = q.clone();
+    r["cut"] = json!(true);
+    s.run("section.lithologyScene", &r).unwrap();
+    built(&s);
+    assert_ne!(ground(&s), whole);
+    // Saved and opened, the scene is the same; older versions are told they can't read it.
+    let (text, _) = s.project.saved_text(None).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(doc["requires"].as_array().unwrap().iter().any(|r| r == "scene-prisms"));
+    let scene = s.map().scene.clone();
+    let mut t = Session::new(crate::Project::default());
+    t.run("project.openText", &json!({"text": text})).unwrap();
+    assert!(t.project.maps.iter().any(|m| m.scene == scene));
+}
+
 #[test]
 fn water_levels_are_charted_with_their_trends() {
     let (mut s, _) = with_logs();

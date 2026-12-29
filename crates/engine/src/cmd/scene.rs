@@ -264,6 +264,8 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
         "bottom",
         "topEnd",
         "bottomEnd",
+        "topThird",
+        "bottomThird",
         "water",
         "elevation",
         "height",
@@ -284,7 +286,7 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
     }
     let gt = l.dataset.geometry_type;
     let kind = match ps(p, "kind") {
-        Some(k) => SceneKind::from_code(k).ok_or_else(|| format!("unknown kind '{k}' (well, point, extrude, panel)"))?,
+        Some(k) => SceneKind::from_code(k).ok_or_else(|| format!("unknown kind '{k}' (well, point, extrude, panel, prism)"))?,
         None => match was {
             Some(w) => w.kind,
             None if gt == rustgis_data::GeometryType::Polygon => SceneKind::Extrude,
@@ -294,12 +296,12 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
     };
     let fits = match kind {
         SceneKind::Well | SceneKind::Point => gt == rustgis_data::GeometryType::Point,
-        SceneKind::Extrude => gt == rustgis_data::GeometryType::Polygon,
+        SceneKind::Extrude | SceneKind::Prism => gt == rustgis_data::GeometryType::Polygon,
         SceneKind::Panel => gt == rustgis_data::GeometryType::Polyline,
     };
     if !fits {
         let wants = match kind {
-            SceneKind::Extrude => "polygons",
+            SceneKind::Extrude | SceneKind::Prism => "polygons",
             SceneKind::Panel => "lines",
             SceneKind::Well | SceneKind::Point => "points",
         };
@@ -332,6 +334,8 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
     field("bottom", &mut sl.bottom)?;
     field("topEnd", &mut sl.top_end)?;
     field("bottomEnd", &mut sl.bottom_end)?;
+    field("topThird", &mut sl.top_third)?;
+    field("bottomThird", &mut sl.bottom_third)?;
     field("water", &mut sl.water)?;
     field("elevation", &mut sl.elevation)?;
     field("height", &mut sl.height)?;
@@ -360,6 +364,11 @@ fn scene_layer(map: &Map, p: &Value, was: Option<&SceneLayer>) -> Result<SceneLa
     }
     if kind == SceneKind::Panel && (sl.top.is_none() || sl.bottom.is_none()) {
         return Err(format!("{name}: a panel layer needs the fields of its top and bottom heights (top, bottom)"));
+    }
+    if kind == SceneKind::Prism && (sl.top.is_none() || sl.bottom.is_none()) {
+        return Err(format!(
+            "{name}: a prism layer needs the fields of its top and bottom heights at each corner (top, bottom, topEnd, bottomEnd, topThird, bottomThird)"
+        ));
     }
     Ok(sl)
 }

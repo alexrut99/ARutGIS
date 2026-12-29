@@ -3341,6 +3341,38 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
             small(
                 ui,
                 app,
+                "cube",
+                "Aquifer Block in 3D",
+                "Stand an aquifer block up in the 3D scene, to turn it with the mouse and look at it from any side.",
+                "section.blockScene",
+                Value::Null,
+                false,
+            );
+            small(
+                ui,
+                app,
+                "cube",
+                "Lithology Block in 3D",
+                "Stand the rocks and soils between the wells up in the 3D scene, to turn them with the mouse and look at them from any side.",
+                "section.lithologyScene",
+                Value::Null,
+                false,
+            );
+            small(
+                ui,
+                app,
+                "cube",
+                "Lithology Block Cut Open",
+                "Stand the rocks and soils between the wells up in the 3D scene with one side cut out, to look inside while turning them.",
+                "section.lithologyScene",
+                json!({"cut": true}),
+                false,
+            );
+        });
+        col(ui, |ui| {
+            small(
+                ui,
+                app,
                 "new_layout",
                 "Section Sheet",
                 "Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.",

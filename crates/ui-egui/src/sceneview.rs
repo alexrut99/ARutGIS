@@ -220,7 +220,7 @@ pub fn open(app: &mut RustGisApp, p: &Value) -> Result<Value, String> {
 }
 
 /// The view shown again, in place of the map, the map book and a layout.
-fn back_to_scene(app: &mut RustGisApp) {
+pub fn back_to_scene(app: &mut RustGisApp) {
     app.mb.active = false;
     let _ = app.run("layout.close", Value::Null);
     app.scene3d.shown = true;
@@ -1289,6 +1289,7 @@ fn layers_pane(app: &mut RustGisApp, ui: &mut Ui, scene: &Scene, t: &Tokens) {
                     SceneKind::Point => tl!("Points"),
                     SceneKind::Extrude => tl!("Raised"),
                     SceneKind::Panel => tl!("Section panels"),
+                    SceneKind::Prism => tl!("Sloping blocks"),
                 };
                 ui.label(egui::RichText::new(&sl.layer).font(semibold(12.5)));
                 ui.label(egui::RichText::new(kind).color(t.text_dim).small());
@@ -1315,6 +1316,14 @@ fn layers_pane(app: &mut RustGisApp, ui: &mut Ui, scene: &Scene, t: &Tokens) {
                     field_row(app, ui, &sl.layer, "Bottom at start", "bottom", &sl.bottom, "", &fields);
                     field_row(app, ui, &sl.layer, "Top at end", "topEnd", &sl.top_end, "As at the start", &fields);
                     field_row(app, ui, &sl.layer, "Bottom at end", "bottomEnd", &sl.bottom_end, "As at the start", &fields);
+                }
+                SceneKind::Prism => {
+                    field_row(app, ui, &sl.layer, "Top at corner 1", "top", &sl.top, "", &fields);
+                    field_row(app, ui, &sl.layer, "Bottom at corner 1", "bottom", &sl.bottom, "", &fields);
+                    field_row(app, ui, &sl.layer, "Top at corner 2", "topEnd", &sl.top_end, "As at corner 1", &fields);
+                    field_row(app, ui, &sl.layer, "Bottom at corner 2", "bottomEnd", &sl.bottom_end, "As at corner 1", &fields);
+                    field_row(app, ui, &sl.layer, "Top at corner 3", "topThird", &sl.top_third, "As at corner 1", &fields);
+                    field_row(app, ui, &sl.layer, "Bottom at corner 3", "bottomThird", &sl.bottom_third, "As at corner 1", &fields);
                 }
                 SceneKind::Extrude => {
                     field_row(app, ui, &sl.layer, "Height", "height", &sl.height, "Fixed", &fields);

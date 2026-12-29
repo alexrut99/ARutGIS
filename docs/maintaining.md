@@ -81,6 +81,7 @@ same files. New and changed code follows these rules; not every existing reader 
     (0.7.5) that ruler between heights asked, or its marks counted from one; `scene-grid`
     (0.8.1) that scene's grid of eastings, northings and heights turned on, or a step set for
     it; `scene-sections` that scene with section panels, or boreholes by logged interval;
+    `scene-prisms` that scene with blocks whose tops slope;
     `frame-labels`
     (0.7.6) a layout's map frame that labels a layer, or leaves its labels out, whatever its map
     does. A layout file holding such a frame is written as format 4 (3 otherwise), which 0.7.0

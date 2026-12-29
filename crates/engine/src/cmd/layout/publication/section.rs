@@ -796,6 +796,7 @@ pub(super) fn style_units(s: &mut Session, id: u32) -> Result<Vec<String>, Strin
         _ => None,
     };
     let own = classed(s).is_some();
+    let patterned = s.map().layer(id).is_some_and(|l| l.dataset.geometry_type == GeometryType::Polygon);
     if !own {
         s.run("layer.symbology", &json!({"layer": id, "type": "unique", "field": "UNIT"}))?;
     }
@@ -826,7 +827,9 @@ pub(super) fn style_units(s: &mut Session, id: u32) -> Result<Vec<String>, Strin
         if !own {
             s.run("layer.classStyle", &json!({"layer": id, "value": unit, "color": format!("{color}FF")}))?;
         }
-        s.run("layer.fillLayers", &json!({"layer": id, "value": unit, "fills": rock.fills()}))?;
+        if patterned {
+            s.run("layer.fillLayers", &json!({"layer": id, "value": unit, "fills": rock.fills()}))?;
+        }
     }
     if aquifers.is_empty() {
         order(s, id, |v| Rock::of(v).map_or(f64::MAX, |r| f64::from(r as u8)));

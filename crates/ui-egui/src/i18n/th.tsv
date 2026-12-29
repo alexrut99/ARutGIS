@@ -8452,3 +8452,17 @@ Unit Names	ชื่อชั้น
 Three names separated by semicolons: sand, what lies between, and clay.	ชื่อสามชื่อคั่นด้วยเครื่องหมาย ; เรียงเป็นทราย ชั้นกึ่งกลาง และดินเหนียว
 Join Well Logs	รวม log หลายบ่อ
 Put the logs of several wells, added from LAS files, in one table.	รวม log ของหลายบ่อที่เพิ่มจากไฟล์ LAS ไว้ในตารางเดียว
+Sloping blocks	ก้อนผิวลาดเอียง
+Top at corner 1	ระดับบนที่มุม 1
+Bottom at corner 1	ระดับล่างที่มุม 1
+Top at corner 2	ระดับบนที่มุม 2
+Bottom at corner 2	ระดับล่างที่มุม 2
+Top at corner 3	ระดับบนที่มุม 3
+Bottom at corner 3	ระดับล่างที่มุม 3
+As at corner 1	เท่ากับมุม 1
+Aquifer Block in 3D	หมุนดูก้อนชั้นน้ำ
+Lithology Block in 3D	หมุนดูก้อนดินหิน
+Stand an aquifer block up in the 3D scene, to turn it with the mouse and look at it from any side.	ตั้งก้อนชั้นน้ำในฉาก 3 มิติ แล้วหมุนด้วยเมาส์เพื่อดูจากทุกมุม
+Stand the rocks and soils between the wells up in the 3D scene, to turn them with the mouse and look at them from any side.	ตั้งก้อนชนิดดินหินระหว่างบ่อในฉาก 3 มิติ แล้วหมุนด้วยเมาส์เพื่อดูจากทุกมุม
+Lithology Block Cut Open	หมุนดูก้อนดินหินแบบผ่า
+Stand the rocks and soils between the wells up in the 3D scene with one side cut out, to look inside while turning them.	ตั้งก้อนชนิดดินหินในฉาก 3 มิติโดยผ่าออกหนึ่งด้าน เพื่อดูข้างในขณะหมุน

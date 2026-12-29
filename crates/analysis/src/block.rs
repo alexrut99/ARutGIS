@@ -13,14 +13,36 @@ pub const MAX_WELLS: usize = 1_000;
 /// How much shorter than across the ground is drawn away from the eye.
 pub(crate) const SLANT: f64 = 0.55;
 
+/// Flat ground round the middle of some places near enough to be flat: metres east and north of it.
+pub(crate) struct Flat {
+    mid: P2,
+    east: f64,
+    north: f64,
+}
+
+impl Flat {
+    pub(crate) fn of(places: &[Coord]) -> Flat {
+        let n = places.len().max(1) as f64;
+        let mid = places.iter().fold((0.0, 0.0), |s, c| (s.0 + c.x / n, s.1 + c.y / n));
+        let ground = |a: (f64, f64), b: (f64, f64)| rustgis_geom::wgs84_distance_m(Coord::new(a.0, a.1), Coord::new(b.0, b.1)) * 100.0;
+        let east = ground((mid.0 - 0.005, mid.1), (mid.0 + 0.005, mid.1));
+        let north = ground((mid.0, mid.1 - 0.005), (mid.0, mid.1 + 0.005));
+        Flat { mid, east, north }
+    }
+
+    pub(crate) fn to(&self, c: Coord) -> P2 {
+        ((c.x - self.mid.0) * self.east, (c.y - self.mid.1) * self.north)
+    }
+
+    pub(crate) fn back(&self, p: P2) -> Coord {
+        Coord::new(self.mid.0 + p.0 / self.east, self.mid.1 + p.1 / self.north)
+    }
+}
+
 /// Metres east and north of the middle of some places, for ones near enough to be flat.
-pub(crate) fn flatten(places: &[Coord]) -> Vec<(f64, f64)> {
-    let n = places.len().max(1) as f64;
-    let mid = places.iter().fold((0.0, 0.0), |s, c| (s.0 + c.x / n, s.1 + c.y / n));
-    let ground = |a: (f64, f64), b: (f64, f64)| rustgis_geom::wgs84_distance_m(Coord::new(a.0, a.1), Coord::new(b.0, b.1)) * 100.0;
-    let east = ground((mid.0 - 0.005, mid.1), (mid.0 + 0.005, mid.1));
-    let north = ground((mid.0, mid.1 - 0.005), (mid.0, mid.1 + 0.005));
-    places.iter().map(|c| ((c.x - mid.0) * east, (c.y - mid.1) * north)).collect()
+pub(crate) fn flatten(places: &[Coord]) -> Vec<P2> {
+    let flat = Flat::of(places);
+    places.iter().map(|c| flat.to(*c)).collect()
 }
 
 type P2 = (f64, f64);
