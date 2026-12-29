@@ -1603,6 +1603,9 @@ impl Layout {
                     class_labels,
                     hidden_classes,
                     headings,
+                    class_details,
+                    one_row,
+                    wrap_width,
                     show_counts,
                     subtitle,
                     sizes,
@@ -1618,6 +1621,10 @@ impl Layout {
                     cut |= class_labels.clamp();
                     cut |= hidden_classes.clamp();
                     cut |= headings.clamp();
+                    cut |= class_details.clamp();
+                    *wrap_width = wrap_width
+                        .filter(|w| w.is_finite() && *w > 0.0)
+                        .map(|w| w.clamp(*LEGEND_WRAP_RANGE.start(), *LEGEND_WRAP_RANGE.end()));
                     *text_size = layout_text_in_range(*text_size, LEGEND_TEXT_PT);
                     // A file's unknown name or wrong kind of value is read as a marker: back to the
                     // default.
@@ -1642,9 +1649,19 @@ impl Layout {
                     cut |= column_breaks.len() < broken;
                     *columns = legend_columns_in_range(*columns);
                     // Headings lay their blocks in the columns (#5196): the breaks the commands refuse
-                    // beside them go.
+                    // beside them go, before one row could set the columns and fit.
                     if !headings.is_empty() {
+                        *one_row = false;
                         column_breaks.clear();
+                    } else if *one_row {
+                        // One row sets the columns: what the commands refuse beside it goes.
+                        *columns = 1;
+                        column_breaks.clear();
+                        *fit = match *fit {
+                            LegendFit::AdjustColumns => LegendFit::Manual,
+                            LegendFit::AdjustColumnsAndSize => LegendFit::AdjustSize,
+                            kept => kept,
+                        };
                     }
                     // The same for the names labelled; a label is cut to its length, and a blank
                     // one shows the name, as it would without.
@@ -1719,9 +1736,28 @@ impl Layout {
                     }
                     *bar_outline = chart_outline(*bar_outline);
                 }
-                ElementKind::ScaleBar { divisions, subdivisions, division, unit_text, bar_height, text, text_size, .. } => {
+                ElementKind::ScaleBar {
+                    divisions,
+                    subdivisions,
+                    divisions_before_zero,
+                    decimals,
+                    division,
+                    unit_text,
+                    bar_height,
+                    text,
+                    text_size,
+                    ..
+                } => {
                     *divisions = (*divisions).clamp(1, MAX_SCALE_DIVISIONS);
                     *subdivisions = (*subdivisions).min(MAX_SCALE_DIVISIONS);
+                    // A bar draws at most ten divisions in all.
+                    *divisions_before_zero =
+                        (*divisions_before_zero).min(MAX_SCALE_BEFORE_ZERO).min(MAX_SCALE_DIVISIONS.saturating_sub(*divisions));
+                    // A file's invalid count is read as a marker: back to automatic.
+                    *decimals = match *decimals {
+                        Some(SCALE_DECIMALS_INVALID) => None,
+                        d => d.map(|d| d.min(MAX_SCALE_DECIMALS as u8)),
+                    };
                     *division = finite_or(*division, 0.0).max(0.0);
                     cut_text(unit_text, MAX_SURROUND_TEXT);
                     *bar_height = finite_or(*bar_height, 0.0).clamp(0.0, MAX_BAR_HEIGHT);

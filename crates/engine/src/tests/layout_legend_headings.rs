@@ -441,6 +441,7 @@ fn a_legend_with_headings_says_when_a_source_cannot_be_read_on_a_change_to_what_
         indexed: true,
         notes: Default::default(),
         zm_dropped: false,
+        crs_block: None,
     };
     let source = rustgis_map::source::SourceLayer::from_path("parcels.shp", None, Box::new(Broken { info, reads: reads.clone() }));
     s.map_mut().add_streamed("Parcels", source);

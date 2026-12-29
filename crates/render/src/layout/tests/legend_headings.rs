@@ -320,6 +320,9 @@ fn a_block_split_in_the_room_is_measured_as_drawn() {
         styles: Default::default(),
         wrap: None,
         ground: None,
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let room = 50.0 / PT_PER_MM;
     let ((_, whole), _) = legend_size_asked_unshown_mm(&mut map, 1e6, &asked, 2, f64::INFINITY).unwrap();

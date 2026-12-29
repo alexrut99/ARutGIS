@@ -666,11 +666,13 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   bar's pick its **Style** from pictures of the eight (alternating, double alternating, hollow,
   stepped line, line with ticks up, down or across, ruler), its **Units** (metres or kilometres
   to suit the scale, or kilometres, metres, miles, feet or nautical miles), its **Divisions** (1
-  to 10), each labelled where there is room, and **Subdivisions** of the first, and a **Division
+  to 10), each labelled where there is room, and **Subdivisions** of the first, **Divisions before zero** (up to 2 whole ones left of zero,
+  labelled with negatives; ten divisions in all at most) and a **Division
   length** (`1` km a division; Auto picks a round one that fits). The unit is named as its **Unit
   name** says: `km`, `Kilometers`, in Thai `กม.` or `กิโลเมตร`, none, or as typed in **Unit
   text**; **Unit place** puts it after the last number, after the bar, above or below it, and
-  **Numbers** go above or below the bar, at its ends only, or nowhere. **Bar height**, **Bar
+  **Numbers** go above or below the bar, at its ends only (and at zero), or nowhere, with as many **Decimals** as each needs (Auto) or 0 to
+  3 fixed, their thousands apart (`"divisionsBeforeZero":1,"decimals":1`). **Bar height**, **Bar
   color** (`"color"`: the lines, the dark parts and the labels), **Light color** (`"fill"`: the
   light parts, such as the alternating bar's light divisions; `"altColor"`, as ARutGIS 0.5 named
   it, is read too) and the **Number type** (size, colour, bold, italic, font) finish it
@@ -800,6 +802,17 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
     a fit, leaves its layer names off or has more than three columns can't be opened by an older
     RustGIS, and a layout file (`.rgislayout`) with such a legend lists that in its header, so an
     older RustGIS refuses it as well.
+  - **Wrapped names and labels** (`"wrapWidth"`: 5 to 2000 mm; 0, the default, for none): a layer
+    name or class label wider than this is broken into lines, at spaces and inside a longer word.
+    Its row grows by them, its patch beside the first one, and the legend's columns, its fit and its
+    cut-off notice measure the lines; a row the box has no height for is left out whole. The lines
+    are the same in every export. A line can be wider than the width by up to 0.01 mm, and a single
+    character wider than the width is never split: it has a line of its own. A name that would take
+    more than 200 lines stays on one. A block of nested sizes and the subtitle stay as they are. In
+    the Format pane, the Wrap names box turns it on at the room a class label has in its column
+    (the box less the patch, the label's indent and the gaps between columns), and Wrap width
+    sets it. The start counts a column for each class in one row and one more than the column
+    breaks; a fit that adds columns picks its own count, which it doesn't know.
   - **Class labels** (`"classLabels"`, or the boxes in the Layers section): the legend's own text for a
     class, leaving the layer, the Layers pane and every other legend as they are:
     `layout.update {"element": 3, "classLabels": {"Roads": {"Primary": "Main roads"}}}`.
@@ -889,6 +902,68 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
     that order, and the others after them as the map draws them, a layer added to the map later
     among those. The map is not changed. `[]` returns to the map's order. A renamed layer keeps
     its place.
+  - **Headings** (`"headings"`): a list of headings, each starting a block of the layers and classes
+    it names, as a geological sheet groups its units by age:
+    `layout.update {"element": 3, "headings": [{"text": "Cenozoic", "classes": {"Geology": ["Q", "N"]}}, {"text": "Mesozoic", "layers": ["Intrusions"]}]}`.
+    A class is named as in `"hiddenClasses"`, by the label the layer shows for it, and goes under
+    the heading that names it rather than the one naming its layer; a layer's name is drawn over its
+    classes in each block that holds some. A point layer's nested sizes (`"sizes": "nested"`) make
+    one row, which stays together under the first heading that names one of them; a size named
+    under another heading is said as not shown. Within a block the rows keep the map's order, and what no
+    heading names stays first, before the first heading. A heading is bold and a little larger than
+    a layer's name (at the default text size), in the layer names' type. Blocks are laid in the legend's columns as rows are: a block isn't split across
+    columns unless it is taller than one. At most 100 headings of 200 characters each, naming 1000
+    layers and classes in all; a blank or longer text, a heading that names nothing, a layer the
+    map hasn't, a class its layer doesn't list, or a layer or class named twice is refused, and so
+    are headings beside `"oneRow"` or `"columnBreaks"`. A name the legend's headings hold already
+    is kept even once it no longer matches (its class gone with a change of the layer's style, or
+    its layer not in the map the frame now shows), so the rest can still be edited. When the legend is added,
+    or given what changes what it lists (`"headings"`, `"exclude"`, `"hiddenClasses"`,
+    `"allClasses"`, `"hideOther"`, `"showNoData"`, `"sizes"`) or what its fit is checked for, what a
+    heading names that the legend doesn't show under it (a layer left out, a class hidden or not
+    drawn in the frame; all of it when the frame shows no map of the project) is said; a move, a
+    change of its look or a later change to the map alone says nothing, and a heading with nothing
+    under it isn't drawn. `[]` takes them off; the Format pane lists
+    them, with their names on hover, and takes one off with **Remove**. The **Heading** box under a
+    layer's label, in the Layers section, puts that layer under the heading typed there: layers given
+    the same one share it, and an emptied box takes the layer off it. While a legend has
+    headings, **One row** and the column marks are off, and the boxes are while either is on. They follow a renamed layer as its class
+    labels do: renamed onto the name of another layer, or one a heading names already, its places
+    under headings are dropped, which is said; a heading left naming nothing, by a rename or a
+    layer removed, is taken off, which is said too. A project or layout file with such a legend
+    lists it in its `requires`; one whose heading names nothing, or a layer or class twice, is
+    brought into range on opening.
+  - **Class titles** (`"classDetails"`, or the **Bold title** box under a class in the Layers section): a title the legend writes for a class, in
+    bold in place of its label, as the sheets
+    of geological and soil maps do:
+    `layout.update {"element": 3, "classDetails": {"Geology": {"Qa": {"title": "Alluvium"}}}}`. A
+    class is named as in `"classLabels"`, by the label the layer shows for it. The title takes the
+    label's place, so a class can't have one and a text in `"classLabels"` too: the second is
+    refused, in the class's label box of the Format pane as well, saying how to take off the first
+    (if a file gives a class both, the title is drawn and the skipped `"classLabels"` text is said
+    when the legend is drawn).
+    `"showCounts"` still writes the count after a title. A class with no title keeps its row as it
+    was, and a hidden one shows none. At most 200 characters a title, for 1000 classes; more is
+    refused, and so is a layer the map hasn't or a class its layer doesn't list. `null` or `{}`
+    takes off all a class has (a blank or `null` `"code"` or `"title"` takes off that one alone, and
+    one the command doesn't name stays), a layer's `null` or `{}` all of its classes', and `{}` the whole
+    legend's. Sizes drawn one inside another (`"sizes": "nested"`) keep their labels, which is said
+    when the legend is drawn. Codes and titles follow a renamed layer as its class labels do; when a class's
+    own label changes, its title waits for it under the old one, as its class label does. A project
+    or layout file with such a legend lists it in its `requires`, and longer titles (past 200
+    characters), codes (past 20) and texts (past 1000) in one are cut on opening, and said. A
+    text a file gives a class (`text`) is kept and not drawn, which is said on opening it and when
+    the legend is drawn.
+  - **Class codes** (`"code"` in `"classDetails"`, or the **Code** box under a polygon or raster class): a map unit's code, written in the
+    middle of its class's patch:
+    `layout.update {"element": 3, "patchWidth": 24, "classDetails": {"Geology": {"Qa": {"code": "Qa", "title": "Alluvium"}}}}`.
+    It is black or white, whichever stands out more from the patch over the page's paper
+    or the legend's background (a map under a legend with no background isn't looked at), in the
+    labels' font and size, or smaller to fit inside the patch's outline; a class with a code and no title keeps its
+    label, or its `"classLabels"` text. At most 20 characters. One that would be written at less than
+    half the labels' size is left out: a larger patch (`"patchWidth"`, `"patchHeight"`) makes room for it. So is that
+    of a line or point row, which has no box to write it in, and that of sizes drawn one inside another. What is left out is
+    said when the legend is drawn.
   - **Column breaks** (`"columnBreaks"`): a legend shares its rows out among its columns by
     itself, unless it is told which layers start one:
     `layout.update {"element": 3, "columnBreaks": ["Rivers", "Roads"]}` draws what is listed before
@@ -927,6 +1002,14 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
     in, and a legend patch for each symbol (a point's drawn as its marker). **Ungroup** then
     moves and restyles each one on its own; they no longer follow the layers, and **Undo** brings
     the legend back. Scripts run `layout.convertLegend` with `{"element": id}`.
+  - **One row** (`"oneRow": true`, **One row** under Columns in Format): every entry side by
+    side in one row, however many there are. With layer names shown, the names are on a line of
+    their own, each over its layer's classes, and every entry is on the line under them; a name
+    wider than its classes moves the next layer along. One row sets the columns, so `"columns"`
+    above 1, `"columnBreaks"` and the fits that add columns are refused beside it, and checking it
+    in Format takes them off in the same step. A row wider than the box closes up, as columns do;
+    **Shrink the text** (`"adjustSize"`) makes the text smaller, down to 4 points, to fit it. Point
+    symbols keep their size, so a row can still be wider than the box, which is then said.
   - **Labels**: a legend can show a layer under a label instead of its name, so a layer named for
     a plugin or a script (`BrasilData: Setores censitários 2022 (MG)`, `setores_mg_2022_clip`)
     reads well on the page while it keeps its name everywhere else. Scripts give

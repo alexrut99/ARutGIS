@@ -3895,6 +3895,62 @@ fn a_legends_labels_are_set_in_its_boxes() {
     }
 }
 
+/// The Heading box puts its layer under the heading typed, joining one of the same text, renaming
+/// one that held it alone and taking it off when emptied, each in one undo step; a new one stands
+/// where its layer is in the legend.
+#[test]
+fn a_layers_heading_is_set_in_its_box() {
+    let (mut h, li, legend) = countries_open(0, json!({"layerOrder": ["Rivers", "Countries"]}));
+    let headings = |h: &egui_kittest::Harness<'_, RustGisApp>| {
+        let kind = &h.state().session.project.layouts[li].element(legend).unwrap().kind;
+        serde_json::to_value(kind).unwrap()["Legend"]["headings"].clone()
+    };
+    h.state_mut().run("layout.update", json!({"element": legend, "headings": [{"text": "Water", "layers": ["Rivers"]}]})).unwrap();
+    h.run_steps(3);
+    let label = "Heading of Countries";
+    let depth = h.state().session.undo_depth();
+    let mut give = |h: &mut egui_kittest::Harness<'_, RustGisApp>, text: &str| {
+        type_label(h, label, text);
+        leave_box(h);
+        h.run_steps(3);
+        headings(h)
+    };
+    assert_eq!(give(&mut h, "Land"), json!([{"text": "Water", "layers": ["Rivers"]}, {"text": "Land", "layers": ["Countries"]}]));
+    assert_eq!(h.state().session.undo_depth(), depth + 1);
+    assert_eq!(box_text(&h, label), "Land");
+    assert_eq!(give(&mut h, "Ground"), json!([{"text": "Water", "layers": ["Rivers"]}, {"text": "Ground", "layers": ["Countries"]}]));
+    assert_eq!(give(&mut h, "Water"), json!([{"text": "Water", "layers": ["Rivers", "Countries"]}]));
+    assert_eq!(give(&mut h, ""), json!([{"text": "Water", "layers": ["Rivers"]}]));
+    assert_eq!(box_text(&h, label), "");
+    // First in the legend, its heading is first too.
+    h.state_mut().run("layout.update", json!({"element": legend, "layerOrder": ["Countries", "Rivers"]})).unwrap();
+    h.run_steps(3);
+    assert_eq!(give(&mut h, "Land"), json!([{"text": "Land", "layers": ["Countries"]}, {"text": "Water", "layers": ["Rivers"]}]));
+}
+
+/// A class's Code and Bold title boxes give each alone, one undo step each.
+#[test]
+fn a_classs_code_and_title_are_set_in_their_boxes() {
+    let (mut h, li, legend) = countries_open(0, json!({"layerOrder": ["Countries"]}));
+    let details = |h: &egui_kittest::Harness<'_, RustGisApp>| {
+        let kind = &h.state().session.project.layouts[li].element(legend).unwrap().kind;
+        serde_json::to_value(kind).unwrap()["Legend"]["class_details"]["Countries"]["Africa"].clone()
+    };
+    let depth = h.state().session.undo_depth();
+    for (label, text, saved) in [
+        ("Code of Africa in Countries", "Af", json!({"code": "Af"})),
+        ("Title of Africa in Countries", "The south", json!({"code": "Af", "title": "The south"})),
+        ("Code of Africa in Countries", "", json!({"title": "The south"})),
+        ("Title of Africa in Countries", "", serde_json::Value::Null),
+    ] {
+        type_label(&mut h, label, text);
+        leave_box(&mut h);
+        assert_eq!(details(&h), saved, "{label} {text:?}");
+        assert_eq!(box_text(&h, label), text);
+    }
+    assert_eq!(h.state().session.undo_depth(), depth + 4);
+}
+
 /// Text typed into a label box is saved when the box stops being shown before it loses focus:
 /// another element picked, the pane closed, its row closed or filtered out, a command that draws
 /// the page first (#3436).

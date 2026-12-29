@@ -934,6 +934,10 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layout-legend-class-labels", command_uses_legend_class_labels),
     ("layout-legend-hidden-classes", command_uses_legend_hidden_classes),
     ("layout-legend-headings", command_uses_legend_headings),
+    ("layout-scale-bar-numbers", command_uses_scale_bar_numbers),
+    ("layout-legend-class-titles", command_uses_legend_class_titles),
+    ("layout-legend-wrap", command_uses_legend_wrap),
+    ("layout-legend-one-row", command_uses_legend_one_row),
     ("layout-legend-counts", command_uses_legend_counts),
     ("layout-legend-subtitle", command_uses_legend_subtitle),
     ("layout-legend-nested-sizes", command_uses_legend_nested_sizes),
@@ -1909,9 +1913,85 @@ fn command_uses_legend_headings(id: &str, params: &Value) -> bool {
     }
 }
 
+/// A layout command that gives a scale bar divisions left of zero or fixed decimals: an older
+/// reader ignores both, and a bar saved with them, drawing it from zero with its own decimals. 0,
+/// `"auto"` and `null` ask for what it draws.
+fn command_uses_scale_bar_numbers(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => {
+            params.get("divisionsBeforeZero").and_then(Value::as_f64).is_some_and(|n| n > 0.0)
+                // (Only a scale bar's: a chart and a colorbar have decimals too, since before these.)
+                || params.get("kind").and_then(Value::as_str) == Some("scaleBar") && params.get("decimals").is_some_and(Value::is_number)
+        }
+        "layout.import" | "report.existingTemplate" => {
+            imported_layout_uses(id, params, &["\"divisions_before_zero\"", "\"decimals\""], scale_bar_numbers)
+        }
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_scale_bar_numbers)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a scale bar with divisions left of zero or fixed decimals.
+fn scale_bar_numbers(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.scale_bar_numbers_features()
+}
+
 /// Whether a layout element is a legend with headings.
 fn legend_has_headings(e: &rustgis_map::layout::Element) -> bool {
     e.kind.legend_has_headings()
+}
+
+/// A layout command that gives a legend's class a code or a title (#5196): an older reader ignores
+/// `classDetails`, and a legend saved with them, writing the labels alone. `null`, a blank one and
+/// an empty object only take them off.
+fn command_uses_legend_class_titles(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => params.get("classDetails").and_then(Value::as_object).is_some_and(|layers| {
+            let mut classes = layers.values().filter_map(Value::as_object).flat_map(|c| c.values());
+            classes.any(|d| ["code", "title"].iter().any(|k| d.get(k).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty())))
+        }),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"class_details\""], legend_details_classes),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_class_titles)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend that gives a class a code, title or text.
+fn legend_details_classes(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_details_classes()
+}
+
+/// A layout command that lays a legend in one row (#3487): an older reader ignores `oneRow`, and a
+/// legend saved with it, drawing its rows in one column. `false` and `null` ask for what it draws.
+fn command_uses_legend_one_row(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => matches!(crate::cmd::layout::legend_one_row_param(params), Ok(Some(true))),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"one_row\""], legend_in_one_row),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_one_row)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend in one row.
+fn legend_in_one_row(e: &rustgis_map::layout::Element) -> bool {
+    matches!(&e.kind, rustgis_map::layout::ElementKind::Legend { one_row: true, .. })
+}
+
+/// A layout command that gives a legend a width to break its names and labels at (#3854): an
+/// older reader ignores `wrapWidth` and saves the legend again without it, drawing one line each. 0
+/// and `null` ask for what it draws.
+fn command_uses_legend_wrap(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => crate::cmd::layout::legend_wrap_width_param(params).is_ok_and(|w| w.flatten().is_some()),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"wrap_width\""], legend_wrap_features),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_wrap)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend whose names and labels are broken at a width.
+fn legend_wrap_features(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_wrap_features()
 }
 
 /// A layout command that gives a legend its own order of layers (#3279): an older reader ignores
@@ -4299,6 +4379,7 @@ fn project_any_saved_crs(project: &Project, pred: impl Fn(rustgis_data::raster::
         removed_shared: _,
         read_notices: _,
         styles_unread: _,
+        class_texts_undrawn: _,
         unread_rasters: _,
         halos_unread: _,
         turns_dropped: _,
@@ -4521,6 +4602,10 @@ fn layout_capabilities(layouts: &[rustgis_map::layout::Layout]) -> Vec<&'static 
         (elements().any(legend_labels_classes), "layout-legend-class-labels"),
         (elements().any(legend_hides_classes), "layout-legend-hidden-classes"),
         (elements().any(legend_has_headings), "layout-legend-headings"),
+        (elements().any(scale_bar_numbers), "layout-scale-bar-numbers"),
+        (elements().any(legend_details_classes), "layout-legend-class-titles"),
+        (elements().any(legend_wrap_features), "layout-legend-wrap"),
+        (elements().any(legend_in_one_row), "layout-legend-one-row"),
         (elements().any(legend_counts_features), "layout-legend-counts"),
         (elements().any(legend_subtitle_features), "layout-legend-subtitle"),
         (elements().any(legend_nested_sizes_features), "layout-legend-nested-sizes"),
@@ -6085,6 +6170,10 @@ mod tests {
             (&["layout-legend-class-labels"], "layout.update", json!({"element": 1, "classLabels": {"a": {"x": "X"}}})),
             (&["layout-legend-hidden-classes"], "layout.update", json!({"element": 1, "hiddenClasses": {"a": ["x"]}})),
             (&["layout-legend-headings"], "layout.update", json!({"element": 1, "headings": [{"text": "H"}]})),
+            (&["layout-legend-class-titles"], "layout.update", json!({"element": 1, "classDetails": {"a": {"x": {"title": "T"}}}})),
+            (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "divisionsBeforeZero": 1})),
+            (&["layout-legend-wrap"], "layout.update", json!({"element": 1, "wrapWidth": 30})),
+            (&["layout-legend-one-row"], "layout.update", json!({"element": 1, "oneRow": true})),
             (&["layout-legend-counts"], "layout.update", json!({"element": 1, "showCounts": true})),
             (&["layout-legend-nested-sizes"], "layout.update", json!({"element": 1, "sizes": "nested"})),
             (&["layout-extent-indicators"], "layout.addElement", json!({"kind": "extentIndicator", "frame": 1, "of": 2})),

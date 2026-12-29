@@ -3,8 +3,8 @@
 use super::*;
 
 /// A scale bar's keys beyond its details ([`SCALE_BAR_KEYS`]).
-pub(in crate::cmd::layout) const SCALE_BAR_LOOK_KEYS: [&str; 12] =
-    ["style", "units", "divisions", "color", "fill", "altColor", "textSize", "textColor", "bold", "italic", "font", "fallback"];
+pub(in crate::cmd::layout) const SCALE_BAR_LOOK_KEYS: [&str; 13] =
+    ["style", "units", "divisions", "color", "fill", "altColor", "textSize", "textColor", "bold", "italic", "font", "fallback", "decimals"];
 
 /// Keys read by [`changed_indicators`] (`layout.update`'s `"extentIndicator"` object).
 const UPDATE_INDICATOR_KEYS: &[&str] = &["of", "color", "width", "fill", "remove"];
@@ -204,6 +204,8 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             divisions,
             style,
             subdivisions,
+            divisions_before_zero,
+            decimals,
             division,
             unit_label,
             unit_text,
@@ -216,11 +218,13 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             text_size,
         } => {
             // The light parts as "fill", or "altColor" as ARutGIS 0.5 named them.
-            const KEYS: [&str; 14] = [
+            const KEYS: [&str; 16] = [
                 "style",
                 "units",
                 "divisions",
                 "subdivisions",
+                "divisionsBeforeZero",
+                "decimals",
                 "division",
                 "unitLabel",
                 "unitText",
@@ -270,6 +274,14 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             };
             let divisions = given_count_from(p, "divisions", 1, MAX_SCALE_DIVISIONS)?.unwrap_or(*divisions);
             let subdivisions = count("subdivisions", *subdivisions, 0.0)?;
+            let divisions_before_zero = given_count(p, "divisionsBeforeZero", MAX_SCALE_BEFORE_ZERO)?.unwrap_or(*divisions_before_zero);
+            // A bar draws at most ten divisions in all: more is refused, not quietly cut.
+            if divisions.saturating_add(divisions_before_zero) > MAX_SCALE_DIVISIONS {
+                return Err("divisions and divisionsBeforeZero are at most 10 together".into());
+            }
+            // "auto", the decimals each label needs, or that many with the thousands apart; null
+            // leaves them as they are.
+            let decimals = given_decimals(p, MAX_SCALE_DECIMALS)?.unwrap_or(*decimals);
             let division = match given_num(p, "division", "a length in the scale bar's units (0 for a round one)")? {
                 Some(v) if v >= 0.0 => v,
                 Some(_) => return Err("division is 0 (a round one) or a length".into()),
@@ -298,6 +310,8 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 divisions,
                 style,
                 subdivisions,
+                divisions_before_zero,
+                decimals,
                 division,
                 unit_label,
                 unit_text,
@@ -901,6 +915,24 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             _ => None,
         }
     };
+    // And its classes' details (#5196), a class's in place of its own.
+    let new_class_details = {
+        let l = s.project.layouts.get(li).ok_or("no layout")?;
+        match l.element(id).map(|e| &e.kind) {
+            Some(ElementKind::Legend { frame, class_labels, class_details, .. }) => {
+                let new = match legend_class_details(s, (l, *frame), p)? {
+                    Some(given) => Some(with_class_details(class_details, given)?),
+                    None => None,
+                };
+                if new.is_some() || new_class_labels.is_some() {
+                    titles_beside_labels(p, new_class_labels.as_ref().unwrap_or(class_labels), new.as_ref().unwrap_or(class_details))?;
+                }
+                new
+            }
+            _ if p.get("classDetails").is_some_and(|v| !v.is_null()) => return Err(ONLY_LEGEND_CLASS_DETAILS.into()),
+            _ => None,
+        }
+    };
     // And its headings (#5196), the list given in place of its own.
     let new_headings = {
         let l = s.project.layouts.get(li).ok_or("no layout")?;
@@ -998,8 +1030,17 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
     if new_columns.is_some() && !is_legend {
         return Err(ONLY_LEGEND_COLUMNS.into());
     }
-    if let Some(ElementKind::Legend { column_breaks, columns, fit, headings, .. }) = kind_of {
-        columns_set_by_breaks(
+    let new_one_row = legend_one_row_param(p)?;
+    if new_one_row.is_some() && !is_legend {
+        return Err(ONLY_LEGEND_ONE_ROW.into());
+    }
+    if gives(p, "wrapWidth") && !is_legend {
+        return Err(ONLY_LEGEND_WRAP_WIDTH.into());
+    }
+    let new_wrap_width = legend_wrap_width_param(p)?;
+    if let Some(ElementKind::Legend { column_breaks, one_row, columns, fit, headings, .. }) = kind_of {
+        columns_set_elsewhere(
+            new_one_row.unwrap_or(*one_row),
             (new_breaks.as_deref().unwrap_or(column_breaks), new_breaks.is_some()),
             (new_columns.unwrap_or(*columns), new_columns.is_some()),
             (new_fit.unwrap_or(*fit), new_fit.is_some()),
@@ -1256,6 +1297,9 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             class_labels,
             hidden_classes,
             headings,
+            class_details,
+            one_row,
+            wrap_width,
             show_counts,
             subtitle,
             sizes,
@@ -1279,6 +1323,15 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             }
             if let Some(given) = new_hidden_classes {
                 *hidden_classes = given;
+            }
+            if let Some(given) = new_class_details {
+                *class_details = given;
+            }
+            if let Some(one) = new_one_row {
+                *one_row = one;
+            }
+            if let Some(width) = new_wrap_width {
+                *wrap_width = width;
             }
             if let Some(list) = new_headings {
                 headings.list = list;

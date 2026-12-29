@@ -290,6 +290,9 @@ impl PublicationLegend {
                     show_counts: false,
                     sizes: Default::default(),
                     look: &look,
+                    one_row: false,
+                    wrap: None,
+                    details: None,
                 };
                 [legend_size_asked_mm(map, scale, &asked, columns)?; PUBLICATION_LEGEND_COLUMNS]
             }

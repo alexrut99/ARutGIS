@@ -8710,3 +8710,15 @@ GeoLens map	แผนที่ GeoLens
 Analyze again	วิเคราะห์อีกครั้ง
 Nothing was published. 	ไม่ได้เผยแพร่อะไร 
 GeoLens already has this layer's dataset, sent by a copy of this project or before it was closed without saving. Update that dataset from this project?	GeoLens มีชุดข้อมูลของชั้นข้อมูลนี้อยู่แล้ว ซึ่งส่งจากสำเนาของโปรเจกต์นี้หรือส่งก่อนปิดโดยไม่ได้บันทึก จะอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้หรือไม่?
+Turn One row off and take the column breaks off first: headings lay out the columns	ปิดแถวเดียวและเอาการแบ่งคอลัมน์ออกก่อน เพราะหัวเรื่องเป็นตัวจัดคอลัมน์
+Heading	หัวเรื่อง
+Heading of {name}	หัวเรื่องของ {name}
+Code	รหัส
+Code of {class} in {name}	รหัสของ {class} ใน {name}
+Bold title	ชื่อตัวหนา
+Title of {class} in {name}	ชื่อตัวหนาของ {class} ใน {name}
+The heading this layer goes under in the legend; layers given the same one share it	หัวเรื่องที่ชั้นข้อมูลนี้อยู่ใต้ในคำอธิบายสัญลักษณ์ ชั้นข้อมูลที่ใส่หัวเรื่องเดียวกันจะอยู่ด้วยกัน
+A short code written in the class's patch, such as a map unit's	รหัสสั้นที่เขียนในช่องสัญลักษณ์ของชั้นค่า เช่น รหัสหน่วยแผนที่
+Drawn in bold in place of the class's label	แสดงเป็นตัวหนาแทนป้ายชื่อของชั้นค่า
+Whole divisions drawn left of zero, labelled with negative numbers	ช่องแบ่งเต็มช่องทางซ้ายของศูนย์ กำกับด้วยตัวเลขติดลบ
+The decimal places every number shows, its thousands set apart; Auto shows as many as each needs	จำนวนทศนิยมที่ทุกตัวเลขแสดง พร้อมคั่นหลักพัน อัตโนมัติจะแสดงเท่าที่แต่ละตัวเลขต้องใช้

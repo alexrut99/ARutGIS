@@ -71,6 +71,9 @@ fn a_hidden_class_is_not_measured() {
             show_counts: false,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_sizes_asked_mm(&mut map.clone(), 1e6, &asked).map(|sizes| sizes[0].1).unwrap()
     };

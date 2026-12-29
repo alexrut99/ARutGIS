@@ -650,6 +650,15 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if kind != "legend" && gives(p, "headings") {
         return Err(ONLY_LEGEND_HEADINGS.into());
     }
+    if kind != "legend" && gives(p, "classDetails") {
+        return Err(ONLY_LEGEND_CLASS_DETAILS.into());
+    }
+    if kind != "legend" && gives(p, "wrapWidth") {
+        return Err(ONLY_LEGEND_WRAP_WIDTH.into());
+    }
+    if kind != "legend" && gives(p, "oneRow") {
+        return Err(ONLY_LEGEND_ONE_ROW.into());
+    }
     // A family is a text's: refused elsewhere, as a legend's left-out layers are, so a script
     // doesn't take it as applied.
     if !matches!(kind, "text" | "dynamicText" | "northArrow" | "scaleBar") && gives_font(p) {
@@ -809,6 +818,11 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 Some(given) => with_hidden_classes(&HiddenClasses::default(), given)?,
                 None => HiddenClasses::default(),
             };
+            let class_details = match legend_class_details(s, (l, frame), p)? {
+                Some(given) => with_class_details(&ClassDetails::default(), given)?,
+                None => ClassDetails::default(),
+            };
+            titles_beside_labels(p, &class_labels, &class_details)?;
             let headings = LegendHeadings::new(legend_headings(s, (l, frame), &[], p)?.unwrap_or_default());
             let text_size =
                 text_size_param(p, "textSize", rustgis_map::layout::LEGEND_TEXT_PT)?.unwrap_or(rustgis_map::layout::LEGEND_TEXT_PT);
@@ -817,8 +831,10 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
             let show_counts = legend_counts_param(p)?.map_or(FeatureCounts::Hidden, FeatureCounts::from_shown);
             let subtitle = legend_subtitle_param(p)?.unwrap_or_default();
             let sizes = legend_sizes_param(p)?.unwrap_or_default();
-            columns_set_by_breaks((&column_breaks, true), (columns, true), (fit, true))?;
-            headings_beside_breaks(!headings.is_empty(), &column_breaks)?;
+            let wrap_width = legend_wrap_width_param(p)?.flatten();
+            let one_row = legend_one_row_param(p)?.unwrap_or(false);
+            columns_set_elsewhere(one_row, (&column_breaks, true), (columns, true), (fit, true))?;
+            headings_beside_breaks(!headings.is_empty(), one_row, &column_breaks)?;
             (
                 "Legend",
                 place(p, l, (pw - 70.0, 45.0, 60.0, 80.0))?,
@@ -841,6 +857,9 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                     class_labels,
                     hidden_classes,
                     headings,
+                    class_details,
+                    one_row,
+                    wrap_width,
                     show_counts,
                     subtitle,
                     sizes,
@@ -1672,6 +1691,8 @@ const ADD_SCALE_BAR_KEYS: &[&str] = &[
     "units",
     "divisions",
     "subdivisions",
+    "divisionsBeforeZero",
+    "decimals",
     "division",
     "unitLabel",
     "unitText",
@@ -1713,6 +1734,9 @@ const ADD_LEGEND_KEYS: &[&str] = &[
     "classLabels",
     "hiddenClasses",
     "headings",
+    "classDetails",
+    "oneRow",
+    "wrapWidth",
     "textSize",
     "fit",
     "showLayerNames",

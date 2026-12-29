@@ -35,9 +35,9 @@ pub(in crate::cmd::layout) fn gives_chart_options(p: &Value) -> bool {
 
 /// Whether `p` gives an element of kind `kind` (its code) a chart's options it doesn't take
 /// itself: a colorbar takes `decimals` as its own, in the same shape; ARutGIS's north arrow takes
-/// a `label` (its letter) and its grid, on a map frame, its labels' `decimals`.
+/// a `label` (its letter), its scale bar `decimals` and its grid, on a map frame, its labels'.
 pub(in crate::cmd::layout) fn gives_chart_options_to(p: &Value, kind: &str) -> bool {
-    let own = |k: &str| matches!((kind, k), ("northArrow", "label") | ("grid" | "mapFrame" | "colorbar", "decimals"));
+    let own = |k: &str| matches!((kind, k), ("northArrow", "label") | ("grid" | "mapFrame" | "colorbar" | "scaleBar", "decimals"));
     CHART_DATA_KEYS.iter().chain(CHART_LOOK_KEYS.iter()).any(|k| !own(k) && gives(p, k))
 }
 
@@ -54,11 +54,11 @@ pub(in crate::cmd::layout) fn changes_chart_look(p: &Value) -> bool {
 
 /// What a scale bar's details given for another element are told.
 pub(in crate::cmd::layout) const ONLY_SCALE_BAR_DETAILS: &str =
-    "only scale bars take subdivisions, division, unitLabel, unitText, unitPlace, numbers or barHeight";
+    "only scale bars take subdivisions, divisionsBeforeZero, division, unitLabel, unitText, unitPlace, numbers or barHeight";
 
 /// The keys only a scale bar takes: its details beyond its units, divisions, style and colours.
-pub(in crate::cmd::layout) const SCALE_BAR_KEYS: [&str; 7] =
-    ["subdivisions", "division", "unitLabel", "unitText", "unitPlace", "numbers", "barHeight"];
+pub(in crate::cmd::layout) const SCALE_BAR_KEYS: [&str; 8] =
+    ["subdivisions", "divisionsBeforeZero", "division", "unitLabel", "unitText", "unitPlace", "numbers", "barHeight"];
 
 /// Whether `p` gives a detail only a scale bar takes.
 pub(in crate::cmd::layout) fn gives_scale_bar_details(p: &Value) -> bool {

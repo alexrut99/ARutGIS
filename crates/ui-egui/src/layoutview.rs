@@ -1089,10 +1089,11 @@ pub(crate) fn save_drafts(app: &mut RustGisApp) {
         let drawn = std::mem::take(&mut sent.drawn);
         let kept = match field {
             format::Field::Own(_) | format::Field::Grid(_) | format::Field::Section(..) => drawn,
-            format::Field::Label { layer, class } => layouts
+            field => layouts
                 .get(*l)
                 .and_then(|x| x.element(*id))
-                .is_some_and(|e| format::legend_text(&e.kind, layer, class.as_deref()) == sent.was),
+                .and_then(|e| format::legend_field(&e.kind, field))
+                .is_some_and(|text| text == sent.was),
         };
         kept && Some((*l, *id)) == shown
     });
@@ -1112,7 +1113,11 @@ fn save_hidden_labels(app: &mut RustGisApp, li: usize, id: u32, drawn: &std::col
         .layout
         .typing
         .keys()
-        .filter(|(l, i, field)| (*l, *i) == (li, id) && matches!(field, format::Field::Label { .. }) && !drawn.contains(field))
+        .filter(|(l, i, field)| {
+            (*l, *i) == (li, id)
+                && matches!(field, format::Field::Label { .. } | format::Field::Detail { .. } | format::Field::Heading { .. })
+                && !drawn.contains(field)
+        })
         .cloned()
         .collect();
     save_fields(app, hidden);
@@ -1143,7 +1148,7 @@ fn save_fields(app: &mut RustGisApp, keys: Vec<format::DraftKey>) {
                 Some(if *axis == "xClasses" { x } else { y })
             }
             (Field::Own("unitText"), ElementKind::ScaleBar { unit_text, .. }) => Some(unit_text.clone()),
-            (Field::Label { layer, class }, kind @ ElementKind::Legend { .. }) => Some(format::legend_text(kind, layer, class.as_deref())),
+            (Field::Label { .. } | Field::Detail { .. } | Field::Heading { .. }, kind) => format::legend_field(kind, field),
             (Field::Grid(_), _) => grid_crs.clone(),
             (Field::Own(format::SHAPE_FILTER), ElementKind::MapFrame { shape: FrameShape::Layer { filter, .. }, .. }) => {
                 Some(filter.clone().unwrap_or_default())
@@ -1168,7 +1173,15 @@ fn save_fields(app: &mut RustGisApp, keys: Vec<format::DraftKey>) {
         };
         if let Some(text) = format::send(app, &key, &current, text) {
             let settles = format::order_settles(field, &current, &text);
+            let heading = match field {
+                Field::Heading { layer } => app.session.project.layouts.get(*l).and_then(|x| Some((x, x.element(*id)?))).map(|(x, e)| {
+                    let order = format::legend_order(&app.session.project.maps, x, &e.kind);
+                    format::heading_change(&e.kind, layer, &text, &order)
+                }),
+                _ => None,
+            };
             let mut p = match shape_layer {
+                _ if heading.is_some() => heading.unwrap_or_default(),
                 Some((layer, buffer)) => json!({"shape": {"layer": layer, "where": text, "buffer": buffer}}),
                 None => format::field_change(&key.2, &current, text, place),
             };

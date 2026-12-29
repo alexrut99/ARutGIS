@@ -147,6 +147,9 @@ fn asked(all_classes: bool, show_no_data: bool, show_counts: bool) -> LegendAske
         headings: &[],
         show_counts,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     }
 }
 
@@ -162,6 +165,9 @@ fn texts(map: &mut Map, asked: &LegendAsked) -> Option<Vec<String>> {
                 LegendRow::Sizes(..) => "sizes".into(),
                 LegendRow::Break => "break".into(),
                 LegendRow::Heat(..) => "heat".into(),
+                LegendRow::Heading(n) => format!("# {n}"),
+                LegendRow::OneRow => "one row".into(),
+                LegendRow::Under => "under".into(),
             })
             .collect()
     })
@@ -452,6 +458,10 @@ fn counts_page(all_classes: bool) -> rustgis_map::layout::Layout {
             show_layer_names: rustgis_map::layout::LayerNames::Shown,
             class_labels: Default::default(),
             hidden_classes: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
             show_counts: rustgis_map::layout::FeatureCounts::from_shown(true),
             subtitle: Default::default(),
             sizes: Default::default(),

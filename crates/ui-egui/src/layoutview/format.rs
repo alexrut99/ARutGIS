@@ -28,11 +28,12 @@ use chart::*;
 use colorbar::*;
 use egui::{Color32, Ui, vec2};
 use frame::*;
+pub(super) use legend::legend_order;
 use legend::*;
 use north::*;
 use picture::*;
 use rustgis_engine::map::layout::{
-    Arrange, Element, ElementKind, FrameShape, INK, LAYOUT_TEXT_SIZE, Layout, MAX_BACKGROUND_PADDING, MAX_BACKGROUND_RADIUS,
+    Arrange, Element, ElementKind, FrameShape, INK, LAYOUT_TEXT_SIZE, Layout, LegendHeading, MAX_BACKGROUND_PADDING, MAX_BACKGROUND_RADIUS,
     MAX_BACKGROUND_WIDTH, Orientation, PictureClip,
 };
 use rustgis_engine::map::symbology::Dash;
@@ -66,6 +67,10 @@ pub(super) enum Field {
     Own(&'static str),
     /// A legend's own text for a layer, or for one of that layer's classes (#3436).
     Label { layer: Arc<str>, class: Option<Arc<str>> },
+    /// A class's `code` or `title` in a legend (`part`, its command key).
+    Detail { layer: Arc<str>, class: Arc<str>, part: &'static str },
+    /// The heading a legend's layer goes under, by its text.
+    Heading { layer: Arc<str> },
     /// A map frame's grid's coordinate system, by the grid's instance, not its place (#4353).
     Grid(u64),
     /// A section line's name box, by the line's instance and the name it has: a line renamed
@@ -92,6 +97,63 @@ pub(super) fn legend_text(kind: &ElementKind, layer: &str, class: Option<&str>) 
         None => labels.get(layer).or_else(|| labels.iter().find(|(n, _)| n.eq_ignore_ascii_case(layer)).map(|(_, l)| l)),
     };
     text.cloned().unwrap_or_default()
+}
+
+/// The text a legend's own field (a label, a class's code or title, a layer's heading) holds in
+/// `kind`; `None` for another field or element.
+pub(super) fn legend_field(kind: &ElementKind, field: &Field) -> Option<String> {
+    let ElementKind::Legend { class_details, headings, .. } = kind else { return None };
+    match field {
+        Field::Label { layer, class } => Some(legend_text(kind, layer, class.as_deref())),
+        Field::Detail { layer, class, part } => {
+            let detail = class_details.of(layer).and_then(|own| own.get(&**class));
+            Some(detail.map(|d| if *part == "code" { d.code.clone() } else { d.title.clone() }).unwrap_or_default())
+        }
+        Field::Heading { layer } => Some(
+            headings
+                .list
+                .iter()
+                .find(|h| h.layers.iter().any(|n| n.eq_ignore_ascii_case(layer)))
+                .map(|h| h.text.clone())
+                .unwrap_or_default(),
+        ),
+        _ => None,
+    }
+}
+
+/// The `layout.update` that puts a legend's `layer` under the heading `text`, or under none when it
+/// is blank: with the layers a heading of that text has already, else under a new one, placed by
+/// the first of the layers each heading names in `order`, the legend's. One left naming nothing
+/// goes; one that named this layer alone is renamed where it is.
+pub(super) fn heading_change(kind: &ElementKind, layer: &str, text: &str, order: &[String]) -> Value {
+    let ElementKind::Legend { headings, .. } = kind else { return json!({}) };
+    let text = text.trim();
+    let mut list = headings.list.clone();
+    let named = |h: &LegendHeading| h.layers.iter().any(|n| n.eq_ignore_ascii_case(layer));
+    let joins = !text.is_empty() && list.iter().any(|h| h.text.trim() == text && !named(h));
+    if !text.is_empty()
+        && !joins
+        && let Some(own) = list.iter_mut().find(|h| named(h) && h.names() == 1)
+    {
+        own.text = text.to_string();
+        return json!({"headings": list});
+    }
+    for h in &mut list {
+        h.layers.retain(|n| !n.eq_ignore_ascii_case(layer));
+    }
+    if joins {
+        if let Some(h) = list.iter_mut().find(|h| h.text.trim() == text) {
+            h.layers.push(layer.to_string());
+        }
+    } else if !text.is_empty() {
+        let place = |n: &str| order.iter().position(|o| o.eq_ignore_ascii_case(n));
+        let first = |h: &LegendHeading| h.layers.iter().chain(h.classes.keys()).filter_map(|n| place(n)).min();
+        let at = place(layer).and_then(|own| list.iter().position(|h| first(h).is_some_and(|f| f > own))).unwrap_or(list.len());
+        let new = LegendHeading { text: text.to_string(), layers: vec![layer.to_string()], ..Default::default() };
+        list.insert(at.min(list.len()), new);
+    }
+    list.retain(|h| h.names() > 0);
+    json!({"headings": list})
 }
 
 /// The Filter box of a map frame shaped by a layer's polygons (#3457): it is sent inside the
@@ -130,6 +192,9 @@ pub(super) fn field_change(field: &Field, current: &str, text: String, place: Op
         // A bivariate key's order box is a list.
         Field::Own(key @ ("xClasses" | "yClasses")) => json!({*key: order_named(&text)}),
         Field::Own(key) => json!({*key: text}),
+        Field::Detail { layer, class, part } => json!({"classDetails": {&**layer: {&**class: {*part: text}}}}),
+        // Sent whole by [`heading_change`], which has the legend's others.
+        Field::Heading { .. } => json!({}),
         Field::Label { layer, class: None } => json!({"labels": {&**layer: text}}),
         Field::Label { layer, class: Some(class) } => json!({"classLabels": {&**layer: {&**class: text}}}),
     }
@@ -171,7 +236,7 @@ pub(super) fn send(app: &mut RustGisApp, key: &DraftKey, current: &str, text: St
         Field::Own("name") => text.trim() == current || text.trim().is_empty(),
         Field::Section(..) => text.trim() == current,
         Field::Own(_) | Field::Grid(_) => false,
-        Field::Label { .. } => current.is_empty() && text.trim().is_empty(),
+        Field::Label { .. } | Field::Detail { .. } | Field::Heading { .. } => current.is_empty() && text.trim().is_empty(),
     };
     if text == current || unchanged {
         app.layout.sent.remove(key);

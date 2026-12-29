@@ -1,16 +1,19 @@
 //! A legend's Format rows.
 
 use super::checklist::{Details, Mark, Pick, Row, Spec, checklist};
-use super::legend_breaks::{break_change, break_mark};
+use super::legend_breaks::{break_change, break_mark, one_row_change};
 use super::*;
 use crate::RustGisApp;
 use crate::widgets::Dragged;
 use egui::{Ui, vec2};
+use rustgis_engine::data::GeometryType;
 use rustgis_engine::map::Drawn;
+use rustgis_engine::map::Map;
 use rustgis_engine::map::layout::{
-    AreaPatch, Element, ElementKind, Layout, LegendFit, LegendSizes, LinePatch, MAX_LEGEND_COLUMNS, MAX_LEGEND_SPACING, MAX_PATCH,
+    AreaPatch, Element, ElementKind, LEGEND_WRAP_RANGE, Layout, LegendFit, LegendSizes, LinePatch, MAX_LEGEND_COLUMNS, MAX_LEGEND_SPACING,
+    MAX_PATCH,
 };
-use rustgis_engine::render::layout::{class_row_labels, legend_lists, legend_place};
+use rustgis_engine::render::layout::{class_row_labels, legend_lists, legend_place, legend_wrap_room_mm};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -31,6 +34,9 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
         show_counts,
         sizes,
         look,
+        headings,
+        one_row,
+        wrap_width,
         ..
     } = &e.kind
     else {
@@ -48,7 +54,7 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
         update(app, json!({"subtitle": text}));
     }
     ui.end_row();
-    // Its headings (#5196), each with what it names on hover; given by the commands, taken off here.
+    // Its headings (#5196), each with what it names on hover; given in its layers' rows, taken off here.
     for (k, h) in headings.list.iter().enumerate() {
         ui.label(if k == 0 { tl!("Headings") } else { Default::default() });
         ui.horizontal(|ui| {
@@ -91,10 +97,10 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
     let input_label = ui.label(tl!("Columns"));
     let mut n = *columns as u64;
     let drag = Dragged::lend(ui, drag_key("columns"), &mut n);
-    // Column breaks (#3445) set the columns, so the command refuses these beside them.
+    // Column breaks (#3445) and one row set the columns, so the command refuses these beside them.
     let broken = !column_breaks.is_empty();
-    let set = broken;
-    let set_by = tl!("Set by the legend's column breaks");
+    let set = broken || *one_row;
+    let set_by = if *one_row { tl!("Set by One row") } else { tl!("Set by the legend's column breaks") };
     let r = ui
         .add_enabled(!set, egui::DragValue::new(&mut n).update_while_editing(false).range(1..=MAX_LEGEND_COLUMNS as u64))
         .labelled_by(input_label.id)
@@ -102,6 +108,19 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
         .on_disabled_hover_text(set_by);
     if drag.settled(ui, &r, &mut n) && n as usize != *columns {
         update(app, json!({"columns": n}));
+    }
+    ui.end_row();
+    let input_label = ui.label(tl!("One row"));
+    let mut one = *one_row;
+    // Headings (#5196) lay the legend's blocks in its columns, so the command refuses one row beside them.
+    if ui
+        .add_enabled(headings.is_empty(), egui::Checkbox::new(&mut one, ""))
+        .labelled_by(input_label.id)
+        .on_hover_text(tl!("Every entry side by side in one row, the layers' names over their classes"))
+        .on_disabled_hover_text(tl!("Take the legend's headings off first: they lay out its columns"))
+        .changed()
+    {
+        update(app, one_row_change((*columns, *fit), broken, one));
     }
     ui.end_row();
     // Every break at once: one on a layer the legend no longer lists has no check of its own.
@@ -231,10 +250,64 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
             .labelled_by(input_label.id);
         ui.end_row();
     }
+    // Long names and labels broken into lines (#3854); on, it starts at the room a class label has in
+    // its column, so what runs past the box breaks at once.
+    let input_label = ui.label(tl!("Wrap names"));
+    let mut wrap = wrap_width.is_some();
+    if ui
+        .checkbox(&mut wrap, "")
+        .labelled_by(input_label.id)
+        .on_hover_text(tl!("Break a layer name or class label wider than the wrap width into lines"))
+        .changed()
+    {
+        let room = legend_wrap_room_mm(e.w, drawn_columns(app, li, e), *text_size, look);
+        let width = if wrap { room.clamp(*LEGEND_WRAP_RANGE.start(), *LEGEND_WRAP_RANGE.end()) } else { 0.0 };
+        update(app, json!({"wrapWidth": width}));
+    }
+    ui.end_row();
+    if let Some(current) = *wrap_width {
+        let input_label = ui.label(tl!("Wrap width"));
+        let mut mm = current;
+        let drag = Dragged::lend(ui, drag_key("wrapWidth"), &mut mm);
+        let r = ui
+            .add(
+                egui::DragValue::new(&mut mm).update_while_editing(false).range(LEGEND_WRAP_RANGE).speed(0.5).max_decimals(1).suffix(" mm"),
+            )
+            .labelled_by(input_label.id)
+            .on_hover_text(tl!("How wide a name or label may be before it is broken into lines"));
+        if drag.settled(ui, &r, &mut mm) && (mm - current).abs() > 1e-6 {
+            update(app, json!({"wrapWidth": mm}));
+        }
+        ui.end_row();
+    }
     // Its names' and labels' points; the title, rows and swatches follow (#2581).
     if let Some(pt) = text_size_row(ui, tl!("Text size"), drag_key("textSize"), *text_size) {
         update(app, json!({"textSize": pt}));
     }
+}
+
+/// The layers of its frame's map a legend can list, once each and as it draws them: each vector
+/// layer, each raster drawn by classes (#1679) and each WMS or WMTS layer with a legend.
+pub(in crate::layoutview) fn legend_order(maps: &[Map], layout: &Layout, kind: &ElementKind) -> Vec<String> {
+    let ElementKind::Legend { frame, layer_order, .. } = kind else { return Vec::new() };
+    let map = layout.element(*frame).and_then(|f| match &f.kind {
+        ElementKind::MapFrame { map, .. } => maps.iter().find(|m| m.name.eq_ignore_ascii_case(map)),
+        _ => None,
+    });
+    let Some(m) = map else { return Vec::new() };
+    // Once each: layers may share a name, and the legend leaves names out.
+    let mut names: Vec<String> = Vec::new();
+    let listed = m.stack().into_iter().filter_map(|d| match d {
+        Drawn::Layer(i) => m.layers.get(i).filter(|l| legend_lists(l)).map(|l| &l.name),
+        Drawn::Tile(i) => m.tiles.get(i).filter(|t| !t.legends.is_empty()).map(|t| &t.name),
+    });
+    for name in listed {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            names.push(name.clone());
+        }
+    }
+    names.sort_by_cached_key(|n| legend_place(layer_order, n));
+    names
 }
 
 /// The share of a label box's row its caption takes.
@@ -260,6 +333,28 @@ fn label_box(app: &mut RustGisApp, ui: &mut Ui, key: &DraftKey, current: &str, h
     None
 }
 
+/// How many columns a legend's rows are drawn in, as far as its settings say: one for each class in
+/// one row (#3487, which has no limit), one more than its column breaks (#3445) else, its `columns`
+/// otherwise. Counted over every class a layer can list, so with some left out it is more than are
+/// drawn and the room per column less. A fit that adds columns (adjust columns, or columns and
+/// size) picks its own count when it is drawn, which this doesn't know: the start is then wider
+/// than the room its columns have.
+fn drawn_columns(app: &RustGisApp, li: usize, e: &Element) -> usize {
+    let ElementKind::Legend { frame, exclude, one_row, column_breaks, columns, .. } = &e.kind else { return 1 };
+    if *one_row {
+        let map = app.session.project.layouts.get(li).and_then(|l| l.element(*frame)).and_then(|f| match &f.kind {
+            ElementKind::MapFrame { map, .. } => app.session.project.maps.iter().find(|m| m.name.eq_ignore_ascii_case(map)),
+            _ => None,
+        });
+        let Some(map) = map else { return *columns };
+        let left_out = |name: &str| exclude.iter().any(|x| x.eq_ignore_ascii_case(name));
+        let layers = map.layers.iter().filter(|l| legend_lists(l) && !left_out(&l.name)).map(|l| class_row_labels(l).len().max(1));
+        let tiles = map.tiles.iter().filter(|t| !t.legends.is_empty() && !left_out(&t.name)).map(|_| 1);
+        return layers.chain(tiles).sum::<usize>().max(1);
+    }
+    if column_breaks.is_empty() { *columns } else { (column_breaks.len() + 1).min(MAX_LEGEND_COLUMNS) }
+}
+
 /// The layers a legend lists, below the grid.
 pub(super) fn legend_layers(
     app: &mut RustGisApp,
@@ -275,30 +370,13 @@ pub(super) fn legend_layers(
     // The layers a legend lists: a checkbox for each vector layer of its frame's map, each raster
     // drawn by classes (#1679) and each WMS or WMTS layer with a legend, ticked when listed. Names
     // gone from the map drop out of the list as it's written back.
-    if let ElementKind::Legend { frame, exclude, layer_order, column_breaks, columns, fit, .. } = &e.kind {
+    if let ElementKind::Legend { frame, exclude, layer_order, column_breaks, one_row, columns, fit, headings, .. } = &e.kind {
         let frame_map = layout.element(*frame).and_then(|f| match &f.kind {
             ElementKind::MapFrame { map, .. } => Some(map),
             _ => None,
         });
         let map = frame_map.and_then(|name| app.session.project.maps.iter().find(|m| m.name.eq_ignore_ascii_case(name)));
-        let names: Vec<String> = map
-            .map(|m| {
-                // Once each: layers may share a name, and the legend leaves names out.
-                let mut names: Vec<String> = Vec::new();
-                let listed = m.stack().into_iter().filter_map(|d| match d {
-                    Drawn::Layer(i) => m.layers.get(i).filter(|l| legend_lists(l)).map(|l| &l.name),
-                    Drawn::Tile(i) => m.tiles.get(i).filter(|t| !t.legends.is_empty()).map(|t| &t.name),
-                });
-                for name in listed {
-                    if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-                        names.push(name.clone());
-                    }
-                }
-                // As the legend draws them.
-                names.sort_by_cached_key(|n| legend_place(layer_order, n));
-                names
-            })
-            .unwrap_or_default();
+        let names = legend_order(&app.session.project.maps, layout, &e.kind);
         let on_map = |x: &str| {
             map.is_some_and(|m| m.layers.iter().map(|l| &l.name).chain(m.tiles.iter().map(|t| &t.name)).any(|n| n.eq_ignore_ascii_case(x)))
         };
@@ -330,7 +408,12 @@ pub(super) fn legend_layers(
                             on,
                             name: crate::i18n::fmt("{name} starts a column", &[("name", n.as_str())]),
                             hover: tl!("Starts a column"),
-                            disabled: break_mark(!left_out(n), first == Some(i), on, breaks_kept.len()),
+                            // Headings (#5196) lay out the columns: the command refuses breaks beside them.
+                            disabled: if headings.is_empty() || on {
+                                break_mark(!left_out(n), first == Some(i), on, breaks_kept.len(), *one_row)
+                            } else {
+                                Some(tl!("Take the legend's headings off first: they lay out its columns").into())
+                            },
                         };
                         Row {
                             name: n.clone(),
@@ -373,6 +456,16 @@ pub(super) fn legend_layers(
                     .filter(|l| l.name.eq_ignore_ascii_case(n))
                     .flat_map(class_row_labels)
                     .collect();
+                // Whether its classes have a patch to write a code in: polygons' and rasters' do.
+                let boxed = frame_map
+                    .and_then(|name| app.session.project.maps.iter().find(|m| m.name.eq_ignore_ascii_case(name)))
+                    .into_iter()
+                    .flat_map(|m| &m.layers)
+                    .filter(|l| l.name.eq_ignore_ascii_case(n))
+                    .any(|l| l.is_raster() || !matches!(l.geometry_type(), GeometryType::Point | GeometryType::Polyline));
+                // Headings lay out the columns, which one row and the breaks do too.
+                let no_heading = (*one_row || !column_breaks.is_empty())
+                    .then(|| tl!("Turn One row off and take the column breaks off first: headings lay out the columns"));
                 // The classes it leaves out (#3735), each a box unticked beside its label.
                 let hidden: Vec<&String> = match &e.kind {
                     ElementKind::Legend { hidden_classes, .. } => hidden_classes.of(n).into_iter().flatten().collect(),
@@ -408,6 +501,58 @@ pub(super) fn legend_layers(
                             texts.push(field_change(&key.2, &current, text, None));
                         }
                     });
+                    // The heading its layer goes under, or a class's code and title.
+                    let more: Vec<(Field, &str, &str, String)> = match class {
+                        None => vec![(
+                            Field::Heading { layer: layer.clone() },
+                            tl!("Heading"),
+                            tl!("None"),
+                            crate::i18n::fmt("Heading of {name}", &[("name", n.as_str())]),
+                        )],
+                        Some(class) => {
+                            let args = [("class", class), ("name", n.as_str())];
+                            let field = |part| Field::Detail { layer: layer.clone(), class: class.into(), part };
+                            let code = boxed
+                                .then(|| (field("code"), tl!("Code"), tl!("None"), crate::i18n::fmt("Code of {class} in {name}", &args)));
+                            let title =
+                                (field("title"), tl!("Bold title"), tl!("None"), crate::i18n::fmt("Title of {class} in {name}", &args));
+                            code.into_iter().chain([title]).collect()
+                        }
+                    };
+                    for (field, caption, hint, name) in more {
+                        let current = legend_field(&e.kind, &field).unwrap_or_default();
+                        drawn.insert(field.clone());
+                        let heading = matches!(field, Field::Heading { .. });
+                        let off = no_heading.filter(|_| heading && current.is_empty());
+                        let key = (li, id, field);
+                        ui.push_id(caption, |ui| {
+                            ui.horizontal(|ui| {
+                                let column = vec2(ui.available_width() * CAPTION_WIDTH, ui.spacing().interact_size.y);
+                                ui.allocate_ui_with_layout(column, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.set_min_width(column.x);
+                                    ui.add(egui::Label::new(egui::RichText::new(caption).weak()).truncate()).on_hover_text(match &key.2 {
+                                        Field::Heading { .. } => {
+                                            tl!("The heading this layer goes under in the legend; layers given the same one share it")
+                                        }
+                                        Field::Detail { part: "code", .. } => {
+                                            tl!("A short code written in the class's patch, such as a map unit's")
+                                        }
+                                        _ => tl!("Drawn in bold in place of the class's label"),
+                                    });
+                                });
+                                let typed = ui.add_enabled_ui(off.is_none(), |ui| label_box(app, ui, &key, &current, hint, &name));
+                                if let Some(why) = off {
+                                    typed.response.on_disabled_hover_text(why);
+                                }
+                                if let Some(text) = typed.inner {
+                                    texts.push(match &key.2 {
+                                        Field::Heading { layer } => heading_change(&e.kind, layer, &text, &names),
+                                        field => field_change(field, &current, text, None),
+                                    });
+                                }
+                            });
+                        });
+                    }
                 };
                 ui.indent("labels", |ui| {
                     entry(ui, None, n, crate::i18n::fmt("Label of {name}", &args));

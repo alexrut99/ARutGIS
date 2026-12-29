@@ -54,6 +54,9 @@ pub const MAX_LEGEND_LABEL_CHARS: usize = 200;
 /// The longest subtitle a legend keeps, in characters (#3324).
 pub const MAX_LEGEND_SUBTITLE_CHARS: usize = 200;
 
+/// The narrowest and widest a legend's names and labels may be broken to, in mm (#3854).
+pub const LEGEND_WRAP_RANGE: std::ops::RangeInclusive<f64> = 5.0..=2000.0;
+
 /// The sizes a legend's line and polygon patches may be read at from a QGIS layout, in points.
 pub const LEGEND_PATCH_WIDTH_RANGE: std::ops::RangeInclusive<f64> = 4.0..=100.0;
 pub const LEGEND_PATCH_HEIGHT_RANGE: std::ops::RangeInclusive<f64> = 3.0..=100.0;
@@ -167,6 +170,140 @@ impl<'de> Deserialize<'de> for ClassLabels {
                 }
             }
             _ => read.damaged = true,
+        }
+        Ok(read)
+    }
+}
+
+/// The most characters of the code a legend writes in a class's patch (#5196).
+pub const MAX_LEGEND_CODE_CHARS: usize = 20;
+
+/// The most characters of the text a legend writes under a class's title (#5196).
+pub const MAX_LEGEND_TEXT_CHARS: usize = 1000;
+
+/// What a legend holds for a class (#5196), each empty when not given: a `code` written in its patch,
+/// a `title` drawn in bold in place of its label, and a `text` kept as it is from files that carry
+/// one (not drawn by this version).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ClassDetail {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+impl ClassDetail {
+    /// The keys it takes, each with the most characters it holds.
+    pub const KEYS: [(&'static str, usize); 3] =
+        [("code", MAX_LEGEND_CODE_CHARS), ("title", MAX_LEGEND_LABEL_CHARS), ("text", MAX_LEGEND_TEXT_CHARS)];
+
+    /// What it holds under one of its [`ClassDetail::KEYS`].
+    pub fn part_mut(&mut self, key: &str) -> Option<&mut String> {
+        match key {
+            "code" => Some(&mut self.code),
+            "title" => Some(&mut self.title),
+            "text" => Some(&mut self.text),
+            _ => None,
+        }
+    }
+
+    /// Whether it writes nothing.
+    pub fn is_blank(&self) -> bool {
+        [&self.code, &self.title, &self.text].iter().all(|t| t.trim().is_empty())
+    }
+
+    /// Whether it has a text.
+    pub fn has_text(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
+    /// Each part cut to its limit, a blank one emptied. Whether any was cut.
+    pub fn clamp(&mut self) -> bool {
+        let mut cut = false;
+        for (key, most) in Self::KEYS {
+            cut |= self.part_mut(key).is_some_and(|text| cut_text(text, most));
+        }
+        cut
+    }
+}
+
+/// What a legend writes for its layers' classes (#5196): by the layer's name (any case) and the
+/// label the layer gives each class, as [`ClassLabels`] names them.
+///
+/// A file's value of another shape is read keeping its good entries and marked `damaged`, so the
+/// read never fails; [`Layout::clamp`] clears the mark and counts the element.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClassDetails {
+    pub by_layer: BTreeMap<String, BTreeMap<String, ClassDetail>>,
+    damaged: bool,
+}
+
+impl ClassDetails {
+    pub fn is_empty(&self) -> bool {
+        self.by_layer.is_empty()
+    }
+
+    /// Whether any class's details are as `is` says: what a layout file needs a newer reader for.
+    pub fn any(&self, is: impl Fn(&ClassDetail) -> bool) -> bool {
+        self.by_layer.values().flat_map(BTreeMap::values).any(is)
+    }
+
+    /// The details of the classes of the layer named `name`, in any case.
+    pub fn of(&self, name: &str) -> Option<&BTreeMap<String, ClassDetail>> {
+        self.by_layer.get(name).or_else(|| self.by_layer.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, c)| c))
+    }
+
+    /// Brought into range, as [`ClassLabels`] are, each part cut to its limit. Whether anything was
+    /// cut.
+    pub(super) fn clamp(&mut self) -> bool {
+        self.damaged = false;
+        let mut cut = false;
+        let past = clamp_by_class(&mut self.by_layer, |detail| {
+            cut |= detail.clamp();
+            !detail.is_blank()
+        });
+        cut || past
+    }
+}
+
+impl Serialize for ClassDetails {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.by_layer.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ClassDetails {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<ClassDetails, D::Error> {
+        use serde_json::Value;
+        let mut read = ClassDetails::default();
+        // An object's entries; anything else is damage and holds none.
+        let entries = |v: Value, damaged: &mut bool| match v {
+            Value::Object(entries) => entries,
+            _ => {
+                *damaged = true;
+                Default::default()
+            }
+        };
+        let given = Value::deserialize(d)?;
+        if given.is_null() {
+            return Ok(read);
+        }
+        for (layer, classes) in entries(given, &mut read.damaged) {
+            let mut kept = BTreeMap::new();
+            for (class, parts) in entries(classes, &mut read.damaged) {
+                let mut detail = ClassDetail::default();
+                for (key, text) in entries(parts, &mut read.damaged) {
+                    match (detail.part_mut(&key), text) {
+                        (Some(part), Value::String(text)) => *part = text,
+                        // An unknown key is left out of what is saved again, so it counts as damage too.
+                        _ => read.damaged = true,
+                    }
+                }
+                kept.insert(class, detail);
+            }
+            read.by_layer.insert(layer, kept);
         }
         Ok(read)
     }
@@ -401,244 +538,6 @@ impl<'de> Deserialize<'de> for LegendHeadings {
                     // An unknown key is left out of what is saved again, so it counts as damage too.
                     read.damaged |= !h.is_empty();
                     read.list.push(heading);
-                }
-            }
-            _ => read.damaged = true,
-        }
-        Ok(read)
-    }
-}
-
-/// The widest outline a legend's own patch takes, in points (#3735).
-pub const LEGEND_PATCH_OUTLINE_MAX_PT: f64 = 20.0;
-
-/// The form a legend's own patch gives a line or polygon row (#3735).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PatchForm {
-    /// A polygon's patch: the legend's patch shape, filled and outlined.
-    Box,
-    /// A line's zigzag, in the outline's colour and width.
-    Line,
-}
-
-impl PatchForm {
-    /// `box` or `line` in any case, trimmed.
-    pub fn from_name(s: &str) -> Option<PatchForm> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "box" => Some(PatchForm::Box),
-            "line" => Some(PatchForm::Line),
-            _ => None,
-        }
-    }
-
-    pub fn code(self) -> &'static str {
-        match self {
-            PatchForm::Box => "box",
-            PatchForm::Line => "line",
-        }
-    }
-}
-
-/// A legend's own patch for a layer or one of its classes (#3735): colours and a width over its
-/// symbol's, each left out to keep the symbol's, and for a line or polygon row the form it is
-/// drawn in. A point marker keeps its shape and size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct LegendPatch {
-    /// An area's or a point's fill.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<Rgba>,
-    /// A line's colour, an area's or a point's outline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outline: Option<Rgba>,
-    /// The width of the line or outline, in points, within 0 to [`LEGEND_PATCH_OUTLINE_MAX_PT`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<f64>,
-    /// The form of a line or polygon row; none, its layer's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shape: Option<PatchForm>,
-}
-
-impl LegendPatch {
-    /// The keys a patch takes.
-    pub const KEYS: [&'static str; 4] = ["fill", "outline", "width", "shape"];
-
-    /// Whether it changes nothing of the symbol.
-    pub fn is_empty(&self) -> bool {
-        *self == LegendPatch::default()
-    }
-
-    /// The symbol `s` with this patch's colours and width in place of its own.
-    pub fn apply(&self, s: &crate::Symbol) -> crate::Symbol {
-        let mut out = *s;
-        if let Some(fill) = self.fill {
-            out.fill = fill;
-        }
-        if let Some(outline) = self.outline {
-            out.stroke = outline;
-        }
-        if let Some(width) = self.width {
-            out.stroke_width = width as f32;
-        }
-        out
-    }
-
-    /// Its width brought into range, one not finite left out.
-    fn clamp(&mut self) {
-        self.width = self.width.filter(|w| w.is_finite()).map(|w| w.clamp(0.0, LEGEND_PATCH_OUTLINE_MAX_PT));
-    }
-
-    /// A patch read from a file's `v`, keeping what it can read; whether anything was not read.
-    fn read(v: serde_json::Value) -> (LegendPatch, bool) {
-        use serde_json::Value;
-        let Value::Object(keys) = v else { return (LegendPatch::default(), true) };
-        let mut damaged = false;
-        let mut out = LegendPatch::default();
-        for (key, value) in keys {
-            let colour = |value: Value| -> Option<Rgba> {
-                match value {
-                    Value::String(hex) => Rgba::from_hex(&hex),
-                    other => serde_json::from_value(other).ok(),
-                }
-            };
-            let read = match key.as_str() {
-                "fill" => colour(value).map(|c| out.fill = Some(c)).is_some(),
-                "outline" => colour(value).map(|c| out.outline = Some(c)).is_some(),
-                "width" => value.as_f64().map(|w| out.width = Some(w)).is_some(),
-                "shape" => value.as_str().and_then(PatchForm::from_name).map(|f| out.shape = Some(f)).is_some(),
-                _ => false,
-            };
-            damaged |= !read;
-        }
-        (out, damaged)
-    }
-}
-
-/// of the classes named, by the label the layer gives the class, as [`ClassLabels`] names them.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LayerPatches {
-    Layer(LegendPatch),
-    Classes(BTreeMap<String, LegendPatch>),
-}
-
-impl LayerPatches {
-    pub fn count(&self) -> usize {
-        match self {
-            LayerPatches::Layer(_) => 1,
-            LayerPatches::Classes(classes) => classes.len(),
-        }
-    }
-
-    /// The patch for the row labelled `label` (as the layer labels it): the layer's, or the class's.
-    pub fn for_row(&self, label: &str) -> Option<&LegendPatch> {
-        match self {
-            LayerPatches::Layer(patch) => Some(patch),
-            LayerPatches::Classes(classes) => classes.get(label),
-        }
-    }
-}
-
-///
-/// A file's value of another shape is read keeping its good entries and marked `damaged`, so the
-/// read never fails; [`Layout::clamp`] clears the mark and counts the element.
-#[derive(Clone, Debug, Default, PartialEq)]
-    pub by_layer: BTreeMap<String, LayerPatches>,
-    damaged: bool,
-}
-
-    /// No patch of its own.
-
-    pub fn is_empty(&self) -> bool {
-        self.by_layer.is_empty()
-    }
-
-    /// Whether any patch changes a row: what a layout file needs a newer reader for. Read before
-    pub fn changes_any(&self) -> bool {
-        self.by_layer.values().any(|p| match p {
-            LayerPatches::Layer(p) => !p.is_empty(),
-            LayerPatches::Classes(c) => c.values().any(|p| !p.is_empty()),
-        })
-    }
-
-    pub fn of(&self, name: &str) -> Option<&LayerPatches> {
-        self.by_layer.get(name).or_else(|| self.by_layer.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, c)| c))
-    }
-
-    pub fn count(&self) -> usize {
-        self.by_layer.values().map(LayerPatches::count).sum()
-    }
-
-    pub(super) fn clamp(&mut self) -> bool {
-        self.damaged = false;
-        let mut cut = false;
-        let mut seen = std::collections::HashSet::new();
-        let mut room = MAX_LEGEND_LABELS;
-                LayerPatches::Layer(patch) => {
-                    patch.clamp();
-                    if patch.is_empty() {
-                        return false;
-                    }
-                }
-                LayerPatches::Classes(classes) => {
-                    classes.retain(|_, patch| {
-                        patch.clamp();
-                        !patch.is_empty()
-                    });
-                    if classes.is_empty() {
-                        return false;
-                    }
-                }
-            }
-            if room == 0 || !seen.insert(name.to_ascii_lowercase()) {
-                cut = true;
-                return false;
-            }
-                while classes.len() > room {
-                    classes.pop_last();
-                    cut = true;
-                }
-            }
-            true
-        });
-        cut
-    }
-}
-
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.by_layer.serialize(serializer)
-    }
-}
-
-        use serde_json::Value;
-        match Value::deserialize(d)? {
-            Value::Null => {}
-            Value::Object(layers) => {
-                        read.damaged = true;
-                        continue;
-                    };
-                    if tagged.len() != 1 {
-                        read.damaged = true;
-                    }
-                    if let Some(patch) = tagged.remove("layer") {
-                        let (patch, damaged) = LegendPatch::read(patch);
-                        read.damaged |= damaged;
-                        read.by_layer.insert(layer, LayerPatches::Layer(patch));
-                    } else if let Some(classes) = tagged.remove("classes") {
-                        let Value::Object(classes) = classes else {
-                            read.damaged = true;
-                            continue;
-                        };
-                        let mut kept = BTreeMap::new();
-                        for (class, patch) in classes {
-                            let (patch, damaged) = LegendPatch::read(patch);
-                            read.damaged |= damaged;
-                            kept.insert(class, patch);
-                        }
-                        read.by_layer.insert(layer, LayerPatches::Classes(kept));
-                    } else {
-                        read.damaged = true;
-                    }
                 }
             }
             _ => read.damaged = true,

@@ -114,6 +114,14 @@ pub enum ElementKind {
         /// subdivisions.
         #[serde(default, skip_serializing_if = "is_zero_usize")]
         subdivisions: usize,
+        /// Whole divisions drawn left of zero, labelled with negatives, 0 to
+        /// [`MAX_SCALE_BEFORE_ZERO`]; with `divisions`, at most [`MAX_SCALE_DIVISIONS`].
+        #[serde(default, skip_serializing_if = "is_zero_usize")]
+        divisions_before_zero: usize,
+        /// The decimal places its numbers show, fixed, their thousands apart; None: as many as each
+        /// needs, as bars always showed. At most [`MAX_SCALE_DECIMALS`].
+        #[serde(default, deserialize_with = "de_scale_decimals", skip_serializing_if = "Option::is_none")]
+        decimals: Option<u8>,
         /// Each division's length in the bar's units (in metres when they are automatic); 0 picks a
         /// round one that fits the element.
         #[serde(default, skip_serializing_if = "is_zero")]
@@ -224,6 +232,18 @@ pub enum ElementKind {
         /// bytes.
         #[serde(default, skip_serializing_if = "LegendHeadings::is_empty")]
         headings: LegendHeadings,
+        /// Codes, titles and texts of its layers' classes (#5196). Left out when none, so layouts
+        /// saved before keep their bytes.
+        #[serde(default, skip_serializing_if = "ClassDetails::is_empty")]
+        class_details: ClassDetails,
+        /// Its entries side by side in one row rather than in columns (#3487). Left out when not, so
+        /// layouts saved before keep their bytes.
+        #[serde(default, skip_serializing_if = "is_false")]
+        one_row: bool,
+        /// The widest a name or label is drawn before it goes onto another line, in mm (#3854);
+        /// None: on one line. Left out when None, so layouts saved before keep their bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wrap_width: Option<f64>,
         /// Whether its rows end in the number of features each stands for (#3237). Left out when
         /// not, so layouts saved before keep their bytes.
         #[serde(default, skip_serializing_if = "FeatureCounts::is_hidden")]
@@ -829,6 +849,8 @@ impl ElementKind {
             divisions: divisions(),
             style: ScaleBarStyle::default(),
             subdivisions: 0,
+            divisions_before_zero: 0,
+            decimals: None,
             division: 0.0,
             unit_label: UnitLabel::default(),
             unit_text: String::new(),
@@ -892,9 +914,36 @@ impl ElementKind {
         hidden_classes.by_layer.values().any(|classes| !classes.is_empty())
     }
 
+    /// Whether this is a scale bar with divisions left of zero or its decimals fixed: what a layout
+    /// file needs a newer reader for.
+    pub fn scale_bar_numbers_features(&self) -> bool {
+        matches!(self, ElementKind::ScaleBar { divisions_before_zero, decimals, .. } if *divisions_before_zero > 0 || decimals.is_some())
+    }
+
+    /// Whether this is a legend whose classes were given descriptions, which are kept, not drawn.
+    pub fn legend_has_class_texts(&self) -> bool {
+        matches!(self, ElementKind::Legend { class_details, .. } if class_details.any(ClassDetail::has_text))
+    }
+
     /// Whether this is a legend with headings (#5196).
     pub fn legend_has_headings(&self) -> bool {
         matches!(self, ElementKind::Legend { headings, .. } if !headings.is_empty())
+    }
+
+    /// Whether this is a legend that gives a class a code, title or text (#5196).
+    pub fn legend_details_classes(&self) -> bool {
+        matches!(self, ElementKind::Legend { class_details, .. } if class_details.any(|d| !d.is_blank()))
+    }
+
+    /// Whether this is a legend in one row (#3487).
+    pub fn legend_in_one_row(&self) -> bool {
+        matches!(self, ElementKind::Legend { one_row: true, .. })
+    }
+
+    /// Whether this is a legend whose names and labels are broken at a width: what a layout file
+    /// needs a newer reader for (#3854).
+    pub fn legend_wrap_features(&self) -> bool {
+        matches!(self, ElementKind::Legend { wrap_width: Some(_), .. })
     }
 
     /// Whether this is a legend that shows feature counts: what a layout file needs a newer reader

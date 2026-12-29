@@ -9,11 +9,12 @@ use rustgis_data::error::ErrorCode;
 use rustgis_geom::{Coord, Extent};
 use rustgis_map::layout::{
     Align, Anchor, AreaPatch, Arrange, ArrowStyle, Background, CHART_BAR, CHART_BARS, CHART_OUTLINE, COLORBAR_TEXT_PT, ChartForm,
-    ChartOrder, ChartOutline, ClassLabels, CoordFormat, DmsParts, ElementKind, ExtentIndicator, FeatureCounts, FontFamily, FrameShape,
-    GRID_LABEL_PT, Grid, GridDash, GridEdges, GridKind, GridStyle, GridSuffix, Guides, HiddenClasses, LAYOUT_TEXT_SIZE, LINE_SPACING,
-    LabelText, LayerNames, Layout, LegendFit, LegendLook, LegendSizes, LineDir, LineHead, LinePatch, MAX_BAR_HEIGHT, MAX_CHART_BARS,
-    MAX_CHART_DECIMALS, MAX_CHART_OUTLINE_WIDTH, MAX_COLORBAR_DECIMALS, MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LABEL_SIZE,
-    MAX_LEGEND_COLUMNS, MAX_LEGEND_LABEL_CHARS, MAX_LEGEND_LABELS, MAX_LINE_SPACING, MAX_SCALE_DIVISIONS, MAX_SECTIONS, MAX_SURROUND_TEXT,
+    ChartOrder, ChartOutline, ClassDetail, ClassDetails, ClassLabels, CoordFormat, DmsParts, ElementKind, ExtentIndicator, FeatureCounts,
+    FontFamily, FrameShape, GRID_LABEL_PT, Grid, GridDash, GridEdges, GridKind, GridStyle, GridSuffix, Guides, HiddenClasses,
+    LAYOUT_TEXT_SIZE, LINE_SPACING, LabelText, LayerNames, Layout, LegendFit, LegendHeading, LegendHeadings, LegendLook, LegendSizes,
+    LineDir, LineHead, LinePatch, MAX_BAR_HEIGHT, MAX_CHART_BARS, MAX_CHART_DECIMALS, MAX_CHART_OUTLINE_WIDTH, MAX_COLORBAR_DECIMALS,
+    MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LABEL_SIZE, MAX_LEGEND_CODE_CHARS, MAX_LEGEND_COLUMNS, MAX_LEGEND_LABEL_CHARS,
+    MAX_LEGEND_LABELS, MAX_LINE_SPACING, MAX_SCALE_BEFORE_ZERO, MAX_SCALE_DECIMALS, MAX_SCALE_DIVISIONS, MAX_SECTIONS, MAX_SURROUND_TEXT,
     MAX_TICK_MM, MIN_ELEMENT_MM, MIN_LINE_SPACING, MapSeries, NumberPlace, Orientation, PAGES, SCALE_BAR_TEXT_PT, ScaleBarStyle,
     ScaleUnits, Section, SectionLine, Shadow, TABLE_TEXT_PT, TEXT_HALO_PT, TEXT_HATCH_SPACING, TEXT_HATCH_WIDTH, TEXT_OUTLINE_PT,
     TEXT_OUTLINE_WIDTH, TextAlign, TextCase, TextFill, TextHalo, TextHatch, TextOutline, TextVAlign, TickSide, UnitLabel, UnitPlace,
@@ -56,7 +57,8 @@ mod legend;
 pub(in crate::cmd) use legend::say_unfitted_legends_in;
 use legend::*;
 pub(crate) use legend::{
-    legend_columns_param, legend_counts_param, legend_fit_param, legend_names_param, legend_sizes_param, legend_subtitle_param,
+    legend_columns_param, legend_counts_param, legend_fit_param, legend_names_param, legend_one_row_param, legend_sizes_param,
+    legend_subtitle_param, legend_wrap_width_param,
 };
 mod picture;
 pub(crate) use picture::gives_picture;
@@ -263,7 +265,10 @@ pub fn commands() -> Vec<C> {
                 r##""shares"?: bool (bivariate: each cell's share of the key's classes, as a percentage, adding up to 100: of the features the layer's definition query, display filters and time window keep, wherever the frame looks; not written, which a notice says, for a layer read from its source a part at a time or with too many features to class by an expression; default false), "##,
                 r##""classLabels"?: {"<layer>": {"<class label>": "<text>"}} (legend: its own text for a class, by the label the layer shows for it, up to 200 characters; the layer keeps its label; a layer or class it can't find is refused), "##,
                 r##""hiddenClasses"?: {"<layer>": ["<class label>"]} (legend: classes it leaves out though the map draws them, by the label the layer shows for each, as classLabels names them; a layer with every class left out goes; a layer or class it can't find is refused), "##,
+                r##""classDetails"?: {"<layer>": {"<class label>": {"code"?: "<text>", "title"?: "<text>"}}} (legend: what it writes for a class, by the label the layer shows for it, as classLabels names them: the code in the middle of its patch, dark or light by the patch's colour, 20 characters at most; the title in bold in place of its label, so not with a classLabels text, 200 characters at most; a code on a line or point row, or one its patch has no room for at half the label's size, isn't drawn, and nested sizes keep their labels alone, both said when the legend is drawn), "##,
                 r##""headings"?: [{"text": "<heading>", "layers"?: [layer names], "classes"?: {"<layer>": ["<class label>"]}}] (legend: each heading, bold and a little larger than a layer's name, starts a block of the layers it names and of the classes it names by the label their layer shows, as hiddenClasses names them, a class going under its heading over its layer's; within a block rows keep the map's order, what no heading names stays first, and a block isn't split across columns unless it is taller than one; 100 headings and 200 characters a text at most, naming 1000 layers and classes at most; a heading naming nothing, a layer or class it can't find, or one named twice, is refused; a name the headings hold already is kept when it no longer matches; what one names that the legend doesn't show is said when the legend is added or changed; not with oneRow or columnBreaks), "##,
+                r##""oneRow"?: bool (legend: every entry side by side in one row, however many, the layers' names on a line over their classes; "columns" above 1, "columnBreaks" and the fits that add columns are refused beside it; default false), "##,
+                r##""wrapWidth"?: mm, 5..2000 (legend: a layer name or class label wider than this is broken into lines, at spaces and inside a longer word, its row growing by them; 0 for none, the default; a block of nested sizes and the subtitle stay as they are; refused for other kinds), "##,
                 r##""sizes"?: "rows" (default) | "nested" (legend: a point layer's rows of marker sizes drawn as one block, the markers one inside another on a common base, each led to its value; refused for other kinds), "##,
                 r##""showCounts"?: bool (legend: each class row, and a one-symbol layer's row, ends in the number of features the layer's filters keep; default false; none for rasters, web layers, size and diagram rows, layers read in place other than from a local Shapefile, GeoPackage, FlatGeobuf or GeoParquet (each of those is read whole to count), or Unique Values by an expression over too many features and classes; refused for other kinds), "##,
                 r##""showLayerNames"?: bool (legend: the name over each layer's classes and over a web layer's legend picture; default true; a layer drawn in one symbol or as a heat map keeps its name; refused for other kinds), "##,
@@ -294,7 +299,7 @@ pub fn commands() -> Vec<C> {
                 r##""other"?: bool (chart: the bars past "bars" gathered in a last Other bar, its statistic over their features, their sum when not grouped, last whatever the order; default false: left out, which a warning says, as it says features with no number left out), "##,
                 r##""stack"?: a field (chart, grouped by another field, summing or counting: each bar split by this field's values, a stretch per value in the key over the bars, the values its bars show by their total, largest first (A to Z when ordered by category), past 8 values 7 and a grey Other, which a warning counts; in the palette diagrams take, or with classes in the colour each value's features share on the map, a value with several keeping its palette colour, which a warning counts; values written are the bar's total; default none), "##,
                 r##""values"?: bool (chart: each bar's value written past its end, its thousands apart with commas; default false), "##,
-                r##""decimals"?: "auto" (the default: a chart's values up to 2, the zeros they end in dropped)|0..6 (chart: its values' decimals)|0..6 | null (grid labels; null as many as the step needs)|0..6 (colorbar: its labels' decimals, fixed, with the thousands set apart; "auto", its default, shortens classes' and values' labels), "##,
+                r##""decimals"?: "auto" (the default: a chart's values up to 2, the zeros they end in dropped)|0..6 (chart: its values' decimals)|0..6 | null (grid labels; null as many as the step needs)|0..6 (colorbar: its labels' decimals, fixed, with the thousands set apart; "auto", its default, shortens classes' and values' labels)|0..3 (scaleBar: its numbers' decimals, fixed, with the thousands set apart; "auto", its default, as many as each needs), "##,
                 r##""barColor"?: "#RRGGBB"|"#RRGGBBAA" (chart: its bars' colour, default #3B82C4), "##,
                 r##""classes"?: bool (chart: each bar in the colour its features have on the map, by the layer's symbology classes: a bar per feature its feature's, a grouped bar the colour its features share; a bar whose features have several, which a warning counts, and an Other bar keep barColor; default false), "##,
                 r##""labelAlign"?: "left" (the default)|"right" (chart: bars running across have their labels at the left of their column, or at its right against the bars), "##,
@@ -347,6 +352,7 @@ pub fn commands() -> Vec<C> {
                 r##""units"?: "auto"|"kilometers"|"meters"|"miles"|"feet"|"nauticalMiles" (scaleBar; profile, the first five: its distance axis, from the section line's A end along the ground), "##,
                 r##""divisions"?: 1..10 (scaleBar, whose "color" is its lines, dark parts and labels, default #222222), "##,
                 r##""subdivisions"?: 0..10 (scaleBar: the first division split), "##,
+                r##""divisionsBeforeZero"?: 0..2 (scaleBar: whole divisions left of zero, labelled with negatives; with divisions at most 10 together; default 0), "##,
                 r##""division"?: each division's length in the units (scaleBar: metres when auto; 0 a round one that fits), "##,
                 r##""unitLabel"?: "abbreviation" (km) | "name" (Kilometers) | "thaiAbbreviation" (กม.) | "thai" (กิโลเมตร) | "custom" | "none" (scaleBar), "##,
                 r##""unitText"?: the unit as typed (scaleBar; sets unitLabel custom), "##,
@@ -423,7 +429,10 @@ pub fn commands() -> Vec<C> {
                 r##""labels"?: {"<layer>": "<label>"|null} (legend: what it shows instead of a layer's name, up to 200 characters, a longer one is refused; each entry replaces that layer's label, null or "" shows its name again, {} every layer's; a layer the map hasn't is refused), "##,
                 r##""classLabels"?: {"<layer>": {"<class label>": "<text>"|null}|null} (legend, as in layout.addElement; each entry replaces that class's text, null or "" shows the layer's label again, a layer's null or {} all of its classes', {} every layer's), "##,
                 r##""hiddenClasses"?: {"<layer>": ["<class label>"]|null} (legend, as in layout.addElement; each layer's list replaces the one it had, a layer's null or [] lists all of its classes again, {} every layer's), "##,
+                r##""classDetails"?: {"<layer>": {"<class label>": {"code"?, "title"?}|null}|null} (legend, as in layout.addElement; a part not given stays, and null takes it off; null or {} takes off all a class has, a layer's null or {} all of its classes', {} every layer's), "##,
                 r##""headings"?: [{"text", "layers"?, "classes"?}] (legend, as in layout.addElement; the list replaces the one it had, [] takes them off), "##,
+                r##""oneRow"?: bool (legend, as in layout.addElement), "##,
+                r##""wrapWidth"?: mm, 5..2000, or 0 for none (legend, as in layout.addElement; null leaves it as it is), "##,
                 r##""columns"?: 1..6 (legend), "##,
                 r##""textSize"?: points, 4 to 100 (legend, table, colorbar, bivariate, as in layout.addElement, null giving each its default again; refused outside that range, and for other elements unless null; northArrow, scaleBar: with textColor, as in layout.addElement), "##,
                 r##""textColor"? (northArrow, scaleBar: as in layout.addElement, with bold, italic, font, fallback), "##,
@@ -449,6 +458,7 @@ pub fn commands() -> Vec<C> {
                 r##""units"?, "##,
                 r##""divisions"?, "##,
                 r##""subdivisions"?, "##,
+                r##""divisionsBeforeZero"?, "##,
                 r##""division"?, "##,
                 r##""unitLabel"?, "##,
                 r##""unitText"?, "##,
@@ -479,7 +489,7 @@ pub fn commands() -> Vec<C> {
                 r##""other"?, "##,
                 r##""stack"? (chart, as in layout.addElement: "" for a label, group or stack takes it away; on a new layer a label, group or stack field it hasn't is let go, a stack the chart can no longer draw (ungrouped, grouped by the stack field, or not summing or counting) too, and a field not named that it no longer measures gives way to the first numeric field, which warnings say; refused for other elements), "##,
                 r##""values"?: bool, "##,
-                r##""decimals"?: 0..6|"auto" (a chart's and a colorbar's, as in layout.addElement), "##,
+                r##""decimals"?: 0..6|"auto" (a chart's, a colorbar's and, 0..3, a scale bar's, as in layout.addElement), "##,
                 r##""barColor"? (null giving the default again), "##,
                 r##""classes"?: bool, "##,
                 r##""labelAlign"?: "left"|"right", "##,
@@ -786,6 +796,10 @@ fn convert_legend(s: &mut Session, p: &Value) -> CmdResult {
         show_layer_names,
         sizes,
         color,
+        headings,
+        class_details,
+        one_row,
+        wrap_width,
         ..
     } = &e.kind
     else {
@@ -827,9 +841,13 @@ fn convert_legend(s: &mut Session, p: &Value) -> CmdResult {
         labels,
         class_labels,
         hidden_classes,
+        headings: &headings.list,
         show_counts: false,
         sizes: *sizes,
         look,
+        one_row: *one_row,
+        wrap: *wrap_width,
+        details: Some(class_details),
     };
     let pieces = crate::render::layout::legend_pieces_mm(m, render_scale, (title, subtitle, *columns), &asked, (e.w, e.h), comma)
         .ok_or("a layer's source couldn't be read through, so the legend can't be converted; exporting says why")?;
@@ -1193,6 +1211,9 @@ pub(crate) fn new_layout(s: &mut Session, p: &Value) -> CmdResult {
                     class_labels: Default::default(),
                     hidden_classes: Default::default(),
                     headings: Default::default(),
+                    class_details: Default::default(),
+                    one_row: false,
+                    wrap_width: None,
                     show_counts: Default::default(),
                     subtitle: Default::default(),
                     sizes: Default::default(),

@@ -1095,6 +1095,9 @@ fn draw_page(
                 class_labels,
                 hidden_classes,
                 headings,
+                class_details,
+                one_row,
+                wrap_width,
                 show_counts,
                 subtitle,
                 sizes,
@@ -1143,12 +1146,24 @@ fn draw_page(
                         text_size: *text_size,
                         sizes: *sizes,
                         look,
+                        one_row: *one_row,
+                        wrap: *wrap_width,
+                        details: Some(class_details),
                     };
                     // Whether a picture was still on its way when the rows were made: the very lookup
                     // that drew the legend, not an earlier one a retry or an eviction could outdate.
                     let ink = color.unwrap_or(INK);
-                    let (missing, fitted) =
-                        legend_missing(target, r, map, ((title, subtitle), *columns, *fit), drawn, opts, ink, ppp, layout.decimal_comma);
+                    let (missing, fitted) = legend_headed(
+                        target,
+                        r,
+                        map,
+                        ((title, subtitle), *columns, *fit, &headings.list),
+                        drawn,
+                        opts,
+                        (ink, paper_under(layout, e)),
+                        ppp,
+                        layout.decimal_comma,
+                    );
                     let missing = missing && on_canvas;
                     pending.legends |= missing;
                     // One leaving rows out, for an export to say ([`unfitted_legends`]).
@@ -2092,6 +2107,9 @@ pub(crate) fn legend_pin_pages() -> Vec<(Layout, Vec<Map>)> {
             class_labels: Default::default(),
             hidden_classes: Default::default(),
             headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),

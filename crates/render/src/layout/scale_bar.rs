@@ -19,6 +19,17 @@ pub(super) fn scale_number(v: f64, step: f64) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
+/// A scale bar's label for `v`, a multiple of `step`, with a decimal comma when `comma`: without
+/// `decimals`, as [`scale_number`] prints it and no thousands separators, as bars always printed;
+/// with them, that many places and the thousands apart.
+pub(super) fn bar_number(v: f64, step: f64, decimals: Option<u8>, comma: bool) -> String {
+    match decimals {
+        None => signed(v, decimal(scale_number(v.abs(), step), comma)),
+        // Held to 1e15, so its digits stay few.
+        Some(d) => fixed_number(v.clamp(-1e15, 1e15), usize::from(d).min(rustgis_map::layout::MAX_SCALE_DECIMALS), comma),
+    }
+}
+
 /// The share of its element's width a scale bar's length may take.
 pub(super) const BAR_SHARE: f64 = 0.85;
 /// How far a scale bar starts in from the element's left edge, in pixels. [`scale_bar_width_pt`]
@@ -78,6 +89,10 @@ pub struct ScaleLook<'a> {
     pub divisions: usize,
     pub style: ScaleBarStyle,
     pub subdivisions: usize,
+    /// Whole divisions left of zero.
+    pub before_zero: usize,
+    /// The decimals its numbers show, fixed; none, as many as each needs.
+    pub decimals: Option<u8>,
     pub division: f64,
     pub unit_label: UnitLabel,
     pub unit_text: &'a str,
@@ -101,6 +116,8 @@ impl<'a> ScaleLook<'a> {
                 divisions,
                 style,
                 subdivisions,
+                divisions_before_zero,
+                decimals,
                 division,
                 unit_label,
                 unit_text,
@@ -117,6 +134,8 @@ impl<'a> ScaleLook<'a> {
                 divisions: *divisions,
                 style: *style,
                 subdivisions: *subdivisions,
+                before_zero: *divisions_before_zero,
+                decimals: *decimals,
                 division: *division,
                 unit_label: *unit_label,
                 unit_text,
@@ -160,22 +179,36 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
     let (dark, light) = (look.color, look.fill);
     let ink = look.text.color.unwrap_or(dark);
     let gap = 3.0 * ppp as f32;
+    // The divisions left of zero, and the share of the bar's length right of it.
+    let before = look.before_zero.min(rustgis_map::layout::MAX_SCALE_BEFORE_ZERO).min(rustgis_map::layout::MAX_SCALE_DIVISIONS - divisions);
+    let right_share = divisions as f64 / (divisions + before) as f64;
+    let number = |total: f64, i: isize| bar_number(total * i as f64 / divisions as f64, total / divisions as f64, look.decimals, comma);
     let name_of = |abbr: &str| look.unit_label.name(abbr, look.unit_text.trim());
     // Room along the element; a unit after the bar takes its share.
     let mut room = r.width() - 4.0;
-    let (mut total, mut unit_m, mut abbr) = scale_length(look.units, divisions, look.division, ground_per_pt * room as f64 / ppp * 0.85);
+    let (mut total, mut unit_m, mut abbr) =
+        scale_length(look.units, divisions, look.division, ground_per_pt * room as f64 / ppp * 0.85 * right_share);
+    // Left of zero the first label is a negative one centred on the bar's end: the bar starts far
+    // enough in for it, by half its room at most.
+    let mut inset = 0.0f32;
+    if before > 0 && look.numbers != NumberPlace::None {
+        inset = (label_width(&number(total, -(before as isize)), px, face) / 2.0 - 2.0).clamp(0.0, (room / 2.0).max(0.0));
+        room -= inset;
+        (total, unit_m, abbr) = scale_length(look.units, divisions, look.division, ground_per_pt * room as f64 / ppp * 0.85 * right_share);
+    }
     if look.unit_place == UnitPlace::AfterBar && look.division <= 0.0 {
         let w = label_width(&name_of(abbr), px, face);
         if w > 0.0 {
             room = (room - w - gap).max(room * 0.3);
-            (total, unit_m, abbr) = scale_length(look.units, divisions, 0.0, ground_per_pt * room as f64 / ppp * 0.95);
+            (total, unit_m, abbr) = scale_length(look.units, divisions, 0.0, ground_per_pt * room as f64 / ppp * 0.95 * right_share);
         }
     }
     if !(total.is_finite() && total > 0.0) {
         return;
     }
     let name = name_of(abbr);
-    let len = (total * unit_m / ground_per_pt * ppp) as f32;
+    // The whole bar, its divisions left of zero with those right of it.
+    let len = (total / right_share * unit_m / ground_per_pt * ppp) as f32;
     if !(len.is_finite() && len > 0.5) || len > 1.0e6 {
         return;
     }
@@ -188,7 +221,7 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
     let below = look.numbers == NumberPlace::Below;
     let rows_h = [unit_row(UnitPlace::Above), above, below, unit_row(UnitPlace::Below)].iter().filter(|v| **v).count() as f32 * row;
     let mut y = r.y() + ((r.height() - rows_h - bar_h) / 2.0).max(0.0);
-    let x0 = r.x() + 2.0;
+    let x0 = r.x() + 2.0 + inset;
     let mut unit_above_y = None;
     if unit_row(UnitPlace::Above) {
         unit_above_y = Some(y + row / 2.0);
@@ -202,15 +235,19 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
     let numbers_below_y = below.then_some(y0 + bar_h + row * 0.6);
     let unit_below_y = unit_row(UnitPlace::Below).then_some(y0 + bar_h + if below { row } else { 0.0 } + row / 2.0);
 
-    // The parts the bar is drawn in: the first division split into its subdivisions.
-    let seg = len / divisions as f32;
+    // The parts the bar is drawn in: the first division right of zero split into its subdivisions.
+    let seg = len / (divisions + before) as f32;
+    let zero = x0 + seg * before as f32;
     let sub = if look.subdivisions >= 2 { look.subdivisions } else { 1 };
     let mut cuts: Vec<(f32, u8)> = vec![(x0, 2)];
+    for i in 1..=before {
+        cuts.push((x0 + seg * i as f32, 1));
+    }
     for k in 1..sub {
-        cuts.push((x0 + seg * k as f32 / sub as f32, 0));
+        cuts.push((zero + seg * k as f32 / sub as f32, 0));
     }
     for i in 1..=divisions {
-        cuts.push((x0 + seg * i as f32, if i == divisions { 2 } else { 1 }));
+        cuts.push((zero + seg * i as f32, if i == divisions { 2 } else { 1 }));
     }
     let parts: Vec<(f32, f32)> = cuts.windows(2).map(|w| (w[0].0, w[1].0)).collect();
     let thin = Stroke { width: 0.6 * ppp as f32, ..Stroke::default() };
@@ -234,15 +271,15 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
     match look.style {
         ScaleBarStyle::Alternating => {
             for (i, (a, b)) in parts.iter().enumerate() {
-                fill(pm, *a, y0, b - a, bar_h, if i % 2 == 0 { dark } else { light });
+                fill(pm, *a, y0, b - a, bar_h, if (i + before) % 2 == 0 { dark } else { light });
             }
             frame(pm, x0, y0, len, bar_h);
         }
         ScaleBarStyle::DoubleAlternating => {
             let half = bar_h / 2.0;
             for (i, (a, b)) in parts.iter().enumerate() {
-                fill(pm, *a, y0, b - a, half, if i % 2 == 0 { dark } else { light });
-                fill(pm, *a, y0 + half, b - a, half, if i % 2 == 0 { light } else { dark });
+                fill(pm, *a, y0, b - a, half, if (i + before) % 2 == 0 { dark } else { light });
+                fill(pm, *a, y0 + half, b - a, half, if (i + before) % 2 == 0 { light } else { dark });
             }
             frame(pm, x0, y0, len, bar_h);
             polyline(pm, &[(x0, y0 + half), (x0 + len, y0 + half)], dark, thin.width, false);
@@ -256,7 +293,7 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
         ScaleBarStyle::Stepped => {
             let mut pts = vec![(x0, y0 + bar_h)];
             for (i, (a, b)) in parts.iter().enumerate() {
-                let y = if i % 2 == 0 { y0 } else { y0 + bar_h };
+                let y = if (i + before) % 2 == 0 { y0 } else { y0 + bar_h };
                 pts.extend([(*a, y), (*b, y)]);
             }
             pts.push((x0 + len, y0 + bar_h));
@@ -292,11 +329,12 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
     if let Some(ty) = numbers_above_y.or(numbers_below_y) {
         let ends = look.numbers == NumberPlace::Ends;
         let with_unit = look.unit_place == UnitPlace::AfterLabel && !name.is_empty();
-        let labels: Vec<(f32, String)> = (0..=divisions)
-            .filter(|i| !ends || *i == 0 || *i == divisions)
+        let (first, end) = (-(before as isize), divisions as isize);
+        let labels: Vec<(f32, String)> = (first..=end)
+            .filter(|i| !ends || *i == first || *i == 0 || *i == end)
             .map(|i| {
-                let v = decimal(scale_number(total * i as f64 / divisions as f64, total / divisions as f64), comma);
-                (x0 + seg * i as f32, if i == divisions && with_unit { format!("{v} {name}") } else { v })
+                let v = number(total, i);
+                (zero + seg * i as f32, if i == end && with_unit { format!("{v} {name}") } else { v })
             })
             .collect();
         let half = |s: &str| label_width(s, px, face) / 2.0;
@@ -332,6 +370,8 @@ pub fn scale_bar_swatch(style: ScaleBarStyle, w: u32, h: u32) -> Option<Pixmap> 
         divisions: 4,
         style,
         subdivisions: 0,
+        before_zero: 0,
+        decimals: None,
         division: (w as f64 - 10.0) / 4.0,
         unit_label: UnitLabel::None,
         unit_text: "",

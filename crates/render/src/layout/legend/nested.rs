@@ -18,6 +18,8 @@ pub(in crate::layout) struct Ink {
     up: f32,
     down: f32,
     pub(super) side: f32,
+    /// Whether its class has details (#5196), which nested sizes don't show.
+    pub(super) detailed: bool,
 }
 
 impl Ink {
@@ -64,25 +66,30 @@ fn ink_of(l: &rustgis_map::Layer, s: &rustgis_map::Symbol, strokes: &[rustgis_ma
     let side = point_side(l, s, strokes, scale);
     // One its row would give no room is not drawn.
     if side <= 0.0 {
-        return Ink { up: 0.0, down: 0.0, side: 0.0 };
+        return Ink { up: 0.0, down: 0.0, side: 0.0, detailed: false };
     }
     let k = l.size_factor(scale);
     // Its colour changes nothing here.
     let (symbol, stack) = edged(s, strokes, k, INK);
     let Some((up, down)) = point_marks::ink_reach(&symbol, &stack) else {
-        return Ink { up: 0.0, down: 0.0, side: 0.0 };
+        return Ink { up: 0.0, down: 0.0, side: 0.0, detailed: false };
     };
     let (up, down) = (up * k, down * k);
     // One past the largest a legend draws is cut to its square.
-    if up + down > MAX_LEGEND_SIDE as f32 { Ink { up: side / 2.0, down: side / 2.0, side } } else { Ink { up, down, side } }
+    if up + down > MAX_LEGEND_SIDE as f32 {
+        Ink { up: side / 2.0, down: side / 2.0, side, detailed: false }
+    } else {
+        Ink { up, down, side, detailed: false }
+    }
 }
 
 /// The row of the sizes `entries` of the point layer `l` at 1:`scale`: the tallest marker first.
-pub(super) fn block<'a>(l: &'a rustgis_map::Layer, entries: Vec<LegendEntry>, scale: f64) -> LegendRow<'a> {
+pub(super) fn block<'a>(l: &'a rustgis_map::Layer, entries: Vec<(LegendEntry, super::details::Own)>, scale: f64) -> LegendRow<'a> {
     let mut block: Vec<(LegendEntry, Ink)> = entries
         .into_iter()
-        .map(|en| {
-            let ink = ink_of(l, &en.symbol, row_strokes(l, &en), scale);
+        .map(|(en, own)| {
+            let mut ink = ink_of(l, &en.symbol, row_strokes(l, &en), scale);
+            ink.detailed = own.detail.is_some_and(|d| !d.is_blank());
             (en, ink)
         })
         .collect();
