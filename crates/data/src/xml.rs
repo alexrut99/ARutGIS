@@ -7,9 +7,11 @@
 //! around; a hostile file must be an error, never a crash. Where a DTD is allowed, a document whose
 //! entities expand to far more than it is long is refused too.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use roxmltree::{Document, ParsingOptions};
+use roxmltree::{Document, Node, ParsingOptions};
+
+use crate::ReadReport;
 
 /// How deep elements may nest. Real files stay far below it (KML folders, GML geometry and WMS
 /// layer trees are a few dozen deep at most).
@@ -359,6 +361,190 @@ pub fn entity_with_markup(decl: &[u8]) -> bool {
     false
 }
 
+/// Maximum distinct `(place, element)` kinds tracked in [`LeftOut`]; once full, additional
+/// untracked kinds set an overflow flag so crafted XML with many unique tag names stays bounded in
+/// memory without miscounting repeated untracked names as distinct kinds.
+pub(crate) const MAX_LEFT_OUT_KINDS: usize = 256;
+
+/// Details of features that are kept, left out because their reader doesn't read them: how many
+/// features (by what they are) had an element of each name, bounded to the first
+/// [`MAX_LEFT_OUT_KINDS`] distinct kinds seen plus an overflow flag when further kinds are dropped.
+#[derive(Clone, Default)]
+pub(crate) struct LeftOut {
+    counts: BTreeMap<&'static str, BTreeMap<String, usize>>,
+    tracked: usize,
+    overflowed: bool,
+}
+
+impl LeftOut {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tracked == 0 && !self.overflowed
+    }
+
+    pub(crate) fn tracks(&self, place: &str, name: &str) -> bool {
+        self.counts.get(place).is_some_and(|by_name| by_name.contains_key(name))
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.tracked >= MAX_LEFT_OUT_KINDS
+    }
+
+    pub(crate) fn add(&mut self, place: &'static str, name: &str, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if let Some(existing) = self.counts.get_mut(place).and_then(|by_name| by_name.get_mut(name)) {
+            *existing = existing.saturating_add(count);
+            return;
+        }
+        if self.tracked < MAX_LEFT_OUT_KINDS {
+            self.counts.entry(place).or_default().insert(name.to_string(), count);
+            self.tracked += 1;
+        } else {
+            self.overflowed = true;
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for (place, by_name) in &other.counts {
+            for (name, &count) in by_name {
+                self.add(place, name, count);
+            }
+        }
+        self.overflowed |= other.overflowed;
+    }
+
+    /// [`LeftOut::merge`] without the cap, for the few counts a layer's are the sum of: no kind one
+    /// of them tracked is lost to another's.
+    pub(crate) fn merge_whole(&mut self, other: &Self) {
+        for (place, by_name) in &other.counts {
+            for (name, &count) in by_name {
+                let mine = self.counts.entry(place).or_default().entry(name.clone()).or_insert_with(|| {
+                    self.tracked += 1;
+                    0
+                });
+                *mine = mine.saturating_add(count);
+            }
+        }
+        self.overflowed |= other.overflowed;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_kinds(&self) -> usize {
+        self.tracked
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overflowed(&self) -> bool {
+        self.overflowed
+    }
+}
+
+/// What a reader of several layers lost, by the layers each loss happened in: a bit for each layer,
+/// or none for a loss no layer can be named for. `L` counts the losses of one kind of file.
+#[derive(Default)]
+pub(crate) struct LossesByLayer<L> {
+    by_layers: BTreeMap<u8, L>,
+    /// The details left out of the whole file, counted apart ([`LossesByLayer::leave_out`]): a kind
+    /// one layer has no room for ([`MAX_LEFT_OUT_KINDS`]) may be one the file already tracks, and
+    /// the layers' counts then add up to too few.
+    left_out: LeftOut,
+}
+
+/// Counts of losses that can be added up.
+pub(crate) trait Losses: Default {
+    fn add(&mut self, other: &Self);
+
+    /// The details left out, counted with [`LossesByLayer::leave_out`].
+    fn left_out(&mut self) -> &mut LeftOut;
+}
+
+impl<L: Losses> LossesByLayer<L> {
+    /// The counts of what is lost to each of `layers`.
+    pub(crate) fn of(&mut self, layers: u8) -> &mut L {
+        self.by_layers.entry(layers).or_default()
+    }
+
+    /// Counts, with `count`, details left out of each of `layers`: once for them and once for the
+    /// whole file.
+    pub(crate) fn leave_out(&mut self, layers: u8, count: impl Fn(&mut LeftOut)) {
+        count(&mut self.left_out);
+        count(self.of(layers).left_out());
+    }
+
+    /// Says, with `say`, everything the file lost in the first of `reports`, and in each one's
+    /// [`ReadReport::alone`] what is said of its layer without the others: its own losses, and those
+    /// of no layer the file gives, which no layer would say otherwise. `given` has the layers'
+    /// bits, in the order of their reports.
+    pub(crate) fn say<'a>(&self, given: &[u8], reports: impl Iterator<Item = &'a mut ReadReport>, say: impl Fn(&L, &mut ReadReport)) {
+        let any = given.iter().fold(0, |any, layer| any | layer);
+        for (i, (&layer, report)) in given.iter().zip(reports).enumerate() {
+            if given.len() > 1 {
+                let mut alone = report.clone();
+                say(&self.sum(|layers| layers & layer != 0 || layers & any == 0), &mut alone);
+                report.alone = Some(Box::new(alone));
+            }
+            if i == 0 {
+                let mut whole = self.sum(|_| true);
+                *whole.left_out() = self.left_out.clone();
+                say(&whole, report);
+            }
+        }
+    }
+
+    fn sum(&self, counted: impl Fn(u8) -> bool) -> L {
+        let mut sum = L::default();
+        for (_, losses) in self.by_layers.iter().filter(|(layers, _)| counted(**layers)) {
+            sum.add(losses);
+        }
+        sum
+    }
+}
+
+/// Counts in `left_out`, by `place` (what `n` is) and name, the child elements of `n` that `lost`
+/// picks. Each name counts once for `n`, however often it repeats there, so the count is of
+/// features.
+pub(crate) fn count_elements(n: &Node, place: &'static str, lost: impl Fn(&Node) -> bool, left_out: &mut LeftOut) {
+    let mut names: Vec<&str> = n.children().filter(|c| c.is_element() && lost(c)).map(|c| c.tag_name().name()).collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        left_out.add(place, name, 1);
+    }
+}
+
+/// `extensions on 120 track points, name on 3 route points`, at most six kinds and then how many
+/// more, so a file with many kinds of detail gives one readable line.
+pub(crate) fn left_out_list(left_out: &LeftOut) -> String {
+    let mut by_count: Vec<((&'static str, &str), usize)> =
+        left_out.counts.iter().flat_map(|(&place, by_name)| by_name.iter().map(move |(name, &n)| ((place, name.as_str()), n))).collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut parts: Vec<String> = by_count
+        .iter()
+        .take(6)
+        .map(|((place, element), n)| {
+            let place = match (*n, *place) {
+                (1, p) => p.to_string(),
+                (_, "track") => "tracks".to_string(),
+                (_, "route") => "routes".to_string(),
+                (_, p) => format!("{p}s"),
+            };
+            format!("{element} on {n} {place}")
+        })
+        .collect();
+    if left_out.overflowed {
+        // One kind past the cap was seen, and another layer may have tracked it.
+        let at_least = by_count.len().max(MAX_LEFT_OUT_KINDS + 1).saturating_sub(6);
+        parts.push(format!("at least {at_least} more kinds (from first {} tracked)", by_count.len()));
+    } else {
+        let more = by_count.len().saturating_sub(6);
+        if more > 0 {
+            parts.push(format!("{more} more kinds"));
+        }
+    }
+    parts.join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +750,106 @@ mod tests {
             .join()
             .unwrap();
         assert!(r);
+    }
+
+    /// Counts one kind of loss, to check which layers it is said by.
+    #[derive(Default)]
+    struct Count(LeftOut);
+
+    impl Losses for Count {
+        fn add(&mut self, other: &Self) {
+            self.0.merge_whole(&other.0);
+        }
+
+        fn left_out(&mut self) -> &mut LeftOut {
+            &mut self.0
+        }
+    }
+
+    /// A loss is said by the layers it happened in, or by every layer when the file gives none of
+    /// them, and once for the file.
+    #[test]
+    fn a_loss_is_said_by_its_layers() {
+        let mut lost = LossesByLayer::<Count>::default();
+        for (layers, name) in [(1, "first"), (2, "second"), (1 | 2, "shared"), (4, "not_given"), (0, "none")] {
+            lost.leave_out(layers, |left_out| left_out.add("item", name, 1));
+        }
+        let say = |lost: &Count, report: &mut ReadReport| report.messages.push(left_out_list(&lost.0));
+        let texts = |r: &ReadReport| r.messages.texts().map(str::to_string).collect::<Vec<_>>();
+        let mut reports = [ReadReport::default(), ReadReport::default()];
+        lost.say(&[1, 2], reports.iter_mut(), say);
+        let alone = reports.each_ref().map(|r| texts(r.alone.as_ref().unwrap()));
+        let unplaced = "none on 1 item, not_given on 1 item";
+        assert_eq!(alone[0], [format!("first on 1 item, {unplaced}, shared on 1 item")]);
+        assert_eq!(alone[1], [format!("{unplaced}, second on 1 item, shared on 1 item")]);
+        let whole = format!("first on 1 item, {unplaced}, second on 1 item, shared on 1 item");
+        assert_eq!(texts(&reports[0]), [whole], "the file's, on its first layer");
+        assert!(texts(&reports[1]).is_empty());
+    }
+
+    /// A layer with as many kinds as are tracked still counts, for the whole file, a kind another
+    /// layer had first; and a layer whose losses are counted in two parts keeps the kinds of both.
+    #[test]
+    fn a_full_layer_loses_no_kind_the_file_or_its_other_part_tracks() {
+        let mut lost = LossesByLayer::<Count>::default();
+        let mut add = |layers, name: &str, n| lost.leave_out(layers, |left_out| left_out.add("item", name, n));
+        add(2, "elev", 1);
+        for i in 0..MAX_LEFT_OUT_KINDS {
+            add(1, &format!("t{i}"), 1);
+        }
+        add(1, "elev", 2);
+        add(1 | 2, "shared", 4);
+        let mut reports = [ReadReport::default(), ReadReport::default()];
+        lost.say(&[1, 2], reports.iter_mut(), |lost, report| report.messages.push(left_out_list(&lost.0)));
+        let said = |r: &ReadReport| r.messages.texts().next().unwrap().to_string();
+        let whole = said(&reports[0]);
+        assert!(whole.starts_with("elev on 3 items, "), "{whole}");
+        assert!(whole.ends_with(&format!("(from first {MAX_LEFT_OUT_KINDS} tracked)")), "{whole}");
+        let alone = said(reports[0].alone.as_ref().unwrap());
+        assert!(alone.starts_with("shared on 4 items, "), "{alone}");
+        assert_eq!(said(reports[1].alone.as_ref().unwrap()), "shared on 4 items, elev on 1 item");
+    }
+
+    #[test]
+    fn left_out_caps_distinct_kinds_and_reports_overflow() {
+        let total = MAX_LEFT_OUT_KINDS + 44;
+        let extra: String = (0..total).map(|i| format!("<t{i:04}/>")).collect();
+        let xml = format!("<r>{extra}</r>");
+        let doc = parse(&xml, ParsingOptions::default()).unwrap();
+        let mut left_out = LeftOut::default();
+        count_elements(&doc.root_element(), "waypoint", |_| true, &mut left_out);
+
+        assert_eq!(left_out.tracked_kinds(), MAX_LEFT_OUT_KINDS);
+        assert!(left_out.overflowed());
+        assert!(!left_out.is_empty());
+
+        // Existing tracked keys still increment without growing tracked_kinds.
+        left_out.add("waypoint", "t0000", 5);
+        assert_eq!(left_out.tracked_kinds(), MAX_LEFT_OUT_KINDS);
+        assert!(left_out.overflowed());
+
+        let expected_tail = format!("at least {} more kinds (from first {MAX_LEFT_OUT_KINDS} tracked)", MAX_LEFT_OUT_KINDS - 6 + 1);
+        let list = left_out_list(&left_out);
+        assert!(list.starts_with("t0000 on 6 waypoints, "), "{list}");
+        assert!(list.ends_with(&expected_tail), "{list}");
+
+        // Repeating the same untracked kind across multiple features does not inflate the
+        // reported kind count.
+        let repeat_xml = "<r><untracked_repeat/></r>";
+        let repeat_doc = parse(repeat_xml, ParsingOptions::default()).unwrap();
+        for _ in 0..5 {
+            count_elements(&repeat_doc.root_element(), "waypoint", |_| true, &mut left_out);
+        }
+        assert_eq!(left_out.tracked_kinds(), MAX_LEFT_OUT_KINDS);
+        assert!(left_out_list(&left_out).ends_with(&expected_tail));
+
+        // Merging another LeftOut respects the cap and propagates overflow.
+        let mut other = LeftOut::default();
+        other.add("route", "brand_new_a", 2);
+        other.add("route", "brand_new_b", 1);
+        left_out.merge(&other);
+        assert_eq!(left_out.tracked_kinds(), MAX_LEFT_OUT_KINDS);
+        assert!(left_out.overflowed());
+        assert!(left_out_list(&left_out).ends_with(&expected_tail));
     }
 }

@@ -172,8 +172,13 @@ pub fn header(app: &mut RustGisApp, ui: &mut Ui) {
                 // Title: centred when it fits, otherwise in the free gap; the map name and then the
                 // project name drop out when there is no room.
                 let title = crate::i18n::shaped(&format!("{}{}", app.session.project.name, if app.session.dirty() { " •" } else { "" }));
-                let sub = format!("  —  {}", app.session.map().name);
-                let (title_w, sub_w) = (text_w(ui, &title, semibold(12.5)), text_w(ui, &sub, regular(12.0)));
+                // Paint the separator separately so a right-to-left map name does not make the
+                // shaper reverse the separator onto the far side of the map name.
+                let sep = "  —  ";
+                let map = crate::i18n::shaped(&app.session.map().name);
+                let (title_w, sep_w, map_w) =
+                    (text_w(ui, &title, semibold(12.5)), text_w(ui, sep, regular(12.0)), text_w(ui, &map, regular(12.0)));
+                let sub_w = sep_w + map_w;
                 let (a, b) = (qat_end + 8.0, sr.min.x - 16.0);
                 if b > a {
                     let with_sub = title_w + sub_w <= b - a;
@@ -182,7 +187,14 @@ pub fn header(app: &mut RustGisApp, ui: &mut Ui) {
                         let cx = (full.center().x - tw / 2.0).min(b - tw).max(a);
                         ui.painter().text(pos2(cx, full.center().y), Align2::LEFT_CENTER, &title, semibold(12.5), t.text);
                         if with_sub {
-                            ui.painter().text(pos2(cx + title_w, full.center().y), Align2::LEFT_CENTER, &sub, regular(12.0), t.text_dim);
+                            ui.painter().text(pos2(cx + title_w, full.center().y), Align2::LEFT_CENTER, sep, regular(12.0), t.text_dim);
+                            ui.painter().text(
+                                pos2(cx + title_w + sep_w, full.center().y),
+                                Align2::LEFT_CENTER,
+                                &map,
+                                regular(12.0),
+                                t.text_dim,
+                            );
                         }
                     }
                 }
@@ -509,7 +521,7 @@ pub fn status_bar(app: &mut RustGisApp, ui: &mut Ui) {
                         app.ui.messages_tab = Some(crate::diagnosticlog::Tab::History);
                         app.ui.open_right(crate::RightPane::DiagnosticLog);
                     }
-                    let count = app.ui.resolved_attention.observe(&app.session);
+                    let count = crate::diagnosticlog::observe(app);
                     if count > 0
                         && ui.add(
                             egui::Button::new(egui::RichText::new(crate::diagnosticlog::badge_label(count)).strong())
@@ -619,21 +631,18 @@ fn readouts(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     let presets = ui
         .add(egui::Button::new("▾").small().frame(false))
         .on_hover_text(tl!("Scale list (set the scales in Settings › Zoom › Scale List)"));
-    egui::Popup::menu(&presets).show(|ui| {
+    crate::widgets::show_menu(&presets, egui::PopupCloseBehavior::CloseOnClick, |ui| {
         // The list set in Settings, or the default; the one closest to the map's scale, when it
         // is that scale but for rounding, is marked.
         let scales = crate::scalelistui::scales(app).to_vec();
         let off = |s: f64| (scale / s - 1.0).abs();
         let current = scales.iter().copied().filter(|s| off(*s) < 1e-6).min_by(|a, b| off(*a).total_cmp(&off(*b)));
-        // A list of up to 40 scales is taller than a short window: it scrolls.
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            for s in scales {
-                if ui.selectable_label(current == Some(s), format!("1:{}", crate::ribbon::fmt_thousands(s))).clicked() {
-                    let _ = app.run("map.setScale", json!({"scale": s}));
-                    ui.close();
-                }
+        for s in scales {
+            if crate::widgets::choice_row(ui, current == Some(s), format!("1:{}", crate::ribbon::fmt_thousands(s))).clicked() {
+                let _ = app.run("map.setScale", json!({"scale": s}));
+                ui.close();
             }
-        });
+        }
     });
     // The map's zoom level, bearing and pitch; clicking them on a turned or tilted map
     // faces north and looks straight down again.
@@ -740,6 +749,7 @@ fn readouts(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     {
         source_open_status(app, ui, t);
         overview_status(app, ui, t);
+        table_sort_status(app, ui, t);
     }
     // Data cubes' summaries plugin commands left to read off the frame (#3183), with callbacks in
     // the browser (#3883).
@@ -809,8 +819,12 @@ fn source_open_status(app: &RustGisApp, ui: &mut Ui, t: &Tokens) {
     sep(ui, t);
     ui.spinner();
     let mut cancel = size.cancel_first(ui, cancellable);
-    // A DuckDB table converted again as its project opens (#4605) is opened, not read for dates.
-    let label = if sources.iter().any(|(source, _)| source.lidar_crs.is_some() || source.is_database() || source.duckdb.is_some()) {
+    // A GDAL layer or DuckDB table converted again as its project opens (#4605, #5113) is opened,
+    // not read for dates.
+    let label = if sources
+        .iter()
+        .any(|(source, _)| source.lidar_crs.is_some() || source.is_database() || source.duckdb.is_some() || source.reconverting())
+    {
         tl!("Opening layers…")
     } else {
         tl!("Reading dates…")
@@ -915,8 +929,17 @@ fn geolibre_run_status(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
 
 /// Whether work is running that the status bar or a shell's busy strip shows with its progress and
 /// Cancel: an export, a tool run, a file or a layer being read, a download, a plugin command's
-/// summary or GeoLibre run.
+/// summary or GeoLibre run, or the attribute table's rows being sorted.
 pub(crate) fn background_busy(app: &RustGisApp) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::table::sorting(app) {
+        return true;
+    }
+    command_work_busy(app)
+}
+
+/// [`background_busy`] without the attribute table's sort, which no command started.
+pub(crate) fn command_work_busy(app: &RustGisApp) -> bool {
     #[cfg(target_arch = "wasm32")]
     if crate::surfaceui::busy(app) {
         return true;
@@ -961,6 +984,7 @@ pub(crate) fn background_status(app: &mut RustGisApp, ui: &mut Ui) {
     {
         source_open_status(app, ui, &t);
         overview_status(app, ui, &t);
+        table_sort_status(app, ui, &t);
     }
     summaries_status(app, ui, &t);
     geolibre_run_status(app, ui, &t);
@@ -1040,6 +1064,24 @@ fn overview_status(app: &RustGisApp, ui: &mut Ui, t: &Tokens) {
         for overview in overviews_opening(app) {
             overview.cancel_overview();
         }
+    }
+}
+
+/// The attribute table's rows being sorted off the frame, with Cancel, which leaves them in the
+/// order shown. A sort has no count to show.
+#[cfg(not(target_arch = "wasm32"))]
+fn table_sort_status(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
+    if !crate::table::sorting(app) {
+        return;
+    }
+    let size = StripSize::of(app);
+    sep(ui, t);
+    ui.spinner();
+    let mut cancel = size.cancel_first(ui, true);
+    ui.label(egui::RichText::new(tl!("Sorting the table…")).size(size.text).color(t.text_dim));
+    cancel |= size.cancel_last(ui, true);
+    if cancel {
+        crate::table::cancel_sort(app);
     }
 }
 
@@ -1179,32 +1221,78 @@ pub(crate) fn parse_scale(text: &str) -> Option<f64> {
 
 /// Global keyboard shortcuts.
 pub fn shortcuts(app: &mut RustGisApp, ctx: &egui::Context) {
+    // A menu's search box took an Escape (#5255): the held key's repeats go no further.
+    if crate::widgets::take_menu_search_escape(ctx) {
+        crate::inuse::drop_repeats(app, Key::Escape);
+    }
     if behind_a_dialog(app, ctx) {
         return;
     }
+    // Before any key is read: what is typed for a table cell about to show is that cell's.
+    crate::table::hold_typing(app, ctx, false);
     let typing = typing(app, ctx);
     // A text field focused, not any widget (a button reached with Tab): it has an undo of its own.
     let text_field = ctx.text_edit_focused();
     // Close a menu before the map can read the same Escape as cancelling a sketch or drag. A
-    // field, completion menu or CRS list in the popup keeps its existing Escape behaviour.
+    // field, completion menu or CRS list in the popup keeps its existing Escape behaviour, and a
+    // menu's filtered list clears its filter first (#5255).
     let popup_open = egui::Popup::is_any_open(ctx);
-    if popup_open && !typing && !text_field && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+    if popup_open
+        && !typing
+        && !text_field
+        && !crate::widgets::menu_search_holds_text(ctx)
+        && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+    {
         egui::Popup::close_all(ctx);
         crate::inuse::drop_repeats(app, Key::Escape);
     }
-    // The repeat-use form is not modal: another pane or an unfinished sketch keeps Escape.
-    let point_dialog_owns_escape = app.dialogs.open == Some("createPointXY")
-        && match ctx.memory(|m| m.focused()) {
-            Some(id) => ctx.read_response(id).is_some_and(|r| r.layer_id.id == egui::Id::unique(("dialog", "createPointXY"))),
+    // The Project page covers the map: Escape leaves it, as its Back arrow does, and goes no further.
+    // Not from behind a dialog, which need not be modal, nor on the repeats of a key held since before.
+    let pressed = |i: &egui::InputState| {
+        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, repeat: false, .. }))
+    };
+    if app.ui.backstage
+        && app.dialogs.open.is_none()
+        && !popup_open
+        && !typing
+        && !text_field
+        && ctx.input_mut(|i| pressed(i) && i.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        app.ui.backstage = false;
+        crate::inuse::drop_repeats(app, Key::Escape);
+        return;
+    }
+    // Escape cancels a dialog, from its own box or button, or with nothing focused (#5376). It isn't
+    // modal: once another pane takes the focus, Escape is that pane's. What is being drawn keeps the
+    // one that ends it, a drag the one that cancels it, an open list or a composition its own.
+    if let Some(which) = app.dialogs.open.filter(|which| crate::dialogs::escape_cancels(which))
+        && !popup_open
+        && !crate::completion::menu_is_open(ctx)
+        && !crate::crspicker::list_is_open(ctx)
+        && !crate::inuse::clicking(app)
+        && match crate::widgets::escaped_this_pass(ctx).or_else(|| ctx.memory(|m| m.focused())) {
+            // An expression box's suggestion list or signature takes it first.
+            Some(id) => {
+                !crate::exprcomplete::owns_escape(ctx, id)
+                    && ctx.read_response(id).is_some_and(|r| r.layer_id.id == egui::Id::unique(("dialog", which)))
+            }
             None => {
                 app.map.sketch_len() == 0
                     && !app.session.map().view.first_person
                     && !crate::boxedit::drawing(app)
                     && !crate::circleedit::drawing(app)
+                    // A frame being drawn on a layout in this window.
+                    && !((app.layout.tool.is_some() || app.layout.navigate) && !crate::layoutview::detached(app))
             }
-        };
-    if !popup_open && point_dialog_owns_escape && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        app.dialogs.open = None;
+        }
+        && ctx.input_mut(|i| {
+            !i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))) && pressed(i) && i.consume_key(Modifiers::NONE, Key::Escape)
+        })
+    {
+        // Closed by the dialog itself, which drops what it was reading ([`crate::dialogs::show`]).
+        app.dialogs.cancel = Some(which);
+        ctx.request_repaint();
+        crate::inuse::drop_repeats(app, Key::Escape);
         return;
     }
     if app.ui.history_jump.is_some()
@@ -1433,6 +1521,9 @@ fn plain_undo(b: &crate::keymap::Binding) -> bool {
 pub(crate) fn window_shortcuts(app: &mut RustGisApp, ctx: &egui::Context, pane: Pane) {
     if behind_a_dialog(app, ctx) {
         return;
+    }
+    if pane == Pane::Table {
+        crate::table::hold_typing(app, ctx, true);
     }
     let (typing, text_field) = (typing(app, ctx), ctx.text_edit_focused());
     // No cell, box or menu has the keys: the window's own keys act on what it shows.
@@ -1722,13 +1813,16 @@ fn run_keys(app: &mut RustGisApp, ctx: &egui::Context, run: &[(String, Value, Pa
             continue;
         }
         // In the attribute table, Select All is for the layer it shows, which needn't be the
-        // active one.
+        // active one, and takes only the rows a filter leaves.
         if id == "select.all"
             && p.get("layer").is_none()
             && pane == Pane::Table
             && let Some(layer) = app.session.table_layer
         {
-            let _ = app.run("select.all", json!({"layer": layer}));
+            let _ = match crate::table::rows_left_shown(app) {
+                Some(rows) => app.run("select.rows", json!({"layer": layer, "rows": rows, "mode": "new"})),
+                None => app.run("select.all", json!({"layer": layer})),
+            };
             continue;
         }
         // In a standalone table's view, Select All selects its rows and Delete deletes them, never
@@ -1766,13 +1860,15 @@ fn run_keys(app: &mut RustGisApp, ctx: &egui::Context, run: &[(String, Value, Pa
             continue;
         }
         // In a layer's table, Delete is the toolbar's Delete selected rows: never a layout's
-        // element or the vertex being edited.
-        if pane == Pane::Table && id == "edit.delete" && !targeted_delete && app.session.table_layer.is_some() {
-            match why_disabled(app, id) {
+        // element, the vertex being edited or a feature selected in another layer.
+        if pane == Pane::Table
+            && id == "edit.delete"
+            && !targeted_delete
+            && let Some(layer) = app.session.table_layer
+        {
+            match crate::table::layer_delete_refusal(app, layer) {
                 Some(why) => cannot_run(app, tl_raw!("Delete"), tl_raw!(why)),
-                None => {
-                    let _ = app.run_by_user(id, p);
-                }
+                None => crate::table::delete_layer_rows(app, layer),
             }
             continue;
         }
@@ -2565,14 +2661,16 @@ pub fn command_search(app: &mut RustGisApp, ctx: &egui::Context) {
                 // The number key in a column of its own after the location and shortcut, right
                 // aligned, left empty on the rows past the tenth and those that can't run.
                 let number = number.map(|key| ui.ctx().format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key)));
-                let color = t.text_dim;
+                let color = t.row_dim(picked);
                 let column = egui::Atom::paint(vec2(number_w, 0.0), move |ui, args| {
                     if let Some(n) = &number {
                         ui.painter().text(args.rect.right_center(), Align2::RIGHT_CENTER, n, regular(11.0), color);
                     }
                 });
                 let gap = egui::Atom::paint(vec2(8.0, 0.0), |_, _| {});
-                b = b.right_text((egui::RichText::new(right).size(11.0).weak(), gap, column, pad()));
+                let right = egui::RichText::new(right).size(11.0);
+                let right = if picked { right.color(t.text) } else { right.weak() };
+                b = b.right_text((right, gap, column, pad()));
                 // The scroll area would clip a fill wider than the row.
                 let under = ui.painter().add(egui::Shape::Noop);
                 let mut resp = row_button(ui, on, b, 0.0);
@@ -2804,9 +2902,8 @@ fn notice_brief(app: &RustGisApp, notice: &rustgis_engine::Notice) -> Option<(Op
     if !notice.error {
         return crate::diagnosticlog::plain_cause(&notice.text).map(|cause| (None, cause));
     }
-    let title = notice
-        .command()
-        .map(|id| app.session.registry.get(id).map_or_else(|| id.to_string(), |spec| crate::i18n::t_raw(spec.label).to_string()));
+    // A tool's run is named by its tool, not the command that ran it.
+    let title = notice.command().map(|id| crate::diagnosticlog::failed_name(&app.session, id, notice.failed()).to_string());
     match crate::diagnosticlog::plain_cause(&notice.text) {
         Some(cause) => Some((title, cause)),
         None => title.map(|title| (Some(title), notice_logical(notice))),
@@ -2837,11 +2934,15 @@ fn toast_new_notices(app: &mut RustGisApp, now: f64) {
             let brief = notice_brief(app, n);
             let code = brief.as_ref().and_then(|_| rustgis_engine::data::error::ErrorCode::from_message(&n.text));
             // A command's own failure says what failed, by command and layer, over its cause.
-            let failed = n.failed().filter(|_| !phone).cloned();
-            let heading = failed
-                .as_ref()
-                .zip(n.command())
-                .map(|(failed, command)| crate::i18n::display(&crate::diagnosticlog::failure_heading(&app.session, command, failed)));
+            let failed = n.failed().cloned();
+            // The heading leaves the file to the line under it only when that line, as shown, names it.
+            let shown = match &brief {
+                Some((_, cause)) if !phone || code.is_some() => cause.clone(),
+                _ => notice_logical(n),
+            };
+            let heading = failed.as_ref().zip(n.command()).map(|(failed, command)| {
+                crate::i18n::display(&crate::diagnosticlog::failure_heading(&app.session, command, failed, &shown))
+            });
             let (title, text, details) = match brief {
                 // The phone has no Messages pane to lead to: its toast keeps the original itself.
                 Some((title, cause)) if !phone || code.is_some() => (
@@ -2849,9 +2950,21 @@ fn toast_new_notices(app: &mut RustGisApp, now: f64) {
                     crate::i18n::display(&cause),
                     Some(if code.is_some() { n.text.clone() } else { notice_logical(n) }),
                 ),
-                _ => (None, notice_text(n), None),
+                _ => (heading, notice_text(n), None),
             };
-            Toast { text, title, code, details, details_open: false, record: n.record(), failed, error: n.error, at: now, id: 0 }
+            Toast {
+                text,
+                title,
+                code,
+                details,
+                details_open: false,
+                record: n.record(),
+                failed,
+                unzoned: n.unzoned().map(|(layer, field)| (layer, field.to_string())),
+                error: n.error,
+                at: now,
+                id: 0,
+            }
         })
         .collect();
     for mut toast in new {
@@ -2924,7 +3037,9 @@ fn toast_brief(ui: &mut Ui, toast: &Toast, fix: Option<&crate::diagnosticlog::Fi
                 toast_label(ui, "toast_text", &toast.text, egui::FontId::proportional(12.0), |ui, fitted| {
                     ui.add(egui::Label::new(egui::RichText::new(fitted).size(12.0)).wrap().selectable(true))
                 });
-                return ToastClicks { show: toast.error && show_in_messages(ui, toast), fix: false };
+                // Only the notice that date-times were taken as UTC has a button without details.
+                let fix = fix.filter(|_| toast.unzoned.is_some()).is_some_and(|fix| crate::diagnosticlog::fix_button(ui, fix, None));
+                return ToastClicks { show: toast.error && show_in_messages(ui, toast), fix };
             };
             let tooltip_font = egui::TextStyle::Body.resolve(ui.style());
             let hover = crate::i18n::fit_display_to(ui, details, ui.spacing().tooltip_width, &tooltip_font);
@@ -2936,7 +3051,7 @@ fn toast_brief(ui: &mut Ui, toast: &Toast, fix: Option<&crate::diagnosticlog::Fi
                 // Each kept whole: one that doesn't fit beside the one before moves to the next line,
                 // rather than breaking in two or widening the toast over the pane beside the map.
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                let fix = fix.is_some_and(|fix| crate::diagnosticlog::fix_button(ui, fix));
+                let fix = fix.is_some_and(|fix| crate::diagnosticlog::fix_button(ui, fix, None));
                 let show = show_in_messages(ui, toast);
                 // History keeps the start of a message this long; the toast still has all of it.
                 if details.len() > rustgis_engine::data::diagnostics::MAX_MESSAGE_BYTES
@@ -2969,9 +3084,10 @@ fn toast_mark(ui: &mut Ui, toast: &Toast, t: &Tokens) {
     ui.painter().circle_filled(r.center(), 6.0, if toast.error { t.red } else { t.green });
 }
 
-/// The phone's toast, which has no Messages pane to lead to: the cause, with the original under
-/// **Technical details**. Returns whether those are open.
-fn toast_with_details(ui: &mut Ui, toast: &Toast, t: &Tokens) -> bool {
+/// The phone's toast, which has no Messages pane to lead to: what failed, the cause, what a failed
+/// command left and its fix (as tall as a finger), with the original under **Technical details**.
+/// Returns whether those are open, and whether the fix was clicked.
+fn toast_with_details(ui: &mut Ui, toast: &Toast, fix: Option<&crate::diagnosticlog::Fix>, t: &Tokens) -> (bool, bool) {
     if let Some(code) = toast.code {
         let (kind, color) = if toast.error { (tl!("Error"), t.red) } else { (tl!("Warning"), t.amber) };
         ui.horizontal_wrapped(|ui| {
@@ -2981,25 +3097,37 @@ fn toast_with_details(ui: &mut Ui, toast: &Toast, t: &Tokens) -> bool {
     }
     ui.horizontal(|ui| {
         toast_mark(ui, toast, t);
-        toast_label(ui, "toast_text", &toast.text, egui::FontId::proportional(12.0), |ui, fitted| {
-            ui.add(egui::Label::new(egui::RichText::new(fitted).size(12.0)).wrap().selectable(true))
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if let Some(title) = &toast.title {
+                toast_two_row_label(ui, "toast_title", title, 12.5, t.text);
+            }
+            toast_label(ui, "toast_text", &toast.text, egui::FontId::proportional(12.0), |ui, fitted| {
+                ui.add(egui::Label::new(egui::RichText::new(fitted).size(12.0)).wrap().selectable(true))
+            });
+            if let Some(outcome) = toast.failed.as_ref().and_then(|failed| crate::diagnosticlog::outcome_line(failed.outcome)) {
+                ui.label(egui::RichText::new(outcome).size(11.5).color(t.text_dim));
+            }
         });
     });
-    let Some(details) = &toast.details else { return false };
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = 48.0;
-        let shown = egui::CollapsingHeader::new(tl!("Technical details")).show(ui, |ui| {
-            if ui.button(tl!("Copy diagnostics")).clicked() {
-                ui.ctx().copy_text(details.clone());
-            }
-            let small = egui::TextStyle::Small.resolve(ui.style());
-            crate::i18n::paragraph(ui, "Only the three newest expanded messages stay available.", small, t.text_dim);
-            let body = egui::TextStyle::Body.resolve(ui.style());
-            toast_label(ui, "toast_details", details, body, |ui, fitted| ui.add(egui::Label::new(fitted).wrap().selectable(true)));
-        });
-        shown.body_returned.is_some()
-    })
-    .inner
+    let fixed = fix.is_some_and(|fix| crate::diagnosticlog::fix_button(ui, fix, Some(48.0)));
+    let Some(details) = &toast.details else { return (false, fixed) };
+    let open = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = 48.0;
+            let shown = egui::CollapsingHeader::new(tl!("Technical details")).show(ui, |ui| {
+                if ui.button(tl!("Copy diagnostics")).clicked() {
+                    ui.ctx().copy_text(details.clone());
+                }
+                let small = egui::TextStyle::Small.resolve(ui.style());
+                crate::i18n::paragraph(ui, "Only the three newest expanded messages stay available.", small, t.text_dim);
+                let body = egui::TextStyle::Body.resolve(ui.style());
+                toast_label(ui, "toast_details", details, body, |ui, fitted| ui.add(egui::Label::new(fitted).wrap().selectable(true)));
+            });
+            shown.body_returned.is_some()
+        })
+        .inner;
+    (open, fixed)
 }
 
 /// Toasts for recent notices (errors stay longer, and any stays while the pointer is on it, so
@@ -3029,11 +3157,18 @@ pub fn notices(app: &mut RustGisApp, ctx: &egui::Context) {
     let left = map.map_or(screen.min.x, |map| map.min.x);
     let width = 340.0_f32.min((right - left - 40.0).max(200.0));
     let mut y = over_map.or(map.map(|map| map.max.y + 8.0)).unwrap_or(screen.max.y).max(screen.min.y + 84.0) - 40.0;
+    // Over everything, but under a menu while one is open, whose rows they would cover (#5555):
+    // then right over the modal dialog the menu is in, or else over the windows.
+    let menu_open = egui::Popup::is_any_open(ctx);
+    let modal = ctx.memory(|m| m.top_modal_layer()).filter(|_| menu_open);
+    let order = if menu_open { modal.map_or(egui::Order::Middle, |modal| modal.order) } else { egui::Order::Tooltip };
     let mut show_record = None;
     let mut fixed = None;
     for (i, toast) in app.map.toasts.iter_mut().rev().take(KEPT_OPEN).enumerate() {
         // Looked for as it is drawn: it shows only while it still applies.
         let fix = toast.failed.as_ref().and_then(|failed| crate::diagnosticlog::fix(&app.session, toast.code, failed));
+        let zone = || toast.unzoned.as_ref().and_then(|(layer, field)| crate::diagnosticlog::zone_fix(&app.session, *layer, field));
+        let fix = fix.or_else(zone);
         // Keyed by the notice, not the slot, so a selection stays with its text as toasts come and go.
         let id = egui::Id::unique(("toast", toast.id));
         // Its height when last drawn (a one-line toast's before it is measured): an older one that
@@ -3047,7 +3182,9 @@ pub fn notices(app: &mut RustGisApp, ctx: &egui::Context) {
             .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(pos2(right - width - 24.0, y))
             .constrain_to(egui::Rect::from_min_max(screen.min, pos2(screen.max.x, y)))
-            .order(egui::Order::Tooltip)
+            .order(order)
+            // egui takes the change of order for a new area: faded in, it would blink with each menu.
+            .fade_in(false)
             .show(ctx, |ui| {
                 // A bottom-anchored area's previous size must not cap an expanding disclosure.
                 ui.set_max_height((y - screen.min.y).max(48.0));
@@ -3072,11 +3209,24 @@ pub fn notices(app: &mut RustGisApp, ctx: &egui::Context) {
                                         fixed = fix.clone().map(|fix| (toast.id, fix));
                                     }
                                 } else {
-                                    details_open = toast_with_details(ui, toast, &t);
+                                    // The phone has no attribute table or Layer Properties pane to open.
+                                    let fix = fix.as_ref().filter(|fix| !matches!(fix.command, "table.open" | "ui.pane.layerProperties"));
+                                    let (open, clicked) = toast_with_details(ui, toast, fix, &t);
+                                    details_open = open;
+                                    if clicked {
+                                        fixed = fix.cloned().map(|fix| (toast.id, fix));
+                                    }
                                 }
                             });
                     });
             });
+        // In each frame, as a dialog clicked meanwhile is raised.
+        let layer = shown.response.layer_id;
+        match modal {
+            Some(modal) => ctx.set_sublayer(modal, layer),
+            None if menu_open => ctx.move_to_top(layer),
+            None => {}
+        }
         // Closing starts a fresh lifetime, independently of hovering and animation.
         if toast.details_open || details_open || shown.response.contains_pointer() {
             toast.at = now;
@@ -3098,6 +3248,10 @@ pub fn notices(app: &mut RustGisApp, ctx: &egui::Context) {
     // Done with once its fix runs; a failure of the fix is said as any command's is.
     if let Some((id, fix)) = fixed {
         app.map.toasts.retain(|toast| toast.id != id);
+        // The Project page would cover the pane.
+        if fix.command == "ui.pane.layerProperties" {
+            app.ui.backstage = false;
+        }
         let _ = app.run(fix.command, fix.params);
     }
 }
@@ -3233,6 +3387,45 @@ mod tests {
             h.run();
             assert!(h.state().ui.command_search.is_none(), "{keys:?}: Enter closes the palette");
             assert_eq!(h.state().ui.right, Some(pane), "{keys:?}");
+        }
+    }
+
+    /// #5529: the grey location, shortcut and number key on the highlighted row are hard to read
+    /// on the selection's bar.
+    #[test]
+    fn command_searchs_highlighted_row_is_in_the_normal_colour() {
+        use egui_kittest::kittest::Queryable;
+        for dark in [false, true] {
+            let mut app = RustGisApp::with_sample();
+            app.session.run("layer.select", &json!({"layer": "Cities"})).unwrap();
+            app.run("ui.theme", json!({"dark": dark})).unwrap();
+            app.ui.command_search = Some("ui.pane.la".into());
+            let mut h = egui_kittest::Harness::builder().with_size(vec2(800.0, 600.0)).build_ui_state(
+                |ui, app: &mut RustGisApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    command_search(app, &ctx);
+                },
+                app,
+            );
+            h.run();
+            let t = Tokens::get(&h.ctx);
+            let visuals = h.ctx.global_style().visuals.clone();
+            assert_eq!((t.dark, visuals.dark_mode), (dark, dark));
+            // The location and number key of the row the `n`th number key runs.
+            let inks = |n: usize| {
+                let number = h.ctx.format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, NUMBER_KEYS[n]));
+                let all = crate::widgets::text_inks(h.output(), egui::Rect::EVERYTHING);
+                assert!(all.iter().any(|(s, _)| *s == number), "{all:?}");
+                let row = h.get_by_label_contains(["Labeling", "Layer Properties"][n]).rect();
+                let row = crate::widgets::text_inks(h.output(), row);
+                // After the label: the location (with its shortcut), then the number key.
+                assert_eq!(row.len(), 3, "{row:?}");
+                assert_eq!(row[2].0, number);
+                [row[1].1, row[2].1]
+            };
+            assert_eq!(inks(1), [visuals.weak_text_color(), t.text_dim], "not highlighted, dark: {dark}");
+            assert_eq!(inks(0), [t.text, t.text], "highlighted, dark: {dark}");
         }
     }
 
@@ -3415,6 +3608,89 @@ mod tests {
         assert_eq!(crate::diagnosticlog::fix(&app.session, uncoded.code, failed), None);
     }
 
+    /// A tool's failure is named by its tool, in the toast's heading and in the status bar's line;
+    /// a few common commands say a verb of their own, and Add Data names the file it was given,
+    /// unless the cause under the heading already does.
+    #[test]
+    fn a_failure_heading_names_the_tool_or_says_its_own_verb() {
+        let mut app = RustGisApp::with_sample();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("parcels.geojson");
+        let unreadable = dir.path().join("roads.geojson");
+        std::fs::write(&unreadable, "not geojson").unwrap();
+        app.run("gp.run", json!({"tool": "buffer", "params": {"input": "Cities", "distance": "x"}})).unwrap_err();
+        app.run("layer.addData", json!({"path": missing})).unwrap_err();
+        app.run("layer.addData", json!({"path": unreadable})).unwrap_err();
+        app.run("project.open", json!({"path": dir.path().join("site.rgis")})).unwrap_err();
+        toast_new_notices(&mut app, 0.0);
+        let errors: Vec<_> = app.map.toasts.iter().filter(|toast| toast.error).collect();
+        let titles: Vec<_> = errors.iter().map(|toast| toast.title.as_deref()).collect();
+        // Each cause here names its file ("Couldn't find parcels.geojson."), so the heading doesn't.
+        assert_eq!(
+            titles,
+            [
+                Some("Couldn't run Buffer on Cities."),
+                Some("Couldn't add data."),
+                Some("Couldn't add data."),
+                Some("Couldn't open the project.")
+            ]
+        );
+        // A cause that doesn't name the file leaves it to the heading.
+        let roads = errors.get(2).and_then(|toast| toast.failed.as_ref()).unwrap();
+        assert_eq!(roads.file.as_deref(), Some("roads.geojson"));
+        let heading = crate::diagnosticlog::failure_heading(&app.session, "layer.addData", roads, "expected ident at line 1");
+        assert_eq!(heading, "Couldn't add roads.geojson.");
+        // Another file whose name holds this one's doesn't name it.
+        let heading = crate::diagnosticlog::failure_heading(&app.session, "layer.addData", roads, "Couldn't find old_roads.geojson.");
+        assert_eq!(heading, "Couldn't add roads.geojson.");
+        let heading = crate::diagnosticlog::failure_heading(&app.session, "layer.addData", roads, "Couldn't find roads.geojson.bak");
+        assert_eq!(heading, "Couldn't add roads.geojson.");
+        let tool = app.session.notices.iter().find(|notice| notice.command() == Some("gp.run")).unwrap();
+        assert_eq!(notice_brief(&app, tool).and_then(|(title, _)| title).as_deref(), Some("Buffer"));
+    }
+
+    /// A tool run on its thread that fails as it lands says its tool and the layer it was run on,
+    /// not "Finish Tool Run", and that nothing was changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_background_tool_failure_names_its_tool() {
+        use rustgis_engine::data::cmd_error::Outcome;
+        let mut app = RustGisApp::with_sample();
+        let run = rustgis_engine::cmd::gp::tool_start(&mut app.session, "buffer", &json!({"input": "Cities", "distance": 10})).unwrap();
+        let id = run.id;
+        // Stopped on its thread, so its result is an error that lands as gp.finish.
+        let control = rustgis_engine::analysis::control::Control::stoppable();
+        control.cancel();
+        let done = run.run(&control);
+        rustgis_engine::cmd::gp::tool_complete(&mut app.session, id, done).unwrap();
+        app.finish_gp(id, None).unwrap_err();
+        toast_new_notices(&mut app, 0.0);
+        let toast = app.map.toasts.iter().find(|toast| toast.error).unwrap();
+        assert_eq!(toast.title.as_deref(), Some("Couldn't run Buffer on Cities."));
+        assert_eq!(toast.failed.as_ref().map(|failed| failed.outcome), Some(Outcome::Unchanged));
+        // Messages › History heads its run with the tool and its input too, not "Finish Tool Run".
+        let record = app.session.diagnostics.records().into_iter().find(|record| Some(record.id) == toast.record).unwrap();
+        let run = record.run.unwrap();
+        assert_eq!((run.command.as_str(), run.tool.as_deref(), run.target.as_deref()), ("gp.finish", Some("Buffer"), Some("Cities")));
+    }
+
+    /// The phone's toast says what failed, what it left and its fix, as the desktop's does.
+    #[test]
+    fn the_phones_failure_toast_says_what_failed_and_offers_its_fix() {
+        fn noop(_: &mut RustGisApp, _: &mut egui::Ui) {}
+        let mut app = RustGisApp::with_sample();
+        app.chrome = Some(noop);
+        app.run("edit.enable", json!({"on": false})).unwrap();
+        app.run("edit.addPoint", json!({"layer": "Cities", "x": 0, "y": 0})).unwrap_err();
+        toast_new_notices(&mut app, 0.0);
+        let toast = app.map.toasts.iter().find(|toast| toast.error).unwrap();
+        assert_eq!(toast.title.as_deref(), Some("Couldn't run Create Point by Coordinates on Cities."));
+        let failed = toast.failed.as_ref().unwrap();
+        assert_eq!(crate::diagnosticlog::outcome_line(failed.outcome), Some("Nothing was changed."));
+        let fix = crate::diagnosticlog::fix(&app.session, toast.code, failed);
+        assert_eq!(fix.map(|fix| fix.command), Some("edit.enable"));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn background_failure(
         app: RustGisApp,
@@ -3463,7 +3739,7 @@ mod tests {
         app.reads_off_frame = true;
         let mark = app.session.notice_mark();
         app.run("project.save", json!({})).unwrap_err();
-        background_failure(app, mark, "project.save", "Couldn't run Save Project.", Outcome::Unchanged, Some(("ui.saveAs", Value::Null)));
+        background_failure(app, mark, "project.save", "Couldn't save the project.", Outcome::Unchanged, Some(("ui.saveAs", Value::Null)));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3473,7 +3749,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("no-folder").join("out.geojson");
         let standing = |app: &RustGisApp| (app.session.revision, app.session.undo_depth(), app.session.map().instance_id());
-        for (remove, title) in [(false, "Couldn't run Export Features on Cities."), (true, "Couldn't run Export Features.")] {
+        for (remove, title) in [(false, "Couldn't export Cities."), (true, "Couldn't run Export Features.")] {
             let mut app = RustGisApp::with_sample();
             app.reads_off_frame = true;
             let mark = app.session.notice_mark();
@@ -3488,6 +3764,51 @@ mod tests {
             let failed = app.map.toasts.iter().find_map(|toast| toast.failed.as_ref()).unwrap();
             assert_eq!(crate::diagnosticlog::outcome_line(failed.outcome), Some("The project wasn't changed."));
         }
+    }
+
+    /// The notice that date-times were saved as UTC has Set Time Zone…, which opens the layer's
+    /// Time tab; it goes once the field has a zone, the layer is gone, and on the phone.
+    #[test]
+    fn a_notice_of_date_times_taken_as_utc_sets_a_time_zone() {
+        use egui_kittest::kittest::Queryable;
+        use rustgis_engine::data::{Dataset, Field, FieldType, GeometryType, Zone};
+        let mut app = RustGisApp::with_sample();
+        let layer =
+            app.session.map_mut().add_dataset(Dataset::new("Log", GeometryType::Point, vec![Field::new("seen", FieldType::DateTime)]));
+        let instance = app.session.map().layer(layer).unwrap().instance_id();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(1000.0, 700.0))
+            .build_ui_state(|ui, app: &mut RustGisApp| super::notices(app, ui.ctx()), app);
+        h.run();
+        let say = |h: &mut egui_kittest::Harness<'static, RustGisApp>| {
+            h.state_mut().map.toasts.clear();
+            h.state_mut().session.notify("date-times taken as UTC", false);
+            h.run_steps(1);
+            h.state_mut().map.toasts.last_mut().unwrap().unzoned = Some((instance, "seen".into()));
+            h.run_steps(2);
+        };
+        say(&mut h);
+        h.state_mut().ui.backstage = true;
+        h.get_by_label("Set Time Zone…").click();
+        h.run_steps(2);
+        assert!(!h.state().ui.backstage, "the Project page doesn't cover it");
+        assert_eq!(h.state().ui.right, Some(crate::RightPane::LayerProperties));
+        assert_eq!(h.state().session.active_layer, Some(layer));
+
+        h.state_mut().chrome = Some(|_, _| {});
+        say(&mut h);
+        h.get_by_label("date-times taken as UTC");
+        assert!(h.query_by_label("Set Time Zone…").is_none(), "the phone has no such pane");
+        h.state_mut().chrome = None;
+        h.state_mut().session.map_mut().layer_mut(layer).unwrap().dataset.fields[0].zone = Zone::find("Asia/Tokyo");
+        say(&mut h);
+        assert!(h.query_by_label("Set Time Zone…").is_none(), "one is set");
+        h.state_mut().session.map_mut().layer_mut(layer).unwrap().dataset.fields[0].zone = None;
+        say(&mut h);
+        h.get_by_label("Set Time Zone…");
+        h.state_mut().run("layer.remove", json!({"layer": layer})).unwrap();
+        say(&mut h);
+        assert!(h.query_by_label("Set Time Zone…").is_none(), "the layer is gone");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3667,6 +3988,131 @@ mod tests {
         assert!(h.state().map.toasts.is_empty(), "collapsed details expire normally");
     }
 
+    /// A notice is under an open menu, so every row can be read and clicked, whether it came before
+    /// the menu, in the same frame or after it; with the menu closed it is on top again (#5555).
+    #[test]
+    fn a_notice_is_under_an_open_menu() {
+        use egui_kittest::kittest::Queryable;
+        for when in ["before", "with", "after"] {
+            let mut app = RustGisApp::with_sample();
+            app.session.table_layer = app.session.map().layer_by_name("Cities").map(|l| l.id);
+            let mut h = egui_kittest::Harness::builder().with_step_dt(0.25).with_size(vec2(1250.0, 878.0)).build_ui_state(
+                |ui, app: &mut RustGisApp| {
+                    app.logic(&ui.ctx().clone());
+                    app.ui(ui);
+                },
+                app,
+            );
+            h.run_steps(6);
+            let notify = |h: &mut egui_kittest::Harness<'_, RustGisApp>| h.state_mut().session.notify("The value is refused", true);
+            if when == "before" {
+                notify(&mut h);
+                h.run_steps(3);
+            }
+            let pos = h.get_by_label("worldcity").rect().center();
+            if when == "with" {
+                notify(&mut h);
+            }
+            // In one frame, as a tap comes, so that the notice and the menu can first show together.
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            h.input_mut().events.extend([egui::Event::PointerMoved(pos), button(true), button(false)]);
+            h.step();
+            if when == "after" {
+                notify(&mut h);
+            }
+            h.run_steps(3);
+            let row = h.get_by_label("Show All Columns").rect();
+            let notice = egui::Id::unique(("toast", h.state().map.toasts.last().unwrap().id));
+            let both = row.intersect(h.ctx.memory(|m| m.area_rect(notice)).unwrap());
+            assert!(both.is_positive(), "{when}: the notice and the menu's row are in one place");
+            let on_top = |h: &egui_kittest::Harness<'_, RustGisApp>| h.ctx.layer_id_at(both.center()).unwrap().id;
+            assert_ne!(on_top(&h), notice, "{when}: the menu's row is on top");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(2);
+            assert!(h.query_by_label("Show All Columns").is_none(), "{when}: the menu closed");
+            assert_eq!(on_top(&h), notice, "{when}: the notice is on top again");
+        }
+    }
+
+    /// A notice stays over a dialog while a menu of the dialog is open, also when the dialog is
+    /// clicked, which raises it.
+    #[test]
+    fn a_notice_is_over_a_dialog_whose_menu_is_open() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut app = RustGisApp::with_sample();
+        app.run("ui.dialog", serde_json::json!({"name": "selectByAttributes"})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_step_dt(0.25).with_size(vec2(1000.0, 700.0)).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::ComboBox, "Selection Type").click();
+        h.run_steps(2);
+        h.state_mut().session.notify("The value is refused", true);
+        h.run_steps(3);
+        let pos = h.get_by_label("Input Rows").rect().center();
+        let dialog = h.ctx.layer_id_at(pos).unwrap();
+        let notice = egui::Id::unique(("toast", h.state().map.toasts.last().unwrap().id));
+        let notice = egui::LayerId::new(dialog.order, notice);
+        let layers = |h: &egui_kittest::Harness<'_, RustGisApp>| -> Vec<_> {
+            h.ctx.memory(|m| m.layer_ids().filter(|l| [dialog, notice].contains(l)).collect())
+        };
+        assert_eq!(layers(&h), [dialog, notice], "back to front, the menu open");
+        // Pressed and held: the menu closes only when the button is let go.
+        let modifiers = Default::default();
+        let press = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers };
+        h.input_mut().events.extend([egui::Event::PointerMoved(pos), press]);
+        h.run_steps(2);
+        assert!(egui::Popup::is_any_open(&h.ctx), "the menu is still open");
+        assert_eq!(layers(&h), [dialog, notice], "back to front, the dialog clicked");
+    }
+
+    /// While a menu is open in a modal dialog, a notice is over the dialog and under the menu.
+    #[test]
+    fn a_notice_is_between_a_modal_dialog_and_its_menu() {
+        use egui_kittest::kittest::Queryable;
+        for before in [true, false] {
+            let mut app = RustGisApp::with_sample();
+            app.ui.command_search = Some("ui.theme".into());
+            let mut h = egui_kittest::Harness::builder().with_step_dt(0.25).with_size(vec2(1000.0, 700.0)).build_ui_state(
+                |ui, app: &mut RustGisApp| {
+                    app.logic(&ui.ctx().clone());
+                    app.ui(ui);
+                },
+                app,
+            );
+            h.run_steps(3);
+            if before {
+                h.state_mut().session.notify("The value is refused", true);
+                h.run_steps(2);
+            }
+            let dialog = h.ctx.memory(|m| m.area_rect(m.top_modal_layer().unwrap().id)).unwrap();
+            h.get_all_by_label_contains("Theme").find(|n| dialog.contains_rect(n.rect())).unwrap().click_secondary();
+            h.run_steps(2);
+            if !before {
+                h.state_mut().session.notify("The value is refused", true);
+                h.run_steps(3);
+            }
+            assert!(egui::Popup::is_any_open(&h.ctx), "the menu is open");
+            let row = h.get_all_by_label("Keyboard Shortcuts").last().unwrap().rect().center();
+            let menu = h.ctx.layer_id_at(row).unwrap();
+            let modal = h.ctx.memory(|m| m.top_modal_layer()).unwrap();
+            let notice = egui::Id::unique(("toast", h.state().map.toasts.last().unwrap().id));
+            let notice = egui::LayerId::new(modal.order, notice);
+            let layers: Vec<_> = h.ctx.memory(|m| m.layer_ids().filter(|l| [modal, notice, menu].contains(l)).collect());
+            assert_eq!(layers, [modal, notice, menu], "back to front, the notice before the menu: {before}");
+        }
+    }
+
     #[test]
     fn coded_error_toasts_show_the_primary_and_open_full_messages() {
         use egui_kittest::kittest::Queryable;
@@ -3727,6 +4173,338 @@ mod tests {
         h.get_by_label("Warning");
         h.get_by_label("[error.permission-denied]");
         h.get_by_label(primary);
+    }
+
+    /// Escape leaves the Project page as its Back arrow does, and the tool in use stays (#5307); the
+    /// next Escape is the map's again.
+    #[test]
+    fn escape_leaves_the_project_page() {
+        let mut app = RustGisApp::with_sample();
+        app.run("tool.set", json!({"tool": "select"})).unwrap();
+        let select = app.session.tool;
+        app.ui.backstage = true;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1280.0, 720.0)).with_max_steps(12).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(2);
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(!h.state().ui.backstage, "the Project page is still open");
+        assert_eq!(h.state().session.tool, select, "the same Escape changed the tool");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert_ne!(h.state().session.tool, select, "Escape no longer leaves the tool");
+
+        // A dialog that isn't modal, open over the page: Escape doesn't take the page from behind it.
+        for dialog in ["createPointXY", "goToXY"] {
+            h.state_mut().ui.backstage = true;
+            h.state_mut().dialogs.open = Some(dialog);
+            h.run_steps(2);
+            h.key_press(Key::Escape);
+            h.run_steps(2);
+            assert!(h.state().ui.backstage, "Escape closed the page behind {dialog}");
+            assert_eq!(h.state().dialogs.open, None, "{dialog}");
+            h.state_mut().dialogs.open = None;
+        }
+
+        // Escape held down since before the page opened: its repeats leave the page open.
+        h.state_mut().ui.backstage = false;
+        h.key_down(Key::Escape);
+        h.run_steps(2);
+        h.state_mut().ui.backstage = true;
+        h.key_down(Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().ui.backstage, "a held Escape closed the page");
+        h.key_up(Key::Escape);
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(!h.state().ui.backstage, "a new press leaves the page");
+    }
+
+    /// The whole app as its window runs it, without a right pane.
+    fn whole_app(mut app: RustGisApp) -> egui_kittest::Harness<'static, RustGisApp> {
+        app.ui.right_open.clear();
+        app.ui.right = None;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 900.0)).with_max_steps(64).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(6);
+        h
+    }
+
+    /// Escape in a Rename dialog cancels it, and goes no further: the tool in use and a sketch on
+    /// the map stay (#5376). The next Escape is the map's again.
+    #[test]
+    fn escape_cancels_a_rename_dialog() {
+        use egui_kittest::kittest::Queryable;
+        for which in crate::dialogs::RENAMES {
+            // With a name typed, as it opened, and from its Cancel button.
+            for (typed, on_button) in [(true, false), (false, false), (false, true)] {
+                let mut app = RustGisApp::with_sample();
+                app.run("layer.select", json!({"layer": "Cities"})).unwrap();
+                app.run("tool.set", json!({"tool": "select"})).unwrap();
+                let select = app.session.tool;
+                let old = crate::dialogs::open_rename_for_tests(&mut app, which);
+                let mut h = whole_app(app);
+                if typed {
+                    h.event(egui::Event::Text("Towns".into()));
+                    h.run_steps(2);
+                }
+                if on_button {
+                    h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").focus();
+                    h.run_steps(2);
+                    assert!(h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").is_focused());
+                }
+                h.key_press(Key::Escape);
+                h.run_steps(2);
+                assert_eq!(h.state().dialogs.open, None, "{which}, typed {typed}, on the button {on_button}: Escape cancels");
+                assert_eq!(crate::dialogs::renamed_for_tests(h.state(), which), old, "{which}, typed {typed}");
+                assert_eq!(h.state().session.tool, select, "{which}, typed {typed}: the same Escape changed the tool");
+                h.key_press(Key::Escape);
+                h.run_steps(2);
+                assert_eq!(h.state().session.tool.code(), "explore", "{which}, typed {typed}: the next Escape is the map's");
+            }
+        }
+
+        // Beside a measurement being drawn. Out of the box, Escape is the map's.
+        for in_box in [true, false] {
+            let mut app = RustGisApp::with_sample();
+            app.run("layer.select", json!({"layer": "Cities"})).unwrap();
+            app.run("tool.set", json!({"tool": "measure"})).unwrap();
+            let mut h = whole_app(app);
+            for x in 0..2 {
+                h.state_mut().map.add_sketch_point_for_tests(rustgis_engine::geom::Coord::new(f64::from(x), 0.0));
+            }
+            h.state_mut().run("ui.dialog", json!({"name": "renameLayer"})).unwrap();
+            h.run_steps(4);
+            if !in_box {
+                h.ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+                h.run_steps(2);
+            }
+            h.key_press(Key::Escape);
+            h.run_steps(2);
+            let left = (h.state().dialogs.open, h.state().map.sketch_len());
+            assert_eq!(left, if in_box { (None, 2) } else { (Some("renameLayer"), 0) }, "in the box {in_box}");
+        }
+    }
+
+    /// With nothing focused, as a dialog opens or once the map is clicked, Escape still cancels it,
+    /// and the tool stays (#5376). Just out of the Layers pane's search box, it is still the box's.
+    #[test]
+    fn escape_cancels_a_dialog_with_nothing_focused() {
+        use egui_kittest::kittest::Queryable;
+        let drop_focus = |h: &egui_kittest::Harness<'static, RustGisApp>| {
+            h.ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        };
+        for which in ["goToXY", "selectByAttributes", "exportLayer", "addUrl", "renameLayer"] {
+            let mut app = RustGisApp::with_sample();
+            app.run("layer.select", json!({"layer": "Cities"})).unwrap();
+            app.run("tool.set", json!({"tool": "select"})).unwrap();
+            let select = app.session.tool;
+            let mut h = whole_app(app);
+            h.state_mut().run("ui.dialog", json!({"name": which})).unwrap();
+            h.run_steps(4);
+            drop_focus(&h);
+            h.run_steps(2);
+            assert_eq!(h.state().dialogs.open, Some(which));
+            h.key_press(Key::Escape);
+            h.run_steps(2);
+            assert_eq!(h.state().dialogs.open, None, "{which}: Escape cancels");
+            assert_eq!(h.state().session.tool, select, "{which}: the same Escape changed the tool");
+        }
+
+        let mut h = whole_app(RustGisApp::with_sample());
+        h.state_mut().run("ui.dialog", json!({"name": "goToXY"})).unwrap();
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search the map").focus();
+        h.run_steps(2);
+        drop_focus(&h);
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert_eq!(h.state().dialogs.open, Some("goToXY"), "the search box's Escape");
+    }
+
+    /// An expression box's suggestions and signature, and a frame being drawn on a layout, take
+    /// Escape before the dialog does (#5376).
+    #[test]
+    fn escape_is_taken_before_the_dialog_by_what_is_open_or_drawn() {
+        for typed in ["roun", "round("] {
+            let mut app = RustGisApp::with_sample();
+            app.run("layer.select", json!({"layer": "Cities"})).unwrap();
+            app.run("ui.dialog", json!({"name": "calculateField"})).unwrap();
+            let mut h = whole_app(app);
+            h.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("cf_expression")));
+            h.run_steps(2);
+            h.event(egui::Event::Text(typed.into()));
+            h.run_steps(3);
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+            assert_eq!(h.state().dialogs.open, Some("calculateField"), "{typed}: the list's or signature's Escape");
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+            assert_eq!(h.state().dialogs.open, None, "{typed}: the next one cancels");
+        }
+
+        let mut app = RustGisApp::with_sample();
+        app.run("layout.new", json!({"name": "Sheet"})).unwrap();
+        let mut h = whole_app(app);
+        h.state_mut().run("ui.dialog", json!({"name": "goToXY"})).unwrap();
+        h.run_steps(4);
+        // Out of the dialog's box, which takes the Escape while it has the focus.
+        h.ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        h.run_steps(2);
+        h.state_mut().layout.tool = Some("polygon");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert_eq!((h.state().dialogs.open, h.state().layout.tool), (Some("goToXY"), None), "the frame's Escape");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert_eq!(h.state().dialogs.open, None);
+    }
+
+    /// Enter in the same frame as the Escape that cancels a dialog doesn't submit it (#5376).
+    #[test]
+    fn an_enter_beside_the_escape_that_cancels_a_dialog_does_not_submit_it() {
+        let mut app = RustGisApp::with_sample();
+        app.run("layer.select", json!({"layer": "Cities"})).unwrap();
+        let old = crate::dialogs::open_rename_for_tests(&mut app, "renameLayer");
+        let mut h = whole_app(app);
+        h.event(egui::Event::Text("Towns".into()));
+        h.run_steps(2);
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        h.input_mut().events.extend([key(Key::Enter), key(Key::Escape)]);
+        h.run_steps(3);
+        assert_eq!(h.state().dialogs.open, None);
+        assert_eq!(crate::dialogs::renamed_for_tests(h.state(), "renameLayer"), old);
+
+        // A cancel asked of one dialog leaves another that has taken its place.
+        h.state_mut().run("ui.dialog", json!({"name": "goToXY"})).unwrap();
+        h.state_mut().dialogs.cancel = Some("renameLayer");
+        h.run_steps(3);
+        assert_eq!(h.state().dialogs.open, Some("goToXY"));
+    }
+
+    /// Escape with a Rename dialog open is still a table cell's while one is being edited, held down
+    /// too, and still cancels a graphic being dragged on the map.
+    #[test]
+    fn escape_beside_a_rename_dialog_is_the_cells_or_the_drags() {
+        use egui_kittest::kittest::Queryable;
+        use rustgis_engine::data::{Dataset, Field, FieldType, Geometry, GeometryType, Value as V};
+        use rustgis_engine::geom::Coord;
+        type App = egui_kittest::Harness<'static, RustGisApp>;
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut app = RustGisApp::with_sample();
+        let mut ds = Dataset::new("Places", GeometryType::Point, vec![Field::new("Name", FieldType::Text)]);
+        ds.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![V::Text("Alpha".into())]);
+        let id = app.session.map_mut().add_dataset(ds);
+        app.run("layer.select", json!({"layer": id})).unwrap();
+        app.session.table_layer = Some(id);
+        app.run("edit.enable", json!({"on": true})).unwrap();
+        let mut h = whole_app(app);
+        for held in [false, true] {
+            h.state_mut().run("ui.dialog", json!({"name": "renameLayer"})).unwrap();
+            h.run_steps(4);
+            let pos = h.get_by_label("Alpha").rect().center();
+            h.event(egui::Event::PointerMoved(pos));
+            h.step();
+            h.input_mut().events.extend([true, false, true, false].map(|pressed| button(pos, pressed)));
+            h.run_steps(3);
+            assert!(h.query_by_label("Alpha").is_none(), "the cell is being edited");
+            h.event(egui::Event::Text("Omega".into()));
+            h.run_steps(2);
+            h.key_down(Key::Escape);
+            h.run_steps(3);
+            if held {
+                h.key_down(Key::Escape);
+                h.run_steps(3);
+            }
+            h.key_up(Key::Escape);
+            h.run_steps(2);
+            assert!(h.query_by_label("Alpha").is_some(), "held {held}: the cell is left as it was");
+            assert_eq!(h.state().session.map().layer(id).unwrap().dataset.value(0, 0).to_string(), "Alpha", "held {held}");
+            assert_eq!(h.state().dialogs.open, Some("renameLayer"), "held {held}: the dialog stays open");
+        }
+
+        // A rectangle, dragged with the Select tool beside the dialog.
+        h.state_mut().session.table_layer = None;
+        h.state_mut().run("tool.set", json!({"tool": "select"})).unwrap();
+        h.run_steps(3);
+        let view = h.state().map.view_rect.unwrap().0;
+        let at = view.right_center() - vec2(120.0, 0.0);
+        let corners = [vec2(-20.0, -20.0), vec2(20.0, 20.0)].map(|d| {
+            let c = crate::mapview::screen_to_lonlat(h.state(), view, at + d).unwrap();
+            [c.x, c.y]
+        });
+        let added = h.state_mut().run("graphics.add", json!({"shape": "rectangle", "points": corners})).unwrap();
+        let (layer, row) = (added["layer"].as_u64().unwrap() as u32, added["row"].as_u64().unwrap() as usize);
+        let place = |h: &App| h.state().session.map().layer(layer).unwrap().dataset.features.geometry(row).unwrap().extent().min_x;
+        // The dialog opened before the drag, or during it (its box then has the focus). Escape in a
+        // frame of its own, in the frame the button is let go, and not pressed.
+        for (during, escape, with_release) in [(false, true, false), (true, true, false), (true, true, true), (true, false, false)] {
+            for l in &mut h.state_mut().session.map_mut().layers {
+                l.selection = if l.id == layer { vec![row] } else { Vec::new() };
+            }
+            h.state_mut().dialogs.open = None;
+            if !during {
+                h.state_mut().run("ui.dialog", json!({"name": "renameLayer"})).unwrap();
+            }
+            h.run_steps(4);
+            let before = place(&h);
+            h.event(egui::Event::PointerMoved(at));
+            h.event(button(at, true));
+            for dx in [10.0, 30.0] {
+                h.event(egui::Event::PointerMoved(at - vec2(dx, 0.0)));
+            }
+            h.run_steps(2);
+            if during {
+                h.state_mut().run("ui.dialog", json!({"name": "renameLayer"})).unwrap();
+                h.run_steps(4);
+                assert!(h.ctx.memory(|m| m.focused()).is_some(), "the box has the focus");
+            }
+            let release = button(at - vec2(30.0, 0.0), false);
+            if with_release {
+                let key =
+                    egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+                h.input_mut().events.extend([key, release]);
+                h.step();
+                h.key_up(Key::Escape);
+            } else {
+                if escape {
+                    h.key_press(Key::Escape);
+                    h.run_steps(2);
+                }
+                h.event(release);
+            }
+            h.run_steps(3);
+            assert_eq!(h.state().dialogs.open, Some("renameLayer"), "Escape was the drag's");
+            if escape {
+                assert_eq!(place(&h), before, "Escape leaves the rectangle where it was");
+                h.state_mut().run("tool.set", json!({"tool": "select"})).unwrap();
+            } else {
+                assert!(place(&h) < before, "without Escape it moves");
+            }
+        }
     }
 
     #[test]
@@ -4131,10 +4909,26 @@ mod tests {
         h.run();
         h.get_by_label("Exclude…").click();
         h.run();
+        // Another Exclude… takes the form's place: a reason typed in it is said not kept, once, and
+        // nothing is said without one.
+        let why = "Why do these need no attention? The reason is saved with the project.";
+        let layer = h.state().session.map().layer_by_name("Parcels").unwrap().instance_id();
+        let another = || crate::diagnosticlog::Excluding::new(layer, crate::diagnosticlog::ExcludeTarget::Row);
+        let lost = |h: &egui_kittest::Harness<RustGisApp>, mark| {
+            h.state().session.notices_since(mark).iter().filter(|n| n.text.starts_with("The reason typed wasn't kept")).count()
+        };
+        let mark = h.state().session.notice_mark();
+        h.state_mut().ui.resolved_attention.replace_form(Some(another()));
+        h.run();
+        assert_eq!(lost(&h, mark), 0);
+        h.get_by_role_and_label(Role::TextInput, why).type_text("Lost");
+        h.run();
+        h.state_mut().ui.resolved_attention.replace_form(Some(another()));
+        h.run();
+        assert_eq!(lost(&h, mark), 1);
         // Nothing to exclude with until a reason is given.
         assert!(h.get_by_label("Exclude these 3").accesskit_node().is_disabled());
-        h.get_by_role_and_label(Role::TextInput, "Why do these need no attention? The reason is saved with the project.")
-            .type_text("Checked on site");
+        h.get_by_role_and_label(Role::TextInput, why).type_text("Checked on site");
         h.run();
         h.get_by_label("Exclude these 3").click();
         h.run();
@@ -4149,6 +4943,13 @@ mod tests {
         h.run();
         assert!(h.query_by_label("Invalid geometry in Parcels.").is_some());
         assert!(h.query_by_label("1 needs attention").is_some());
+        // A layer holding only an entry this version can't use has nothing to list, so no heading.
+        let newer = json!([{"kind": "geometry-invalid", "scope": "region", "reason": "fine"}]);
+        let layer = h.state_mut().session.map_mut().layers.iter_mut().find(|layer| layer.name == "Parcels").unwrap();
+        layer.exclusions = serde_json::from_value(newer).unwrap();
+        assert_eq!(layer.exclusions.unused().len(), 1);
+        h.run();
+        assert!(h.query_by_label("Show excluded").is_none());
     }
 
     /// Command Search runs Export Table through its dialog, once there is a table to export.
@@ -4217,6 +5018,70 @@ mod tests {
         ] {
             assert_eq!(parse_scale(text), None, "{text}");
         }
+    }
+
+    /// From the bottom status bar, the long scale list opens upward into the available window
+    /// height, keeps its solid scroll bar beside the labels, and a click below the handle scrolls
+    /// the list without closing it (#5353, #5357).
+    #[test]
+    fn the_status_scale_list_scroll_bar_scrolls_and_keeps_open() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+        app.ui.scale_list = Some((1..=40).map(|n| f64::from(n * 1_000)).collect());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(700.0, 400.0))
+            .with_context_setup(|ctx| crate::theme::install_fonts(ctx, &[], None))
+            .build_ui_state(
+                |ui, app: &mut RustGisApp| {
+                    egui::Panel::bottom("test_status").exact_size(26.0).show(ui, |ui| {
+                        let tokens = Tokens::get(ui.ctx());
+                        ui.horizontal(|ui| readouts(app, ui, &tokens));
+                    });
+                },
+                app,
+            );
+        h.run_steps(2);
+        let opener = h.get_by_role_and_label(egui::accesskit::Role::Button, "▾").rect();
+        h.event(egui::Event::PointerMoved(opener.center()));
+        h.run();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: opener.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run();
+        }
+        // Laid out once to measure the complete menu, then scrolled by `show_menu`.
+        h.run_steps(4);
+
+        let first = h.get_by_label("1:1,000").rect();
+        let last = h.get_by_label("1:40,000").rect();
+        assert!(last.bottom() > h.ctx.content_rect().bottom(), "the long scale list needs its scroll bar");
+        let visible_height = opener.top() - first.top();
+        assert!(visible_height > 250.0, "the upward-opening menu uses the room above the bottom status bar: {visible_height}");
+
+        // The solid bar has its own gutter: this point is beside the label row, inside the popup,
+        // and low enough to be below the handle while the list is at the top.
+        let bar = pos2(first.right() + 7.0, opener.top() - 12.0);
+        assert!(bar.x > first.right() && h.ctx.content_rect().contains(bar), "the scroll bar is beside the scale label: {bar:?}");
+        h.event(egui::Event::PointerMoved(bar));
+        h.run();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: bar,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run();
+        }
+        h.run_steps(2);
+        let moved = h.get_by_label("1:1,000").rect();
+        assert!(moved.top() < first.top(), "clicking below the scroll handle scrolls the scale list: {first:?} -> {moved:?}");
+        assert!(h.query_by_label("1:40,000").is_some(), "clicking the scroll bar keeps the scale list open");
     }
 
     #[test]

@@ -1091,6 +1091,84 @@ fn georeference_lands_from_a_thread_of_its_own() {
     assert!(h.state().session.map().layer_by_name("grid georeferenced").is_some());
 }
 
+/// Apply on a scan with no coordinates fits its own layer and keeps its file and the fit, as a thread of its
+/// own lands it: no layer is added, and the layer keeps the control points it was fitted to.
+#[test]
+fn georeference_on_a_scan_fits_its_own_layer_and_keeps_the_fit() {
+    let mut h = harness();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAKUlEQVR4nA3HMQEAAAzCMN56QliFIXDLlyQ0GBaS0mJZP1JR5md0ODYO7WQL0VzUdpAAAAAASUVORK5CYII=";
+    h.state_mut().run("layer.addDataBytes", json!({"fileName":"plate.png", "data":png})).unwrap();
+    search_layer_command(&mut h, "raster.georeference");
+    h.state_mut().reads_off_frame = true;
+    h.state_mut().workflow.georef =
+        [("0", "0", "10", "50"), ("4", "0", "10.04", "50"), ("0", "4", "10", "49.96"), ("4", "4", "10.04", "49.96")]
+            .map(|(c, r, x, y)| (true, [c, r, x, y].map(String::from)))
+            .to_vec();
+    h.state_mut().workflow.transform = "Affine".into();
+    h.step();
+    let layers = h.state().session.map().layers.len();
+    h.get_by_label("Apply Control Points").click();
+    h.step();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let fitted =
+        |app: &RustGisApp| app.session.map().layer_by_name("plate").and_then(|l| l.raster.as_ref()).is_some_and(|r| r.georef.is_some());
+    while !fitted(h.state()) {
+        assert!(std::time::Instant::now() < deadline, "nothing landed: {:?} {:?}", h.state().workflow.result, h.state().workflow.error);
+        std::thread::sleep(std::time::Duration::from_millis(10)); // test-wait: polling for the worker's landing, bounded by the deadline above
+        h.step();
+    }
+    assert!(h.state().workflow.error.is_none(), "{:?}", h.state().workflow.error);
+    assert_eq!(h.state().session.map().layers.len(), layers, "no layer is added");
+    assert!(h.state().session.map().layer_by_name("plate georeferenced").is_none());
+    let raster = h.state().session.map().layer_by_name("plate").unwrap().raster.clone().unwrap();
+    assert!(raster.preview_ok("test fixture").is_some_and(|d| d.georeferenced), "the layer draws the fit");
+}
+
+/// #5468: after Apply on a scan the pane holds the fit's residuals, and Generate Result makes the definitive layer
+/// from the file while the scan layer stays fitted.
+#[test]
+fn generate_result_makes_the_definitive_layer_and_leaves_the_fitted_scan() {
+    let mut h = harness();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAKUlEQVR4nA3HMQEAAAzCMN56QliFIXDLlyQ0GBaS0mJZP1JR5md0ODYO7WQL0VzUdpAAAAAASUVORK5CYII=";
+    h.state_mut().run("layer.addDataBytes", json!({"fileName":"plate.png", "data":png})).unwrap();
+    search_layer_command(&mut h, "raster.georeference");
+    h.state_mut().reads_off_frame = true;
+    h.state_mut().workflow.georef =
+        [("0", "0", "10", "50"), ("4", "0", "10.04", "50"), ("0", "4", "10", "49.96"), ("4", "4", "10.04", "49.96")]
+            .map(|(c, r, x, y)| (true, [c, r, x, y].map(String::from)))
+            .to_vec();
+    h.state_mut().workflow.transform = "Affine".into();
+    h.step();
+    let wait = |h: &mut egui_kittest::Harness<'_, RustGisApp>, done: &dyn Fn(&RustGisApp) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done(h.state()) {
+            assert!(std::time::Instant::now() < deadline, "nothing landed: {:?} {:?}", h.state().workflow.result, h.state().workflow.error);
+            std::thread::sleep(std::time::Duration::from_millis(10)); // test-wait: polling for the worker's landing, bounded by the deadline above
+            h.step();
+        }
+    };
+    h.get_by_label("Apply Control Points").click();
+    h.step();
+    wait(&mut h, &|app| app.session.map().layer_by_name("plate").and_then(|l| l.raster.as_ref()).is_some_and(|r| r.georef.is_some()));
+    assert!(
+        h.state().workflow.result.as_ref().is_some_and(|r| r["residuals"].as_array().is_some_and(|a| a.len() == 4)),
+        "Apply answers the residuals: {:?}",
+        h.state().workflow.result
+    );
+    let layers = h.state().session.map().layers.len();
+    h.get_by_label("Generate Result").click();
+    h.step();
+    wait(&mut h, &|app| app.session.map().layer_by_name("plate georeferenced").is_some());
+    assert_eq!(h.state().session.map().layers.len(), layers + 1, "one layer is added");
+    let scan = h.state().session.map().layer_by_name("plate").unwrap().raster.clone().unwrap();
+    assert!(scan.georef.is_some(), "the scan stays fitted");
+    assert!(
+        h.state().workflow.result.as_ref().is_some_and(|r| r["residuals"].as_array().is_some_and(|a| a.len() == 4)),
+        "the residuals stay beside the points after Generate Result: {:?}",
+        h.state().workflow.result
+    );
+}
+
 /// #4714: the residuals of a fit of the 1000 points the engine takes are laid out as the rows in view are, not a
 /// row of three labels each for every point on every frame the result is shown.
 #[test]
@@ -1228,23 +1306,24 @@ fn georeference_points_are_picked_on_the_image_and_the_map() {
     assert_eq!(h.state().workflow.error.as_deref(), Some("the file is gone"));
     (raster(&mut h).data, raster(&mut h).error) = (pixels, None);
     // A layer read at every second pixel: the column and row are the file's.
-    let held = raster(&mut h).data.clone().unwrap();
-    raster(&mut h).data = Some(std::sync::Arc::new((*held).clone().read_at_step(2, (4, 4))));
+    let held = raster(&mut h).preview_ok("test fixture").cloned().unwrap();
+    raster(&mut h).data =
+        Some(rustgis_engine::data::raster::LayerPixels::new(std::sync::Arc::new((*held).clone().read_at_step(2, (4, 4)))));
     click(&mut h, 0.5, 1.75);
     click(&mut h, 10.0, 50.0);
     assert_eq!(h.state_mut().workflow.georef.pop().unwrap().1, ["1", "0.5", "10.0000000", "50.0000000"].map(String::from));
     click(&mut h, 0.5, 1.75);
     assert_eq!(pending(&h), 1);
     // A reload between the two clicks drops the image point, also onto the same grid (#5164).
-    let copy = (*raster(&mut h).data.clone().unwrap()).clone();
-    raster(&mut h).data = Some(std::sync::Arc::new(copy));
+    let copy = (*raster(&mut h).preview_ok("test fixture").cloned().unwrap()).clone();
+    raster(&mut h).data = Some(rustgis_engine::data::raster::LayerPixels::new(std::sync::Arc::new(copy)));
     h.step();
     h.step();
     assert_eq!(pending(&h), 0);
     // And onto another grid.
     click(&mut h, 0.5, 1.75);
     assert_eq!(pending(&h), 1);
-    raster(&mut h).data = Some(held);
+    raster(&mut h).data = Some(rustgis_engine::data::raster::LayerPixels::new(held));
     h.step();
     h.step();
     assert_eq!(pending(&h), 0);
@@ -1332,21 +1411,22 @@ fn georeference_points_are_picked_on_the_image_and_the_map() {
     // the same again.
     search_layer_command(&mut h, "raster.georeference");
     h.step();
-    let held = raster(&mut h).data.clone().unwrap();
-    raster(&mut h).data = Some(std::sync::Arc::new((*held).clone().read_at_step(2, (4, 4))));
+    let held = raster(&mut h).preview_ok("test fixture").cloned().unwrap();
+    raster(&mut h).data =
+        Some(rustgis_engine::data::raster::LayerPixels::new(std::sync::Arc::new((*held).clone().read_at_step(2, (4, 4)))));
     h.state_mut().workflow.georef = rows("0 0 10 50\n4 4 10.02 49.98\n");
     h.state_mut().workflow.transform = String::new();
     h.step();
     h.get_by_label("Apply Control Points").click();
     h.step();
     h.step();
-    let placed = raster(&mut h).data.clone().unwrap();
+    let placed = raster(&mut h).preview_ok("test fixture").cloned().unwrap();
     assert_eq!(placed.file_pixels(), (2.0, 2.0));
     assert_eq!(h.state().workflow.georef, rows("0 0 10 50\n4 4 10.02 49.98\n"));
     h.get_by_label("Apply Control Points").click();
     h.step();
     h.step();
-    assert_eq!(raster(&mut h).data.clone().unwrap().transform, placed.transform);
+    assert_eq!(raster(&mut h).preview_ok("test fixture").cloned().unwrap().transform, placed.transform);
 }
 
 /// #4714: Compare All says why a transformation's "Left out" cell is empty, as a single fit does.
@@ -1929,6 +2009,33 @@ fn every_tab_pane_and_dialog_renders() {
 
 /// Plugins are loaded for the whole process, so the tests that look at them take turns.
 static PLUGINS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Scrolling one tab leaves the others at their first group, and keeps its own place (#5941).
+#[test]
+fn each_ribbon_tab_keeps_its_own_scroll_position() {
+    let _turn = PLUGINS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = harness();
+    h.set_size(egui::vec2(900.0, 600.0));
+    let open = |h: &mut egui_kittest::Harness<'_, RustGisApp>, tab: &str| {
+        h.state_mut().ui.tab = tab.into();
+        for _ in 0..4 {
+            h.step();
+        }
+    };
+    open(&mut h, "View");
+    h.get_by_label("Scroll the ribbon right").click();
+    for _ in 0..4 {
+        h.step();
+    }
+    let _ = h.get_by_label("Scroll the ribbon left");
+    open(&mut h, "Analyze");
+    let _ = h.get_by_label("Scroll the ribbon right");
+    assert!(h.query_by_label("Scroll the ribbon left").is_none(), "Analyze was never scrolled");
+    // A tab that fits doesn't lose the place of one that doesn't.
+    open(&mut h, "Help");
+    open(&mut h, "View");
+    let _ = h.get_by_label("Scroll the ribbon left");
+}
 
 #[test]
 fn a_ribbon_wider_than_the_window_scrolls_with_arrow_buttons() {
@@ -3492,7 +3599,7 @@ fn data_sources_left_to_save_are_saved_at_exit() {
     app.run("sources.favourite", json!({"kind": "file", "address": "/late.csv"})).unwrap();
     app.save_prefs_at_exit(std::time::Duration::from_millis(1500));
     let said: Vec<_> = app.session.notices_since(0).iter().map(|n| n.text.clone()).collect();
-    assert!(said.iter().any(|t| t.contains("weren't saved as RustGIS closed")), "{said:?}");
+    assert!(said.iter().any(|t| t.contains("weren't saved as ARutGIS closed")), "{said:?}");
     assert!(!stored_favorites(&store).contains(&"/late.csv".to_string()));
 }
 
@@ -3508,7 +3615,7 @@ fn refusals_after_a_save_and_why_at_exit_are_said() {
     let outcomes = PrefOutcomes::default();
     let mut app = window_over(&store, &outcomes);
     let refusals =
-        |app: &RustGisApp| app.session.notices_since(0).iter().filter(|n| n.text.contains("a newer RustGIS saved them in a form")).count();
+        |app: &RustGisApp| app.session.notices_since(0).iter().filter(|n| n.text.contains("a newer ARutGIS saved them in a form")).count();
     outcomes.lock().unwrap().push_back(PrefUpdate::Refused);
     app.run("sources.favourite", json!({"kind": "file", "address": "/one.csv"})).unwrap();
     assert_eq!(refusals(&app), 1);
@@ -3525,9 +3632,9 @@ fn refusals_after_a_save_and_why_at_exit_are_said() {
     app.run("sources.favourite", json!({"kind": "file", "address": "/x.csv"})).unwrap();
     app.save_prefs_at_exit(std::time::Duration::from_millis(100));
     let said: Vec<_> = app.session.notices_since(0).iter().map(|n| n.text.clone()).collect();
-    assert!(said.iter().any(|t| t.contains("weren't saved as RustGIS closed: the stored sources couldn't be read")), "{said:?}");
+    assert!(said.iter().any(|t| t.contains("weren't saved as ARutGIS closed: the stored sources couldn't be read")), "{said:?}");
     assert!(
-        said.iter().any(|t| t.contains("Some settings changed in this session weren't saved as RustGIS closed: they couldn't be written")),
+        said.iter().any(|t| t.contains("Some settings changed in this session weren't saved as ARutGIS closed: they couldn't be written")),
         "{said:?}"
     );
 }
@@ -3667,7 +3774,7 @@ fn a_refused_data_sources_save_is_not_retried() {
     app.run("sources.list", json!({})).unwrap();
     assert!(stored_favorites(&store).is_empty());
     let said: Vec<_> = app.session.notices_since(0).iter().map(|n| n.text.clone()).collect();
-    assert_eq!(said.iter().filter(|t| t.contains("a newer RustGIS saved them")).count(), 1, "{said:?}");
+    assert_eq!(said.iter().filter(|t| t.contains("a newer ARutGIS saved them")).count(), 1, "{said:?}");
     // Another change here tries again.
     app.run("sources.favourite", json!({"kind": "file", "address": "/b.csv"})).unwrap();
     assert_eq!(stored_favorites(&store), ["/a.csv", "/b.csv"]);
@@ -4691,7 +4798,7 @@ fn service_features_are_read_in_protocol_buffer_pages() {
         format!("{layer}/query?where=1%3D1&outFields=*&resultOffset={offset}&resultRecordCount=2&orderByFields=OBJECTID&f=pbf")
     };
     let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "supportedQueryFormats": "JSON, geoJSON, PBF",
-        "advancedQueryCapabilities": {"supportsPagination": true}, "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}]})
+        "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true}, "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}]})
     .to_string();
     let server = Server::new(vec![
         Route::new(layer, &described),
@@ -4724,7 +4831,7 @@ fn a_service_layer_from_the_app_comes_in_with_its_services_symbology() {
     use rustgis_ui_egui::rustgis_engine::map::{Renderer, Rgba, symbology::Marker};
     let layer = "/arcgis/rest/services/P/FeatureServer/0";
     let described = json!({"currentVersion": 11.5, "maxRecordCount": 2, "supportedQueryFormats": "JSON, geoJSON, PBF",
-        "advancedQueryCapabilities": {"supportsPagination": true}, "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}],
+        "hasZ": false, "hasM": false, "advancedQueryCapabilities": {"supportsPagination": true}, "fields": [{"name": "OBJECTID", "type": "esriFieldTypeOID"}],
         "drawingInfo": {"renderer": {"type": "simple", "symbol": {"type": "esriSMS", "style": "esriSMSTriangle", "color": [0, 112, 255, 255], "size": 12}},
             "transparency": 40}})
     .to_string();
@@ -5786,7 +5893,7 @@ fn dialogs_can_be_moved() {
 
 /// "Let your Agents Control ARutGIS", in the assistant's "Connect my agent" view: ticking it starts the relay,
 /// lets attached agents use files and the network, shows what an agent needs to connect and is
-/// remembered; unticking it stops the relay.
+/// remembered; **Turn Off** stops the relay.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn letting_agents_control_rustgis_starts_the_relay_and_shows_how_to_connect() {
@@ -5800,7 +5907,7 @@ fn letting_agents_control_rustgis_starts_the_relay_and_shows_how_to_connect() {
         }
     }));
     app.run("ui.pane.assistant", json!({"connect": true})).expect("opens the assistant");
-    // A tall window, so the instructions below the checkbox are all laid out.
+    // A tall window, so the instructions below the button are all laid out.
     let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 2000.0)).with_max_steps(64).build_ui_state(
         |ui, app: &mut RustGisApp| {
             let ctx = ui.ctx().clone();
@@ -5812,8 +5919,8 @@ fn letting_agents_control_rustgis_starts_the_relay_and_shows_how_to_connect() {
     h.step();
     h.step();
     assert!(h.state().relay.is_none(), "off until the user turns it on");
-    assert!(h.query_by_label("Add this MCP server to your agent:").is_none(), "nothing to connect to while it's off");
-    // Whether the default port is free decides which path the box takes here: a RustGIS already
+    assert!(h.query_by_label("Copy setup prompt").is_none(), "nothing to connect to while it's off");
+    // Whether the default port is free decides which path the click takes here: a RustGIS already
     // open on this machine may hold it.
     let free = std::net::TcpListener::bind(("127.0.0.1", rustgis_ui_egui::rustgis_assistant::relay::DEFAULT_PORT)).is_ok();
     h.get_by_label("Let your Agents Control ARutGIS").click();
@@ -5821,27 +5928,30 @@ fn letting_agents_control_rustgis_starts_the_relay_and_shows_how_to_connect() {
     h.step();
     let last = |key: &str| saved.lock().unwrap().iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     if !free {
-        // The relay couldn't start: the box and the remembered choice go back off.
+        // The relay couldn't start: the remembered choice goes back off.
         assert!(h.state().relay.is_none());
         assert_eq!(last("agents_control").as_deref(), Some("off"), "a failed start isn't remembered as on");
-        assert!(h.query_by_label("Add this MCP server to your agent:").is_none());
+        assert!(h.query_by_label("Copy setup prompt").is_none());
         return;
     }
-    assert!(h.state().relay.is_some(), "ticking the box starts the relay");
+    assert!(h.state().relay.is_some(), "the click starts the relay");
     assert_eq!(last("agents_control").as_deref(), Some("on"), "the choice is remembered");
-    assert!(h.query_by_label("Add this MCP server to your agent:").is_some(), "what an agent needs to connect");
-    assert!(
-        h.query_by_label(if cfg!(windows) {
-            "Or run in PowerShell, for Claude Code or Codex:"
-        } else {
-            "Or run in a POSIX shell, for Claude Code or Codex:"
-        })
-        .is_some()
-    );
-    h.get_by_label("Let your Agents Control ARutGIS").click();
+    assert!(h.query_by_label("Copy setup prompt").is_some(), "what an agent needs to connect");
+    h.get_by_label("Detailed instructions").click();
     h.step();
-    assert!(h.state().relay.is_none(), "unticking stops the relay");
+    h.step();
+    for copy in ["Copy Claude Code command", "Copy Codex command"] {
+        assert!(h.query_by_label(copy).is_some(), "{copy}: the commands to run by hand");
+    }
+    h.get_by_label("Back to Connect my agent").click();
+    h.step();
+    h.step();
+    h.get_by_label("Turn Off").click();
+    h.step();
+    h.step();
+    assert!(h.state().relay.is_none(), "turning it off stops the relay");
     assert_eq!(last("agents_control").as_deref(), Some("off"));
+    assert!(h.query_by_label("Let your Agents Control ARutGIS").is_some(), "the yes is asked for again");
 }
 
 /// Agents on this computer: the switch and its override can be ticked, and stick.
@@ -5869,9 +5979,14 @@ fn agents_on_this_computer_switches_tick_and_stick() {
     // The first frame loads the assistant's settings and closes the form when they're complete (a
     // key in the environment): open it after that.
     h.step();
-    h.state_mut().assistant.settings = true;
+    h.run();
+    h.get_by_label("Assistant settings").click();
+    h.run();
+    h.get_by_label("Advanced").click();
     // Let the settings layout settle before targeting the checkbox. Its first-frame center can
     // fall below the checkbox on the next frame.
+    h.run();
+    h.get_by_label("Agents on this computer").click();
     h.run();
     h.get_by_label("Let the assistant hand tasks to agents on this computer").click();
     h.step();
@@ -6074,6 +6189,21 @@ fn ogc_group_context_menus_refresh_all_or_one_child() {
     assert!(h.query_by_label("Places").is_none());
     assert!(h.query_by_label("Routes").is_none());
     assert_eq!(h.state().session.map().layers.len(), 2);
+}
+
+/// Import All with a group name over 200 characters is refused as it starts: nothing is downloaded.
+#[test]
+fn ogc_group_import_refuses_a_long_name_before_any_request() {
+    let server = ogc_server::Server::group_fixture();
+    let mut h = harness();
+    let p = json!({"url": server.root(), "name": "x".repeat(201)});
+    let e = h.state_mut().run("ui.importService", p).unwrap_err().to_string();
+    assert!(e.contains("201 characters"), "{e}");
+    assert!(h.state().ui.service_import.is_none(), "no import started");
+    for _ in 0..3 {
+        h.step();
+    }
+    assert!(server.requests().is_empty(), "{:?}", server.requests());
 }
 
 #[test]

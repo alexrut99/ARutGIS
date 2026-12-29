@@ -1348,6 +1348,9 @@ pub struct LegendEntry {
     pub count: Option<u64>,
     /// Its row shows a marker size, not a class: a layout legend can draw such rows nested (#3347).
     pub sized: bool,
+    /// Where the numbers RustGIS wrote in `label` start, in bytes: a layout with a decimal comma
+    /// writes those with it. None: a value, a name or a text someone gave, kept as written.
+    pub numbers_from: Option<usize>,
 }
 
 impl LegendEntry {
@@ -1363,6 +1366,14 @@ impl LegendEntry {
             && self.sized == other.sized
     }
 
+    /// Writes the numbers RustGIS put in the label with a decimal comma ([`fmt_num`] groups no
+    /// thousands, so there is no other mark to swap).
+    pub fn decimal_comma(&mut self) {
+        if let Some((head, numbers)) = self.numbers_from.and_then(|at| self.label.split_at_checked(at)) {
+            self.label = format!("{head}{}", numbers.replace('.', ","));
+        }
+    }
+
     /// A class's row, with the stacked strokes and fills it has of its own, if any.
     fn class(label: String, symbol: Symbol, strokes: Option<&Vec<LineStroke>>, fills: Option<&Vec<FillLayer>>) -> Self {
         LegendEntry {
@@ -1373,12 +1384,22 @@ impl LegendEntry {
             fallback: false,
             count: None,
             sized: false,
+            numbers_from: None,
         }
     }
 
     /// A row with no stacked strokes or fills of its own.
     pub fn plain(label: String, symbol: Symbol) -> Self {
-        LegendEntry { label, symbol, strokes: Vec::new(), fills: Vec::new(), fallback: false, count: None, sized: false }
+        LegendEntry {
+            label,
+            symbol,
+            strokes: Vec::new(),
+            fills: Vec::new(),
+            fallback: false,
+            count: None,
+            sized: false,
+            numbers_from: None,
+        }
     }
 }
 
@@ -1590,6 +1611,31 @@ impl Renderer {
         }
     }
 
+    /// The symbol a layer's classes are made again from: `base_symbol`'s colour, with the size,
+    /// shape, outline width and opacity all its classes share. What they differ in is `default`'s.
+    /// A line's or an area's outline colour follows the fill, as `with_ramp_fill` has it.
+    pub fn shared_symbol(&self, default: Symbol, g: GeometryType) -> Symbol {
+        fn shared<T: PartialEq>(symbols: &[&Symbol], default: T, of: impl Fn(&Symbol) -> T) -> T {
+            match symbols.split_first() {
+                Some((first, rest)) if rest.iter().all(|s| of(s) == of(first)) => of(first),
+                _ => default,
+            }
+        }
+        let symbols: Vec<&Symbol> = match self {
+            Renderer::Single(_) | Renderer::Proportional { .. } => return self.base_symbol(),
+            Renderer::Unique { classes, .. } => classes.iter().map(|c| &c.1).collect(),
+            Renderer::Graduated { symbols, .. } => symbols.iter().collect(),
+        };
+        Symbol {
+            fill: default.fill.with_alpha(shared(&symbols, default.fill.a(), |s| s.fill.a())),
+            stroke: shared(&symbols, default.stroke, |s| s.stroke),
+            stroke_width: shared(&symbols, default.stroke_width, |s| s.stroke_width),
+            size: shared(&symbols, default.size, |s| s.size),
+            marker: shared(&symbols, default.marker, |s| s.marker),
+        }
+        .with_ramp_fill(self.base_symbol().fill, g)
+    }
+
     /// Builds a unique-values renderer on `field`, from the rows `rows` keeps (a row past its end
     /// counts, so `&[]` keeps them all).
     pub fn unique(ds: &Dataset, rows: &[bool], field: &str, ramp: Ramp, base: Symbol) -> Result<Renderer, String> {
@@ -1700,7 +1746,7 @@ impl Renderer {
                 v => v.to_string(),
             };
             // (A feature without a geometry draws nothing, so it isn't counted.)
-            let drawn = usize::from(ds.features.geometry(r).is_some());
+            let drawn = usize::from(ds.features.has_geometry(r));
             // Read as a number once.
             let read = rustgis_data::value::ClassText::new(v);
             text_seen = text_seen || read.orders_as_text();
@@ -2338,6 +2384,7 @@ impl Renderer {
                 fallback: true,
                 count: None,
                 sized: false,
+                numbers_from: None,
             });
         }
         merge_alike(v)
@@ -2569,6 +2616,7 @@ impl Renderer {
                     fallback: true,
                     count: None,
                     sized: false,
+                    numbers_from: None,
                 });
                 v
             }
@@ -2580,16 +2628,31 @@ impl Renderer {
                     .zip(symbols)
                     .enumerate()
                     .map(|(i, (b, s))| {
-                        let label = class_labels.get(&i).cloned().unwrap_or_else(|| range_label_as(lo, *b, f));
+                        let own = class_labels.get(&i);
+                        let label = own.cloned().unwrap_or_else(|| range_label_as(lo, *b, f));
                         lo = *b;
-                        LegendEntry::class(label, *s, class_strokes.get(&i), class_fills.get(&i))
+                        let row = LegendEntry::class(label, *s, class_strokes.get(&i), class_fills.get(&i));
+                        LegendEntry { numbers_from: own.is_none().then_some(0), ..row }
                     })
                     .collect()
             }
             Renderer::Proportional { base, min_size, max_size, min, max, .. } => {
-                [(*min, *min_size), ((min + max) / 2.0, min_size + (max_size - min_size) * 0.707), (*max, *max_size)]
-                    .map(|(v, size)| LegendEntry { sized: true, ..LegendEntry::plain(fmt_num(v), Symbol { size, ..*base }) })
-                    .into()
+                // Each at the size its value is drawn at.
+                let row = |v: f64| {
+                    let size = crate::symbol_by::scaled_size(v, *min, *max, *min_size, *max_size, crate::symbol_by::SizeScaling::Area);
+                    LegendEntry { sized: true, numbers_from: Some(0), ..LegendEntry::plain(fmt_num(v), Symbol { size, ..*base }) }
+                };
+                let (low, high) = if max < min { (*max, *min) } else { (*min, *max) };
+                // Without a range `scaled_size` can use, every feature is drawn at one size: one row (#5809).
+                if max > min && (max - min).is_finite() {
+                    vec![row(*min), row(min + (max - min) / 2.0), row(*max)]
+                } else if low < high {
+                    // Ends an imported style has the wrong way round, or too far apart: the size is all of theirs.
+                    // Both are values: not `range_label`, which reads the largest numbers as open ends (#5827).
+                    vec![LegendEntry { label: format!("{} – {}", fmt_num(low), fmt_num(high)), ..row(low) }]
+                } else {
+                    vec![row(*min)]
+                }
             }
         }
     }
@@ -5099,6 +5162,35 @@ pub fn labels_by_text(c: &LabelClass, ds: &Dataset) -> bool {
 mod tests {
     use super::*;
     use rustgis_data::{Field, Value};
+
+    /// Proportional Symbols list one row when the map draws every feature at one size, and the
+    /// middle of a very wide pair of ends is still between them (#5809).
+    #[test]
+    fn proportional_rows_follow_the_range_the_map_can_use() {
+        let sizes = |min: f64, max: f64| {
+            let base = Symbol::default_for(GeometryType::Point, 0);
+            let r = Renderer::Proportional { field: "v".into(), base, min_size: 4.0, max_size: 28.0, min, max };
+            r.legend().iter().map(|e| e.symbol.size).collect::<Vec<_>>()
+        };
+        let middle = 4.0 + 24.0 * 0.5_f32.sqrt();
+        for (min, max) in [(5.0, 5.0), (9.0, 1.0), (f64::NAN, 1.0), (-1e308, 1e308)] {
+            assert_eq!(sizes(min, max), [middle], "{min} to {max}");
+        }
+        assert_eq!(sizes(1.0e308, 1.5e308), [4.0, middle, 28.0]);
+        // Its label gives both ends when they differ: every value between them has that size too.
+        let label = |min: f64, max: f64| {
+            let base = Symbol::default_for(GeometryType::Point, 0);
+            let r = Renderer::Proportional { field: "v".into(), base, min_size: 4.0, max_size: 28.0, min, max };
+            r.legend().first().map(|e| e.label.clone())
+        };
+        assert_eq!(label(5.0, 5.0), Some("5".into()));
+        assert_eq!(label(100.0, 0.0), Some(range_label(0.0, 100.0)));
+        // An end at the edge of what a number holds is a value, not an open Graduated class (#5827).
+        for (min, max) in [(f64::MIN, f64::MAX), (f64::MAX, f64::MIN), (-1e308, f64::MAX), (f64::MIN, 1e308), (f64::MAX, 1.0)] {
+            let (low, high) = if max < min { (max, min) } else { (min, max) };
+            assert_eq!(label(min, max), Some(format!("{} – {}", fmt_num(low), fmt_num(high))), "{min} to {max}");
+        }
+    }
 
     /// The redactor reads `<Null>` as a body's start and cuts the notice there (#4220), so the
     /// refusal names the marker without brackets.

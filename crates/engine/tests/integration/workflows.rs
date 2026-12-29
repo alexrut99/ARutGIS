@@ -135,11 +135,6 @@ fn model_import_refuses_unsupported_files_without_changing_session() {
             "connection 1 has an input without a layer",
         ),
         (
-            json!({"graph": {"nodes": [{"id": "a", "kind": "input", "layer": "East;West"}, {"id": "t", "kind": "tool", "tool": "merge"}],
-            "edges": [{"from": "a", "fromPort": "out", "to": "t", "toPort": "inputs"}]}}),
-            "connection 1 has an input layer name that cannot be represented in steps",
-        ),
-        (
             json!({"graph": {"nodes": [{"id": "a", "kind": "input", "layer": "%1"}, {"id": "t", "kind": "tool", "tool": "buffer"}],
             "edges": [{"from": "a", "fromPort": "out", "to": "t", "toPort": "input"}]}}),
             "connection 1 has an input layer name that cannot be represented in steps",
@@ -373,6 +368,15 @@ fn model_import_reports_changed_names() {
     assert_eq!(loaded.notices.len(), 1);
     assert!(!loaded.notices[0].error && loaded.notices[0].text.contains("1 model name"));
     assert_eq!(serde_json::to_value(loaded.project.models[1].graph.as_ref().unwrap()).unwrap(), file["graph"]);
+}
+
+#[test]
+fn model_import_keeps_a_semicolon_in_one_merge_input() {
+    let mut loaded = Session::new(Project::new("Loaded"));
+    let file = json!({"graph": {"nodes": [{"id": "a", "kind": "input", "layer": "East;West"}, {"id": "t", "kind": "tool", "tool": "merge"}],
+        "edges": [{"from": "a", "fromPort": "out", "to": "t", "toPort": "inputs"}]}});
+    loaded.run("model.import", &json!({"text":file.to_string()})).unwrap();
+    assert_eq!(loaded.project.models[0].steps[0].params["inputs"], json!(["East;West"]));
 }
 
 /// Repeated merge inputs survive import, saving under a new name and re-export.
@@ -847,6 +851,46 @@ fn network_routes_report_invalid_segments_but_clean_networks_are_quiet() {
                 assert_eq!(error, expected);
             }
         }
+    }
+}
+
+/// A route over a bridge and the road beneath it: joined where their vertices meet, with a notice,
+/// and kept apart by a level field or by joining only line ends.
+#[test]
+fn network_routes_keep_a_bridge_from_the_road_beneath_it_when_asked() {
+    use rustgis_engine::data::{Field, FieldType, Geometry, GeometryType, Value as Attr};
+    use rustgis_engine::geom::Coord;
+    let mut s = Session::new(Project::default());
+    let mut ds = Dataset::new("roads", GeometryType::Polyline, vec![Field::new("layer", FieldType::Text)]);
+    let line = |at: [[f64; 2]; 3]| Some(Geometry::Line(vec![at.iter().map(|c| Coord::new(c[0], c[1])).collect()]));
+    ds.push(line([[4.99, 52.0], [5.0, 52.0], [5.01, 52.0]]), vec![Attr::Null]);
+    ds.push(line([[5.0, 51.99], [5.0, 52.0], [5.0, 52.01]]), vec![Attr::Text("1".into())]);
+    s.map_mut().add_dataset(ds);
+    let mut route = |to: [f64; 2], extra: serde_json::Value| {
+        let mut params = json!({"layer": "roads", "from": [4.99, 52.0], "to": to, "snapDistance": 1});
+        params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let mark = s.notice_mark();
+        let run = s.run("analysis.route", &params);
+        (run, s.notices_since(mark).iter().map(|n| n.text.to_string()).collect::<Vec<_>>())
+    };
+    let (up, along) = ([5.0, 52.01], [5.01, 52.0]);
+    let (run, notices) = route(up, json!({}));
+    assert!(run.is_ok());
+    assert!(notices.len() == 1 && notices[0].contains("joined at 1 place(s)") && notices[0].contains("Level Field"), "{notices:?}");
+    for (extra, said) in [(json!({"connect": "Line ends"}), 0), (json!({"levelField": "layer"}), 1)] {
+        assert!(route(up, extra.clone()).0.unwrap_err().contains("aren't connected"), "{extra}");
+        let (run, notices) = route(along, extra);
+        assert!(run.is_ok());
+        assert_eq!(notices.len(), said, "{notices:?}");
+        assert!(notices.iter().all(|n| n.contains("1 line(s) of 'roads' have no number in layer")), "{notices:?}");
+    }
+    for bad in [
+        json!({"connect": "nowhere"}),
+        json!({"connect": true}),
+        json!({"levelField": "gone"}),
+        json!({"connect": "Line ends", "levelField": "layer"}),
+    ] {
+        assert!(route(along, bad.clone()).0.is_err(), "{bad}");
     }
 }
 

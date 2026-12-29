@@ -968,10 +968,12 @@ mod tests {
                 Coord::new(x, 40.0),
             ]]]
         };
-        let row = |x: f64, ms: i64, href: &str| Feature {
-            id: 1,
-            geometry: Some(Geometry::Polygon(ring(x))),
-            attrs: vec![Value::Text("1".into()), Value::Int(ms), Value::Text(href.into()), Value::Text("EPSG:32610".into())],
+        let row = |x: f64, ms: i64, href: &str| {
+            Feature::new(
+                1,
+                Some(Geometry::Polygon(ring(x))),
+                vec![Value::Text("1".into()), Value::Int(ms), Value::Text(href.into()), Value::Text("EPSG:32610".into())],
+            )
         };
         let batch = Batch {
             features: vec![
@@ -988,6 +990,7 @@ mod tests {
             null_text: Vec::new(),
             notes: Default::default(),
             not_utf8: Vec::new(),
+            every_row: None,
         };
         let t = aef_tiles(&fields, &batch, 2021, [-123.0, 40.0, -122.0, 41.0]);
         assert_eq!(t.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["near", "far"]);
@@ -1017,21 +1020,23 @@ mod tests {
             Field::new(AEF_HREF, FieldType::Text),
             Field::new("proj:epsg", FieldType::Text),
         ];
-        let row = |x: f64, year: i32, href: &str| Feature {
-            id: 1,
-            geometry: Some(Geometry::Polygon(vec![vec![vec![
-                Coord::new(x, -21.0),
-                Coord::new(x + 0.8, -21.0),
-                Coord::new(x + 0.8, -20.7),
-                Coord::new(x, -20.7),
-                Coord::new(x, -21.0),
-            ]]])),
-            attrs: vec![
-                Value::Text("1".into()),
-                Value::Int(year_start_ms(year) as i64),
-                Value::Text(href.into()),
-                Value::Text("EPSG:32723".into()),
-            ],
+        let row = |x: f64, year: i32, href: &str| {
+            Feature::new(
+                1,
+                Some(Geometry::Polygon(vec![vec![vec![
+                    Coord::new(x, -21.0),
+                    Coord::new(x + 0.8, -21.0),
+                    Coord::new(x + 0.8, -20.7),
+                    Coord::new(x, -20.7),
+                    Coord::new(x, -21.0),
+                ]]])),
+                vec![
+                    Value::Text("1".into()),
+                    Value::Int(year_start_ms(year) as i64),
+                    Value::Text(href.into()),
+                    Value::Text("EPSG:32723".into()),
+                ],
+            )
         };
         let base = "s3://us-west-2.opendata.source.coop/tge-labs/aef/v1/annual";
         let batch = Batch {
@@ -1055,6 +1060,7 @@ mod tests {
             null_text: Vec::new(),
             notes: Default::default(),
             not_utf8: Vec::new(),
+            every_row: None,
         };
         let f = aef_series(&fields, &batch, (2017, 2025), [-43.0, -20.9, -42.9, -20.8]);
         assert_eq!((f.series.len(), f.duplicates, f.dropped, f.complete), (2, 1, 0, false));

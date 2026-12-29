@@ -26,6 +26,7 @@
 //! each entry: [`functions`], [`VARS`] and [`Kw`]. Whatever helps write expressions reads them too,
 //! and [`complete_at`] asks the parser itself what may come next at a point of the text.
 
+use crate::value::Clock;
 use crate::{Dataset, Measure, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -1048,8 +1049,9 @@ struct Parser<'a> {
     pos: usize,
     ds: &'a Dataset,
     depth: usize,
-    area_check: OnceCell<Option<String>>,
+    area_check: OnceCell<Result<Option<String>, String>>,
     validate_areas: bool,
+    check_cancel: bool,
     /// Set by [`complete_at`]: what the parser looks for at the end of the tokens is noted
     /// there, and what is wrong in what was typed before (a field no layer has, a date against
     /// a number) doesn't stop it. `None` everywhere else, which changes nothing.
@@ -1525,12 +1527,19 @@ impl Parser<'_> {
             let hint = if m == Measure::Length { " (use perimeter on polygons)" } else { "" };
             return Err(format!("'{name}' measures {} layers{hint}", want.label().to_ascii_lowercase()).into());
         }
-        if self.validate_areas
-            && m == Measure::Area
-            && let Some(message) =
-                self.area_check.get_or_init(|| self.ds.ambiguous_area_message(self.ds.features.rows().filter_map(|f| f.geometry())))
-        {
-            return Err(format!("{}: {message}", self.ds.name).into());
+        if self.validate_areas && m == Measure::Area {
+            let checked = self.area_check.get_or_init(|| {
+                if self.check_cancel {
+                    self.ds.ambiguous_area_message_checked().map_err(|e| e.to_string())
+                } else {
+                    Ok(self.ds.ambiguous_area_message(self.ds.features.rows().filter_map(|f| f.geometry())))
+                }
+            });
+            match checked {
+                Ok(Some(message)) => return Err(format!("{}: {message}", self.ds.name).into()),
+                Err(e) => return Err(e.clone().into()),
+                Ok(None) => {}
+            }
         }
         Ok(Expr::Var(Var::Measure(m, size)))
     }
@@ -1762,28 +1771,47 @@ pub fn parse_with_diagnostics(text: &str, ds: &Dataset) -> Result<Expr, String> 
     parse_expression(text, ds, true).map_err(ParseFailure::diagnostic)
 }
 
+/// Whether `hit` is true of `e` or of any expression in it.
+fn any_in(e: &Expr, hit: &dyn Fn(&Expr) -> bool) -> bool {
+    let of = |e: &Expr| any_in(e, hit);
+    let any = |es: &[Expr]| es.iter().any(of);
+    hit(e)
+        || match e {
+            Expr::Field(_) | Expr::Cmp { .. } | Expr::Like { .. } | Expr::IsNull { .. } | Expr::In { .. } | Expr::Lit(_) | Expr::Var(_) => {
+                false
+            }
+            Expr::And(es) | Expr::Or(es) | Expr::Concat(es) | Expr::Call(_, es) => any(es),
+            Expr::Not(e) | Expr::IsNullExpr { e, .. } => of(e),
+            Expr::Compare(_, a, b) | Expr::LikeExpr { e: a, pattern: b, .. } => of(a) || of(b),
+            Expr::InExpr { e, list, .. } => of(e) || any(list),
+            Expr::Between { e, lo, hi, .. } => of(e) || of(lo) || of(hi),
+            Expr::Chain(first, rest) => of(first) || rest.iter().any(|(_, e)| of(e)),
+            Expr::Case { subject, arms, otherwise } => {
+                subject.as_deref().is_some_and(of) || arms.iter().any(|(w, t)| of(w) || of(t)) || otherwise.as_deref().is_some_and(of)
+            }
+        }
+}
+
 /// Whether `e` reads field `field` (by its index in the dataset it was parsed against) anywhere.
 pub fn reads_field(e: &Expr, field: usize) -> bool {
-    let any = |es: &[Expr]| es.iter().any(|e| reads_field(e, field));
-    match e {
+    any_in(e, &|e| match e {
         Expr::Field(f)
         | Expr::Cmp { field: f, .. }
         | Expr::Like { field: f, .. }
         | Expr::IsNull { field: f, .. }
         | Expr::In { field: f, .. } => *f == field,
-        Expr::Lit(_) | Expr::Var(_) => false,
-        Expr::And(es) | Expr::Or(es) | Expr::Concat(es) | Expr::Call(_, es) => any(es),
-        Expr::Not(e) | Expr::IsNullExpr { e, .. } => reads_field(e, field),
-        Expr::Compare(_, a, b) | Expr::LikeExpr { e: a, pattern: b, .. } => reads_field(a, field) || reads_field(b, field),
-        Expr::InExpr { e, list, .. } => reads_field(e, field) || any(list),
-        Expr::Between { e, lo, hi, .. } => reads_field(e, field) || reads_field(lo, field) || reads_field(hi, field),
-        Expr::Chain(first, rest) => reads_field(first, field) || rest.iter().any(|(_, e)| reads_field(e, field)),
-        Expr::Case { subject, arms, otherwise } => {
-            subject.as_deref().is_some_and(|e| reads_field(e, field))
-                || arms.iter().any(|(w, t)| reads_field(w, field) || reads_field(t, field))
-                || otherwise.as_deref().is_some_and(|e| reads_field(e, field))
-        }
+        _ => false,
+    })
+}
+
+/// The conditions of `e` joined by AND that don't read `@row_number`: what every row it keeps must
+/// match, wherever the row is in the layer. `None` when all of them read it.
+pub fn without_row_number(e: &Expr) -> Option<Expr> {
+    if let Expr::And(terms) = e {
+        let kept: Vec<Expr> = terms.iter().filter_map(without_row_number).collect();
+        return (!kept.is_empty()).then_some(Expr::And(kept));
     }
+    (!any_in(e, &|e| matches!(e, Expr::Var(Var::RowNumber)))).then(|| e.clone())
 }
 
 /// The first field `wanted` that `e` can give the value of as it is: the field itself, or one passed
@@ -1814,11 +1842,16 @@ pub fn parse_fields_with_diagnostics(text: &str, ds: &Dataset) -> Result<Expr, S
 }
 
 fn parse_expression(text: &str, ds: &Dataset, validate_areas: bool) -> Result<Expr, ParseFailure> {
+    parse_expression_inner(text, ds, validate_areas, false)
+}
+
+fn parse_expression_inner(text: &str, ds: &Dataset, validate_areas: bool, check_cancel: bool) -> Result<Expr, ParseFailure> {
     let toks = lex_first_detailed(text, false, usize::MAX)?.toks;
     if toks.is_empty() {
         return Err(ParseFailure::Syntax { detail: "the expression is empty".into(), summary: "The expression is empty." });
     }
-    let mut p = Parser { toks, pos: 0, ds, depth: 0, area_check: OnceCell::new(), validate_areas, probe: None, calls: Vec::new() };
+    let mut p =
+        Parser { toks, pos: 0, ds, depth: 0, area_check: OnceCell::new(), validate_areas, check_cancel, probe: None, calls: Vec::new() };
     let e = p.or()?;
     if p.pos < p.toks.len() {
         return Err(ParseFailure::Syntax {
@@ -1862,6 +1895,27 @@ fn same_text(x: &str, y: &str) -> bool {
     } else {
         x.chars().flat_map(crate::value::fold_case).eq(y.chars().flat_map(crate::value::fold_case))
     }
+}
+
+/// [`eq`], each value with whose clock it is in: dates of a field with a time zone by moment.
+fn eq_in(a: (&Value, Clock), b: (&Value, Clock)) -> bool {
+    match a.0.view().cmp_moments(a.1, b.0.view(), b.1) {
+        Some(o) => o.is_eq(),
+        None => eq(a.0, b.0),
+    }
+}
+
+/// [`compare`], each value with whose clock it is in, as [`eq_in`].
+fn compare_in(a: (&Value, Clock), op: Op, b: (&Value, Clock)) -> Option<bool> {
+    let Some(o) = a.0.view().cmp_moments(a.1, b.0.view(), b.1) else { return compare(a.0, op, b.0) };
+    Some(match op {
+        Op::Eq => o.is_eq(),
+        Op::Ne => o.is_ne(),
+        Op::Lt => o.is_lt(),
+        Op::Le => o.is_le(),
+        Op::Gt => o.is_gt(),
+        Op::Ge => o.is_ge(),
+    })
 }
 
 /// A comparison of two values: unknown when either is null.
@@ -2242,11 +2296,23 @@ struct Eval<'a> {
     like_steps: Cell<usize>,
     /// The first error that gave null on this row ([`value_or_fault`]).
     fault: Cell<Option<Fault>>,
+    /// Whose clock the last value read is in: the field's it was read from, as it is or through
+    /// `if`, `coalesce`, `nullif` or `CASE`, for a comparison to know its time zone.
+    clock: Cell<Clock>,
 }
 
 impl<'a> Eval<'a> {
     fn new(ds: &'a Dataset, row: usize, env: &'a Env) -> Self {
-        Eval { ds, feature: None, row, row_offset: env.row_offset, env, like_steps: Cell::new(MAX_ROW_LIKE_STEPS), fault: Cell::new(None) }
+        Eval {
+            ds,
+            feature: None,
+            row,
+            row_offset: env.row_offset,
+            env,
+            like_steps: Cell::new(MAX_ROW_LIKE_STEPS),
+            fault: Cell::new(None),
+            clock: Cell::default(),
+        }
     }
 
     fn field_value(&self, i: usize) -> Cow<'a, Value> {
@@ -2254,6 +2320,17 @@ impl<'a> Eval<'a> {
             Some(feature) => Cow::Borrowed(feature.attrs.get(i).unwrap_or(&Value::Null)),
             None => self.ds.features.row(self.row).and_then(|r| r.stored_value(i)).unwrap_or(Cow::Borrowed(&Value::Null)),
         }
+    }
+
+    /// Whose clock field `i`'s date-times without a zone are in.
+    fn field_clock(&self, i: usize) -> Clock {
+        Clock::Field(self.ds.fields.get(i).and_then(|f| f.zone))
+    }
+
+    /// `e`'s value and whose clock it is in.
+    fn value_in(&self, e: &'a Expr) -> (Cow<'a, Value>, Clock) {
+        let v = self.value(e);
+        (v, self.clock.get())
     }
 
     /// Null, for the error `fault`, kept when it is the row's first.
@@ -2358,12 +2435,13 @@ impl<'a> Eval<'a> {
             }
             Expr::In { field, values, negate } => {
                 let v = self.field_value(*field);
-                (!v.is_null()).then(|| values.iter().any(|x| !x.is_null() && eq(&v, x)) != *negate)
+                let clock = self.field_clock(*field);
+                (!v.is_null()).then(|| values.iter().any(|x| !x.is_null() && eq_in((&v, clock), (x, Clock::Unsaid))) != *negate)
             }
-            Expr::Cmp { field, op, lit } => compare(&self.field_value(*field), *op, lit),
+            Expr::Cmp { field, op, lit } => compare_in((&self.field_value(*field), self.field_clock(*field)), *op, (lit, Clock::Unsaid)),
             Expr::Compare(op, l, r) => {
-                let (a, b) = (self.value(l), self.value(r));
-                compare(&a, *op, &b)
+                let ((a, a_clock), (b, b_clock)) = (self.value_in(l), self.value_in(r));
+                compare_in((&a, a_clock), *op, (&b, b_clock))
             }
             Expr::IsNullExpr { e, negate } => Some(self.value(e).is_null() != *negate),
             Expr::LikeExpr { e, pattern, negate } => {
@@ -2399,17 +2477,21 @@ impl<'a> Eval<'a> {
                 like_within(v_str, p_str, &self.like_steps).map(|m| m != *negate)
             }
             Expr::InExpr { e, list, negate } => {
-                let v = self.value(e);
+                let (v, clock) = self.value_in(e);
                 (!v.is_null()).then(|| {
                     list.iter().any(|x| {
-                        let x = self.value(x);
-                        !x.is_null() && eq(&v, &x)
+                        let (x, x_clock) = self.value_in(x);
+                        !x.is_null() && eq_in((&v, clock), (&x, x_clock))
                     }) != *negate
                 })
             }
             Expr::Between { e, lo, hi, negate } => {
-                let v = self.value(e);
-                let within = match (compare(&v, Op::Ge, &self.value(lo)), compare(&v, Op::Le, &self.value(hi))) {
+                let (v, clock) = self.value_in(e);
+                let beside = |op: Op, e: &'a Expr| {
+                    let (x, x_clock) = self.value_in(e);
+                    compare_in((&v, clock), op, (&x, x_clock))
+                };
+                let within = match (beside(Op::Ge, lo), beside(Op::Le, hi)) {
                     (Some(false), _) | (_, Some(false)) => Some(false),
                     (Some(true), Some(true)) => Some(true),
                     _ => None,
@@ -2428,6 +2510,13 @@ impl<'a> Eval<'a> {
         let v = self.value_of(e);
         let inner = self.fault.get();
         self.fault.set(if v.is_null() { outer.or(inner) } else { outer });
+        // What passes a value on as it is reads it last (`nullif` puts its own back), so the
+        // clock is already that value's. Everything else makes a new one.
+        match e {
+            Expr::Field(i) => self.clock.set(self.field_clock(*i)),
+            Expr::Case { .. } | Expr::Call(Func::If | Func::Coalesce | Func::NullIf, _) => {}
+            _ => self.clock.set(Clock::Unsaid),
+        }
         v
     }
 
@@ -2443,11 +2532,14 @@ impl<'a> Eval<'a> {
                 }
                 Var::PageName => self.env.page.as_ref().map(|p| Value::Text(p.name.clone())).unwrap_or(Value::Null),
                 Var::PageNumber => self.env.page.as_ref().and_then(|p| i64::try_from(p.number).ok()).map(Value::Int).unwrap_or(Value::Null),
-                Var::RowNumber => i64::try_from(self.row.saturating_add(self.row_offset))
-                    .ok()
-                    .and_then(|r| r.checked_add(1))
-                    .map(Value::Int)
-                    .unwrap_or(Value::Null),
+                Var::RowNumber => match self.ds.features.row_numbers() {
+                    crate::RowNumbers::Rows => u64::try_from(self.row.saturating_add(self.row_offset)).ok(),
+                    crate::RowNumbers::IdsStartingAt(first) => self.ds.features.row(self.row).and_then(|r| r.id().checked_sub(first)),
+                    crate::RowNumbers::Unknown => None,
+                }
+                .and_then(|r| i64::try_from(r).ok()?.checked_add(1))
+                .map(Value::Int)
+                .unwrap_or(Value::Null),
                 Var::Id => self
                     .feature
                     .map(|f| f.id)
@@ -2506,10 +2598,13 @@ impl<'a> Eval<'a> {
             }
             Expr::Case { subject, arms, otherwise } => {
                 // The subject only picks the arm.
-                let subject = subject.as_ref().map(|s| self.deciding(|| self.value(s)));
+                let subject = subject.as_ref().map(|s| self.deciding(|| self.value_in(s)));
                 for (when, then) in arms {
                     let hit = match &subject {
-                        Some(s) => self.deciding(|| compare(s, Op::Eq, &self.value(when))),
+                        Some((s, clock)) => self.deciding(|| {
+                            let (w, w_clock) = self.value_in(when);
+                            compare_in((s, *clock), Op::Eq, (&w, w_clock))
+                        }),
                         None => self.branch(when),
                     };
                     if hit == Some(true) {
@@ -2588,9 +2683,12 @@ impl<'a> Eval<'a> {
             }
             Func::NullIf => {
                 // `b` is only compared with.
-                let b = || args.get(1).map(|b| self.value(b)).unwrap_or(Cow::Owned(Value::Null));
-                let (a, b) = (arg(0), self.deciding(b));
-                if compare(&a, Op::Eq, &b) == Some(true) {
+                let b = || args.get(1).map_or((Cow::Owned(Value::Null), Clock::Unsaid), |b| self.value_in(b));
+                let a = arg(0);
+                let clock = self.clock.get();
+                let (b, b_clock) = self.deciding(b);
+                self.clock.set(clock);
+                if compare_in((&a, clock), Op::Eq, (&b, b_clock)) == Some(true) {
                     Value::Null
                 } else {
                     return a;
@@ -2762,6 +2860,9 @@ impl<'a> Eval<'a> {
     }
 }
 
+/// How many rows a cancellable query scan evaluates between looks at Cancel.
+pub const CHECK_ROWS: usize = 256;
+
 /// Rows matching the clause.
 pub fn select(text: &str, ds: &Dataset) -> Result<Vec<usize>, String> {
     let e = parse(text, ds)?;
@@ -2772,6 +2873,24 @@ pub fn select(text: &str, ds: &Dataset) -> Result<Vec<usize>, String> {
 pub fn select_with_diagnostics(text: &str, ds: &Dataset) -> Result<Vec<usize>, String> {
     let e = parse_with_diagnostics(text, ds)?;
     Ok((0..ds.features.len()).filter(|r| eval(&e, ds, *r)).collect())
+}
+
+/// Rows matching a clause, with the syntax diagnostics of [`parse_with_diagnostics`], stopping on
+/// Cancel ([`crate::progress::check`]) before scanning, during `$area` validation and every
+/// [`CHECK_ROWS`] rows.
+pub fn select_with_diagnostics_checked(text: &str, ds: &Dataset) -> Result<Vec<usize>, String> {
+    crate::progress::check().map_err(|e| e.to_string())?;
+    let e = parse_expression_inner(text, ds, true, true).map_err(ParseFailure::diagnostic)?;
+    let mut rows = Vec::new();
+    for r in 0..ds.features.len() {
+        if r > 0 && r.is_multiple_of(CHECK_ROWS) {
+            crate::progress::check().map_err(|e| e.to_string())?;
+        }
+        if eval(&e, ds, r) {
+            rows.push(r);
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

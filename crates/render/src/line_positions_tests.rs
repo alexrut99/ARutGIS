@@ -20,6 +20,7 @@ fn curved(line: &[(f32, f32)]) -> Candidate {
         marks_point: false,
         repel: None,
         ground: None,
+        needs_anchor: false,
         key: (1, 0, 0, 0),
         alternatives: Vec::new(),
         way: None,
@@ -381,7 +382,11 @@ fn locked_line_anchors_survive_changes_to_the_visible_stretch() {
     for placement in [LabelPlacement::Parallel, LabelPlacement::Curved] {
         let (mut map, id, view) = map_with_line(true);
         let layer = map.layer_mut(id).unwrap();
-        layer.dataset.features.set_geometry(0, Some(Geometry::Line(vec![vec![Coord::new(-3.0, 0.0), Coord::new(3.0, 0.0)]])));
+        layer.dataset.features.set_geometry(
+            0,
+            Some(Geometry::Line(vec![vec![Coord::new(-3.0, 0.0), Coord::new(3.0, 0.0)]])),
+            &mut rustgis_data::ZmDrops::default(),
+        );
         layer.touch_geometry();
         layer.labels.default.placement = placement;
         layer.labels.default.other_positions = true;
@@ -652,6 +657,24 @@ fn an_invalid_locked_straight_slot_never_invents_a_middle_preview() {
     assert_eq!(map.label_lock_line_anchors, anchors);
 }
 
+/// #5115: a lock keeps a label that tries other places along its line by its anchor on the map, which
+/// an unlocked frame doesn't work out: such a frame offers no lock (cold or cached), or its labels
+/// would vanish.
+#[test]
+fn an_unlocked_frame_offers_no_lock_that_needs_anchors() {
+    for other_positions in [false, true] {
+        let (mut map, id, view) = map_with_line(false);
+        map.layer_mut(id).unwrap().labels.default.other_positions = other_positions;
+        let cold = render(&mut map, &view).unwrap().take_lock_candidate();
+        assert_eq!(cold.is_some(), !other_positions, "cold, other positions {other_positions}");
+        let warm = render(&mut map, &view).unwrap().take_lock_candidate();
+        assert_eq!(warm.is_some(), !other_positions, "warm, other positions {other_positions}");
+        map.label_display.locked = true;
+        map.label_lock = warm.map(|c| c.keys);
+        assert!(!render(&mut map, &view).unwrap().labels.is_empty(), "other positions {other_positions}: the label vanished");
+    }
+}
+
 #[test]
 fn a_locked_line_without_its_saved_anchor_does_not_slide() {
     let (mut map, id, view) = map_with_line(false);
@@ -727,7 +750,11 @@ fn an_unplaced_curved_label_sits_off_its_line() {
     map.label_display.show_unplaced = true;
     let layer = map.layer_mut(id).unwrap();
     // A line far shorter than its text: no place along it can take the curve.
-    layer.dataset.features.set_geometry(0, Some(Geometry::Line(vec![vec![Coord::new(-0.01, 0.0), Coord::new(0.01, 0.0)]])));
+    layer.dataset.features.set_geometry(
+        0,
+        Some(Geometry::Line(vec![vec![Coord::new(-0.01, 0.0), Coord::new(0.01, 0.0)]])),
+        &mut rustgis_data::ZmDrops::default(),
+    );
     layer.dataset.features.set_value(0, 0, Value::Text("a river named at great length".into()));
     layer.touch_geometry();
     layer.labels.default.placement = LabelPlacement::Curved;

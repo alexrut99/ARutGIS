@@ -165,7 +165,11 @@ pub fn build_on(map: &mut Map, scene: &Scene, detail: Detail) -> Result<Built, S
     // The ground's heights.
     // A DEM taken out of the map since leaves the ground flat, said.
     let dem: Option<std::sync::Arc<Raster>> = scene.dem.as_ref().and_then(|name| {
-        let r = map.layer_by_name(name).and_then(|l| l.raster.as_ref()).and_then(|r| r.data.clone());
+        let r = map
+            .layer_by_name(name)
+            .and_then(|l| l.raster.as_ref())
+            .and_then(|r| r.data.as_ref())
+            .map(|p| p.preview_ok("a scene's ground is drawn, no finer than its grid").clone());
         if r.is_none() {
             notes.push(format!("the scene's DEM '{name}' isn't a raster layer in the map, so the ground is flat"));
         }
@@ -2226,6 +2230,7 @@ mod tests {
             extent: ds.extent(),
             count: Some(ds.features.len() as u64),
             crs: "EPSG:4326".into(),
+            crs_block: None,
             indexed: true,
             notes: Default::default(),
             zm_dropped: false,

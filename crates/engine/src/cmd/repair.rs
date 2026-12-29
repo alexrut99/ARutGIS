@@ -34,10 +34,12 @@ pub fn commands() -> Vec<C> {
             .params(
             r#"{"layer"?: "name|id (default: the active layer). Manually rereads linked local data, retaining presentation. Folder sources are not monitored; snapshots must be added again.", "discardEdits"?: "bool (default: false): explicitly discard pending GeoPackage edits. Undo restores in-memory edits and configuration, not overwritten files or historical streamed contents."}"#),
         C::new("map.repairTiles", "Repair Tile Archive", "Layers", repair_tiles).inputs(archive_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+            .scoped_read(crate::ScopedRead::Native)
             .read_ahead("Repair Data Source", true, prepare_archive)
             .params(
             r#"{"name"?: text | "index"?: number (0 = top) | "id"?: catalog id, "path": "the .pmtiles or .mbtiles file the archive moved to"}"#),
         C::new("map.reloadTiles", "Reload Tile Archive", "Layers", reload_tiles).inputs(archive_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+            .scoped_read(crate::ScopedRead::Native)
             .read_ahead("Reload Data", true, prepare_archive)
             .params(
             r#"{"name": text | "index": number (0 = top) | "id": catalog id} (give one selector) — rereads a local PMTiles or MBTiles archive at its linked path, keeping its presentation; undo cannot restore overwritten file contents"#),
@@ -111,7 +113,7 @@ fn reload_data(s: &mut Session, p: &Value) -> CmdResult {
         let result = if prepared.input.id != id || prepared.input.discard != (super::b(p, "discardEdits") == Some(true)) {
             Err("the reload target or discard confirmation changed while reading; retry Reload Data".into())
         } else {
-            install(s, prepared)
+            install(s, prepared, true)
         };
         result.map_err(|why: String| {
             let layer = s.map().layer(id);
@@ -311,7 +313,7 @@ fn replace_linked(
             note.text
         ));
     }
-    install(s, prepared)
+    install(s, prepared, false)
 }
 
 /// The note saying DuckDB left out rows of another geometry type, found by what it counts, not
@@ -328,7 +330,7 @@ fn other_family_only(notes: &rustgis_data::loss::Notes) -> Option<&rustgis_data:
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn install(s: &mut Session, prepared: Prepared) -> Result<(), String> {
+fn install(s: &mut Session, prepared: Prepared, reloading: bool) -> Result<(), String> {
     let Prepared { input, candidate } = prepared;
     let id = input.id;
     let l = s.map().layer(id).ok_or("the layer no longer exists")?;
@@ -344,17 +346,19 @@ fn install(s: &mut Session, prepared: Prepared) -> Result<(), String> {
         Candidate::Raster(mut new) => {
             let current = l.raster.as_ref().ok_or_else(stale)?;
             let Snapshot::Raster(prior) = &input.source else { return Err(stale()) };
-            let same_pixels = match (&current.data, &prior.data) {
-                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            };
+            let same_pixels =
+                match (current.preview_ok("tracking the reloaded allocation"), prior.preview_ok("tracking the reloaded allocation")) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                };
             if current.path != prior.path
                 || current.in_place != prior.in_place
                 || !current.same_opening(prior)
                 || current.subdataset != prior.subdataset
                 || current.crs != prior.crs
                 || current.placement != prior.placement
+                || current.georef != prior.georef
                 || current.style != prior.style
                 || current.embedded != prior.embedded
                 || current.file_name != prior.file_name
@@ -392,6 +396,7 @@ fn install(s: &mut Session, prepared: Prepared) -> Result<(), String> {
                 || current.table != prior.table
                 || current.shapefile_crs != prior.shapefile_crs
                 || current.lidar_crs != prior.lidar_crs
+                || current.parquet_crs != prior.parquet_crs
                 || current.dbf_encoding != prior.dbf_encoding
                 || current.embedded != prior.embedded
                 || current.file_name != prior.file_name
@@ -410,6 +415,11 @@ fn install(s: &mut Session, prepared: Prepared) -> Result<(), String> {
             compatible(l, info.geometry_type, &info.fields, &input.path)?;
             let mut notes = info.notes.clone();
             notes.extend(l.removed_source_fields_note(&info.fields).map(rustgis_data::loss::Note::plain));
+            let (before, when) = match prior.info().and_then(|i| i.count).filter(|_| !prior.is_schema_refused()) {
+                Some(count) => (Some(count), if reloading { "before reloading" } else { "before" }),
+                None => (prior.saved_count, "when the project was saved"),
+            };
+            notes.extend(rustgis_map::source::fewer_features_note(info.count, before, when));
             let moved = s.map_mut().layer_mut(id).ok_or("the layer no longer exists")?.replace_source(*new);
             reset_labels(s, id, moved);
             let name = s.map().layer(id).map_or_else(|| "Layer".to_string(), |l| l.name.clone());
@@ -434,7 +444,11 @@ fn install(s: &mut Session, prepared: Prepared) -> Result<(), String> {
             super::gpkg::kind_kept(&l.name, &l.dataset, &dataset)?;
             let l = s.map_mut().layer_mut(id).ok_or("the layer no longer exists")?;
             notes.extend(l.removed_source_fields_note(&dataset.fields).map(rustgis_data::loss::Note::plain));
-            l.keep_aliases(&mut dataset.fields);
+            let before = u64::try_from(prior.versions.len()).ok();
+            let now = u64::try_from(dataset.features.len()).ok();
+            let when = if reloading { "before reloading" } else { "before" };
+            notes.extend(rustgis_map::source::fewer_features_note(now, before, when));
+            l.keep_field_settings(&mut dataset.fields);
             let moved = l.labels.in_order().map(|class| class.moved.len()).sum();
             l.labels.default.moved.clear();
             l.labels.classes.iter_mut().for_each(|class| class.moved.clear());
@@ -446,8 +460,7 @@ fn install(s: &mut Session, prepared: Prepared) -> Result<(), String> {
                 l.renderer = rustgis_map::Renderer::Single(rustgis_map::Symbol::default_for(dataset.geometry_type, seed));
             }
             dataset.name.clone_from(&l.dataset.name);
-            // The vertical system of its heights, which the source read doesn't give.
-            dataset.crs_block = l.dataset.crs_block.clone();
+            dataset.crs_block = rustgis_data::crs_block::CrsBlock::read_again(l.dataset.crs_block.as_ref(), dataset.crs_block.take());
             l.dataset = dataset;
             l.touch_replacement();
             l.gpkg = Some(edit);

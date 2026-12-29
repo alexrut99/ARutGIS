@@ -28,9 +28,10 @@ pub struct TextLoss {
     /// text draws them. For a scale bar, its box is too small for its labels and bar
     /// ([`BarLayout::cramped`]): its bar drawn below it, or its end label past its side or over
     /// its first label. For a colorbar, also set, with no line counted, when its labels would
-    /// spill out of its box ([`colorbar_plan`]). For a profile, also set, with no line counted,
-    /// when its title is shortened or left out between its section's names
-    /// ([`profile_title_cut`]).
+    /// spill out of its box, or an end is left out for touching the other ([`colorbar_plan`]). For
+    /// a profile, also set, with no line counted, when its title is shortened or left out between
+    /// its section's names ([`profile_title_cut`]). For a bivariate key, also set, with no line
+    /// counted, when its titles or shares don't fit ([`bivariate_cut`]).
     pub below_box: bool,
     /// Some of them come past the 200 lines a text draws, whatever its box: only splitting the
     /// text draws them.
@@ -111,10 +112,27 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     unit_label: None,
                 });
             }
+            // A bivariate key's titles or shares without the room to be drawn whole (#5197).
+            if let ElementKind::Bivariate(key) = &e.kind {
+                return bivariate_cut(layout, maps, key, r, ppp).then(|| TextLoss {
+                    id: e.id,
+                    name: e.name.clone(),
+                    left_out: 0,
+                    at_least: false,
+                    below_box: true,
+                    past_limit: false,
+                    off_page: false,
+                    unit_label: None,
+                });
+            }
             // A colorbar's labels left out for want of height, said with its title (#2638).
             let mut labels_cut = false;
             // The lines a justified text spreads to its box's right edge (#5198), by index.
             let mut spread = Vec::new();
+            // The looks a marked text's lines are drawn in (#5198), by index; none for the rest.
+            let mut looks = Vec::new();
+            // Those of what its wrap left off past the most lines drawn.
+            let mut rest = Vec::new();
             // `fits`: how many of its lines the element draws, when it decides that itself.
             let (s, size, face, align, spacing, rotation, title, broken, fits, block) = match &e.kind {
                 ElementKind::Text {
@@ -135,14 +153,16 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     case,
                     outline,
                     fill,
+                    markup,
                     ..
-                } if rustgis_map::layout::text_shows(*color, *fill, *outline) => {
+                } if rustgis_map::layout::text_shows(*color, *fill, *outline) || *markup && marked_shows(t, *fill) => {
                     let style = text_style(*bold, *italic, *font, font_name.as_deref(), *align, *letter_spacing)
                         .with_block(*valign, *line_spacing)
                         .justified(*justify);
                     // Its lines as they are drawn: in its case, a wrapped text's broken to its box.
                     let s;
-                    (s, spread) = drawn_lines(expand(t, layout, info, first), *case, *wrap, e.w, *size, style);
+                    let filled = |t: &str| expand(t, layout, info, first);
+                    DrawnText { s, spread, looks, rest } = drawn_text(t, *markup, filled, *case, *wrap, e.w, *size, style);
                     (
                         s,
                         *size as f32,
@@ -248,6 +268,13 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                 ElementKind::Text { outline: Some(o), .. } if o.color.a() > 0 => o.in_range().width as f32 * 1.33 * ppp / 2.0,
                 _ => 0.0,
             };
+            // Whether a part of a marked text in a colour of its own (none, the text's) has ink.
+            let shows = |own: Option<Rgba>| match &e.kind {
+                ElementKind::Text { color, fill, outline, markup: true, .. } => {
+                    rustgis_map::layout::text_shows(own.unwrap_or(*color), *fill, *outline)
+                }
+                _ => true,
+            };
             let (mut cut, mut left_out, mut below_box, mut past_limit, mut off_page) = (false, 0, false, false, false);
             for (i, line) in lines.enumerate() {
                 let drawn = match fits {
@@ -257,7 +284,10 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                 // A line not drawn is only looked at for a letter, as a wrapped text tells its
                 // ink ([`crate::report::wrap_lines`]): a long text isn't shaped past its box.
                 if !drawn {
-                    if line.chars().any(|c| !c.is_whitespace()) {
+                    let inked = |(part, look): (&str, rustgis_map::layout::MarkLook)| shows(look.color) && !part.trim().is_empty();
+                    // The wrap stops at the line past the limit, so what shows after it counts there.
+                    let goes_on = i + 1 == looks.len() && rest.iter().any(|look| shows(look.color));
+                    if Line::new(line, looks.get(i)).parts().any(inked) || goes_on {
                         (cut, left_out) = (true, left_out + 1);
                         if i < 200 {
                             below_box = true;
@@ -267,18 +297,27 @@ pub(super) fn losses(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo, o
                     }
                     continue;
                 }
-                let ink = text::styled_bounds(line, px, face, spacing * 1.33 * ppp);
+                let line = Line::new(line, looks.get(i));
+                let spaced = spacing * 1.33 * ppp;
+                let ink = line.bounds(px, face, spaced);
+                let pieces = (spread.get(i) == Some(&true)).then(|| spread_line(line, r.width(), px, face, spaced)).flatten();
+                // What of it shows, which a part in a clear colour doesn't.
+                let seen = match &pieces {
+                    _ if looks.is_empty() => ink,
+                    Some(pieces) => spread_bounds(pieces, px, face, spaced, shows),
+                    None => line.bounds_of(px, face, spaced, shows),
+                };
                 // A spread line's ink ends on its box's right edge.
-                let spreads = spread.get(i) == Some(&true) && spread_pieces(line, r.width(), px, face, spacing * 1.33 * ppp).is_some();
-                off_page |= ink.is_some_and(|ink| {
+                let to_edge = pieces.is_some() && looks.is_empty();
+                off_page |= ink.zip(seen).is_some_and(|(ink, seen)| {
                     let left = match align {
                         TextAlign::Left if from_ink => r.x() - ink.left(),
                         TextAlign::Left => r.x(),
                         TextAlign::Center => r.x() + (r.width() - ink.width()) / 2.0 - ink.left(),
                         TextAlign::Right => r.right() - ink.width() - ink.left(),
                     };
-                    let right = if spreads { r.width() } else { ink.right() };
-                    let (l, rt, t, b) = (ink.left() - stroke, right + stroke, ink.top() - stroke, ink.bottom() + stroke);
+                    let right = if to_edge { r.width() } else { seen.right() };
+                    let (l, rt, t, b) = (seen.left() - stroke, right + stroke, seen.top() - stroke, seen.bottom() + stroke);
                     let mut corners = [
                         tiny_skia::Point::from_xy(left + l, cy + t),
                         tiny_skia::Point::from_xy(left + rt, cy + t),
@@ -349,6 +388,8 @@ pub fn clipped_text_notice(layout: &Layout, clipped: &[(u32, String)]) -> Option
     let colorbars = clipped.iter().all(|(id, _)| matches!(layout.element(*id).map(|e| &e.kind), Some(ElementKind::Colorbar { .. })));
     // Profiles alone: their titles are shortened to the room between their section's names (#3316).
     let profiles = clipped.iter().all(|(id, _)| matches!(layout.element(*id).map(|e| &e.kind), Some(ElementKind::Profile(_))));
+    // Bivariate keys alone: their titles are broken to their axes already (#5197).
+    let keys = clipped.iter().all(|(id, _)| matches!(layout.element(*id).map(|e| &e.kind), Some(ElementKind::Bivariate(_))));
     let advice = if bars && clipped.len() == 1 {
         "move it inside the page or make its box larger, or reduce its text size"
     } else if bars {
@@ -357,6 +398,8 @@ pub fn clipped_text_notice(layout: &Layout, clipped: &[(u32, String)]) -> Option
         "make the colorbar larger or its title shorter, so its title lines and tick labels fit"
     } else if profiles {
         "make the profile longer or its title shorter, so its title fits between its section's names"
+    } else if keys {
+        "make the bivariate key larger, its axis titles shorter or its text size smaller, so its titles and shares fit"
     } else if wraps.contains(&Some(false)) {
         "resize or move the text, reduce its size, add line breaks, or turn on Wrap to the box"
     } else if wraps.iter().all(|w| *w == Some(true)) {
@@ -525,6 +568,42 @@ pub(super) fn drawn_box(e: &rustgis_map::layout::Element) -> Option<(f64, f64, f
             if fill.a() == 0 && (outline.a() == 0 || !(width.is_finite() && *width > 0.0)) =>
         {
             None
+        }
+        // A curve reaches as far as its stroke's sides along it, and its heads' tips and wings.
+        ElementKind::Line { width, head, points, .. } if !points.is_empty() => {
+            let width = if width.is_finite() { width.max(0.0) } else { 0.0 };
+            let c = rustgis_map::layout::curve_drawn(points, (e.x, e.y, e.w, e.h), 1.0, width, *head);
+            // As wide as it is drawn: 96 points to an inch.
+            let w = width / PT_PER_MM;
+            let mut reach = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            let mut add = |(x, y): (f64, f64), r: f64, (ux, uy): (f64, f64)| {
+                for (px, py) in [(x - r * uy, y + r * ux), (x + r * uy, y - r * ux)] {
+                    reach = (reach.0.min(px), reach.1.min(py), reach.2.max(px), reach.3.max(py));
+                }
+            };
+            for s in c.shaft.windows(2) {
+                let (dx, dy) = (s[1].0 - s[0].0, s[1].1 - s[0].1);
+                let len = dx.hypot(dy);
+                if len > 0.0 {
+                    add(s[0], w / 2.0, (dx / len, dy / len));
+                    add(s[1], w / 2.0, (dx / len, dy / len));
+                }
+            }
+            // Its joins are round: where the stroke turns, a side of its circle is outside the turn
+            // when it is ahead of the stretch before and behind the one after.
+            for s in c.shaft.windows(3) {
+                let along = |(ux, uy): (f64, f64), i: usize| ux * (s[i + 1].0 - s[i].0) + uy * (s[i + 1].1 - s[i].1);
+                for (ux, uy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    if along((ux, uy), 0) >= 0.0 && along((ux, uy), 1) <= 0.0 {
+                        add((s[1].0 + ux * w / 2.0, s[1].1 + uy * w / 2.0), 0.0, (ux, uy));
+                    }
+                }
+            }
+            for (tip, way) in c.heads {
+                add(tip, 0.0, way);
+                add((tip.0 - way.0 * c.head_len, tip.1 - way.1 * c.head_len), (c.head_len * 0.45).max(w), way);
+            }
+            reach.0.is_finite().then_some(reach)
         }
         ElementKind::Line { width, dir, head, .. } => {
             // A head is a triangle as wide as 0.45 of its length either side of the line (at least
@@ -772,29 +851,32 @@ pub fn named_off_page_notice(named: Vec<String>) -> Option<String> {
 /// What `layout`'s colorbars that name a vector layer say on the page (#5197): one drawn as an
 /// empty placeholder, its layer restyled (to a renderer a colorbar can't show, or as bins) or its
 /// classes all switched off since it was named, with why; and otherwise the class bounds one
-/// leaves unwritten, not being numbers; each with the colorbar's id. An export says them, as it
-/// says its other losses.
-pub fn colorbars_said(layout: &Layout, maps: &[Map]) -> Vec<(u32, String)> {
+/// leaves unwritten, not being numbers; each with the colorbar's id. And what its bivariate keys
+/// say ([`rustgis_map::layout::bivariate_said`]). An export says them, as it says its other losses.
+pub fn colorbars_said(layout: &Layout, maps: &[Map]) -> Vec<(u32, rustgis_data::loss::Note)> {
+    use rustgis_data::loss::{LossCode, Note};
     use rustgis_map::layout::{colorbar_bounds_unwritten, colorbar_refusal, colorbar_scale};
     let mut said = Vec::new();
     for e in &layout.elements {
-        let ElementKind::Colorbar { frame, layer: Some(name), .. } = &e.kind else { continue };
         // A hidden colorbar isn't drawn, so it draws no placeholder and no bounds.
         if !e.visible {
             continue;
         }
+        if let ElementKind::Bivariate(key) = &e.kind {
+            let layer = bivariate_map(layout, maps, key).and_then(|m| m.layer_by_name(&key.layer));
+            said.extend(rustgis_map::layout::bivariate_said(layer, key, &e.name).into_iter().map(|said| (e.id, said)));
+            continue;
+        }
+        let ElementKind::Colorbar { frame, layer: Some(name), .. } = &e.kind else { continue };
         let Some(ElementKind::MapFrame { map, .. }) = layout.element(*frame).map(|f| &f.kind) else { continue };
         let Some(l) = map_index(maps, map).and_then(|i| maps.get(i)).and_then(|m| m.layer_by_name(name)).filter(|l| !l.is_raster()) else {
             continue;
         };
-        let why = match colorbar_refusal(l) {
-            Some(why) => Some(why),
-            None if colorbar_scale(l).is_none() => Some(format!("every class of '{}' is switched off", l.name)),
-            None => None,
-        };
-        match why {
-            Some(why) => said.push((e.id, format!("the colorbar \"{}\" draws an empty placeholder: {why}", e.name))),
-            None => said.extend(colorbar_bounds_unwritten(l).map(|n| (e.id, n))),
+        let empty = |why: String| format!("the colorbar \"{}\" draws an empty placeholder: {why}", e.name);
+        match colorbar_refusal(l) {
+            Some(why) => said.push((e.id, Note::loss(LossCode::DroppedColorKey, empty(why)))),
+            None if colorbar_scale(l).is_none() => said.push((e.id, empty(format!("every class of '{}' is switched off", l.name)).into())),
+            None => said.extend(colorbar_bounds_unwritten(l).map(|n| (e.id, n.into()))),
         }
     }
     said

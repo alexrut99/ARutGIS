@@ -261,6 +261,37 @@ pub fn signed_in() -> Option<Info> {
     session().as_ref().map(|s| s.info(now))
 }
 
+/// Which sign-in a request was asked under, to hold it to: another sign-in's token (even one for the
+/// same project) isn't sent for it. Its renewals are the same sign-in. No token in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    project: String,
+    /// [`Session::generation`].
+    generation: u64,
+}
+
+impl SignIn {
+    /// The sign-in kept now, if any.
+    pub fn now() -> Option<SignIn> {
+        session().as_ref().map(|s| SignIn { project: s.project.clone(), generation: s.generation })
+    }
+
+    /// The Cloud project its requests name.
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    /// Which sign-in session this is; changes whenever the user signs out or in again.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether it is still the one kept: not signed out, ended or replaced since.
+    pub fn is_current(&self) -> bool {
+        session().as_ref().is_some_and(|s| s.generation == self.generation)
+    }
+}
+
 /// Whether the session kept was signed in with `client_id`.
 pub fn holds_client(client_id: &str) -> bool {
     session().as_ref().is_some_and(|s| s.client_id == client_id)
@@ -269,21 +300,19 @@ pub fn holds_client(client_id: &str) -> bool {
 /// The `Authorization` header's value for an Earth Engine request, while the access token hasn't
 /// expired.
 pub fn authorization() -> Option<String> {
-    authorization_inner(None)
+    authorization_inner(|_| true)
 }
 
 /// The `Authorization` header's value for an Earth Engine request to `project`, while the current
 /// session belongs to `project` and its access token hasn't expired.
 pub fn authorization_for(project: &str) -> Option<String> {
-    authorization_inner(Some(project))
+    authorization_inner(|s| s.project == project)
 }
 
-fn authorization_inner(project: Option<&str>) -> Option<String> {
+/// [`authorization`], when the session kept is one `whose` takes.
+fn authorization_inner(whose: impl Fn(&Session) -> bool) -> Option<String> {
     let now = now_secs();
-    session()
-        .as_ref()
-        .filter(|s| project.is_none_or(|p| s.project == p) && s.expires_at > now)
-        .map(|s| format!("Bearer {}", s.access_token))
+    session().as_ref().filter(|s| whose(s) && s.expires_at > now).map(|s| format!("Bearer {}", s.access_token))
 }
 
 /// A renewal to send: the token request renewing the session.
@@ -305,16 +334,14 @@ pub struct Renewal {
 /// The renewal the session needs: it has a refresh token or a service account's key, its access
 /// token is about to expire, and Google wasn't just found unreachable.
 pub fn renewal_due() -> Option<Renewal> {
-    renewal_due_for(None)
+    renewal_due_for(|_| true)
 }
 
-fn renewal_due_for(project: Option<&str>) -> Option<Renewal> {
+/// [`renewal_due`], when the session kept is one `whose` takes.
+fn renewal_due_for(whose: impl Fn(&Session) -> bool) -> Option<Renewal> {
     let now = now_secs();
     let guard = session();
-    let s = guard.as_ref()?;
-    if project.is_some_and(|p| s.project != p) {
-        return None;
-    }
+    let s = guard.as_ref().filter(|s| whose(s))?;
     let key = s.service.as_ref().map(|k| k.path.clone());
     let refresh = match (&s.refresh_token, &key) {
         (Some(refresh), _) => refresh.clone(),
@@ -454,7 +481,7 @@ mod native {
     pub enum Progress {
         #[default]
         Idle,
-        /// Waiting for the browser to come back from Google's page.
+        /// Waiting for the browser to come back from Google's page, or for a service account's token.
         Pending {
             project: String,
         },
@@ -482,6 +509,8 @@ mod native {
         cancel: Option<Arc<AtomicBool>>,
         /// How many sign-ins were started: a sign-in tells its outcome only while it is the latest.
         pub(super) started: u64,
+        /// Invalidates a service-account grant requested before cancellation or a newer sign-in.
+        generation: u64,
         /// What cancelled sign-ins said of tokens they left valid at Google, one per client: said
         /// until a sign-out of that client is confirmed revoked (Google then revokes the account's
         /// whole grant to it).
@@ -493,8 +522,15 @@ mod native {
     }
 
     pub(super) fn flow() -> std::sync::MutexGuard<'static, Flow> {
-        static F: Mutex<Flow> =
-            Mutex::new(Flow { progress: Progress::Idle, cancel: None, started: 0, unrevoked: Vec::new(), revoked: None, revocations: 0 });
+        static F: Mutex<Flow> = Mutex::new(Flow {
+            progress: Progress::Idle,
+            cancel: None,
+            started: 0,
+            generation: 0,
+            unrevoked: Vec::new(),
+            revoked: None,
+            revocations: 0,
+        });
         F.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -520,9 +556,13 @@ mod native {
         flow().revoked.clone()
     }
 
-    /// Stops a sign-in under way.
+    /// Stops sign-ins under way, including service-account grants requested off-thread.
     pub fn cancel_sign_in() {
-        let mut f = flow();
+        cancel_pending(&mut flow());
+    }
+
+    fn cancel_pending(f: &mut Flow) {
+        f.generation = f.generation.wrapping_add(1);
         if let Some(c) = f.cancel.take() {
             c.store(true, Ordering::SeqCst);
         }
@@ -592,6 +632,7 @@ mod native {
     pub(super) fn install(project: &str, cancel: Arc<AtomicBool>) -> u64 {
         let mut f = flow();
         f.started += 1;
+        f.generation = f.generation.wrapping_add(1);
         f.progress = Progress::Pending { project: project.to_string() };
         if let Some(replaced) = f.cancel.replace(cancel) {
             replaced.store(true, Ordering::SeqCst);
@@ -627,6 +668,7 @@ mod native {
     /// Keeps the session unless the sign-in was cancelled, and tells it, in one step under the
     /// sign-in's lock: a cancel (and `ee.signOut`, which cancels first) lands wholly before it,
     /// and the grant comes back, or wholly after it. Never a cancelled status beside a session.
+    /// What was read before is forgotten: a tile's address doesn't name the account.
     pub(super) fn keep(
         project: &str,
         client_id: &str,
@@ -639,6 +681,7 @@ mod native {
             return Err(grant);
         }
         let info = super::sign_in(project, client_id, client_secret, grant);
+        crate::cache::sign_out();
         f.progress = Progress::Done(info.clone());
         f.cancel = None;
         Ok(info)
@@ -786,20 +829,66 @@ mod native {
         super::service::grant_using(path, |url, body| post_form_to("Google", &super::token_endpoint(url), body))
     }
 
-    /// Keeps `grant`, the service account `email`'s, with its key file at `path` for renewals, as
-    /// the sign-in for `project`, replacing the one kept before: a browser sign-in under way is
-    /// cancelled, as signing in again does.
-    pub fn sign_in_service(project: &str, path: &std::path::Path, email: String, grant: Grant) -> Info {
-        cancel_sign_in();
+    /// A service account's sign-in under way ([`begin_service_sign_in`]). Dropped before it ended
+    /// (its work was cancelled while it waited, say), [`progress`] tells it was cancelled.
+    pub struct ServiceSignIn {
+        generation: u64,
+    }
+
+    impl Drop for ServiceSignIn {
+        fn drop(&mut self) {
+            let mut f = flow();
+            if f.generation == self.generation && matches!(f.progress, Progress::Pending { .. }) {
+                f.progress = Progress::Failed(CANCELLED.into());
+            }
+        }
+    }
+
+    /// Makes a service account's sign-in for `project` the one under way, before its worker reads
+    /// the key: one asked for earlier is cancelled, a browser's too, as by [`start_sign_in`].
+    pub fn begin_service_sign_in(project: &str) -> ServiceSignIn {
         let mut f = flow();
+        cancel_pending(&mut f);
         f.started += 1;
+        f.progress = Progress::Pending { project: project.to_string() };
+        ServiceSignIn { generation: f.generation }
+    }
+
+    const STALE_SIGN_IN: &str = "the sign-in was cancelled or replaced. Nothing changed.";
+
+    /// Skips file and network I/O if the request became stale while it waited for its worker.
+    pub fn service_grant_if_current(path: &std::path::Path, request: &ServiceSignIn) -> Result<(String, Grant), String> {
+        if flow().generation != request.generation {
+            return Err(STALE_SIGN_IN.into());
+        }
+        service_grant(path)
+    }
+
+    /// Keeps `grant`, the service account `email`'s, with its key file at `path` for renewals, as
+    /// the sign-in for `project`, replacing the one kept before: what was read before is forgotten,
+    /// as in [`keep`]. A grant that failed keeps the session there was, and [`progress`] tells why,
+    /// without the key file's path.
+    pub fn sign_in_service(
+        project: &str,
+        path: &std::path::Path,
+        request: &ServiceSignIn,
+        grant: Result<(String, Grant), String>,
+    ) -> Result<Info, String> {
+        let mut f = flow();
+        if f.generation != request.generation {
+            return Err(STALE_SIGN_IN.into());
+        }
+        // Any caller may read the progress; only the one who gave the key file is told its path.
+        let (email, grant) =
+            grant.inspect_err(|e| f.progress = Progress::Failed(e.replace(&path.display().to_string(), "the key file")))?;
         // What an earlier sign-out's revocation said belongs to a sign-in no longer shown.
         f.revoked = None;
         f.revocations += 1;
         let service = super::Service { path: path.to_path_buf(), email };
         let info = super::keep_session(project, "", None, Some(service), grant);
+        crate::cache::sign_out();
         f.progress = Progress::Done(info.clone());
-        info
+        Ok(info)
     }
 
     /// Like [`authorization`](super::authorization), renewing the access token first when it is
@@ -815,6 +904,15 @@ mod native {
         authorization_fresh_for_using(project, |url, body| post_form_to("Google", url, body))
     }
 
+    impl super::SignIn {
+        /// The `Authorization` header's value for a request asked under this sign-in, renewed first
+        /// when it is about to expire (`post` sends the token request); `None` when it has expired, was
+        /// signed out or was replaced.
+        pub(crate) fn authorization_fresh_using(&self, post: impl FnOnce(&str, &str) -> Result<Vec<u8>, String>) -> Option<String> {
+            authorization_fresh_inner(|s| s.generation == self.generation, post)
+        }
+    }
+
     fn renewing() -> &'static Mutex<()> {
         static RENEWING: Mutex<()> = Mutex::new(());
         &RENEWING
@@ -822,21 +920,24 @@ mod native {
 
     /// [`authorization_fresh`], its token request sent by `post` (a test's token endpoint).
     pub(crate) fn authorization_fresh_using(post: impl FnOnce(&str, &str) -> Result<Vec<u8>, String>) -> Option<String> {
-        authorization_fresh_inner(None, post)
+        authorization_fresh_inner(|_| true, post)
     }
 
     /// [`authorization_fresh_for`], its token request sent by `post` (a test's token endpoint).
     pub(crate) fn authorization_fresh_for_using(project: &str, post: impl FnOnce(&str, &str) -> Result<Vec<u8>, String>) -> Option<String> {
-        authorization_fresh_inner(Some(project), post)
+        authorization_fresh_inner(|s| s.project == project, post)
     }
 
-    fn authorization_fresh_inner(project: Option<&str>, post: impl FnOnce(&str, &str) -> Result<Vec<u8>, String>) -> Option<String> {
-        if super::renewal_due_for(project).is_some() {
+    fn authorization_fresh_inner(
+        whose: impl Fn(&super::Session) -> bool,
+        post: impl FnOnce(&str, &str) -> Result<Vec<u8>, String>,
+    ) -> Option<String> {
+        if super::renewal_due_for(&whose).is_some() {
             // One renewal at a time: the others wait for it, then find the token fresh. A service
             // account's renewal reads its key file under this lock too: only a regular file of at
             // most 64 KiB is read, never a pipe that could hold the others.
             let _one = renewing().lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(r) = super::renewal_due_for(project) {
+            if let Some(r) = super::renewal_due_for(&whose) {
                 let answer = match &r.key {
                     // A key file that can't be read or signed with now, or that holds another
                     // account's key, is told as Google not reached: the token kept stays until it expires.
@@ -851,7 +952,7 @@ mod native {
                 super::renewal_done(&r, answer.as_deref().map_err(String::clone));
             }
         }
-        super::authorization_inner(project)
+        super::authorization_inner(whose)
     }
 }
 

@@ -1,6 +1,7 @@
 //! The legend: its rows, columns, sizes and the wait for service legend pictures.
 
 use super::*;
+use rustgis_map::effects::{HeatMap, heat_colour};
 use rustgis_map::layout::{ClassLabels, HiddenClasses, LegendSizes};
 
 /// Each visible layer's legend for what it draws at a scale denominator (#207), by layer id; a
@@ -139,7 +140,7 @@ fn read_whole(
         return None;
     }
     if let Some(source) = &mut layer.source {
-        source.clear_error();
+        source.clear_whole_draw_error();
     }
     Some(())
 }
@@ -184,6 +185,38 @@ pub(super) fn complete_counted_legends(
         out.push((layer.id, shown));
     }
     Some(out)
+}
+
+/// The features drawn at 1:`scale` in each class of the layer `key` shows (#5197), in the order of
+/// its classes, a streamed layer's from one whole read of its source, as
+/// [`complete_counted_legends`] reads it; `Some(None)` where they can't be counted
+/// ([`rustgis_map::layout::bivariate_said`] says why) or the key draws a placeholder.
+pub(super) fn counted_classes(
+    map: &mut Map,
+    key: &rustgis_map::layout::BivariateKey,
+    scale: f64,
+    failed_source: &mut Option<u64>,
+    env: &Env,
+) -> Option<Option<Vec<u64>>> {
+    if super::bivariate_shown(map, key).is_none() {
+        return Some(None);
+    }
+    let Some(id) = map.layer_by_name(&key.layer).map(|l| l.id) else { return Some(None) };
+    let Some(layer) = map.layers.iter_mut().find(|l| l.id == id) else { return Some(None) };
+    // Before any read: a source that can't be counted by class isn't read whole for nothing.
+    if rustgis_map::layout::shares_unread(layer).is_some() {
+        return Some(None);
+    }
+    let mut count = rustgis_map::LegendCount::default();
+    if layer.dataset.windowed {
+        let Some(source) = layer.source.as_ref().and_then(|s| s.count_source()) else { return Some(None) };
+        read_whole(layer, source.as_ref(), failed_source, &mut |chunk, offset| {
+            chunk.count_for_legend(scale, &env.at_row_offset(offset), &mut count);
+        })?;
+    } else {
+        layer.count_for_legend(scale, env, &mut count);
+    }
+    Some(layer.class_counts(&count).map(<[u64]>::to_vec))
 }
 
 /// The features a legend counts (#3237): those of the layers holding all of theirs, on the page
@@ -255,7 +288,10 @@ pub(super) enum LegendRow<'a> {
     /// A point layer's sizes drawn nested (#3347): the tallest first, each with what its marker
     /// takes.
     Sizes(&'a rustgis_map::Layer, Vec<(LegendEntry, nested::Ink)>),
-    Picture(std::sync::Arc<rustgis_tiles::cache::Payload>),
+    /// A heat-mapped layer's colour bar (#5082), its high end at the top, a label at each end.
+    Heat(&'a rustgis_map::Layer, &'a HeatMap),
+    /// A WMS or WMTS layer's legend picture, and the layer's own name.
+    Picture(std::sync::Arc<rustgis_tiles::cache::Payload>, &'a str),
     /// Where a column starts at a layer the legend names (#3445): no height, width or ink. With
     /// one among them, a legend's rows are laid in the columns these open ([`flow`]); the first
     /// row is one whenever the legend names such layers, so breaks that open no column leave one.
@@ -288,7 +324,7 @@ impl LegendRow<'_> {
     #[cfg(test)]
     pub(super) fn height(&self, scale: f64, size: f32, look: &LegendLook) -> f32 {
         match self {
-            LegendRow::Picture(_) => self.height_beside(0.0, size, look),
+            LegendRow::Picture(..) => self.height_beside(0.0, size, look),
             _ => self.height_beside(self.symbol_side(scale), size, look),
         }
     }
@@ -300,10 +336,11 @@ impl LegendRow<'_> {
         // A line of its type, as tall as [`LEGEND_ROW`] at the legend's own sizes.
         let text = |row: &Self| row.typ(look, size).map_or(0.0, |(_, pt)| pt * 1.66);
         match self {
-            LegendRow::Picture(p) => picture_size(p).1 * size,
+            LegendRow::Picture(p, _) => picture_size(p).1 * size,
             LegendRow::Break => 0.0,
             LegendRow::Sizes(_, block) => nested::places(&nested::heights(block), nested::LINE * size).2,
             LegendRow::Head(..) => (LEGEND_ROW * size).max(text(self)),
+            LegendRow::Heat(..) => HEAT_ROWS * (LEGEND_ROW * size).max(text(self)),
             _ => (LEGEND_ROW * size).max(text(self)).max(patch_height(look, size) + 6.0 * size).max(side),
         }
     }
@@ -316,8 +353,8 @@ impl LegendRow<'_> {
             LegendRow::Plain(l, _) => (look.name_type(&l.name).unwrap_or(&look.label), LEGEND_NAME_PT),
             LegendRow::Head(name, _) => (look.name_type(name).unwrap_or(&look.layer), LEGEND_NAME_PT),
             LegendRow::Class(_, _, t) => (t.unwrap_or(&look.label), LEGEND_LABEL_PT),
-            LegendRow::Sizes(..) => (&look.label, LEGEND_LABEL_PT),
-            LegendRow::Picture(_) | LegendRow::Break => return None,
+            LegendRow::Sizes(..) | LegendRow::Heat(..) => (&look.label, LEGEND_LABEL_PT),
+            LegendRow::Picture(..) | LegendRow::Break => return None,
         };
         Some((t, type_size(t, default, size)))
     }
@@ -334,7 +371,13 @@ impl LegendRow<'_> {
                 tests::TEXT_MEASURES.with(|n| n.set(n.get() + 1));
                 return block.iter().map(|(en, _)| legend_text_width(&en.label, pt, t)).fold(0.0, f32::max);
             }
-            LegendRow::Picture(_) | LegendRow::Break => return 0.0,
+            LegendRow::Heat(_, heat) => {
+                #[cfg(test)]
+                tests::TEXT_MEASURES.with(|n| n.set(n.get() + 1));
+                let (high, low) = heat_ends(heat);
+                return legend_text_width(&high, pt, t).max(legend_text_width(low, pt, t));
+            }
+            LegendRow::Picture(..) | LegendRow::Break => return 0.0,
         };
         #[cfg(test)]
         tests::TEXT_MEASURES.with(|n| n.set(n.get() + 1));
@@ -348,10 +391,48 @@ impl LegendRow<'_> {
         match self {
             LegendRow::Plain(..) => column + LEGEND_INDENT * size + text,
             LegendRow::Head(..) => text,
-            LegendRow::Class(..) | LegendRow::Sizes(..) => column + LEGEND_LABEL_INDENT * size + text,
-            LegendRow::Picture(_) | LegendRow::Break => text,
+            LegendRow::Class(..) | LegendRow::Sizes(..) | LegendRow::Heat(..) => column + LEGEND_LABEL_INDENT * size + text,
+            LegendRow::Picture(..) | LegendRow::Break => text,
         }
     }
+}
+
+/// The rows of labels a heat map's colour bar is tall.
+const HEAT_ROWS: f32 = 3.0;
+
+/// The labels at the ends of a heat map's colour bar in a layout's legend, the high end's first:
+/// High and Low, or its fixed maximum and 0.
+fn heat_ends(heat: &HeatMap) -> (std::borrow::Cow<'static, str>, &'static str) {
+    match heat.max_label() {
+        Some(max) => (max.into(), "0"),
+        None => ("High".into(), "Low"),
+    }
+}
+
+/// The colours of a heat map's `ramp` as the map draws its densities, the high end at the top: a
+/// picture one pixel across, so the colours that fade to clear are blended once.
+fn heat_cells(ramp: &rustgis_map::Ramp) -> Option<Pixmap> {
+    const STEPS: u32 = 256;
+    let mut cells = Pixmap::new(1, STEPS)?;
+    for (i, px) in cells.pixels_mut().iter_mut().enumerate() {
+        let c = heat_colour(ramp, 1.0 - i as f64 / f64::from(STEPS - 1));
+        *px = tiny_skia::ColorU8::from_rgba(c.r(), c.g(), c.b(), c.a()).premultiply();
+    }
+    Some(cells)
+}
+
+/// A heat map's colour bar ([`heat_cells`]) in the box `(x, y, w, h)`, edged as a raster class's
+/// swatch is.
+fn heat_bar(pm: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), ramp: &rustgis_map::Ramp, opacity: f32, ppp: f32) {
+    if !(opacity > 0.0 && w > 0.0 && h > 0.0) {
+        return;
+    }
+    let (Some(cells), Some(edge)) = (heat_cells(ramp), Rect::from_xywh(x, y, w, h)) else { return };
+    let look = PixmapPaint { opacity: opacity.min(1.0), quality: tiny_skia::FilterQuality::Nearest, ..PixmapPaint::default() };
+    let down = h / cells.height() as f32;
+    pm.draw_pixmap(0, 0, cells.as_ref(), &look, Transform::from_row(w, 0.0, 0.0, down, x, y), None);
+    let line = Stroke { width: 0.6 * ppp, ..Stroke::default() };
+    pm.stroke_path(&PathBuilder::from_rect(edge), &paint(RASTER_SWATCH_EDGE, opacity), &line, Transform::identity(), None);
 }
 
 /// The side of the square a point layer's symbol `s` with its stacked `strokes` takes at
@@ -396,7 +477,7 @@ impl RowSizes {
         let texts = rows
             .iter()
             .map(|row| match row {
-                LegendRow::Picture(p) => (LEGEND_INDENT + picture_size(p).0) * size,
+                LegendRow::Picture(p, _) => (LEGEND_INDENT + picture_size(p).0) * size,
                 _ => row.text_width(size, look),
             })
             .collect();
@@ -408,7 +489,7 @@ impl RowSizes {
     /// ([`picture_scale`]); one that can't be narrowed to anything keeps its size.
     fn narrowed(mut self, rows: &[LegendRow], room: f32) -> Self {
         for ((row, height), width) in rows.iter().zip(&mut self.heights).zip(&mut self.texts) {
-            if let LegendRow::Picture(p) = row
+            if let LegendRow::Picture(p, _) = row
                 && *width > room
             {
                 let (w, h) = picture_size(p);
@@ -572,6 +653,24 @@ pub fn tile_listed(t: &rustgis_map::TileLayer) -> bool {
     t.draws() && t.opacity > 0.0 && !t.legends.is_empty()
 }
 
+thread_local! {
+    /// Whether [`held_pictures`] runs on this thread.
+    static HELD_PICTURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, in which a legend lists the service pictures already held and asks for none: for a check of
+/// a legend by a command that says nothing of connecting. One not held counts as on its way.
+pub fn held_pictures<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD_PICTURES.set(self.0);
+        }
+    }
+    let _restore = Restore(HELD_PICTURES.replace(true));
+    f()
+}
+
 /// A WMS or WMTS layer's legend picture for the map at 1:`scale`, as the Layers pane shows it:
 /// the first of its legends there that is a picture. `None` while the one to show is still on
 /// its way (`pending` then set), or when none can be shown. The addresses come from a service or
@@ -586,7 +685,12 @@ pub(super) fn tile_legend(
         if rustgis_tiles::address::check(&l.url, Some(&t.url)).is_err() {
             continue;
         }
-        match cache::get(&l.url, Want::Image) {
+        let state = if HELD_PICTURES.get() {
+            cache::peek(&l.url).map_or_else(|| cache::peek_failure(&l.url).map_or(State::Pending, State::Failed), State::Ready)
+        } else {
+            cache::get(&l.url, Want::Image)
+        };
+        match state {
             // No larger than the Layers pane shows one.
             State::Ready(p) if matches!(&*p, Payload::Image(pm) if pm.width() <= MAX_LEGEND_SIDE && pm.height() <= MAX_LEGEND_SIDE) => {
                 return Some(p);
@@ -690,9 +794,9 @@ pub(crate) fn legend_budget() -> LegendBudget {
     LegendBudget(opened)
 }
 
-/// A legend under a fit other than manual that the page drew still wider or taller than the room
-/// its title leaves in its box ([`unfitted_legends`]): the columns and verdict of the very fit
-/// ([`fit_legend`]) its rows were drawn by.
+/// A legend the page drew wider or taller than the room its title leaves in its box
+/// ([`unfitted_legends`]): the columns its rows were drawn in, as set or as its fit
+/// ([`fit_legend`]) left them, and what they lost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnfittedLegend {
     /// The legend element's id.
@@ -704,11 +808,14 @@ pub struct UnfittedLegend {
     pub columns: usize,
     pub too_wide: bool,
     pub too_tall: bool,
+    /// The rows its drawing left out, counted by the layer each belongs to (its own name, empty for
+    /// a layer without one), in the order first met ([`Fitted::left_out`]); empty unless `too_tall`.
+    pub left_out: Vec<(String, usize)>,
 }
 
 thread_local! {
-    /// While [`unfitted_legends`] runs on this thread: the fitted legends drawn that still don't
-    /// fit, each element once for each way it didn't.
+    /// While [`unfitted_legends`] runs on this thread: the legends drawn that don't fit, each
+    /// element once for each way it didn't.
     static UNFITTED: std::cell::RefCell<Option<Vec<UnfittedLegend>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -723,14 +830,12 @@ impl Drop for UnfittedList {
     }
 }
 
-/// `f`, and the legends under a fit other than manual that the pages it drew on this thread drew
-/// still wider or taller than their boxes, each element once for each way it was (too wide, too
-/// tall or both: a map series draws a legend a page, and it can fail differently on two), the
-/// first time it was, with the columns of that page: what an
-/// export says of them, as setting the fit said it, since a fit can stop succeeding after it is
-/// set (a layer added to its map, its frame's scale changed, a legend picture arrived). A manual
-/// legend is never listed. A call inside another lists nothing and leaves its legends to the
-/// outer one.
+/// `f`, and the legends that the pages it drew on this thread drew wider or taller than their
+/// boxes, each element once for each way it was (too wide, too tall or both: a map series draws a
+/// legend a page, and it can fail differently on two), the first time it was, with the columns of
+/// that page: what an export says of them, as setting the legend said it, since one can stop
+/// fitting after it is set (a layer added to its map, its frame's scale changed, a legend picture
+/// arrived). A call inside another lists nothing and leaves its legends to the outer one.
 pub fn unfitted_legends<T>(f: impl FnOnce() -> T) -> (T, Vec<UnfittedLegend>) {
     let opened = UNFITTED.with_borrow_mut(|u| {
         let none = u.is_none();
@@ -759,6 +864,7 @@ pub(super) fn unfitted((id, name): (u32, &str), fit: LegendFit, fitted: &Fitted)
                 columns: fitted.columns,
                 too_wide: fitted.too_wide,
                 too_tall: fitted.too_tall,
+                left_out: fitted.left_out.clone(),
             });
         }
     });
@@ -837,13 +943,16 @@ pub(super) struct Fitted {
     starts: Vec<usize>,
     pub(super) too_wide: bool,
     pub(super) too_tall: bool,
+    /// The rows the drawing left out, counted by the layer each belongs to, in the order first met
+    /// ([`left_out_rows`]); empty unless `too_tall`.
+    pub(super) left_out: Vec<(String, usize)>,
 }
 
 impl Fitted {
     /// A fit's verdict alone, for a test of what is listed.
     #[cfg(test)]
     pub(super) fn verdict(columns: usize, too_wide: bool, too_tall: bool) -> Fitted {
-        Fitted { columns, size: 1.0, text_size: 9.0, starts: vec![0], too_wide, too_tall }
+        Fitted { columns, size: 1.0, text_size: 9.0, starts: vec![0], too_wide, too_tall, left_out: Vec::new() }
     }
 
     /// Neither wider nor taller than its room.
@@ -951,7 +1060,7 @@ impl Trials<'_, '_> {
         let listed = !self.rows.is_empty();
         let (too_wide, too_tall) = (listed && beyond(width, self.room.0, size), listed && beyond(tallest, self.room.1, size));
         let columns = if broken(self.rows) { starts.len() } else { columns };
-        Fitted { columns, size, text_size: pt, starts, too_wide, too_tall }
+        Fitted { columns, size, text_size: pt, starts, too_wide, too_tall, left_out: Vec::new() }
     }
 
     /// The rows' measures at `size` times the default as the room draws them
@@ -1020,6 +1129,30 @@ fn largest_fitting(text_size: f64, mut try_at: impl FnMut(f64) -> (Fitted, bool)
     best
 }
 
+/// The rows `dropped` (indices into `rows`) a legend too tall for its box left undrawn, counted by
+/// the layer each belongs to, in the order first met. A layer's name counts under its own name, not
+/// the label or count it shows; the column breaks, which take no room, count under none.
+pub(super) fn left_out_rows(rows: &[LegendRow], dropped: &[usize]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for &i in dropped {
+        let name = match rows.get(i) {
+            None | Some(LegendRow::Break) => continue,
+            Some(LegendRow::Plain(l, ..) | LegendRow::Class(l, ..) | LegendRow::Sizes(l, ..) | LegendRow::Heat(l, ..)) => l.name.as_str(),
+            Some(LegendRow::Head(owner, _) | LegendRow::Picture(_, owner)) => owner,
+        };
+        // A layer's rows are contiguous in `rows`, so the group just counted is almost always the
+        // match; only a change of layer scans the groups.
+        if let Some((_, c)) = out.last_mut().filter(|(n, _)| n == name) {
+            *c += 1;
+        } else if let Some((_, c)) = out.iter_mut().find(|(n, _)| n == name) {
+            *c += 1;
+        } else {
+            out.push((name.to_string(), 1));
+        }
+    }
+    out
+}
+
 /// The row each column of the rows `m` in `columns` columns starts at as the page draws them: as
 /// even as they go when that is no taller than `room_h` points, the `tallest` of those even columns
 /// ([`balanced`]); else each filled in turn to `room_h`, the last rows left out ([`flow`]).
@@ -1056,7 +1189,8 @@ fn every_class(l: &rustgis_map::Layer) -> Vec<LegendEntry> {
 /// text to (#3187): its classes, its missing-value row (drawn only under `show_no_data`) and its
 /// diagram's categories. Empty for a layer with none of these, whose row bears its name.
 pub fn class_row_labels(l: &rustgis_map::Layer) -> Vec<String> {
-    if !legend_lists(l) {
+    // A heat map is listed by its colour bar, which has no classes.
+    if !legend_lists(l) || l.heat_map().is_some() {
         return Vec::new();
     }
     let mut entries = every_class(l);
@@ -1121,7 +1255,7 @@ pub(super) fn legend_rows_missing<'a>(
                     if opts.names {
                         rows.push(LegendRow::Head(&t.name, opts.shown(&t.name).into()));
                     }
-                    rows.push(LegendRow::Picture(p));
+                    rows.push(LegendRow::Picture(p, &t.name));
                 }
                 continue;
             }
@@ -1159,6 +1293,13 @@ pub(super) fn legend_rows_missing<'a>(
                 }
             }
         };
+        // A heat map's colour bar stands for the layer: its symbols, classes, sizes and diagram
+        // aren't drawn (#5082). Its name stays without `names`, as the bar doesn't say what it is.
+        if let Some(heat) = l.heat_map() {
+            rows.push(LegendRow::Head(&l.name, counted_name(opts.shown(&l.name), total)));
+            rows.push(LegendRow::Heat(l, heat));
+            continue;
+        }
         // The fallback row only (a class that happens to bear its name stays).
         if opts.hide_other && entries.iter().any(|e| e.fallback) {
             entries.retain(|e| !e.fallback);
@@ -1202,6 +1343,7 @@ pub(super) fn legend_rows_missing<'a>(
             let typ = look.label_type(&l.name, &en.label);
             if let Some(text) = own.and_then(|o| o.get(&en.label)).map(String::as_str).or_else(|| look.label_of(&l.name, &en.label)) {
                 en.label = text.to_string();
+                en.numbers_from = None;
             }
             // After the text the row shows, whoever's it is.
             if let Some(n) = en.count {
@@ -1293,6 +1435,12 @@ pub(super) enum Piece<'a> {
         size: f32,
         text_x: f32,
     },
+    /// A heat map's colour bar in its box.
+    Heat {
+        at: (f32, f32, f32, f32),
+        layer: &'a rustgis_map::Layer,
+        heat: &'a HeatMap,
+    },
     Picture {
         r: Rect,
         y: f32,
@@ -1311,9 +1459,9 @@ pub(super) enum Piece<'a> {
 /// the legend's own size, and the rows are then laid out as a manual legend of those. Either way
 /// its rows' point symbols are measured once, and their heights and texts once a size.
 ///
-/// Whether a picture of its rows was still on its way, and, under a fit other than manual, what
-/// the fit drew them at ([`Fitted`]), which an export says when they still don't fit
-/// ([`unfitted_legends`]).
+/// With `comma`, the page's decimal comma ([`Layout::decimal_comma`]), the numbers RustGIS writes in
+/// its rows' labels take it. Whether a picture of its rows was still on its way, and what they were
+/// laid out at ([`Fitted`]), which an export says when they don't fit ([`unfitted_legends`]).
 pub(super) fn legend_pieces<'a>(
     r: Rect,
     map: &'a Map,
@@ -1321,7 +1469,8 @@ pub(super) fn legend_pieces<'a>(
     drawn: Option<&[(u32, Vec<LegendEntry>)]>,
     opts: LegendOptions<'a>,
     ppp: f32,
-) -> (Vec<Piece<'a>>, bool, Option<Fitted>) {
+    comma: bool,
+) -> (Vec<Piece<'a>>, bool, Fitted) {
     let look = opts.look;
     let mut out = Vec::new();
     let mut y = r.y();
@@ -1340,7 +1489,10 @@ pub(super) fn legend_pieces<'a>(
         out.push(Piece::Text { s: subtitle.to_string(), x: r.x(), cy: y + line / 2.0, pt: LEGEND_LABEL_PT * opts.size, t });
         y += line;
     }
-    let (rows, missing) = legend_rows_missing(map, drawn, &opts);
+    let (mut rows, missing) = legend_rows_missing(map, drawn, &opts);
+    if comma {
+        decimal_commas(&mut rows);
+    }
     let sides = symbol_sides(&rows, opts.scale);
     let room_h = (r.bottom() - y) / ppp;
     // As set; or the columns and size a fit picks, its rows measured at that size already and laid
@@ -1366,22 +1518,57 @@ pub(super) fn legend_pieces<'a>(
     let across = across(m, &starts) * ppp;
     let close_up = if across > r.width() { r.width() / across } else { 1.0 };
     let mut x = r.x();
-    for (k, part) in m.parts(&starts).enumerate() {
+    // The rows it leaves out, by where they are in `rows`.
+    let mut dropped: Vec<usize> = Vec::new();
+    for (k, (part, range)) in m.parts(&starts).zip(column_ranges(&starts, rows.len())).enumerate() {
         // The last has the rest of the box's width.
         let right = if k + 1 < starts.len() { x + widest(part) * ppp * close_up } else { r.right() };
-        let Some(column) = Rect::from_ltrb(x, y, right, r.bottom()) else { break };
+        let Some(column) = Rect::from_ltrb(x, y, right, r.bottom()) else {
+            dropped.extend(range.start..rows.len());
+            break;
+        };
         // The room left of it that holds nothing: none at the box's edge, the gap between columns
         // as drawn after it.
         let lead = if k == 0 { 0.0 } else { gap * ppp * close_up };
-        column_pieces(&mut out, column, part, (columns > 1, lead), &opts, ppp);
+        let stop = column_pieces(&mut out, column, part, (columns > 1, lead), &opts, ppp);
+        dropped.extend(range.start + stop..range.end);
         x = right + gap * ppp * close_up;
     }
+    // A legend says what its drawing lost: the rows left out, and columns closed up. One column's
+    // long label, as set, is drawn past the box, none of it left out. A fit measures its pictures
+    // before closed-up columns narrow them, so its rows too are left out only as drawn.
+    let left_out = left_out_rows(&rows, &dropped);
+    let too_tall = !dropped.is_empty();
+    let fitted = match fitted {
+        Some(f) => Fitted { too_tall, left_out, ..f },
+        None => Fitted {
+            columns,
+            size: opts.size,
+            text_size: opts.text_size,
+            too_wide: columns > 1 && beyond(across / ppp, r.width() / ppp, opts.size),
+            too_tall,
+            left_out,
+            starts,
+        },
+    };
     (out, missing, fitted)
+}
+
+/// Writes with a decimal comma the numbers RustGIS put in the class and size rows' labels, once
+/// everything that names a class by its label has.
+fn decimal_commas(rows: &mut [LegendRow]) {
+    for row in rows {
+        match row {
+            LegendRow::Class(_, en, _) => en.decimal_comma(),
+            LegendRow::Sizes(_, block) => block.iter_mut().for_each(|(en, _)| en.decimal_comma()),
+            _ => {}
+        }
+    }
 }
 
 /// The legend of a frame's map ([`legend_pieces`]) drawn: its texts in `ink` unless their type
 /// sets a colour, its patches as its look shapes them, a point layer's symbol drawn as the map
-/// draws its points. Whether a picture of its rows was still on its way, and what a fit drew them
+/// draws its points. Whether a picture of its rows was still on its way, and what they were drawn
 /// at.
 pub(super) fn legend_missing(
     pm: &mut Canvas,
@@ -1392,10 +1579,11 @@ pub(super) fn legend_missing(
     opts: LegendOptions,
     ink: Rgba,
     ppp: f64,
-) -> (bool, Option<Fitted>) {
+    comma: bool,
+) -> (bool, Fitted) {
     let ppp = ppp as f32;
     let (look, scale) = (opts.look, opts.scale);
-    let (pieces, missing, fitted) = legend_pieces(r, map, head_fit, drawn, opts, ppp);
+    let (pieces, missing, fitted) = legend_pieces(r, map, head_fit, drawn, opts, ppp, comma);
     for piece in pieces {
         match piece {
             Piece::Text { s, x, cy, pt, t } => legend_text(pm, &s, x, cy, pt, &t, ink, ppp),
@@ -1407,6 +1595,7 @@ pub(super) fn legend_missing(
             Piece::Sizes { x, y, w, layer, block, size, text_x } => {
                 nested::draw(pm, (x, y, w), (layer, block.as_slice()), (map.layer_opacity(layer), scale), (size, ppp), (text_x, ink));
             }
+            Piece::Heat { at, layer, heat } => heat_bar(pm, at, &heat.ramp, map.layer_opacity(layer), ppp),
             Piece::Picture { r, y, pic, k } => {
                 if let rustgis_tiles::cache::Payload::Image(pic) = &*pic {
                     legend_picture(pm, r, y, pic, k);
@@ -1429,13 +1618,14 @@ pub(super) fn legend(
     opts: LegendOptions,
     ppp: f64,
 ) -> bool {
-    legend_missing(pm, r, map, ((title, ""), columns, LegendFit::Manual), drawn, opts, INK, ppp).0
+    legend_missing(pm, r, map, ((title, ""), columns, LegendFit::Manual), drawn, opts, INK, ppp, false).0
 }
 
 /// The pieces of a column of a legend: its rows `m` from the top of `r`, as many as fit, by their
 /// measures (their symbols' sides and heights, measured once). With `name_with_class`, a layer's
 /// name only with room for the class under it, as [`flow`] keeps them together. `lead` pixels left
 /// of it hold nothing, which its swatches may reach into.
+/// The first of its rows it left out, or their count when it holds them all.
 fn column_pieces<'a>(
     out: &mut Vec<Piece<'a>>,
     r: Rect,
@@ -1443,7 +1633,7 @@ fn column_pieces<'a>(
     (name_with_class, lead): (bool, f32),
     opts: &LegendOptions<'a>,
     ppp: f32,
-) {
+) -> usize {
     let look = opts.look;
     let mut y = r.y();
     let size = m.size;
@@ -1452,21 +1642,21 @@ fn column_pieces<'a>(
     let sw = swatch_column(m.sides.iter().copied(), m.patch) * ppp;
     // A patch's size, across and down.
     let patch = (m.patch * ppp, patch_height(look, size) * ppp);
-    let mut rows = m.rows.iter().zip(m.heights).peekable();
-    while let Some((row, &row_height)) = rows.next() {
-        if let LegendRow::Picture(p) = row {
+    let mut rows = m.rows.iter().zip(m.heights).enumerate().peekable();
+    while let Some((at, (row, &row_height))) = rows.next() {
+        if let LegendRow::Picture(p, _) = row {
             match &**p {
                 rustgis_tiles::cache::Payload::Image(pic) => match picture_fit(r, y, pic, ppp * size) {
                     Some((h, whole)) => {
                         out.push(Piece::Picture { r, y, pic: p.clone(), k: ppp * size });
                         if !whole {
                             // Cut at the bottom.
-                            break;
+                            return at;
                         }
                         y += h + gap;
                     }
                     // No room for it.
-                    None => break,
+                    None => return at,
                 },
                 _ => continue,
             }
@@ -1477,20 +1667,20 @@ fn column_pieces<'a>(
         // The rectangle's own bottom, which a sum of its top and height can miss by a rounding,
         // and a thousandth of a row's slack: a legend sized to its rows keeps the last one.
         if y + height > r.bottom() + line * 1e-3 {
-            break;
+            return at;
         }
         // A WMS or WMTS layer's name only with room for some of its picture under it.
-        if let (LegendRow::Head(..), Some((LegendRow::Picture(p), _))) = (&row, rows.peek())
+        if let (LegendRow::Head(..), Some((_, (LegendRow::Picture(p, _), _)))) = (&row, rows.peek())
             && let rustgis_tiles::cache::Payload::Image(pic) = &**p
             && y + height + gap + picture_scale(r, pic, ppp * size) > r.bottom() + line * 1e-3
         {
-            break;
+            return at;
         }
-        if let (true, LegendRow::Head(..), Some(&(next, next_height))) = (name_with_class, &row, rows.peek())
-            && matches!(next, LegendRow::Class(..) | LegendRow::Sizes(..))
+        if let (true, LegendRow::Head(..), Some(&(_, (next, next_height)))) = (name_with_class, &row, rows.peek())
+            && matches!(next, LegendRow::Class(..) | LegendRow::Sizes(..) | LegendRow::Heat(..))
             && y + row_height * ppp + next_height * ppp - gap > r.bottom() + line * 1e-3
         {
-            break;
+            return at;
         }
         let typ = row.typ(look, size).map(|(t, pt)| (t.clone(), pt));
         let cy = y + height / 2.0;
@@ -1523,10 +1713,23 @@ fn column_pieces<'a>(
                 size,
                 text_x: r.x() + sw + LEGEND_LABEL_INDENT * size * ppp,
             }),
+            (LegendRow::Heat(l, heat), Some((t, pt))) => {
+                // Its labels in the first and last of the rows the bar is tall; the bar where a
+                // class's patch is, as far in as one of the usual height.
+                let end = height / HEAT_ROWS / 2.0;
+                let inset = (end - LEGEND_ROW * 0.3 * size * ppp).max(0.0);
+                let left = r.x() + LEGEND_INDENT * size * ppp + (sw - patch.0) / 2.0;
+                out.push(Piece::Heat { at: (left, y + inset, patch.0, height - 2.0 * inset), layer: l, heat });
+                let (high, low) = heat_ends(heat);
+                let x = r.x() + sw + LEGEND_LABEL_INDENT * size * ppp;
+                out.push(Piece::Text { s: high.into_owned(), x, cy: y + end, pt, t: t.clone() });
+                out.push(Piece::Text { s: low.to_string(), x, cy: y + height - end, pt, t });
+            }
             _ => {}
         }
         y += height + gap;
     }
+    m.rows.len()
 }
 
 /// The pixels a legend picture's pixel takes in the legend `r`: a pixel a point, narrowed to fit
@@ -1842,6 +2045,8 @@ pub(super) fn plain_type(t: &LabelText) -> bool {
 /// A legend's text `s` in type `t` at `pt` points, starting at `x`, its middle at `cy`: in `t`'s
 /// colour, else in `ink`.
 pub(super) fn legend_text(pm: &mut Canvas, s: &str, x: f32, cy: f32, pt: f32, t: &LabelText, ink: Rgba, ppp: f32) {
+    #[cfg(test)]
+    tests::LINES_DRAWN.with_borrow_mut(|d| d.as_mut().map(|d| d.push((s.to_string(), pt * 1.33 * ppp))));
     let color = t.color.unwrap_or(ink);
     if plain_type(t) {
         text::text_at(pm, s, x, cy, pt * 1.33 * ppp, color, t.bold, text::Align::Left, false);
@@ -1877,6 +2082,7 @@ pub fn legend_pieces_mm(
     (title, subtitle, columns): (&str, &str, usize),
     asked: &LegendAsked,
     (w_mm, h_mm): (f64, f64),
+    comma: bool,
 ) -> Option<Vec<LegendPiece>> {
     let env = Env::default();
     let drawn = if asked.all_classes {
@@ -1910,7 +2116,7 @@ pub fn legend_pieces_mm(
     let set = look.patch_height > 0.0;
     let map = &*map;
     let mut out = Vec::new();
-    for piece in legend_pieces(r, map, ((title, subtitle), columns, LegendFit::Manual), drawn.as_deref(), opts, 1.0).0 {
+    for piece in legend_pieces(r, map, ((title, subtitle), columns, LegendFit::Manual), drawn.as_deref(), opts, 1.0, comma).0 {
         match piece {
             Piece::Text { s, x, cy, pt, t } => {
                 let w = mm(legend_text_width(&s, pt, &t));
@@ -1941,6 +2147,10 @@ pub fn legend_pieces_mm(
                     let w = mm(legend_text_width(&en.label, pt, &t));
                     out.push(LegendPiece::Text { text: en.label.clone(), x: mm(text_x), y: mm(cy), w, size: f64::from(pt), t });
                 }
+            }
+            Piece::Heat { at: (x, y, w, h), heat, .. } => {
+                let Some(png) = heat_cells(&heat.ramp).and_then(|p| p.encode_png().ok()) else { continue };
+                out.push(LegendPiece::Picture { x: mm(x), y: mm(y), w: mm(w), h: mm(h), png });
             }
             Piece::Picture { r, y, pic, k } => {
                 let rustgis_tiles::cache::Payload::Image(pic) = &*pic else { continue };

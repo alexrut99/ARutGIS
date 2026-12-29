@@ -1910,7 +1910,7 @@ fn dashes_round_trip_and_old_layouts_keep_their_bytes() {
     let line = l.add(
         "Line",
         (10.0, 10.0, 60.0, 6.0),
-        ElementKind::Line { color: black, width: 1.0, dir: LineDir::Horizontal, head: LineHead::End, dash: None },
+        ElementKind::Line { color: black, width: 1.0, dir: LineDir::Horizontal, head: LineHead::End, dash: None, points: Vec::new() },
     );
     let rect =
         l.add("Box", (10.0, 30.0, 60.0, 30.0), ElementKind::Rectangle { fill: black, outline: black, width: 1.0, radius: 0.0, dash: None });
@@ -2137,6 +2137,117 @@ fn a_background_is_part_of_what_a_click_picks() {
     assert_eq!(l.hit(38.0, 45.0), Some(t));
     assert_eq!(l.hit(36.0, 45.0), None, "past the padding");
     assert_eq!(l.element(t).unwrap().background_box(), (37.0, 37.0, 26.0, 16.0));
+}
+
+/// An unrotated, unfilled rectangle that encloses elements beneath it (such as a page frame or
+/// neatline) lets clicks through to what lies inside while remaining selectable along its own
+/// border (#5858).
+#[test]
+fn unfilled_border_lets_clicks_through_to_enclosed_elements() {
+    let rect = |fill: Rgba| ElementKind::Rectangle { fill, outline: Rgba::rgb(0, 0, 0), width: 0.8, radius: 0.0, dash: None };
+    let hollow = || rect(Rgba::TRANSPARENT);
+    let map_frame = || ElementKind::MapFrame {
+        map: "Map".into(),
+        center: Coord::new(0.0, 0.0),
+        scale: 1e7,
+        shape: FrameShape::Rectangle,
+        grid: None,
+        grids: Vec::new(),
+        sections: Vec::new(),
+        extent_of: None,
+        extent_color: INDICATOR_COLOR,
+        extent_width: INDICATOR_WIDTH,
+        extent_fill: None,
+        more_extents: Vec::new(),
+        extent_numbers: false,
+        hide_graticule: false,
+        border_color: FRAME_BORDER_COLOR,
+        border_width: FRAME_BORDER_WIDTH,
+        exclude: Vec::new(),
+        frame_labels: Default::default(),
+        bearing: 0.0,
+        pitch: 0.0,
+    };
+
+    // 1. Hollow border over a map frame and a surround lets clicks reach both, and stays pickable
+    // along its margin.
+    let mut l = Layout::new("Sheet", 200.0, 150.0);
+    let frame = l.add("Map Frame", (20.0, 20.0, 100.0, 80.0), map_frame());
+    let title = l.add("Title", (130.0, 25.0, 50.0, 12.0), ElementKind::text("World", 12.0, Rgba::rgb(0, 0, 0), true));
+    let border = l.add("Frame", (10.0, 10.0, 180.0, 130.0), hollow());
+    assert_eq!(l.hit(60.0, 60.0), Some(frame), "click inside map reaches map frame");
+    assert_eq!(l.hit(150.0, 30.0), Some(title), "click on enclosed surround reaches surround");
+    assert_eq!(l.hit(12.0, 60.0), Some(border), "click on border margin picks the border");
+
+    // 2. Filled rectangle, unfilled rectangle with a filled background, and rotated unfilled
+    // rectangle over a map frame still catch clicks.
+    let filled = l.add("Filled", (10.0, 10.0, 180.0, 130.0), rect(Rgba::new(255, 255, 255, 40)));
+    assert_eq!(l.hit(60.0, 60.0), Some(filled), "filled rectangle blocks clicks");
+    l.remove(filled);
+
+    let bg_border = l.add("BgBorder", (10.0, 10.0, 180.0, 130.0), hollow());
+    l.element_mut(bg_border).unwrap().background = Some(Background::filled(Rgba::new(255, 255, 255, 40)));
+    assert_eq!(l.hit(60.0, 60.0), Some(bg_border), "rectangle with filled background blocks clicks");
+    l.remove(bg_border);
+
+    let turned = l.add("Turned", (10.0, 10.0, 180.0, 130.0), hollow());
+    l.element_mut(turned).unwrap().set_rotation(15.0);
+    assert_eq!(l.hit(60.0, 60.0), Some(turned), "rotated unfilled rectangle blocks clicks");
+    l.remove(turned);
+
+    // 3. A small hollow rectangle inside a larger map frame still catches clicks.
+    let callout = l.add("Callout", (40.0, 40.0, 30.0, 20.0), hollow());
+    assert_eq!(l.hit(55.0, 50.0), Some(callout), "smaller hollow rectangle inside map catches clicks");
+    l.remove(callout);
+
+    // 4. Two identical-sized hollow rectangles keep top-element draw order.
+    let mut same = Layout::new("Same", 100.0, 100.0);
+    let r1 = same.add("R1", (10.0, 10.0, 50.0, 50.0), hollow());
+    let r2 = same.add("R2", (10.0, 10.0, 50.0, 50.0), hollow());
+    assert_eq!(same.hit(30.0, 30.0), Some(r2));
+    same.arrange(r1, Arrange::Front);
+    assert_eq!(same.hit(30.0, 30.0), Some(r1));
+
+    // 5. Full-page filled background [0] + map frame [1] + unfilled neatline [2].
+    let mut poster = Layout::new("Poster", 200.0, 150.0);
+    let bg = poster.add("Background", (0.0, 0.0, 200.0, 150.0), rect(Rgba::rgb(20, 30, 40)));
+    let pframe = poster.add("Map Frame", (20.0, 20.0, 160.0, 110.0), map_frame());
+    let neat = poster.add("Frame", (10.0, 10.0, 180.0, 130.0), hollow());
+    assert_eq!(poster.hit(100.0, 75.0), Some(pframe), "map over page background");
+    assert_eq!(poster.hit(15.0, 75.0), Some(neat), "neatline margin over page background");
+    assert_eq!(poster.hit(5.0, 75.0), Some(bg), "outside neatline hits page background");
+
+    // 6. A solid cover extending past the neatline still blocks the enclosed map beneath it.
+    let mut covered = Layout::new("Covered", 200.0, 150.0);
+    let cframe = covered.add("Map Frame", (20.0, 20.0, 100.0, 80.0), map_frame());
+    let _cover = covered.add("Cover", (50.0, 0.0, 150.0, 150.0), rect(Rgba::rgb(255, 0, 0)));
+    let cneat = covered.add("Frame", (10.0, 10.0, 180.0, 130.0), hollow());
+    assert_eq!(covered.hit(30.0, 60.0), Some(cframe), "uncovered part of map is reachable");
+    assert_eq!(covered.hit(80.0, 60.0), Some(cneat), "neatline does not click through non-enclosed solid cover to hidden map");
+
+    // 7. Nested double neatlines.
+    let mut nested = Layout::new("Nested", 200.0, 150.0);
+    let nframe = nested.add("Map Frame", (30.0, 30.0, 140.0, 90.0), map_frame());
+    let inner = nested.add("Inner", (20.0, 20.0, 160.0, 110.0), hollow());
+    let outer = nested.add("Outer", (10.0, 10.0, 180.0, 130.0), hollow());
+    assert_eq!(nested.hit(100.0, 75.0), Some(nframe));
+    assert_eq!(nested.hit(25.0, 75.0), Some(inner));
+    assert_eq!(nested.hit(15.0, 75.0), Some(outer));
+
+    // 8. Hidden map frame beneath an unfilled border is ignored.
+    let mut hidden = Layout::new("Hidden", 200.0, 150.0);
+    let hframe = hidden.add("Map Frame", (20.0, 20.0, 100.0, 80.0), map_frame());
+    hidden.element_mut(hframe).unwrap().visible = false;
+    let hborder = hidden.add("Frame", (10.0, 10.0, 180.0, 130.0), hollow());
+    assert_eq!(hidden.hit(60.0, 60.0), Some(hborder));
+
+    // 9. Padded or rotated inner element: enclosed only when its hit box fits inside the border.
+    let mut pad = Layout::new("Pad", 200.0, 150.0);
+    let t = pad.add("T", (15.0, 40.0, 20.0, 10.0), ElementKind::text("t", 12.0, Rgba::rgb(0, 0, 0), false));
+    let pborder = pad.add("Frame", (10.0, 10.0, 180.0, 130.0), hollow());
+    assert_eq!(pad.hit(20.0, 45.0), Some(t), "inner text inside border");
+    pad.element_mut(t).unwrap().background = Some(Background { padding: 8.0, ..Background::filled(Rgba::rgb(255, 255, 255)) });
+    assert_eq!(pad.hit(20.0, 45.0), Some(pborder), "padding extends past border so border stays on top");
 }
 
 /// A legend's, colorbar's, table's or chart's ink (#2257): none in a layout saved before it,
@@ -2841,8 +2952,8 @@ fn a_charts_form_is_saved_when_set_and_drawn_only_where_it_adds_up() {
     // A bar per feature is each feature's own value, which adds up whatever the statistic says.
     let ungrouped = chart(serde_json::json!({"field": "people", "statistic": "mean", "form": "treemap"}));
     assert_eq!(ungrouped.chart_form(), Some(ChartForm::Treemap));
-    assert!(chart_form_refusal(ChartForm::Treemap, Some("region"), StatKind::Mean).is_some());
-    assert!(chart_form_refusal(ChartForm::Bars, Some("region"), StatKind::Mean).is_none());
+    assert!(chart_form_refusal(ChartForm::Treemap, Some("region"), StatKind::Mean, None).is_some());
+    assert!(chart_form_refusal(ChartForm::Bars, Some("region"), StatKind::Mean, None).is_none());
     assert_eq!(ChartForm::from_code(" Treemap "), Some(ChartForm::Treemap));
     assert_eq!(ChartForm::from_code("pie"), None);
     assert_eq!((ChartForm::Bars.capability(), ChartForm::Treemap.capability()), (None, Some("layout-chart-treemap")));
@@ -2851,6 +2962,252 @@ fn a_charts_form_is_saved_when_set_and_drawn_only_where_it_adds_up() {
         serde_json::from_value::<ElementKind>(serde_json::json!({"Chart": {"frame": 1, "layer": "t", "field": "people", "form": "pie"}}))
             .is_err()
     );
+}
+
+/// Places with two numbers each, March and September (#5314): one with only one of them, one with
+/// neither.
+fn seasons() -> rustgis_data::Dataset {
+    use rustgis_data::{Dataset, Field, FieldType, Value};
+    let fields = ["name", "region", "mar", "sep"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Field::new(*n, if i < 2 { FieldType::Text } else { FieldType::Double }))
+        .collect();
+    let mut ds = Dataset::new("t", rustgis_data::GeometryType::Point, fields);
+    let n = |v: Option<f64>| v.map_or(Value::Null, Value::Float);
+    for (name, region, mar, sep) in [
+        ("a", "N", Some(8.0), Some(4.0)),
+        ("b", "N", Some(6.0), Some(5.0)),
+        ("c", "S", Some(3.0), None),
+        ("d", "S", Some(5.0), Some(7.0)),
+        ("e", "E", None, None),
+        ("f", "E", None, Some(2.0)),
+    ] {
+        ds.push(None, vec![Value::Text(name.into()), Value::Text(region.into()), n(mar), n(sep)]);
+    }
+    ds
+}
+
+/// A range (#5314) draws a row per feature with both its values, its second in `ends`; a feature
+/// with one of them is counted in `one_end`, one with neither in `no_number`. Grouped, each field
+/// takes the statistic, a group with only one of them is counted, and each field's features with
+/// no number are counted apart. It gathers nothing in an Other row, and without a second field, or
+/// counting, it is drawn as bars.
+#[test]
+fn a_range_pairs_two_fields_and_counts_rows_with_one_of_them() {
+    let ds = seasons();
+    let d = chart(serde_json::json!({"field": "mar", "field2": "sep", "label": "name", "form": "range"})).chart_data(&ds).unwrap();
+    assert_eq!(bars(&d), [(8.0, "a"), (6.0, "b"), (5.0, "d")]);
+    assert_eq!(d.ends, [4.0, 5.0, 7.0]);
+    assert_eq!((d.one_end, d.no_number, d.no_number2, d.title.as_str()), (2, 1, 0, "mar and sep"));
+    let grouped = chart(serde_json::json!({"field": "mar", "field2": "sep", "group": "region", "statistic": "mean", "form": "range"}));
+    let d = grouped.chart_data(&ds).unwrap();
+    assert_eq!((bars(&d), d.ends.as_slice()), (vec![(7.0, "N"), (4.0, "S")], [4.5, 7.0].as_slice()));
+    assert_eq!((d.one_end, d.no_number, d.no_number2, d.title.as_str()), (1, 2, 2, "Mean of mar and sep by region"));
+    // Past its limit, rows are left out, never gathered.
+    let d = chart(serde_json::json!({"field": "mar", "field2": "sep", "form": "range", "bars": 1, "other": true})).chart_data(&ds).unwrap();
+    assert_eq!((d.bars.len(), d.ends.len(), d.left_out), (1, 1, 2));
+    // Drawn as bars: no second values, and its features counted as bars count them.
+    for kept in [
+        serde_json::json!({"form": "range"}),
+        serde_json::json!({"field2": "sep", "group": "region", "statistic": "count", "form": "range"}),
+    ] {
+        let mut c = serde_json::json!({"field": "mar"});
+        c.as_object_mut().unwrap().extend(kept.as_object().unwrap().clone());
+        let c = chart(c);
+        assert_eq!(c.chart_form(), Some(ChartForm::Bars), "{c:?}");
+        let d = c.chart_data(&ds).unwrap();
+        assert!(d.ends.is_empty() && d.one_end == 0, "{d:?}");
+    }
+    // A second field the layer hasn't draws it as bars, and says so.
+    let d = chart(serde_json::json!({"field": "mar", "field2": "gone", "form": "range"})).chart_data(&ds).unwrap();
+    assert_eq!((d.field2_gone, d.bars.len(), d.ends.len(), d.one_end, d.no_number), (true, 4, 0, 0, 2));
+    assert!(!chart(serde_json::json!({"field": "mar", "field2": "sep", "form": "range"})).chart_data(&ds).unwrap().field2_gone);
+}
+
+/// Grouped without a second field, a range (#5314) draws each group's least and greatest value,
+/// whatever its statistic, naming its ends so; a group with no number has no row. Ordered by
+/// difference, the row with the largest gap between its two values comes first, either way round,
+/// before its limit cuts the rows; bars kept in that order go largest first.
+#[test]
+fn a_range_spans_its_groups_and_orders_by_difference() {
+    let ds = seasons();
+    for (field2, statistic) in [(None, "sum"), (None, "count"), (Some(" "), "mean")] {
+        let c = chart(serde_json::json!({"field": "mar", "group": "region", "statistic": statistic, "field2": field2, "form": "range"}));
+        let d = c.chart_data(&ds).unwrap();
+        assert_eq!((bars(&d), d.ends.as_slice()), (vec![(6.0, "N"), (3.0, "S")], [8.0, 5.0].as_slice()), "{field2:?} {statistic}");
+        assert_eq!((d.no_number, d.one_end, d.no_number2, d.field2_gone), (2, 0, 0, false));
+        assert_eq!((d.title.as_str(), d.end_names), ("Minimum and maximum of mar by region", ["Minimum", "Maximum"].map(String::from)));
+    }
+    let by_difference = |more: serde_json::Value| {
+        let mut c = serde_json::json!({"field": "mar", "field2": "sep", "label": "name", "form": "range", "order": "difference"});
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let c = chart(c);
+        assert!(c.chart_uses_range(), "an older reader knows no such order");
+        c.chart_data(&ds).unwrap()
+    };
+    let d = by_difference(serde_json::json!({}));
+    assert_eq!((bars(&d), d.ends.as_slice()), (vec![(8.0, "a"), (5.0, "d"), (6.0, "b")], [4.0, 7.0, 5.0].as_slice()));
+    let d = by_difference(serde_json::json!({"bars": 2}));
+    assert_eq!((bars(&d), d.left_out), (vec![(8.0, "a"), (5.0, "d")], 1));
+    // Grouped by the mean: N from 7 to 4.5, S from 4 to 7.
+    let d = by_difference(serde_json::json!({"group": "region", "statistic": "mean"}));
+    assert_eq!(bars(&d), [(4.0, "S"), (7.0, "N")]);
+    let d = by_difference(serde_json::json!({"form": "bars"}));
+    assert_eq!(bars(&d), [(8.0, "a"), (6.0, "b"), (5.0, "d"), (3.0, "c")]);
+    assert_eq!(ChartOrder::from_code("Difference"), Some(ChartOrder::Difference));
+}
+
+/// A range (#5314) is its own capability, with its second field and end colours, kept on a chart
+/// drawn as bars; left out when none, and read back as written. Its line is light grey and its
+/// ends green and orange unless given others, which aren't look options of bars.
+#[test]
+fn a_ranges_fields_are_saved_when_set_and_its_look_has_its_own_defaults() {
+    let plain = chart(serde_json::json!({"field": "mar"}));
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("field2") && !text.contains("end_colors"), "{text}");
+    assert!(!plain.chart_uses_range());
+    let range =
+        chart(serde_json::json!({"field": "mar", "field2": "sep", "form": "range", "end_colors": [[17, 34, 51, 255], [68, 85, 102, 255]]}));
+    let back: ElementKind = serde_json::from_value(serde_json::to_value(&range).unwrap()).unwrap();
+    assert_eq!(back, range);
+    // A stored range it can't take, with no second field or grouped by count, is looked at as bars.
+    for refused in [
+        serde_json::json!({"field": "mar", "form": "range"}),
+        serde_json::json!({"field": "mar", "field2": "sep", "form": "range", "group": "region", "statistic": "count"}),
+    ] {
+        let look = chart(refused).chart_look().unwrap();
+        assert_eq!((look.form, look.bar_color), (crate::layout::ChartForm::Bars, crate::layout::CHART_BAR));
+    }
+    assert!(range.chart_uses_range() && !range.chart_uses_look_options());
+    let look = range.chart_look().unwrap();
+    assert_eq!((look.form, look.bar_color), (ChartForm::Range, CHART_RANGE_LINE));
+    assert_eq!(look.end_colors, [Rgba::from_hex("#112233").unwrap(), Rgba::from_hex("#445566").unwrap()]);
+    let own = chart(serde_json::json!({"field": "mar", "field2": "sep", "form": "range"})).chart_look().unwrap();
+    assert_eq!(own.end_colors, CHART_RANGE_ENDS);
+    assert!(chart(serde_json::json!({"field": "mar", "field2": "sep"})).chart_uses_range());
+    assert_eq!((ChartForm::from_code("Range"), ChartForm::Range.capability()), (Some(ChartForm::Range), Some("layout-chart-range")));
+    assert!(chart_form_refusal(ChartForm::Range, None, StatKind::Sum, Some(" ")).is_some());
+    assert!(chart_form_refusal(ChartForm::Range, Some("region"), StatKind::Max, Some("sep")).is_none());
+}
+
+/// A range whose second field is gone from its layer (#5314) is drawn as bars in every way: its
+/// stack is read, its given title names its one field, and its colour is the bars' unless given.
+#[test]
+fn a_range_with_its_second_field_gone_is_drawn_as_bars_in_every_way() {
+    use crate::layout::{CHART_BAR, CHART_RANGE_LINE, ChartForm};
+    let ds = seasons();
+    let stacked = chart(
+        serde_json::json!({"field": "mar", "field2": "gone", "form": "range", "group": "region", "statistic": "sum", "stack": "name"}),
+    );
+    let d = stacked.chart_data(&ds).unwrap();
+    assert!(d.field2_gone && !d.stack_gone && d.stretches.iter().any(|s| !s.is_empty()), "{d:?}");
+    assert_eq!(d.title, "Sum of mar by region");
+    assert_eq!(stacked.chart_drawn_form(&d), Some(ChartForm::Bars));
+    assert_eq!(stacked.chart_drawn_look(&d).map(|l| (l.form, l.bar_color)), Some((ChartForm::Bars, CHART_BAR)));
+    // With both its fields, a range neither stacks nor names one field.
+    let both = chart(
+        serde_json::json!({"field": "mar", "field2": "sep", "form": "range", "group": "region", "statistic": "sum", "stack": "name"}),
+    );
+    let d = both.chart_data(&ds).unwrap();
+    assert!(d.stretches.iter().all(|s| s.is_empty()) && d.title == "Sum of mar and sep by region", "{d:?}");
+    // A colour given, even the range's grey, is kept.
+    let grey = chart(serde_json::json!({"field": "mar", "field2": "gone", "form": "range", "bar_color": [189, 189, 189, 255]}));
+    let d = grey.chart_data(&ds).unwrap();
+    assert_eq!(grey.chart_drawn_look(&d).map(|l| l.bar_color), Some(CHART_RANGE_LINE));
+}
+
+/// Each form names the keys it doesn't read (#2860, #5314), which the commands say and the Format
+/// pane hides: a range reads its order, labels and maximum, not an Other row, classes or outline.
+#[test]
+fn each_chart_form_names_the_keys_it_doesnt_read() {
+    use crate::layout::ChartForm;
+    assert!(ChartForm::Bars.unread_keys().is_empty());
+    let range = ChartForm::Range.unread_keys();
+    for read in ["order", "hideLabels", "max", "labelAlign", "orientation"] {
+        assert!(!range.contains(&read), "{read}");
+    }
+    assert_eq!(range, ["other", "mirror", "stack", "classes", "barOutline"]);
+    assert!(ChartForm::Treemap.unread_keys().contains(&"max"));
+}
+
+/// A range's scale (#5314) starts at its smallest value rounded down, not at zero, and ends at its
+/// largest, or at a maximum above that start; a span of nothing still has a length.
+#[test]
+fn a_ranges_axis_starts_at_its_smallest_value_rounded_down() {
+    let (lo, hi) = range_axis(0.31, 0.82, None, None).unwrap();
+    assert!((lo - 0.3).abs() < 1e-12 && hi == 0.82, "{lo} {hi}");
+    assert_eq!(range_axis(12.0, 20.0, None, None), Some((12.0, 20.0)));
+    assert_eq!(range_axis(-3.5, 2.0, None, None), Some((-4.0, 2.0)));
+    assert_eq!(range_axis(5.0, 5.0, None, None), Some((5.0, 6.0)));
+    assert_eq!(range_axis(0.0, 0.0, None, None), Some((0.0, 1.0)));
+    assert_eq!(range_axis(12.0, 20.0, None, Some(50.0)), Some((10.0, 50.0)));
+    assert_eq!(range_axis(12.0, 20.0, None, Some(10.0)), Some((12.0, 20.0)));
+    assert_eq!(range_axis(f64::NAN, 1.0, None, None), None);
+    assert_eq!(range_axis(2.0, 1.0, None, None), None);
+    let (lo, hi) = range_axis(-f64::MAX, f64::MAX, None, None).unwrap();
+    assert!(lo.is_finite() && lo <= -f64::MAX && hi == f64::MAX, "{lo} {hi}");
+}
+
+/// A range's scale (#5314) runs between a minimum and maximum given, any two numbers, wherever its
+/// values are, so two charts share one; one alone is taken only on its side of the values, and two
+/// the wrong way round not at all.
+#[test]
+fn a_ranges_axis_runs_between_the_limits_it_takes() {
+    let (a, b) = (Some(0.0), Some(1.0));
+    assert_eq!(range_axis(0.31, 0.82, a, b), Some((0.0, 1.0)));
+    assert_eq!(range_axis(5.0, 9.0, a, b), Some((0.0, 1.0)), "shared, its values past it");
+    assert_eq!(range_axis(5.0, 9.0, b, a), range_axis(5.0, 9.0, None, None), "the wrong way round");
+    assert_eq!(range_axis(-20.0, -5.0, Some(-30.0), Some(-1.0)), Some((-30.0, -1.0)));
+    assert_eq!(range_axis(-20.0, -5.0, None, Some(0.0)), Some((-20.0, 0.0)));
+    assert_eq!(range_limits(5.0, 9.0, Some(6.0), None), (Some(6.0), None), "inside its values");
+    assert_eq!(range_limits(5.0, 9.0, Some(9.0), None), (None, None));
+    assert_eq!(range_limits(5.0, 9.0, None, Some(5.0)), (None, None));
+    assert_eq!(range_limits(5.0, 9.0, Some(f64::NAN), Some(7.0)), (None, Some(7.0)));
+}
+
+/// A range's key (#5314) names its ends by their fields, or by the names given, a blank one its
+/// field's; its own maximum may be any number, bars' only above 0. The names and minimum are kept
+/// on bars, need the range's capability and are left out when none; a name past the most characters
+/// is cut when a layout is read, where a maximum bars can't draw to is let go without a second field.
+#[test]
+fn a_ranges_names_and_limits_are_its_own() {
+    let ds = seasons();
+    let base = serde_json::json!({"field": "mar", "field2": "sep", "form": "range"});
+    let with = |more: serde_json::Value| {
+        let mut c = base.clone();
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        chart(c)
+    };
+    let names = |c: &ElementKind| c.chart_data(&ds).unwrap().end_names;
+    assert_eq!(names(&with(serde_json::json!({}))), ["mar", "sep"]);
+    assert_eq!(names(&with(serde_json::json!({"end_names": ["March", " "]}))), ["March", "sep"]);
+    assert_eq!(names(&with(serde_json::json!({"form": "bars", "end_names": ["March", "x"]}))), ["", ""]);
+    let limits = |c: &ElementKind| c.chart_look().map(|l| (l.min, l.max)).unwrap();
+    assert_eq!(limits(&with(serde_json::json!({"min": -9.0, "max": -1.0}))), (Some(-9.0), Some(-1.0)));
+    assert_eq!(limits(&with(serde_json::json!({"min": -9.0, "max": -1.0, "form": "bars"}))), (None, None));
+    for own in [serde_json::json!({"field": "mar", "min": 1.0}), serde_json::json!({"field": "mar", "end_names": ["a", "b"]})] {
+        assert!(chart(own).chart_uses_range());
+    }
+    let text = serde_json::to_string(&chart(serde_json::json!({"field": "mar"}))).unwrap();
+    assert!(!text.contains("end_names") && !text.contains("\"min\""), "{text}");
+    let mut l = Layout::new("Page", 120.0, 90.0);
+    let frame = serde_json::json!({"MapFrame": {"map": "m", "center": {"x": 0, "y": 0}, "scale": 1000000}});
+    l.add("Frame", (0.0, 0.0, 50.0, 50.0), serde_json::from_value(frame).unwrap());
+    let long = "é".repeat(MAX_END_NAME_CHARS + 1);
+    let a = l.add("a", (0.0, 0.0, 50.0, 50.0), with(serde_json::json!({"max": -1.0, "end_names": [long, "b"]})));
+    let b = l.add("b", (0.0, 0.0, 50.0, 50.0), chart(serde_json::json!({"field": "mar", "max": -1.0})));
+    // Grouped, a range needs no second field; with neither (a hand-edited file) it draws bars.
+    let grouped =
+        l.add("c", (0.0, 0.0, 50.0, 50.0), chart(serde_json::json!({"field": "mar", "group": "region", "form": "range", "max": -1.0})));
+    let neither = l.add("d", (0.0, 0.0, 50.0, 50.0), chart(serde_json::json!({"field": "mar", "form": "range", "max": -1.0})));
+    l.clamp();
+    let kept = |id: u32| match &l.element(id).unwrap().kind {
+        ElementKind::Chart { max, end_names, .. } => (*max, end_names.as_ref().map(|n| n[0].chars().count())),
+        k => panic!("{k:?}"),
+    };
+    assert_eq!((kept(a), kept(b)), ((Some(-1.0), Some(MAX_END_NAME_CHARS)), (None, None)));
+    assert_eq!((kept(grouped), kept(neither)), ((Some(-1.0), None), (None, None)));
 }
 
 /// A treemap always takes its largest values first, so its limit keeps the largest whatever its
@@ -3217,4 +3574,63 @@ fn placing_a_frame_notes_no_conversion() {
     assert_eq!(take_converted(), Vec::<String>::new());
     assert!(map.to_map(at).is_some());
     assert!(!take_converted().is_empty(), "a conversion that places data is noted");
+}
+
+/// How near `line` comes to `p`, at its corners.
+fn nearest(line: &[(f64, f64)], p: (f64, f64)) -> f64 {
+    line.iter().map(|q| (q.0 - p.0).hypot(q.1 - p.1)).fold(f64::INFINITY, f64::min)
+}
+
+/// A line's curve goes through each of its points, in the box it gives, and its heads point the way
+/// it runs at its ends (#5199).
+#[test]
+fn a_curve_goes_through_its_points_and_its_heads_follow_it() {
+    let points = [(20.0, 60.0), (45.0, 30.0), (80.0, 40.0)];
+    let (r, across) = curve_box(&points);
+    let c = curve_drawn(&across, r, 1.0, 1.0, LineHead::None);
+    for p in points {
+        assert!(nearest(&c.shaft, p) < 1e-6, "{p:?} is {} mm off", nearest(&c.shaft, p));
+    }
+    // The curve rises past the middle point's top, and the box holds all of it.
+    assert!(r.1 < 30.0 && r.1 > 25.0, "{r:?}");
+    assert!(c.shaft.iter().all(|p| p.0 >= r.0 - 1e-6 && p.0 <= r.0 + r.2 + 1e-6 && p.1 >= r.1 - 1e-6 && p.1 <= r.1 + r.3 + 1e-6));
+    assert!(c.heads.is_empty() && c.head_len == 0.0);
+
+    let both = curve_drawn(&across, r, 1.0, 1.0, LineHead::Both);
+    let whole = &c.shaft;
+    let ends = [(whole[0], whole[1]), (whole[whole.len() - 1], whole[whole.len() - 2])];
+    for ((tip, way), (end, before)) in both.heads.iter().zip(ends) {
+        assert!((tip.0 - end.0).hypot(tip.1 - end.1) < 1e-9, "a tip is on the curve's end");
+        let (dx, dy) = (end.0 - before.0, end.1 - before.1);
+        assert!((way.0 * dx + way.1 * dy) / dx.hypot(dy) > 0.999, "{way:?} runs along ({dx}, {dy})");
+        assert!(nearest(&both.shaft, end) > both.head_len * 0.7, "the shaft stops inside the head");
+    }
+    assert_eq!(both.heads.len(), 2);
+    // The end's head runs down the page, though the last two points rise less than that from the first.
+    assert!(both.heads[1].1.1 > 0.3, "{:?}", both.heads[1]);
+
+    // Two points are a straight line; a level one has a box to pick it up by.
+    let (r, across) = curve_box(&[(10.0, 20.0), (50.0, 20.0)]);
+    assert_eq!(r, (10.0, 17.0, 40.0, LINE_BOX_MM));
+    assert_eq!(across, [(0.0, 0.5), (1.0, 0.5)]);
+    assert!(curve_drawn(&across, r, 1.0, 1.0, LineHead::End).shaft.iter().all(|p| (p.1 - 20.0).abs() < 1e-9));
+}
+
+/// A file's points outside what a command gives are held to it, and said as cut (#5199).
+#[test]
+fn a_files_curve_points_are_held_to_their_limits() {
+    let read = |points: Vec<(f64, f64)>| {
+        let mut l = Layout::new("Layout", 100.0, 80.0);
+        let kind =
+            ElementKind::Line { color: Rgba::rgb(0, 0, 0), width: 1.0, dir: LineDir::Falling, head: LineHead::None, dash: None, points };
+        let id = l.add("Line", (10.0, 10.0, 40.0, 30.0), kind);
+        let cut = l.clamp().elements_cut;
+        let Some(ElementKind::Line { points, .. }) = l.element(id).map(|e| e.kind.clone()) else { panic!("a line") };
+        (points, cut)
+    };
+    let good = vec![(0.0, 1.0), (0.5, 0.0), (1.0, 1.0)];
+    assert_eq!(read(good.clone()), (good, 0));
+    assert_eq!(read(vec![(0.0, 0.0), (0.0, 0.0), (f64::NAN, 0.0), (3.0, 1.0)]), (vec![(0.0, 0.0), (1.0, 1.0)], 1));
+    assert_eq!(read(vec![(0.2, 0.2); 5]).0, [], "one place is no curve");
+    assert_eq!(read((0..40).map(|i| (f64::from(i) / 40.0, 0.5)).collect()).0.len(), LINE_POINTS.1);
 }

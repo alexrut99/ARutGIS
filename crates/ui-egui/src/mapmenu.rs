@@ -115,7 +115,7 @@ fn google_earth_url(c: Coord, zoom: f64) -> String {
 
 /// Whether a layer is a one-band raster.
 fn one_band(l: &rustgis_engine::map::Layer) -> bool {
-    l.raster.as_ref().and_then(|r| r.data.as_ref()).is_some_and(|d| d.band_count() == 1)
+    l.raster.as_ref().and_then(|r| r.preview_ok("checking the band count for the menu")).is_some_and(|d| d.band_count() == 1)
 }
 
 /// Whether a layer reads as ground: a one-band raster drawn as a surface. One drawn by classes (a
@@ -159,11 +159,9 @@ fn nav_target(raw: Coord, wrapped: Coord, engineering: bool) -> Option<Coord> {
     }
 }
 
-/// Runs a menu action; a failure shows in the status bar (the menu closes either way).
+/// Runs a menu action; a failure is said once, with what it left (the menu closes either way).
 fn run(app: &mut RustGisApp, id: &str, params: serde_json::Value) {
-    if let Err(e) = app.run(id, params) {
-        app.session.notify(e, true);
-    }
+    let _ = app.run_said(id, params);
 }
 
 /// The menu for the place `c` that was right-clicked.
@@ -200,8 +198,9 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui, c: Coord) {
     ui.separator();
     if let Some((layer, row)) = app.map.menu_text {
         if menu_row(ui, "g_text", tl!("Edit Text…"), "", true).clicked() {
+            let mark = app.session.notice_mark();
             if let Err(e) = crate::graphicformat::edit(app, layer, row) {
-                app.session.notify(e, true);
+                app.command_failed("select.rows", &e, mark);
             }
             ui.close();
         }
@@ -365,7 +364,11 @@ mod tests {
         assert!(app.run("gp.bufferPoint", json!({"lon": c.x, "lat": c.y, "distance": 500.0, "units": "Meters"})).is_ok());
         let before = app.session.notices.len();
         run(&mut app, "map.goToXY", json!({"lon": 500.0, "lat": 0.0}));
-        assert!(app.session.notices.get(before..).is_some_and(|n| n.iter().any(|n| n.error)), "the error is shown");
+        // Said once, with what the dispatch kept of it (its toast names the command), not again
+        // as plain text.
+        let errors: Vec<_> = app.session.notices.get(before..).unwrap_or_default().iter().filter(|n| n.error).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].failed().is_some() && errors[0].command() == Some("map.goToXY"), "{errors:?}");
         // Engineering maps keep the raw click inside ±180°/±MAX_LAT and disable navigation past it.
         let past_lon = Coord::new(190.0, 10.0);
         assert_eq!(nav_target(past_lon, place(past_lon), false), Some(place(past_lon)));

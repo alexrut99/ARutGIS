@@ -202,7 +202,7 @@ pub fn presentation(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         if let Some(fresh) = field(app, resp, "notes", v, &page.notes) {
             app.docs.notes = fresh;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let input_label = ui.label(tl!("Seconds"));
             let resp = ui
                 .add(egui::DragValue::new(&mut app.docs.seconds).update_while_editing(false).range(0.5..=3600.0).speed(0.5))
@@ -246,10 +246,13 @@ pub fn presentation(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         }
     });
     ui.horizontal(|ui| {
+        // The field leaves the button its width, whatever the language.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let button = crate::widgets::text_w(ui, tl!("Video"), font) + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
         ui.add(
             egui::TextEdit::singleline(&mut app.docs.video_source)
                 .hint_text(tl!("Video file or URL"))
-                .desired_width(ui.available_width() - 60.0),
+                .desired_width((ui.available_width() - button).max(0.0)),
         );
         if ui.button(tl!("Video")).clicked() {
             let source = app.docs.video_source.trim().to_string();
@@ -564,7 +567,7 @@ fn decode_png(png: &[u8], max_side: u32) -> Option<egui::ColorImage> {
 /// Shared items (Publish › Share As › Jobs) with their Manage tools, and the data stores.
 pub fn shares(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     message(app, ui, t);
-    let items = app.session.project.shared.clone();
+    let items: Vec<_> = app.session.project.shared.iter().filter(|i| i.published()).cloned().collect();
     if items.is_empty() {
         ui.label(
             egui::RichText::new(tl!("Nothing shared yet. Publish › Share As makes web maps, layers, styles, scenes and more.")).weak(),
@@ -573,8 +576,12 @@ pub fn shares(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
     for it in items.iter().rev() {
         egui::Frame::NONE.stroke(egui::Stroke::new(1.0, t.border)).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let label = rustgis_engine::cmd::sharing::KINDS.iter().find(|k| k.0 == it.kind).map_or("File", |k| k.2);
-            ui.label(egui::RichText::new(crate::i18n::shaped(&format!("{} · {}", it.name, tl_raw!(label)))).font(semibold(12.0)));
+            let label = match it.kind.as_str() {
+                "geolens" => tl_raw!("GeoLens layer"),
+                "geolensMap" => tl_raw!("GeoLens map"),
+                kind => rustgis_engine::cmd::sharing::KINDS.iter().find(|k| k.0 == kind).map_or_else(|| tl_raw!("File"), |k| tl_raw!(k.2)),
+            };
+            ui.label(egui::RichText::new(crate::i18n::shaped(&format!("{} · {label}", it.name))).font(semibold(12.0)));
             ui.label(egui::RichText::new(&it.path).small().color(t.text_dim));
             let manage = match it.kind.as_str() {
                 "webMap" => Some(("Save Web Map", "share.saveWebMap")),
@@ -660,6 +667,59 @@ mod tests {
             .fold(!0u32, |c, &b| (0..8).fold(c ^ u32::from(b), |c, _| (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1))));
         bytes[29..33].copy_from_slice(&crc.to_be_bytes());
         bytes
+    }
+
+    /// The buttons of a page's rows end where its text fields do at the width the pane opens at:
+    /// Delete was cut off there (#5310).
+    #[test]
+    fn a_pages_buttons_fit_the_presentation_pane() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = RustGisApp::with_sample();
+        app.run("presentation.new", Value::Null).unwrap();
+        app.run("ui.pane.presentation", Value::Null).unwrap();
+        // The page's text field has no name for screen readers yet, which the check would fail.
+        let builder = egui_kittest::Harness::builder().with_accessibility_check(false);
+        let mut h = builder.with_size(vec2(1440.0, 900.0)).with_max_steps(64).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        let right = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Title").rect().right();
+        // The first Delete is the presentation's own.
+        for label in ["Delete", "Video"] {
+            for button in h.get_all_by_role_and_label(egui::accesskit::Role::Button, label) {
+                let end = button.rect().right();
+                assert!(end <= right + 0.5, "{label} ends at {end}, past the fields' {right}");
+            }
+        }
+    }
+
+    /// Analyze keeps an item for what it lists, before anything is published.
+    #[test]
+    fn the_shared_items_leave_out_one_only_analyzed() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = RustGisApp::with_sample();
+        for (id, kind, name, project) in
+            [(1, "geolensMap", "Sent", "/a.rgis"), (2, "geolensMap", "Listed", ""), (3, "geolens", "Cities", "/a.rgis")]
+        {
+            let item = json!({"id": id, "kind": kind, "name": name, "source": name, "path": "", "created": 0.0, "updated": 0.0, "bytes": 0,
+                "remote": {"server": "https://gis.example.org/api", "connection": "c", "dataset_key": format!("k{id}"), "project": project}});
+            app.session.project.shared.push(serde_json::from_value(item).unwrap());
+        }
+        app.run("ui.pane.shares", Value::Null).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).with_max_steps(64).build_ui_state(
+            |ui, app: &mut RustGisApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        assert!(h.query_by_label("Sent · GeoLens map").is_some() && h.query_by_label("Cities · GeoLens layer").is_some());
+        assert!(h.query_by_label_contains("Listed").is_none());
     }
 
     #[test]

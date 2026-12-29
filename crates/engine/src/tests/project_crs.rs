@@ -38,6 +38,17 @@ fn a_new_project_waits_for_its_first_layer_without_requiring_project_crs() {
     assert!(!crate::sample::world_project().crs_from_first_layer);
 }
 
+/// WGS 84 with a height is the longitude/latitude every layer without a system is in, so a first layer
+/// in it leaves the project as one does, the map's view and all; another system in degrees is taken.
+#[test]
+fn a_first_layer_in_wgs_84_with_a_height_leaves_the_project_as_it_was() {
+    for (crs, taken) in [(4979, None), (4267, Some(Crs::Epsg(4267)))] {
+        let mut layer = rustgis_map::Layer::new(1, rustgis_data::Dataset::new("wells", rustgis_data::GeometryType::Point, Vec::new()));
+        layer.dataset.crs = Some(Crs::Epsg(crs));
+        assert_eq!(crate::cmd::project::layer_system(&layer), taken, "EPSG:{crs}");
+    }
+}
+
 /// A project saved without the option, as every project before it was on, keeps it off.
 #[test]
 fn a_project_saved_without_the_option_keeps_it_off() {
@@ -278,7 +289,7 @@ fn a_raster_in_wgs84_gives_none_and_one_that_names_its_system_gives_it() {
     let assumed = grid(&dir, "assumed", 8.0, 46.0, None);
     s.run("layer.addData", &json!({"path": assumed})).unwrap();
     let l = s.map().layers.last().unwrap();
-    assert!(l.raster.as_ref().unwrap().data.as_ref().unwrap().crs_assumed);
+    assert!(l.raster.as_ref().unwrap().preview_ok("test fixture").unwrap().crs_assumed);
     assert_eq!(s.project.coordinate_system, None);
     // Naming WGS 84 gives none either, and says nothing: the ordinary first layer of a new project.
     let mark = s.notice_mark();
@@ -298,7 +309,7 @@ fn a_raster_in_wgs84_gives_none_and_one_that_names_its_system_gives_it() {
     let wgs84 = dir.join("wgs84.tif");
     std::fs::write(&wgs84, rustgis_data::raster::geotiff::write(&r, 0).unwrap()).unwrap();
     s.run("layer.addData", &json!({"path": wgs84})).unwrap();
-    assert!(!s.map().layer_by_name("wgs84").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().crs_assumed);
+    assert!(!s.map().layer_by_name("wgs84").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().crs_assumed);
     assert_eq!(s.project.coordinate_system, None);
     assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("coordinate system")), "{:?}", s.notices);
     // With its .prj: LV95.
@@ -431,7 +442,7 @@ fn a_script_line_that_clears_the_system_isnt_undone_by_the_script() {
 
 /// A Swiss raster added to the map with its pixels still to come, as one read in place is, by a
 /// step adding data; its pixels, to land later.
-fn waiting_raster(s: &mut Session) -> Option<std::sync::Arc<rustgis_data::raster::Raster>> {
+fn waiting_raster(s: &mut Session) -> Option<rustgis_data::raster::LayerPixels> {
     let gt = rustgis_data::raster::GeoTransform { origin_x: 2_600_000.0, origin_y: 1_200_000.0, pixel_width: 10.0, pixel_height: -10.0 };
     let r = rustgis_data::raster::Raster::new(
         "dem",
@@ -454,7 +465,7 @@ fn waiting_raster(s: &mut Session) -> Option<std::sync::Arc<rustgis_data::raster
     pixels
 }
 
-fn land(s: &mut Session, pixels: Option<std::sync::Arc<rustgis_data::raster::Raster>>) {
+fn land(s: &mut Session, pixels: Option<rustgis_data::raster::LayerPixels>) {
     let id = s.map().layer_by_name("dem").unwrap().id;
     s.map_mut().layer_mut(id).unwrap().raster.as_mut().unwrap().data = pixels;
 }
@@ -627,9 +638,11 @@ fn a_grid_from_points_in_degrees_is_made_in_the_project_system() {
     // Without a system, Kernel Density asks for one; IDW makes its grid in degrees.
     assert!(s.run("gp.run", &kde).unwrap_err().contains("has no coordinate system"));
     s.run("gp.run", &json!({"tool": "idwInterpolation", "params": {"input": "Samples", "field": "v", "output": "Deg"}})).unwrap();
-    assert_eq!(s.map().layer_by_name("Deg").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().crs, Crs::LonLat);
+    assert_eq!(s.map().layer_by_name("Deg").unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().crs, Crs::LonLat);
     s.run("project.coordinateSystem", &json!({"crs": "EPSG:2056"})).unwrap();
-    let grid = |s: &Session, name: &str| s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().data.clone().unwrap();
+    let grid = |s: &Session, name: &str| {
+        s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").cloned().unwrap()
+    };
     let out = said(&mut s, "gp.run", &kde);
     assert_eq!(grid(&s, "Kde").crs, LV95);
     assert!(
@@ -824,6 +837,26 @@ fn a_layer_made_from_another_the_project_system_cant_hold_stays_in_longitude_lat
     let out = said(&mut s, "analysis.simulate", &json!({"layer": "Arctic", "count": 2, "seed": 1, "name": "Pts"}));
     assert_eq!(s.map().layer_by_name("Pts").unwrap().dataset.coord_crs(), Crs::LonLat);
     assert!(!out.iter().any(|m| m.contains("kept in")), "{out:?}");
+}
+
+/// A first layer in a system in degrees changes no map, so the notice doesn't say they are in Web
+/// Mercator: one may be in a projection of its own (#5183).
+#[test]
+fn a_first_layer_in_degrees_says_maps_keep_their_projections() {
+    let mut s = Session::new(Project::default());
+    s.run("map.projection", &json!({"type": "robinson"})).unwrap();
+    s.run("project.coordinateSystem", &json!({"fromFirstLayer": true})).unwrap();
+    let spec = *s.registry.get("layer.addData").unwrap();
+    let watch = crate::cmd::project::first_layer_watch(&s, &spec);
+    let mut wells = rustgis_data::Dataset::new("wells", rustgis_data::GeometryType::Point, Vec::new());
+    wells.crs = Some(Crs::Epsg(4267));
+    let mark = s.notice_mark();
+    crate::cmd::layer::add_dataset(&mut s, wells);
+    crate::cmd::project::take_first_layer_system(&mut s, &watch.unwrap());
+    assert_eq!(s.map().projection.code(), "robinson");
+    let said: Vec<_> =
+        s.notices_since(mark).iter().map(|n| n.text.clone()).filter(|t| t.starts_with("The project's coordinate system")).collect();
+    assert!(matches!(said.as_slice(), [t] if t.contains("maps keep their projections") && !t.contains("Web Mercator")), "{said:?}");
 }
 
 /// A raster of 2 × 2 pixels around Bern, in UTM zone 32 north.

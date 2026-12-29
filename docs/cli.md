@@ -55,6 +55,8 @@ An option that takes a value (`--save`, `--data`, `--cmd`, `--width` and the res
 gets another option in its place, is refused with status 2 before anything runs, and so is a
 `--width`, `--height` or `--dpi` of `render` that isn't a number above 0. A value that starts with
 `--` is read as an option: put `./` in front of a file with such a name.
+Give the value after a space: one joined with `=` (`--save=out.rgis`) is refused the same way,
+except for `--threads=N`, `--read-budget-mib=N` and `--allow=KIND|CODE`, which work.
 
 ## Chaining commands
 
@@ -126,6 +128,17 @@ rustgis-cli run --use-saved-secrets --project parcels.rgis \
   --cmd 'project.save' \
   --cmd 'share.publishGeoLens={"layer":"parcels","connection":"GeoLens"}' \
   --save parcels.rgis
+```
+
+With `"target":"webMap"` both commands take the whole map instead of a layer
+([Publishing a whole map](user-guide/sharing.md#publishing-a-whole-map)):
+
+```sh
+rustgis-cli run --use-saved-secrets --project atlas.rgis \
+  --cmd 'share.analyzeGeoLens={"target":"webMap","connection":"GeoLens"}' \
+  --cmd 'project.save' \
+  --cmd 'share.publishGeoLens={"target":"webMap","connection":"GeoLens"}' \
+  --save atlas.rgis
 ```
 
 An ArcGIS token is pasted with `connection.login {"id":"c1","token":"…"}`. A token made from a user

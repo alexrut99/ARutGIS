@@ -7,7 +7,7 @@ use crate::{Project, Session};
 
 /// Two points with a bbox covering, a struct `names` and a list of structs `address_levels`, as
 /// Overture's files hold them. The second row's `names` is null and its list empty.
-fn nested_geoparquet() -> Vec<u8> {
+pub(super) fn nested_geoparquet() -> Vec<u8> {
     use parquet::data_type::{ByteArray, ByteArrayType, DoubleType, Int32Type};
     let message = "message schema { required binary geometry; optional int32 n; \
         required group bbox { required double xmin; required double ymin; required double xmax; required double ymax; } \
@@ -281,13 +281,40 @@ fn a_file_with_columns_is_read_ahead_with_them() {
     read_as_asked(&s.map().layers[0].dataset);
 }
 
+/// A GeoParquet on this computer copied with `columns` has fields the file's columns aren't, so it
+/// keeps no record to publish with or to say it is in step with the file; one copied without them
+/// does.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_geoparquet_copied_with_columns_keeps_no_record() {
+    let dir = std::env::temp_dir().join(format!("rustgis-columns-record-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("addresses.parquet");
+    std::fs::write(&path, nested_geoparquet()).unwrap();
+    let mut s = Session::new(Project::default());
+    let id = |out: serde_json::Value| out["layer"].as_u64().unwrap() as u32;
+    let mark = s.notice_mark();
+    let with = id(s.run("layer.addData", &json!({"path": path, "stream": false, "columns": ["names.primary"]})).unwrap());
+    let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+    assert!(said.iter().any(|t| t.contains("copied with chosen columns, so RustGIS keeps no record")), "{said:?}");
+    let mark = s.notice_mark();
+    let without = id(s.run("layer.addData", &json!({"path": path, "stream": false})).unwrap());
+    let said: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+    assert!(!said.iter().any(|t| t.contains("keeps no record")), "{said:?}");
+    assert!(s.map().layer(with).unwrap().synced.is_none());
+    assert!(s.run("source.syncState", &json!({"layer": with})).is_err());
+    assert!(s.map().layer(without).unwrap().synced.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A Parquet table by its address, and Overture's map tiles, have no nested columns to read:
 /// `"columns"` is refused, not left unread.
 #[test]
 fn columns_for_a_table_by_address_or_overtures_tiles_are_refused() {
     use rustgis_data::{Dataset, Feature, Field, FieldType, GeometryType};
     let mut table = Dataset::new("t", GeometryType::None, vec![Field::new("n", FieldType::Integer)]);
-    table.features.push_row(Feature { id: 1, geometry: None, attrs: vec![Cell::Int(7)] });
+    table.features.push_row(Feature::new(1, None, vec![Cell::Int(7)]));
     let (base, _) = crate::tests::serve_ranges(rustgis_data::source::parquet::write(&table).unwrap());
     let mut s = Session::new(Project::default());
     let e = s.run("layer.addUrl", &json!({"url": format!("{base}/t.parquet"), "columns": ["n"]})).unwrap_err();

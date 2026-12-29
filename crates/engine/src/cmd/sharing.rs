@@ -72,7 +72,41 @@ pub struct SharedItem {
     pub remote: Option<RemoteItem>,
 }
 
-/// A shared item's dataset on a server. It never holds a key or a token.
+impl SharedItem {
+    /// Whether it was shared: an item of a server holds its keys from the Analyze before its first
+    /// publish.
+    pub fn published(&self) -> bool {
+        self.remote.as_ref().is_none_or(|r| !r.project.is_empty() || r.dataset_id.is_some())
+    }
+
+    /// Whether `other` is this item, in another state of the project.
+    pub(crate) fn is_same(&self, other: &SharedItem) -> bool {
+        let key = |i: &SharedItem| i.remote.as_ref().map(|r| r.dataset_key.clone());
+        self.id == other.id && key(self) == key(other)
+    }
+
+    /// Takes what the server has from `last`, a later state of this item, and keeps its name, map
+    /// and layer.
+    pub(crate) fn keep_published(&mut self, last: &SharedItem) {
+        let was = std::mem::replace(self, last.clone());
+        (self.name, self.source) = (was.name, was.source);
+        if let Some((r, was)) = self.remote.as_mut().zip(was.remote) {
+            (r.map, r.layer_id) = (was.map, was.layer_id);
+        }
+    }
+
+    /// Binds a published map's item to the map named `map`; empty: to none, keeping its name.
+    pub(crate) fn bind_map(&mut self, map: &str) {
+        if let Some(r) = self.remote.as_mut() {
+            r.map = map.to_string();
+        }
+        if !map.is_empty() {
+            (self.source, self.name) = (map.to_string(), map.to_string());
+        }
+    }
+}
+
+/// A shared item's dataset, or a map, on a server. It never holds a key or a token.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RemoteItem {
     /// The server's address, without credentials.
@@ -93,12 +127,48 @@ pub struct RemoteItem {
     pub map: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer_id: Option<u32>,
+    /// A map's datasets: the key each uploaded layer is sent to, set by Analyze, those a later
+    /// publish left off the map included, as they stay on the server. A layer read from the server
+    /// has no key, only its dataset's id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub datasets: Vec<MapDataset>,
+    /// A digest of the layers, fields and definition queries a map's last Analyze listed: Publish
+    /// sends only what was listed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub analyzed: String,
 }
 
-/// Error returned when the project already holds `MAX_ITEMS` shared items and all are remote.
+/// One layer's dataset a map's publish sent ([`RemoteItem::datasets`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapDataset {
+    pub key: String,
+    /// Set once the server has said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The layer's id in the map.
+    pub layer_id: u32,
+    /// What it reads (its kind and file), which a rename leaves alone: another layer that takes
+    /// the same id has another.
+    pub reads: String,
+    /// The layer's name when it was last sent, or listed for its first publish.
+    pub layer: String,
+    /// Whether the server may hold it: a publish got as far as sending its manifest.
+    #[serde(default)]
+    pub sent: bool,
+    /// The project that sent this dataset, when different from the map's last publish.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    /// Whether the last map published shows it.
+    #[serde(default)]
+    pub shown: bool,
+}
+
+/// Error returned when the project already holds `MAX_ITEMS` shared items and all are remote. An
+/// analyzed one counts: its key may be on the server, sent by a copy of the project or before the
+/// project was closed without saving.
 fn shared_room_error() -> String {
     format!(
-        "the project already lists {MAX_ITEMS} shared items, all of them published to a server; the key of each is what its next publish updates by, so none is removed for this one: take one out with share.removeItem"
+        "the project already lists {MAX_ITEMS} shared items, each published to a server or analyzed for one; the key of each is what its next publish updates by, so none is removed for this one: take one out with share.removeItem. share.jobs lists them all with their ids, also those not published yet (\"published\": false), which the Shared Items pane doesn't show"
     )
 }
 
@@ -295,7 +365,19 @@ pub fn commands() -> Vec<C> {
         share_as("share.webScene", "Web Scene", web_scene, r#"{"map"?: name, "path"?: "*.gltf" (polygons extruded by their layer's extrusion)}"#),
         share_as("share.linkChart", "Web Link Chart", web_link_chart, r#"{"relationship"?: name (default: every relationship), "path"?: "*.html"}"#),
         C::new("share.jobs", "Jobs", "Publish › Share As", |s, _| {
-            let items: Vec<Value> = s.project.shared.iter().rev().map(|i| serde_json::to_value(i).unwrap_or(Value::Null)).collect();
+            let items: Vec<Value> = s
+                .project
+                .shared
+                .iter()
+                .rev()
+                .map(|i| {
+                    let mut v = serde_json::to_value(i).unwrap_or(Value::Null);
+                    if i.remote.is_some() {
+                        v["published"] = json!(i.published());
+                    }
+                    v
+                })
+                .collect();
             Ok(json!({"items": items, "stores": s.project.data_stores}))
         }).roles(&[]).effects(crate::policy::Effects::NONE)
         .view(),
@@ -305,7 +387,7 @@ pub fn commands() -> Vec<C> {
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_items)
-            .params(r#"{"item": id} → takes the item out of the project's list. Its file, or its dataset on a server, stays; a layer published to GeoLens again makes a new dataset"#),
+            .params(r#"{"item": id} → takes the item out of the project's list. Its file, or its dataset on a server, stays; a layer published to GeoLens again makes a new dataset, or goes on with the one its map was published with (share.analyzeGeoLens with "asNew": true makes a new one)"#),
         C::new("share.dataStore", "Data Stores", "Publish › Manage", data_store).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).params(r#"{"name"?, "path"?: folder, "remove"?: name (no parameters: list them)}"#),
         upload_cmd,
         save_web_scene,
@@ -430,6 +512,16 @@ fn share_bytes_inner(
             let mut renames = rustgis_data::io::FieldRenames::default();
             let html = out.file(|w| write_web_map(w, &m, &m.name, &mut unplaced, &mut limited, feature_limit, &mut renames))?;
             unplaced.say(s, "The web map");
+            // Each raster is a picture drawn without the layers that mask it, or its tone (#5200).
+            let masked = |l: &&Layer| {
+                let by = super::effects::raster_masked_by(&m, l).is_some() || !m.masks_named(l.mask_names()).is_empty();
+                by && l.visible && l.is_raster()
+            };
+            let names: Vec<&str> = m.layers.iter().filter(masked).map(|l| l.name.as_str()).collect();
+            if !names.is_empty() {
+                let text = format!("{}: drawn or toned whole in the web map, which takes no masks", names.join(", "));
+                s.notify_loss(LossCode::DroppedMask, text.into());
+            }
             if let Some(note) = renames.geojson_note("The web map") {
                 s.say(note);
             }
@@ -505,6 +597,9 @@ fn share_bytes_inner(
         "webTool" => {
             let i = shared_model(s, p)?;
             let m = s.project.models.get_mut(i).ok_or("make a model first (Model Designer)")?;
+            if let Some(graph) = &m.graph {
+                crate::model::check_web_tool_inputs(graph)?;
+            }
             let name = m.name.clone();
             let (bytes, report) = crate::durable::output(m, None, |m| out.json_pretty(&crate::model::to_web_tool_file(&m.name, &m.steps)))?;
             crate::durable::notify(s, &report);
@@ -923,7 +1018,7 @@ fn share_work(
     Ok(Box::new(move || {
         rustgis_data::progress::check().map_err(|e| e.to_string())?;
         let mut copy = Session::new(project);
-        copy.notices.clear();
+        copy.forget_said();
         copy.undo_memory.memory = None;
         copy.active_layer = active_layer;
         copy.view_size = view;
@@ -959,14 +1054,14 @@ fn share_work(
         let byte_len = bytes.len();
         let file = rustgis_data::io::stage_atomic(Path::new(&path), &bytes).map_err(|e| super::exports::io_error(&e, &path))?;
         rustgis_data::progress::check().map_err(|e| e.to_string())?;
-        let (errors, other): (Vec<_>, Vec<_>) = copy.notices.drain(..).partition(|n| n.error);
+        let (errors, other): (Vec<_>, Vec<_>) = copy.take_said(path.clone().into()).into_iter().partition(|n| n.error);
         let diagnostics = errors.into_iter().map(|n| (n.severity, n.text)).collect();
         // Compute post-write export and label-class notices from the exported snapshot (`copy`)
         // so map/layer edits made while the background export runs cannot skew what is reported.
         note_label_classes(&mut copy, kind, &p);
         note_export(&mut copy, kind, &p, &path);
         let post_notes: Vec<_> = copy
-            .notices
+            .take_said(path.clone().into())
             .into_iter()
             .map(|n| (n.severity, rustgis_data::loss::Note { loss: n.loss(), text: n.text, tally: None }))
             .collect();
@@ -1056,7 +1151,7 @@ fn share_work(
             written_path: None,
             download: None,
             diagnostics,
-            refused_notes: Vec::new(),
+            refused_notes: Default::default(),
             owner: None,
             crs_used: Vec::new(),
             crs_converted: Vec::new(),
@@ -1346,7 +1441,7 @@ fn upload_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
             written_path: None,
             download: None,
             diagnostics: Vec::new(),
-            refused_notes: Vec::new(),
+            refused_notes: Default::default(),
             owner: None,
             crs_used: Vec::new(),
             crs_converted: Vec::new(),
@@ -1369,8 +1464,8 @@ fn remove_item(s: &mut Session, p: &Value) -> CmdResult {
     let n = v.as_u64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())).ok_or("item must be a shared item's id")?;
     let at = s.project.shared.iter().position(|i| u64::from(i.id) == n).ok_or_else(|| format!("no shared item {n}"))?;
     let item = s.project.shared.remove(at);
-    if let Some(r) = &item.remote {
-        s.project.removed_shared_keys.push(r.dataset_key.clone());
+    if item.remote.is_some() {
+        s.project.removed_shared.push(item.clone());
     }
     Ok(json!({"removed": item.id, "name": item.name, "kind": item.kind, "server": item.remote.as_ref().map(|r| r.server.clone())}))
 }
@@ -1558,7 +1653,7 @@ fn styled_features(
             if !(already_stepped && i == from) {
                 rustgis_data::progress::step(1).map_err(|e| e.to_string())?;
             }
-            if rows.get(i) == Some(&true) && ft.geometry().is_some() {
+            if rows.get(i) == Some(&true) && ft.has_geometry() {
                 count += 1;
             }
         }
@@ -1726,16 +1821,30 @@ pub(crate) fn note_export(s: &mut Session, kind: &str, p: &Value, target: &str) 
             .layer_id(p)
             .ok()
             .and_then(|id| s.map().layer(id))
-            .map(|l| rustgis_data::export_notes([(&l.dataset, l.extent())], target, rustgis_data::raster::Crs::LonLat))
+            .map(|l| {
+                rustgis_data::export_notes_holding(
+                    [(&l.dataset, l.extent())],
+                    target,
+                    rustgis_data::raster::Crs::LonLat,
+                    rustgis_data::ZmHeld::Heights,
+                )
+            })
             .unwrap_or_default(),
         "webMap" | "geodataService" => map_of(s, p)
             .ok()
             .map(|m| {
                 let shared = |l: &&Layer| if kind == "webMap" { l.visible } else { !l.is_raster() && !l.graphics };
-                rustgis_data::export_notes(
-                    m.layers.iter().filter(shared).map(|l| (&l.dataset, l.extent())),
+                // The collections of a service are GeoJSON, with their heights; a web map draws its
+                // features in x and y, and holds no more of them.
+                let held = if kind == "webMap" { rustgis_data::ZmHeld::Neither } else { rustgis_data::ZmHeld::Heights };
+                // A service holds the project's tables too.
+                let tables = if kind == "geodataService" { s.project.tables.as_slice() } else { &[] };
+                let layers = m.layers.iter().filter(shared).map(|l| (&l.dataset, l.extent()));
+                rustgis_data::export_notes_holding(
+                    layers.chain(tables.iter().map(|t| (&t.dataset, t.dataset.lonlat_extent()))),
                     target,
                     rustgis_data::raster::Crs::LonLat,
+                    held,
                 )
             })
             .unwrap_or_default(),
@@ -3387,6 +3496,8 @@ mod tests {
                     project: String::new(),
                     map: String::new(),
                     layer_id: None,
+                    datasets: Vec::new(),
+                    analyzed: String::new(),
                 }),
             })
             .collect();

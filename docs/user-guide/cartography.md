@@ -51,7 +51,8 @@ Select a layer in Layers and open **Style › Symbology** (or the Symbology pane
   (`layer.symbology={"type": "unique", "expression": "…"}`).
 - **Graduated Colors**: 1 to 12 classes of a numeric field by natural breaks (Jenks), equal
   interval, quantile, geometric interval, standard deviation, arithmetic progression or head/tail
-  breaks (the Method list is in alphabetical order). For those methods, and for Manual with no
+  breaks (the Method list is in alphabetical order). A new field keeps the method and the number of
+  classes, except after Manual, whose bounds belong to the old field. For those methods, and for Manual with no
   bounds to keep, a class count that isn't a whole number from 1 to 12 is refused. Quantile sorts
   the values and places each
   class's upper bound at an **observed value**, without interpolation between values. It aims for
@@ -165,7 +166,8 @@ a number is drawn at the symbol's size.
 A marker can also be an **image**: a PNG, JPEG or SVG file picked with **Image…** at the end of
 **Shape** (choose it again for another image), or given by command as base64 (at most
 2 MiB of base64 text, an image of about 1.5 MiB). A PNG or JPEG may have at most 2048 × 2048
-pixels (by area: a 4096 × 1024 strip is taken). Other formats, such as GIF, aren't taken: a file
+pixels (by area: a 4096 × 1024 strip is taken). A JPEG is drawn upright, as its EXIF orientation
+says. Other formats, such as GIF, aren't taken: a file
 in another format, one too large, or one that doesn't decode is said in a notice, with why, and
 leaves the marker as it was. An SVG is drawn once into an image of its proportions, 256 pixels on
 its longer side, or as many as it says up to 700, and kept as a PNG is. Its shapes, gradients,
@@ -1278,7 +1280,14 @@ Turn labels on per layer (Labeling › Labels › **Label**), then:
   next redraw while it holds; a change of projection places the labels afresh); **Pause** stops
   drawing labels for faster navigation; **View Unplaced** draws the labels that didn't fit in red.
   They apply to the whole map, so they are on the ribbon (Labeling › Map Labeling), not in the
-  pane.
+  pane. Lock keeps what a map at rest shows: pressed, it keeps the labels of the view then on
+  screen (where that view's frame was drawn on the GPU, or some of its line or polygon labels try
+  other places, those of the first frame once the map rests), and no frame drawn while the map
+  moves takes it. A project saved with Lock on opens with it on and takes the lock once the rows
+  of its labelled layers are in, waiting a few seconds at most; labels left out are named in a
+  notice. Pressing Lock waits for nothing. Where no window shows the map (the command line, a
+  Python session, a headless server), the first Export Map with Lock on keeps its labels for the
+  exports that follow; in the app an export leaves the map's lock alone.
 - **Convert** (Labeling › Map Labeling, or Layers › right-click › **Convert To Annotation**) turns a
   layer's labels into an annotation layer: one point per label, carrying its
   text in a `TEXT` field, which you can then edit, move or delete like any other features.
@@ -1415,8 +1424,8 @@ ribbon and the layer's right-click menu. A tab per topic shows one part at a tim
   empty, the layer shows none, and **Use the File's Credit** goes back to the file's
   (`layer.credit`).
 - **Display**: the visibility range (**Out Beyond**, **In Beyond**, **Clear Limits**),
-  **Transparency**, **Masking**, a raster's **Layer Blend** or a feature layer's **Reference
-  scale**, and the **Depth priority** that View › Scene › Raise and Lower Priority change (a
+  **Transparency**, **Masking**, a raster's **Layer Blend** and **Tone** or a feature layer's
+  **Reference scale**, and the **Depth priority** that View › Scene › Raise and Lower Priority change (a
   higher one draws on top, whatever the layer order). A polygon layer also has its
   **Extrusion**, as Style › Extrusion, Faces and Light and Shadow set it: the **Type** (None,
   Constant height or By a numeric field) and, once extruded, the **Height (m)** of a constant
@@ -1433,7 +1442,8 @@ ribbon and the layer's right-click menu. A tab per topic shows one part at a tim
 - **Time**, for a feature layer: **Bound to the time slider**, and the **Date field** it is bound
   by (the list shows the fields whose values read as dates, with the share that does). Only the
   features whose date falls in the slider's window draw; the slider's span, step and playback are
-  on [View › Time](workspace.md). Each change undoes on its own.
+  on [View › Time](workspace.md). For each date-time field, its [time zone](analysis.md#time-zones)
+  is set here too. Each change undoes on its own.
 
 Open it with Layers › right-click › **Properties…** or **View › Windows › Layer Properties**;
 **Data › Definition Query** opens it on the Query tab, and **View › Windows › Details** (for a
@@ -1477,6 +1487,10 @@ follows the zoom, in the window, exports and layouts alike. The **Heat Map** men
 - **Fixed maximum**: off, the densest place in the view takes the ramp's end; on, the density you
   set does, so maps of several places compare. A lone point of weight 1 gives 1 at its centre;
 - **Colours**, any colour ramp, the project's own among them (Inferno by default).
+
+The Layers pane and layout legends show a heat-mapped layer as a colour bar of its ramp in place of
+its symbol, the high end at the top, labelled **High** and **Low**, or with the fixed maximum and 0
+when one is set. Its low end fades to clear, as on the map.
 
 A QGIS layer drawn with QGIS's heat map renderer comes in as a heat map
 ([QGIS projects and styles](workspace.md#qgis-projects-and-styles)).
@@ -1626,7 +1640,33 @@ that isn't extruded yet refuses the whole list and changes none; the message nam
 
 For a raster layer, the **Style** tab also has **Layer Blend** (multiply, screen, overlay,
 darken, lighten, difference), **Swipe** (the layer shows only left of a divider you slide, to
-compare it with what's beneath), **Masking** and **Rotation**.
+compare it with what's beneath), **Masking**, **Rotation** and **Tone**.
+
+**Tone** changes the colours of one raster or tile layer and of nothing above or below it:
+**Saturation** (-100 is grey), **Brightness** (-100 is black, 100 white) and **Contrast**, each 0 as
+the layer is. Greyed and lightened, imagery or an OpenStreetMap basemap steps back behind the data
+drawn over it, or behind a copy of itself in natural colour shown only inside the study area with
+**Masking**. The numbers mean what they do in **View › Postprocessing**, which changes the whole
+view. What is transparent stays so, the layer's transparency, blend and mask work as before, and a
+page, a PNG, a PDF, an SVG and the web app draw it alike. For a raster it is on the **Style** tab
+and in the Layer Properties pane's Display tab; for a tile layer (which draws its labels in the tone
+too) in its menu in the Layers pane. A toned tile layer is slower to pan and zoom in the window, as
+a masked one is: it is drawn as a picture instead of tile by tile on the graphics card. The legend
+keeps the layer's own colours, and **Export Raster** its own values. Feature layers take no tone:
+their symbols have colours of their own.
+`layer.tone` sets it (`saturation`, `brightness`, `contrast`, each -100 to 100; `"reset": true`
+takes it off), on a raster by `"layer"` and on a tile layer by its name in `"layer"` or its
+`"index"`: `{"layer": "OpenStreetMap", "saturation": -100, "brightness": 25}`.
+Its `"mask"` applies the tone only inside the shapes of a polygon layer, or with `"inside": false`
+only outside them, so one layer can show the study area in natural colour and everything round it
+greyed and lightened: `{"layer": "OpenStreetMap", "saturation": -100, "brightness": 25, "mask":
+{"layer": "Study area", "inside": false, "feather": 3}}`. `"feather"` is how many millimetres on the
+page (0 to 50) the edge fades over, outward from the shapes; a tilted view fades it over the same
+ground near and far. The polygon layer may be hidden. Moving a slider keeps the mask, unless it
+puts all three at 0, which takes the tone off, mask and all. `"mask": null` applies the tone to the
+whole layer again, and removing the polygon layer takes the mask off and says so. **Raster to
+PMTiles** and **Hosted Imagery** refuse a raster with a mask, its tone's or its own, as web tiles
+have no page to measure the edge on; a web map page draws a raster without masks, and says so.
 
 **Masking** can also show a layer only where a raster's values are in a range, such as a rock
 texture on slopes above 25° or a shading on the plains below 300 m. Pick the **Raster** (a slope

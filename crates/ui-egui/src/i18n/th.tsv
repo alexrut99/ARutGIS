@@ -1,4 +1,6 @@
 # th interface catalog: English<TAB>translation
+# RustGIS 0.6.0's new strings
+ (HTTP {status})	 (HTTP {status})
  by 	 ×
 '{b}' isn't a bucket name	'{b}' ไม่ใช่ชื่อบักเก็ต
 '{text}' isn't a scale: type one such as 1:12,345	'{text}' ไม่ใช่มาตราส่วน: พิมพ์ค่า เช่น 1:12,345
@@ -67,6 +69,7 @@ A result that only feeds other tools is removed once the model has run; add an o
 A result the model keeps, under a name	ผลลัพธ์ที่โมเดลเก็บไว้ภายใต้ชื่อหนึ่ง
 A rustgis-cli command, for a POSIX shell (macOS, Linux, WSL, Git Bash)	คำสั่ง rustgis-cli สำหรับเชลล์ POSIX (macOS, Linux, WSL, Git Bash)
 A saved key could not be read. A key entered now will be kept for this session only.	อ่านคีย์ที่บันทึกไว้ไม่ได้ คีย์ที่ป้อนตอนนี้จะถูกเก็บไว้สำหรับเซสชันนี้เท่านั้น
+A script holds no login: pick no saved connection to export the search	สคริปต์จะไม่เก็บข้อมูลเข้าสู่ระบบ ให้เลือกไม่ใช้การเชื่อมต่อที่บันทึกไว้เพื่อส่งออกการค้นหา
 A service import or refresh is already running.	การนำเข้าหรือรีเฟรชบริการกำลังทำงานอยู่แล้ว
 A service's layers stay in their service group.	ชั้นข้อมูลของบริการจะอยู่ในกลุ่มบริการของตน
 a sign-in is already open: finish it in its window, or close that window	มีหน้าต่างลงชื่อเข้าใช้เปิดอยู่แล้ว ให้ทำต่อให้เสร็จในหน้าต่างนั้น หรือปิดหน้าต่างนั้น
@@ -76,6 +79,7 @@ A template with the first selected feature's values	เทมเพลตที�
 A tile layer per grid tile, each following the time slider through its dates.	ชั้นข้อมูลไทล์หนึ่งชั้นต่อกริดไทล์หนึ่งช่อง แต่ละชั้นเปลี่ยนตามแถบเวลาไปตามวันที่ของตน
 A tile service's address: raster tiles with {z}/{x}/{y} (or {-y}, {q}, {bbox-epsg-3857} for WMS), vector tiles (.pbf) or TileJSON, a MapLibre style, a PMTiles archive (a web address, or a file on this computer), or an MBTiles file on this computer.	ที่อยู่ของบริการไทล์: ไทล์แรสเตอร์ที่มี {z}/{x}/{y} (หรือ {-y}, {q}, {bbox-epsg-3857} สำหรับ WMS) ไทล์เวกเตอร์ (.pbf) หรือ TileJSON สไตล์ MapLibre ไฟล์ PMTiles (ที่อยู่เว็บ หรือไฟล์ในคอมพิวเตอร์เครื่องนี้) หรือไฟล์ MBTiles ในคอมพิวเตอร์เครื่องนี้
 A token is set.	ตั้งค่าโทเค็นแล้ว
+A tone left at its default is drawn as white, except the shadow, which is the flat ground's color at a quarter of its light	โทนที่ปล่อยไว้ตามค่าเริ่มต้นจะวาดเป็นสีขาว ยกเว้นเงา ซึ่งใช้สีของพื้นราบที่ความสว่างหนึ่งในสี่
 A value, a field, or two of them joined by + − × ÷. Applies to the selected rows, or every row when none is selected.	ค่า ฟิลด์ หรือสองอย่างนี้ที่เชื่อมด้วย + − × ÷ ใช้กับแถวที่เลือก หรือทุกแถวหากไม่ได้เลือกไว้
 a vector a pixel	เวกเตอร์ต่อพิกเซล
 a vector an image patch	เวกเตอร์ต่อแพตช์ภาพ
@@ -165,6 +169,7 @@ Add Data…	เพิ่มข้อมูล…
 Add Delimited Text	เพิ่มข้อความแบบมีตัวคั่น
 Add Delimited Text…	เพิ่มข้อความแบบมีตัวคั่น…
 Add Downloaded Data	เพิ่มข้อมูลที่ดาวน์โหลด
+Add Earth Engine Composite	เพิ่มภาพผสม Earth Engine
 Add Element	เพิ่มองค์ประกอบ
 Add Encoded Polyline	เพิ่มเส้นแบบเข้ารหัส (Encoded Polyline)
 Add Field	เพิ่มฟิลด์
@@ -264,7 +269,9 @@ Agent input pipe closed.	ไปป์อินพุตของเอเจน�
 Agent input queue is full or disconnected; stop the agent and try again.	คิวอินพุตของเอเจนต์เต็มหรือขาดการเชื่อมต่อ หยุดเอเจนต์แล้วลองอีกครั้ง
 Agent threads	เธรดของเอเจนต์
 Agent work	งานของเอเจนต์
+Agents can control RustGIS	เอเจนต์ควบคุม ARutGIS ได้
 Agents have full access: they may run scripts, tasks, models and plugins. Click to stop the MCP relay	เอเจนต์มีสิทธิ์เข้าถึงเต็มที่: สามารถเรียกใช้สคริปต์ งาน โมเดล และปลั๊กอินได้ คลิกเพื่อหยุดรีเลย์ MCP
+Agents on this computer	เอเจนต์บนคอมพิวเตอร์เครื่องนี้
 Agents on this computer that connect (Claude Code, Codex, Cursor and others) work on the map open here, with RustGIS's tools: they can open and save files and use the web. Scripts and plugin management stay off.	เอเจนต์บนคอมพิวเตอร์เครื่องนี้ที่เชื่อมต่อเข้ามา (Claude Code, Codex, Cursor และอื่น ๆ) จะทำงานกับแผนที่ที่เปิดอยู่ที่นี่ด้วยเครื่องมือของ ARutGIS: สามารถเปิดและบันทึกไฟล์ และใช้เว็บได้ ส่วนสคริปต์และการจัดการปลั๊กอินยังคงปิดอยู่
 Agents then run commands, change files and use the web on this computer without asking you.	จากนั้นเอเจนต์จะเรียกใช้คำสั่ง เปลี่ยนแปลงไฟล์ และใช้เว็บบนคอมพิวเตอร์เครื่องนี้โดยไม่ถามคุณ
 Aggregate Points to A5	รวมจุดเข้ากริด A5
@@ -308,11 +315,15 @@ Amazon S3, or an S3-compatible service (MinIO, Cloudflare R2, Wasabi…) by its 
 amenity=cafe, shop	amenity=cafe, shop
 An agent on this computer asks to:	เอเจนต์บนคอมพิวเตอร์เครื่องนี้ขอ:
 An AWS profile	โปรไฟล์ AWS
+An earlier dataset on this server has this layer's name, but its layer or map was renamed or removed. Choose Update Existing Dataset to publish this layer to it, or Publish as New for a new one.	ชุดข้อมูลเดิมบนเซิร์ฟเวอร์นี้ใช้ชื่อของชั้นข้อมูลนี้ แต่ชั้นข้อมูลหรือแผนที่ของชุดนั้นถูกเปลี่ยนชื่อหรือลบไปแล้ว เลือก อัปเดตชุดข้อมูลเดิม เพื่อเผยแพร่ชั้นข้อมูลนี้ลงชุดเดิม หรือ เผยแพร่เป็นรายการใหม่ เพื่อสร้างชุดใหม่
 Analysis	การวิเคราะห์
 Analyze	วิเคราะห์
+Analyze first: it records the dataset key every publish of this layer sends.	วิเคราะห์ก่อน เพื่อบันทึกคีย์ชุดข้อมูลที่จะส่งทุกครั้งที่เผยแพร่ชั้นข้อมูลนี้
 Analyze for GeoLens	วิเคราะห์สำหรับ GeoLens
+Analyze this layer for the earlier dataset. Publish then replaces that dataset's data.	วิเคราะห์ชั้นข้อมูลนี้สำหรับชุดข้อมูลเดิม แล้วการเผยแพร่จะแทนที่ข้อมูลของชุดนั้น
 Analyze › AI	วิเคราะห์ › AI
 Analyze › Workflows	วิเคราะห์ › เวิร์กโฟลว์
+Analyzing…	กำลังวิเคราะห์…
 Anchor to map	ยึดกับแผนที่
 Anchored elements	องค์ประกอบที่ยึดไว้
 AND	AND
@@ -320,6 +331,7 @@ Angle	มุม
 Animated GIF	GIF เคลื่อนไหว
 Animation	ภาพเคลื่อนไหว
 Another run is under way.	มีการเรียกใช้อื่นกำลังทำงานอยู่
+Another RustGIS may be open. Close it, then try again.	อาจมี ARutGIS เปิดอยู่อีกหน้าต่างหนึ่ง ให้ปิดแล้วลองอีกครั้ง
 Any	ใดก็ได้
 anywhere in the records	ที่ใดก็ได้ในเรคคอร์ด
 API key	คีย์ API
@@ -345,6 +357,7 @@ Archive History	ประวัติการเก็บถาวร
 Archiving	การเก็บถาวร
 Area	พื้นที่
 Area (optional)	พื้นที่ (ไม่บังคับ)
+Area cannot be measured from these coordinates · Perimeter {perimeter}	วัดพื้นที่จากพิกัดเหล่านี้ไม่ได้ · เส้นรอบรูป {perimeter}
 Area of use: longitude {w}° to {e}°, latitude {s}° to {n}°	พื้นที่ใช้งาน: ลองจิจูด {w}° ถึง {e}° ละติจูด {s}° ถึง {n}°
 Area of use: the whole world	พื้นที่ใช้งาน: ทั่วโลก
 Area of use: within {r}° of the {lon}° meridian	พื้นที่ใช้งาน: ภายใน {r}° จากเส้นเมริเดียน {lon}°
@@ -359,6 +372,7 @@ Arrowheads	หัวลูกศร
 Ask a question about your data, or describe what to do with the map. The assistant runs RustGIS commands for you; every change can be undone.	ถามคำถามเกี่ยวกับข้อมูลของคุณ หรืออธิบายสิ่งที่ต้องการทำกับแผนที่ ผู้ช่วยจะเรียกใช้คำสั่ง ARutGIS ให้คุณ และทุกการเปลี่ยนแปลงสามารถเลิกทำได้
 Ask about the map, or tell it what to do…	ถามเกี่ยวกับแผนที่ หรือบอกสิ่งที่ต้องการให้ทำ…
 Ask about your data, or tell the assistant what to do with the map.	ถามเกี่ยวกับข้อมูลของคุณ หรือบอกผู้ช่วยว่าต้องทำอะไรกับแผนที่
+Ask before updating the dataset from this project	ถามก่อนอัปเดตชุดข้อมูลจากโปรเจกต์นี้
 Asking NASA's CMR…	กำลังสอบถาม CMR ของ NASA…
 Asking the catalog…	กำลังสอบถามแค็ตตาล็อก…
 Asking the NLDI…	กำลังสอบถาม NLDI…
@@ -398,6 +412,7 @@ Avoid	หลีกเลี่ยง
 AWS, anonymous	AWS แบบไม่ระบุตัวตน
 Azimuth	มุมแอซิมัท
 Back	ย้อนกลับ
+Back to AI setup	กลับไปที่การตั้งค่า AI
 Back to the Map	กลับไปที่แผนที่
 Back to the map	กลับไปที่แผนที่
 Back to tools	กลับไปที่เครื่องมือ
@@ -411,6 +426,7 @@ Bands	แบนด์
 Bands: blue green red NIR SWIR	แบนด์: น้ำเงิน เขียว แดง NIR SWIR
 Basemap	แผนที่ฐาน
 Basemaps	แผนที่ฐาน
+Bash with curl (.sh)	Bash พร้อม curl (.sh)
 Basin from hydrolocation	ลุ่มน้ำจากตำแหน่งอุทกวิทยา (hydrolocation)
 Basins	ลุ่มน้ำ
 Bearing	ทิศ
@@ -420,6 +436,7 @@ Below	ด้านล่าง
 Below 1:5,000,000 show everything; beyond it only what matches:	ต่ำกว่า 1:5,000,000 แสดงทุกอย่าง เกินกว่านั้นแสดงเฉพาะที่ตรงกับ:
 Below Left	ด้านล่างซ้าย
 Below Right	ด้านล่างขวา
+Bend Lines	ดัดเส้นให้โค้ง
 Bengali	เบงกาลี
 Best	ดีที่สุด
 Bevel	มุมตัด
@@ -428,6 +445,7 @@ Bilinear	ไบลิเนียร์ (Bilinear)
 Bind To Time Slider	ผูกกับแถบเวลา
 Bind to Time Slider	ผูกกับแถบเวลา
 Bindings: {bindings} · Conflicts: {conflicts} · Unknown commands: {unknown}	การกำหนดปุ่ม: {bindings} · ชนกัน: {conflicts} · คำสั่งที่ไม่รู้จัก: {unknown}
+Bivariate Key	คำอธิบายสีสองตัวแปร
 Blank	ว่าง
 Blank for Amazon S3	เว้นว่างไว้สำหรับ Amazon S3
 Blank Letter page	หน้า Letter ว่าง
@@ -477,6 +495,7 @@ Build	สร้าง
 Build a surface model and mesh from elevation rasters	สร้างแบบจำลองพื้นผิวและเมชจากแรสเตอร์ความสูง
 Build Mosaic	สร้างโมเสก
 Built in	ในตัว
+Bulge	ความโค้ง
 Bundle the active map and its data.	รวมแผนที่ที่ใช้งานอยู่และข้อมูลของแผนที่เป็นชุดเดียว
 Bundle the geoprocessing history with the layers it made.	รวมประวัติการประมวลผลเชิงพื้นที่กับชั้นข้อมูลที่สร้างขึ้นเป็นชุดเดียว
 Bundle the project and its data into one file to share.	รวมโปรเจกต์และข้อมูลไว้ในไฟล์เดียวเพื่อแชร์
@@ -539,10 +558,13 @@ Centered	จัดกึ่งกลาง
 Central meridian	เมริเดียนกลาง
 Chain functions	เชื่อมฟังก์ชันต่อกัน
 Chain raster functions.	เชื่อมฟังก์ชันแรสเตอร์ต่อกัน
+Change	เปลี่ยน
 Change dataset	เปลี่ยนชุดข้อมูล
 Change Detection	การตรวจจับการเปลี่ยนแปลง
+Change the AI	เปลี่ยน AI
 Change the map's backdrop.	เปลี่ยนพื้นหลังของแผนที่
 Change the map's coordinate system	เปลี่ยนระบบพิกัดของแผนที่
+Change the model	เปลี่ยนโมเดล
 Change the page size and orientation.	เปลี่ยนขนาดและแนวของหน้ากระดาษ
 Change the project (add layers, edit features, change symbology)	เปลี่ยนแปลงโปรเจกต์ (เพิ่มชั้นข้อมูล แก้ไขฟีเจอร์ เปลี่ยนสัญลักษณ์)
 Chart categories	หมวดหมู่แผนภูมิ
@@ -550,6 +572,8 @@ Chart Frame	กรอบแผนภูมิ
 Chart this layer…	ทำแผนภูมิจากชั้นข้อมูลนี้…
 Chart {layer}	แผนภูมิ {layer}
 Charts	แผนภูมิ
+Chat here in RustGIS	แชตที่นี่ใน ARutGIS
+Chat in my AI app	แชตในแอป AI ของฉัน
 ChatGPT	ChatGPT
 ChatGPT (sign in)	ChatGPT (ลงชื่อเข้าใช้)
 ChatGPT plan use is unavailable for this account or workspace.	ไม่สามารถใช้แพ็กเกจ ChatGPT กับบัญชีหรือพื้นที่ทำงานนี้
@@ -566,6 +590,7 @@ Check the address and your connection.	ตรวจสอบที่อยู�
 Check the address.	ตรวจสอบที่อยู่
 Check the clause, and count the features it takes.	ตรวจสอบเงื่อนไข และนับฟีเจอร์ที่ได้
 Check the integration's client, permissions, workspace policy and route configuration.	ตรวจสอบไคลเอนต์ สิทธิ์ นโยบายพื้นที่ทำงาน และการกำหนดค่าเส้นทางของการผสานรวม
+Check {count} model input names including '{name}'. Renames may hide or expose standalone tables.	ตรวจชื่อข้อมูลเข้าของแบบจำลอง {count} ชื่อ รวมถึง '{name}' การเปลี่ยนชื่ออาจซ่อนหรือเผยตารางเดี่ยว
 Checking for updates…	กำลังตรวจหาอัปเดต…
 China	จีน
 Choice Test	Choice Test
@@ -594,6 +619,7 @@ Choose how the layer is drawn.	เลือกวิธีวาดชั้น�
 Choose how the raster is drawn.	เลือกวิธีวาดแรสเตอร์
 Choose polygon, lasso, or radius selection.	เลือกแบบรูปหลายเหลี่ยม แบบบ่วงบาศ หรือแบบรัศมี
 Choose Project…	เลือกโปรเจกต์…
+Choose Publish as New to get a new key. Save the project, then choose Publish.	เลือก เผยแพร่เป็นรายการใหม่ เพื่อรับคีย์ใหม่ บันทึกโปรเจกต์ แล้วเลือก เผยแพร่
 Choose S3 Connection	เลือกการเชื่อมต่อ S3
 Choose S3 connection	เลือกการเชื่อมต่อ S3
 Choose S3 connection…	เลือกการเชื่อมต่อ S3…
@@ -621,6 +647,7 @@ Classify	จำแนก
 Classify from training polygons	จำแนกจากรูปหลายเหลี่ยมตัวอย่างฝึกสอน
 Claude	Claude
 Claude Code and Codex connect through an ACP adapter. On first use, npx downloads and runs its pinned version from npm.	Claude Code และ Codex เชื่อมต่อผ่านอะแดปเตอร์ ACP เมื่อใช้งานครั้งแรก npx จะดาวน์โหลดและเรียกใช้เวอร์ชันที่ระบุไว้จาก npm
+Claude Code is set up for the folder it is open in.	Claude Code ถูกตั้งค่าสำหรับโฟลเดอร์ที่เปิดอยู่
 Clear	ล้าง
 Clear\nLimits	ล้าง\nขีดจำกัด
 Clear Filters	ล้างตัวกรอง
@@ -709,6 +736,7 @@ Color Vision Simulator	ตัวจำลองการมองเห็นส
 Colorbar	แถบสี
 Colormap	แผนที่สี
 Colors from the raster's own color table.	สีจากตารางสีของแรสเตอร์เอง
+Colors the relief from flat ground to its shadows and its brightest slopes with colors of your own, in place of a color ramp or a colored light, which this takes off	ให้สีภูมิประเทศตั้งแต่พื้นราบไปจนถึงเงาและลาดที่สว่างที่สุดด้วยสีที่คุณเลือก แทนแถบไล่สีหรือแสงสี ซึ่งจะถูกนำออก
 Colour	สี
 Colour ramps	แถบไล่สี
 Colour ramps (RustGIS, QGIS, GDAL, GMT)	ชุดไล่สี (ARutGIS, QGIS, GDAL, GMT)
@@ -724,7 +752,6 @@ Command Search	ค้นหาคำสั่ง
 Commands	คำสั่ง
 Commands on the Plugins tab: {commands} · Tools in the Tools pane: {tools}	คำสั่งบนแท็บปลั๊กอิน: {commands} · เครื่องมือในแผงเครื่องมือ: {tools}
 Commands…	คำสั่ง…
-Common scales	มาตราส่วนที่ใช้บ่อย
 Compact	กระชับ
 Compacted the earlier conversation.	ย่อบทสนทนาก่อนหน้าแล้ว
 Compare	เปรียบเทียบ
@@ -737,6 +764,7 @@ Conic, conformal: true shapes across a mid-latitude region; set its meridian and
 Conic, equal-area: true sizes across a mid-latitude region; set its meridian and parallels to the region.	กรวย พื้นที่เท่า: ขนาดถูกต้องทั่วบริเวณละติจูดกลาง ตั้งค่าเมริเดียนและเส้นขนานให้ตรงกับบริเวณนั้น
 Conical	รูปกรวย
 Connect	เชื่อมต่อ
+Connect At	เชื่อมต่อที่
 Connect PostGIS	เชื่อมต่อ PostGIS
 Connect a folder to the Browser.	เชื่อมต่อโฟลเดอร์เข้ากับเบราว์เซอร์
 Connect to S3	เชื่อมต่อกับ S3
@@ -760,6 +788,7 @@ Continue with ChatGPT	ดำเนินการต่อด้วย ChatGPT
 Contour	เส้นชั้นความสูง
 Contrast	คอนทราสต์
 Control Point Fit	ปรับพอดีด้วยจุดควบคุม
+Control points	จุดควบคุม
 Conversion	การแปลง
 Convert	แปลง
 Convert a layer to another format	แปลงชั้นข้อมูลเป็นรูปแบบอื่น
@@ -810,11 +839,15 @@ Corrections	การแก้ไขค่า
 Cost	ต้นทุน
 could not draw the map	ไม่สามารถวาดแผนที่
 could not start the keychain worker	ไม่สามารถเริ่มตัวทำงานของ keychain
+Couldn't add data.	เพิ่มข้อมูลไม่ได้
+Couldn't add {file}.	เพิ่ม {file} ไม่ได้
 Couldn't check for updates: {error}	ตรวจหาอัปเดตไม่ได้: {error}
 Couldn't download or validate the font for the {script} text, so those characters cannot be displayed or exported; pick a language in Settings › Language to retry.	ดาวน์โหลดหรือตรวจสอบฟอนต์สำหรับข้อความ{script}ไม่ได้ จึงแสดงหรือส่งออกอักขระเหล่านั้นไม่ได้ เลือกภาษาใน การตั้งค่า › ภาษา เพื่อลองใหม่
 Couldn't download or validate the font for {language}; pick the language again to retry.	ดาวน์โหลดหรือตรวจสอบฟอนต์สำหรับ{language}ไม่ได้ เลือกภาษานั้นอีกครั้งเพื่อลองใหม่
 Couldn't download the font for {language}; pick the language again to retry.	ดาวน์โหลดฟอนต์สำหรับ {language} ไม่ได้ เลือกภาษาอีกครั้งเพื่อลองใหม่
 Couldn't load the plugin registry: {error}	โหลดรีจิสทรีปลั๊กอินไม่ได้: {error}
+Couldn't open the project.	เปิดโปรเจกต์ไม่ได้
+Couldn't open {file}.	เปิด {file} ไม่ได้
 couldn't reach the provider (offline, or it doesn't accept requests from web pages)	ติดต่อผู้ให้บริการไม่ได้ (ออฟไลน์ หรือผู้ให้บริการไม่รับคำขอจากหน้าเว็บ)
 Couldn't restore: {error}	คืนค่าไม่ได้: {error}
 couldn't start reading it: {error}	เริ่มอ่านไม่ได้: {error}
@@ -846,6 +879,7 @@ Creates polygons around input features at a given distance.	สร้างร�
 Cross Section	ภาพตัดขวาง
 Cross Section (2 clicks)	ภาพตัดขวาง (คลิก 2 ครั้ง)
 CSV	CSV
+CSV (.csv)	CSV (.csv)
 Ctrl+	Ctrl+
 Ctrl+Enter	Ctrl+Enter
 Ctrl+K	Ctrl+K
@@ -979,6 +1013,7 @@ Dissolve	รวมรูปทรง (Dissolve)
 Dissolve Field	ฟิลด์สำหรับรวมรูปทรง
 Distance	ระยะทาง
 Distance (km)	ระยะทาง (กม.)
+Distance band	ช่วงระยะทาง
 Distance Coefficient P	สัมประสิทธิ์ระยะทาง P
 Distance Field	ฟิลด์ระยะทาง
 Distance Units	หน่วยระยะทาง
@@ -1033,6 +1068,7 @@ Drag inside map frames to pan their maps and turn the wheel to zoom them, instea
 Drag inside map frames to pan their maps and turn the wheel to zoom them, instead of moving them. Esc stops.	ลากภายในกรอบแผนที่เพื่อเลื่อนแผนที่ และหมุนล้อเมาส์เพื่อซูม แทนการย้ายกรอบ กด Esc เพื่อหยุด
 Drag the frame's outline · Esc to stop	ลากเส้นขอบของกรอบ · Esc เพื่อหยุด
 drag the picture's rectangle on the map first	ลากสี่เหลี่ยมของรูปภาพบนแผนที่ก่อน
+Drag the scan over the map to move it, or a corner of it to scale it	ลากภาพสแกนบนแผนที่เพื่อย้าย หรือลากมุมภาพเพื่อย่อขยาย
 Drag the selected features' vertices to move them, click an edge to add one, Delete to remove one.	ลากจุดยอดของฟีเจอร์ที่เลือกเพื่อย้าย คลิกที่ขอบเพื่อเพิ่มจุดยอด กด Delete เพื่อลบจุดยอด
 Drag to an input to connect	ลากไปยังอินพุตเพื่อเชื่อมต่อ
 Drag to draw	ลากเพื่อวาด
@@ -1054,6 +1090,7 @@ Draw it over every other element	วาดทับองค์ประกอ�
 Draw it over the element above it	วาดทับองค์ประกอบที่อยู่เหนือขึ้นไปหนึ่งชั้น
 Draw it under every other element	วาดใต้องค์ประกอบอื่นทั้งหมด
 Draw it under the element below it	วาดใต้องค์ประกอบที่อยู่ถัดลงไปหนึ่งชั้น
+Draw its patch with its symbol again	วาดตัวอย่างสีด้วยสัญลักษณ์เดิมอีกครั้ง
 Draw labels at every scale and distance.	วาดป้ายชื่อที่ทุกมาตราส่วนและทุกระยะ
 Draw new features in the selected layer. Double-click to finish lines and polygons.	วาดฟีเจอร์ใหม่ในชั้นข้อมูลที่เลือก ดับเบิลคลิกเพื่อจบการวาดเส้นและรูปหลายเหลี่ยม
 Draw new single-band rasters with the inverted grey stretch again.	วาดแรสเตอร์แบนด์เดียวใหม่ด้วยการยืดสีเทาแบบกลับค่าอีกครั้ง
@@ -1064,6 +1101,7 @@ Draw single-band rasters added from now on with this color scheme, stretch and r
 Draw strokes in levels	วาดเส้นตามระดับ
 Draw the layer at every scale.	วาดชั้นข้อมูลที่ทุกมาตราส่วน
 Draw the map on the GPU (beta; the globe, view effects and colour-vision simulation stay on the CPU renderer).	วาดแผนที่ด้วย GPU (เบต้า ลูกโลก เอฟเฟกต์มุมมอง และการจำลองการมองเห็นสียังคงใช้ตัวเรนเดอร์ CPU)
+Draw the parts marked **bold**, *italic* and {color=#A8431F}color{/color} in that look, without the marks	วาดส่วนที่ทำเครื่องหมาย **ตัวหนา**, *ตัวเอียง* และ {color=#A8431F}สี{/color} ตามรูปแบบนั้นโดยไม่แสดงเครื่องหมาย
 Draw the ring, or a grid's lines, joining the points.	วาดวงแหวน หรือเส้นของกริด ที่เชื่อมจุดต่าง ๆ
 Draw the selected layer above others.	วาดชั้นข้อมูลที่เลือกไว้เหนือชั้นข้อมูลอื่น
 Draw the selected layer below others.	วาดชั้นข้อมูลที่เลือกไว้ใต้ชั้นข้อมูลอื่น
@@ -1121,9 +1159,11 @@ Edit Attribute	แก้ไขแอตทริบิวต์
 Edit Cell	แก้ไขเซลล์
 Edit chart	แก้ไขแผนภูมิ
 Edit Connection	แก้ไขการเชื่อมต่อ
+Edit Connection…	แก้ไขการเชื่อมต่อ…
 Edit Description	แก้ไขคำอธิบาย
 Edit GeoPackage Table	แก้ไขตาราง GeoPackage
 Edit Graphic	แก้ไขกราฟิก
+Edit point {n}	แก้ไขจุด {n}
 Edit Status	สถานะการแก้ไข
 Edit Steps	แก้ไขขั้นตอน
 Edit Task Step	แก้ไขขั้นตอนงาน
@@ -1134,6 +1174,7 @@ Edit Vertices	แก้ไขจุดยอด
 Edit › Features	แก้ไข › ฟีเจอร์
 Editing	การแก้ไข
 Editing on	เปิดการแก้ไขอยู่
+Editing point {n}: Esc to stop	กำลังแก้ไขจุด {n}: กด Esc เพื่อหยุด
 Editing Settings	การตั้งค่าการแก้ไข
 Editing settings.	การตั้งค่าการแก้ไข
 Editor\nTools	เครื่องมือ\nแก้ไข
@@ -1241,7 +1282,9 @@ Export Raster	ส่งออกแรสเตอร์
 Export Raster…	ส่งออกแรสเตอร์…
 Export Report	ส่งออกรายงาน
 Export Report…	ส่งออกรายงาน…
+Export script	ส่งออกสคริปต์
 Export Session Log	ส่งออกบันทึกเซสชัน
+Export STAC Search As Script	ส่งออกการค้นหา STAC เป็นสคริปต์
 Export Table	ส่งออกตาราง
 Export the animation as PNG frames (zip).	ส่งออกแอนิเมชันเป็นเฟรม PNG (zip)
 Export the layer.	ส่งออกชั้นข้อมูล
@@ -1309,6 +1352,7 @@ Field name	ชื่อฟิลด์
 Field Prefix	คำนำหน้าฟิลด์
 Field to Sum and Average	ฟิลด์สำหรับหาผลรวมและค่าเฉลี่ย
 Fields	ฟิลด์
+Fields ({n})	ฟิลด์ ({n})
 Fields are drawn from zoom 9: zoom in to see them.	แปลงเกษตรจะวาดตั้งแต่ซูม 9: ซูมเข้าเพื่อดู
 Fields colored by score, drawn from zoom 9	แปลงเกษตรระบายสีตามคะแนน วาดตั้งแต่ซูม 9
 Fields of the World	Fields of the World
@@ -1350,6 +1394,7 @@ Finish Profile	จบโพรไฟล์
 Finish Tool Run	จบการรันเครื่องมือ
 Finished: {tool}	เสร็จสิ้น: {tool}
 Firewall	ไฟร์วอลล์
+First end	ปลายแรก
 First raster	แรสเตอร์แรก
 First standard parallel	เส้นขนานมาตรฐานที่หนึ่ง
 First-Person	มุมมองบุคคลที่หนึ่ง
@@ -1362,6 +1407,7 @@ Fixed Zoom Out	ย่อแบบคงที่
 Flat	แบน
 FlatGeobuf	FlatGeobuf
 Flip Line	กลับทิศเส้น
+Flow Maps	แผนที่การไหล
 Flowline	เส้นทางน้ำไหล
 Flowpath Characteristics	ลักษณะเส้นทางการไหล
 Fog	หมอก
@@ -1374,6 +1420,7 @@ Folder…	โฟลเดอร์…
 Follow the time slider	ติดตามแถบเวลา
 Font	ฟอนต์
 for a store that doesn't say	สำหรับสโตร์ที่ไม่ได้ระบุ
+For any other numeric format, see The attribute table in the user guide and use a script in Analyze › Script.	รูปแบบตัวเลขอื่น ดูหัวข้อตารางแอตทริบิวต์ในคู่มือผู้ใช้ แล้วใช้สคริปต์ใน วิเคราะห์ › สคริปต์
 Forest	ป่าไม้
 Forget Earthdata Login Token	ลืมโทเค็น Earthdata Login
 Forget Saved Keys	ลืมคีย์ที่บันทึกไว้
@@ -1423,6 +1470,7 @@ GeoJSON	GeoJSON
 GeoJSON, CSV, GeoParquet, FlatGeobuf, GeoPackage, zipped Shapefiles, KML, GPX or GeoTIFF, up to 256 MB; the server must allow requests from web pages (CORS).	GeoJSON, CSV, GeoParquet, FlatGeobuf, GeoPackage, Shapefile แบบ zip, KML, GPX หรือ GeoTIFF ขนาดไม่เกิน 256 MB เซิร์ฟเวอร์ต้องอนุญาตคำขอจากหน้าเว็บ (CORS)
 GeoJSON, CSV, GeoParquet, FlatGeobuf, GeoPackage, zipped Shapefiles, KML, GPX or GeoTIFF, up to 512 MB.	GeoJSON, CSV, GeoParquet, FlatGeobuf, GeoPackage, Shapefile แบบ zip, KML, GPX หรือ GeoTIFF ขนาดไม่เกิน 512 MB
 GeoLens	GeoLens
+GeoLens connection	การเชื่อมต่อ GeoLens
 GeoLens…	GeoLens…
 GeoLibre	GeoLibre
 GeoLibre project	โปรเจกต์ GeoLibre
@@ -1439,6 +1487,8 @@ GeoPackage	GeoPackage
 GeoPackage Edits	การแก้ไข GeoPackage
 GeoPackage tables are edited in the desktop app	แก้ไขตาราง GeoPackage ได้ในแอปบนเครื่อง
 GeoParquet	GeoParquet
+GeoParquet 1.1, read by more programs	GeoParquet 1.1 โปรแกรมอื่นอ่านได้มากกว่า
+GeoParquet 2.0, faster to read by area	GeoParquet 2.0 อ่านตามพื้นที่ได้เร็วกว่า
 Geoprocessing	การประมวลผลเชิงพื้นที่
 Geoprocessing history.	ประวัติการประมวลผลเชิงพื้นที่
 Georeference	การอ้างอิงพิกัดภาพ
@@ -1485,6 +1535,7 @@ Graphics and Text	กราฟิกและข้อความ
 Graphics Layer	ชั้นข้อมูลกราฟิก
 Graticule	เส้นกริดพิกัดภูมิศาสตร์
 Green	สีเขียว
+Grey, lighten or change the contrast of this layer alone.	ปรับเป็นสีเทา ปรับให้สว่าง หรือเปลี่ยนคอนทราสต์เฉพาะชั้นข้อมูลนี้
 Greys	โทนสีเทา
 Grid	กริด
 Grid Spacing (degrees)	ระยะห่างกริด (องศา)
@@ -1527,6 +1578,7 @@ Hide values inside a range	ซ่อนค่าที่อยู่ในช�
 Hide values outside a range	ซ่อนค่าที่อยู่นอกช่วง
 Hide walls facing away from you.	ซ่อนผนังที่หันออกจากคุณ
 Hides fields scoring below this. The score is the model's mean field probability × 100, a ranking rather than a calibrated probability.	ซ่อนฟิลด์ที่ได้คะแนนต่ำกว่าค่านี้ คะแนนคือค่าเฉลี่ยความน่าจะเป็นของฟิลด์จากโมเดล × 100 ใช้สำหรับจัดอันดับ ไม่ใช่ความน่าจะเป็นที่ปรับเทียบแล้ว
+High	สูง
 High values of the first raster and low values of the second score best.	ค่าสูงของแรสเตอร์แรกและค่าต่ำของแรสเตอร์ที่สองได้คะแนนดีที่สุด
 Highways	ทางหลวง
 Histogram Equalize	ปรับฮิสโทแกรมให้เท่ากัน (Histogram Equalize)
@@ -1550,6 +1602,7 @@ Horizontal	แนวนอน
 host=localhost dbname=gis user=postgres	host=localhost dbname=gis user=postgres
 host=… dbname=… user=…	host=… dbname=… user=…
 Hosted Imagery	ภาพถ่ายที่โฮสต์ไว้
+Hot Spot Analysis (Getis-Ord Gi*)	วิเคราะห์จุดร้อน (Getis-Ord Gi*)
 Hour	ชั่วโมง
 How the layer's colours combine with the tile layers and basemap beneath.	วิธีผสมสีของชั้นข้อมูลกับชั้นข้อมูลไทล์และแผนที่ฐานที่อยู่ด้านล่าง
 How the layer's colours combine with what's beneath.	วิธีผสมสีของชั้นข้อมูลกับสิ่งที่อยู่ด้านล่าง
@@ -1795,6 +1848,7 @@ Layer name weight	น้ำหนักชื่อชั้นข้อมู�
 Layer not found	ไม่พบชั้นข้อมูล
 Layer Template	แม่แบบชั้นข้อมูล
 Layer Templates	แม่แบบชั้นข้อมูล
+Layer Tone	โทนของชั้นข้อมูล
 layer {id}	ชั้นข้อมูล {id}
 Layers	ชั้นข้อมูล
 Layers ({n})	ชั้นข้อมูล ({n})
@@ -1828,6 +1882,7 @@ Let the assistant hand tasks to agents on this computer	ให้ผู้ช่
 Let your Agents Control RustGIS	ให้เอเจนต์ของคุณควบคุม ARutGIS
 Letter spacing	ระยะห่างตัวอักษร
 Level	ระดับ
+Level Field	ฟิลด์ระดับชั้น
 Levels	ระดับ
 Library	ไลบรารี
 Light and Shadow	แสงและเงา
@@ -1842,6 +1897,7 @@ Limit which features draw with a SQL expression.	จำกัดฟีเจอ�
 Limits	ขีดจำกัด
 Line	เส้น
 Line color	สีเส้น
+Line ends	ปลายเส้น
 Line Of Sight	แนวสายตา
 Line of sight between two points	แนวสายตาระหว่างสองจุด
 Line Of Sight From Here	แนวสายตาจากจุดนี้
@@ -1851,6 +1907,7 @@ Line {n} isn't four numbers (column row lon lat)	บรรทัด {n} ไม�
 Linear	เชิงเส้น
 Lines	เส้น
 Lines and ticks	เส้นและขีดแบ่ง
+Lines at different levels join only where both end, so a bridge doesn't join the road beneath it.	เส้นที่อยู่คนละระดับจะเชื่อมกันเฉพาะจุดที่เป็นปลายของทั้งสองเส้น สะพานจึงไม่เชื่อมกับถนนที่อยู่ข้างใต้
 LineString	LineString
 Link	ลิงก์
 Link Cursors	ลิงก์เคอร์เซอร์
@@ -1887,10 +1944,13 @@ Lit	ด้านรับแสง
 Live summary of the features in view.	สรุปฟีเจอร์ในมุมมองแบบสด
 Load	โหลด
 Load All Features	โหลดฟีเจอร์ทั้งหมด
+Load All Features before deleting a field.	โหลดฟีเจอร์ทั้งหมด ก่อนลบฟิลด์
 Load an unpacked plugin from its folder while you develop it.	โหลดปลั๊กอินที่ยังไม่ได้แพ็กจากโฟลเดอร์ระหว่างการพัฒนา
 Load more	โหลดเพิ่ม
+Load Points…	โหลดจุด…
 Load sources & plot	โหลดแหล่งข้อมูลและพล็อต
 Load Whitebox and GeoLibre tools	โหลดเครื่องมือ Whitebox และ GeoLibre
+Load {n} points from {file}?	โหลด {n} จุดจาก {file} หรือไม่?
 Loaded {name} from its folder.	โหลด {name} จากโฟลเดอร์แล้ว
 Loading the GeoLibre tools…	กำลังโหลดเครื่องมือ GeoLibre…
 Loading…	กำลังโหลด…
@@ -1918,6 +1978,8 @@ Longitude (X)	ลองจิจูด (X)
 Look for {name}, outlined on the ribbon.	มองหา {name} ที่มีกรอบเน้นบนริบบอน
 Looking up the place…	กำลังค้นหาสถานที่…
 Loop	วนซ้ำ
+Losses and warnings	ข้อมูลที่หายไปและคำเตือน
+Low	ต่ำ
 Lower Priority	ลดลำดับความสำคัญ
 Made in RustGIS: samples, drawings and tool outputs	สร้างใน ARutGIS: ตัวอย่าง ภาพวาด และผลลัพธ์จากเครื่องมือ
 Made with RustGIS · {date}	สร้างด้วย ARutGIS · {date}
@@ -1927,8 +1989,10 @@ Major Rivers	แม่น้ำสายหลัก
 Make a new layer of the selected features.	สร้างชั้นข้อมูลใหม่จากฟีเจอร์ที่เลือก
 Make a task of the steps recorded	สร้างงานจากขั้นตอนที่บันทึกไว้
 Make Layer From Selected Features	สร้างชั้นข้อมูลจากฟีเจอร์ที่เลือก
+Make the georeferenced layer from the scan's file with these points	สร้างชั้นข้อมูลที่มีพิกัดจากไฟล์สแกนด้วยจุดเหล่านี้
 Make the label smaller when it doesn't fit	ลดขนาดป้ายชื่อเมื่อวางไม่พอ
 Manage	จัดการ
+Manage agents	จัดการเอเจนต์
 Manage Bookmarks	จัดการบุ๊กมาร์ก
 Manage Edits	จัดการการแก้ไข
 Manage Templates	จัดการแม่แบบ
@@ -2121,9 +2185,11 @@ NDVI, NDWI, SAVI, NBR, NDBI, EVI.	NDVI, NDWI, SAVI, NBR, NDBI, EVI.
 Near	ใกล้ที่สุด (Near)
 Near Features	ฟีเจอร์ที่ใกล้ที่สุด
 Nearest Neighbor	เพื่อนบ้านใกล้ที่สุด (Nearest Neighbor)
+Nearest points	จุดที่ใกล้ที่สุด
 Neatline	เส้นกรอบ (Neatline)
 Needs three or more bands.	ต้องมีอย่างน้อยสามแบนด์
 Neighborhood Explorer	สำรวจย่านใกล้เคียง
+Neighbors	จุดข้างเคียง
 Network Analysis	การวิเคราะห์โครงข่าย
 New	ใหม่
 New\nLayout	เลย์เอาต์\nใหม่
@@ -2138,6 +2204,7 @@ New Connection	การเชื่อมต่อใหม่
 New Connection ▾	การเชื่อมต่อใหม่ ▾
 New conversation	การสนทนาใหม่
 New Custom Template	เทมเพลตกำหนดเองใหม่
+New datasets are private. Organization admins may still have access. Republishing keeps existing sharing settings. The dataset page shows when the import finishes.	ชุดข้อมูลใหม่เป็นส่วนตัว แต่ผู้ดูแลองค์กรอาจยังเข้าถึงได้ การเผยแพร่ซ้ำจะคงการตั้งค่าการแชร์เดิม หน้าชุดข้อมูลจะแสดงเมื่อนำเข้าเสร็จ
 New Custom Template…	เทมเพลตกำหนดเองใหม่…
 New features use this template's values	ฟีเจอร์ใหม่จะใช้ค่าจากเทมเพลตนี้
 New field	ฟิลด์ใหม่
@@ -2189,6 +2256,7 @@ No field of this layer holds dates.	ไม่มีฟิลด์ใดขอ�
 No Fill	ไม่มีสีพื้น
 No geometry to calculate	ไม่มีรูปทรงเรขาคณิตให้คำนวณ
 No granules in this view and date range.	ไม่มีแกรนูลในมุมมองและช่วงวันที่นี้
+No group was chosen; reopen the dialog from the Layers pane.	ยังไม่ได้เลือกกลุ่ม ให้เปิดกล่องโต้ตอบใหม่จากบานหน้าต่างชั้นข้อมูล
 no home folder	ไม่มีโฟลเดอร์หลักของผู้ใช้
 no layer	ไม่มีชั้นข้อมูล
 No layer has a field of dates.	ไม่มีชั้นข้อมูลใดที่มีฟิลด์วันที่
@@ -2197,6 +2265,7 @@ No layer selected	ไม่ได้เลือกชั้นข้อมู�
 No layers match	ไม่มีชั้นข้อมูลที่ตรงกัน
 No layers match your search.	ไม่มีชั้นข้อมูลที่ตรงกับการค้นหา
 No mask	ไม่มีมาสก์
+No matches	ไม่พบรายการที่ตรงกัน
 No models are available for this account.	ไม่มีโมเดลที่ใช้ได้สำหรับบัญชีนี้
 No notebooks yet. Analyze › New Notebook starts one, or Add and Open Notebook opens one.	ยังไม่มีโน้ตบุ๊ก วิเคราะห์ › โน้ตบุ๊กใหม่ จะสร้างโน้ตบุ๊ก หรือ เพิ่มและเปิดโน้ตบุ๊ก จะเปิดโน้ตบุ๊กที่มีอยู่
 No numeric pairs to chart.	ไม่มีคู่ค่าตัวเลขให้ทำแผนภูมิ
@@ -2209,9 +2278,11 @@ No place there to move the graphic to; it stays where it was.	ไม่มีต
 No plugin panel is open.	ไม่มีแผงปลั๊กอินที่เปิดอยู่
 No plugins are installed. Browse the plugin registry, or install a .rgplugin file.	ยังไม่ได้ติดตั้งปลั๊กอิน เรียกดูรีจิสทรีปลั๊กอิน หรือติดตั้งไฟล์ .rgplugin
 No plugins match.	ไม่มีปลั๊กอินที่ตรงกัน
+No point is switched on: an IIIF annotation can't hold the points that are off	ไม่มีจุดใดเปิดใช้อยู่ คำอธิบายประกอบ IIIF เก็บจุดที่ปิดไว้ไม่ได้
 No polygon layer available in the map.	ไม่มีชั้นข้อมูลรูปหลายเหลี่ยมในแผนที่
 No Pop-ups	ไม่มีป๊อปอัป
 No presentations yet. Publish › New Presentation starts one.	ยังไม่มีงานนำเสนอ เผยแพร่ › งานนำเสนอใหม่ จะสร้างงานนำเสนอ
+No preset reads every non-empty value.	ไม่มีรูปแบบสำเร็จรูปที่อ่านค่าที่ไม่ว่างได้ครบทุกค่า
 No products	ไม่มีผลิตภัณฑ์
 No project opened or saved yet	ยังไม่ได้เปิดหรือบันทึกโปรเจกต์
 No project sources are waiting for an S3 connection.	ไม่มีแหล่งข้อมูลของโปรเจกต์ที่รอการเชื่อมต่อ S3
@@ -2220,6 +2291,8 @@ No relationships (Data Design › Relationships)	ไม่มีความส�
 No relationships yet	ยังไม่มีความสัมพันธ์
 No reports yet. Publish › New Report lists the selected layer's records.	ยังไม่มีรายงาน เผยแพร่ › รายงานใหม่ จะแสดงเรคคอร์ดของชั้นข้อมูลที่เลือก
 no row	ไม่มีแถว
+No rows to show	ไม่มีแถวให้แสดง
+No saved GeoLens connection. Add an OGC API connection to the server's /api address, with an API key in the X-Api-Key header.	ยังไม่มีการเชื่อมต่อ GeoLens ที่บันทึกไว้ ให้เพิ่มการเชื่อมต่อ OGC API ไปยังที่อยู่ /api ของเซิร์ฟเวอร์ พร้อมคีย์ API ในส่วนหัว X-Api-Key
 No saved S3 keys. Enter accessKeyId and secretAccessKey.	ไม่มีคีย์ S3 ที่บันทึกไว้ ป้อน accessKeyId และ secretAccessKey
 No serif font is installed, so this text is drawn in the sans-serif	ไม่ได้ติดตั้งฟอนต์แบบมีเชิง (serif) ข้อความนี้จึงแสดงด้วยฟอนต์ไม่มีเชิง (sans-serif)
 no service or file links	ไม่มีลิงก์บริการหรือไฟล์
@@ -2239,6 +2312,7 @@ None (public buckets)	ไม่มี (บักเก็ตสาธารณ�
 none, a .duckdb file, or host=… dbname=… user=…	ไม่มี, ไฟล์ .duckdb หรือ host=… dbname=… user=…
 none, or from PGPASSWORD, MYSQL_PWD or SQLCMDPASSWORD	ไม่มี หรือจาก PGPASSWORD, MYSQL_PWD หรือ SQLCMDPASSWORD
 None. Add one by address, or from a basemap plugin.	ไม่มี เพิ่มด้วยที่อยู่ หรือจากปลั๊กอินแผนที่ฐาน
+None: every feature goes	ไม่มี: ส่งฟีเจอร์ทั้งหมด
 North	ทิศเหนือ
 North\nArrow	ลูกศร\nทิศเหนือ
 North Polar Stereographic	North Polar Stereographic
@@ -2253,6 +2327,7 @@ Not sandboxed	ไม่อยู่ในแซนด์บ็อกซ์
 Not saved yet	ยังไม่ได้บันทึก
 Not searched, as they didn't load: {folders}	ไม่ได้ค้นหา เนื่องจากโหลดไม่สำเร็จ: {folders}
 Not Selectable	เลือกไม่ได้
+Not set (UTC)	ยังไม่ได้ตั้ง (UTC)
 not shown	ไม่ได้แสดง
 Notebook	โน้ตบุ๊ก
 Notebook Pane	แผงโน้ตบุ๊ก
@@ -2280,6 +2355,7 @@ Off, west and south are negative: -112.5°.	ปิด: ทิศตะวัน�
 Offline	ออฟไลน์
 Offline area	พื้นที่ออฟไลน์
 Offset	ระยะเลื่อน (Offset)
+Offset across	ระยะเลื่อนด้านข้าง
 OGC API	OGC API
 OGC API Features and Tiles	OGC API Features และ Tiles
 OK	ตกลง
@@ -2301,9 +2377,11 @@ One layer: a Zarr variable or a raster's bands	หนึ่งชั้นข้
 One page per feature of an index layer.	หนึ่งหน้าต่อหนึ่งฟีเจอร์ของชั้นข้อมูลดัชนี
 One per line: code=name	หนึ่งรายการต่อบรรทัด: code=name
 One stroke, from the symbol. Add strokes for casings, parallel lines and offsets.	เส้นเดียวจากสัญลักษณ์ เพิ่มเส้นสำหรับเส้นขอบนอก เส้นขนาน และระยะเลื่อน
+One that uses HTTP doesn't stay connected: only its calls show here.	เอเจนต์ที่ใช้ HTTP จะไม่เชื่อมต่อค้างไว้ ที่นี่จะแสดงเฉพาะการเรียกของเอเจนต์นั้น
 only a discovered list can invalidate the saved table	only a discovered list can invalidate the saved table
 Only features matching this expression draw in {layer}.	เฉพาะฟีเจอร์ที่ตรงกับนิพจน์นี้เท่านั้นที่จะแสดงใน {layer}
 Only selected polygons will be included in the output.	เฉพาะรูปหลายเหลี่ยมที่เลือกเท่านั้นที่จะรวมอยู่ในผลลัพธ์
+only some features checked since the project opened	ตรวจเพียงบางฟีเจอร์ตั้งแต่เปิดโปรเจกต์
 Only where the map is	เฉพาะบริเวณแผนที่
 Opacity	ความทึบ
 Open	เปิด
@@ -2340,6 +2418,7 @@ Open Project…	เปิดโปรเจกต์…
 Open Report	เปิดรายงาน
 Open the attribute table of the selected layer.	เปิดตารางแอตทริบิวต์ของชั้นข้อมูลที่เลือก
 Open the Basemaps tab	เปิดแท็บแผนที่ฐาน
+Open the dataset's page in the browser	เปิดหน้าของชุดข้อมูลในเบราว์เซอร์
 Open the layer's attribute table.	เปิดตารางแอตทริบิวต์ของชั้นข้อมูล
 Open the layer's table.	เปิดตารางของชั้นข้อมูล
 Open the plugin's panel.	เปิดแผงของปลั๊กอิน
@@ -2370,6 +2449,7 @@ OpenStreetMap…	OpenStreetMap…
 Open…	เปิด…
 Opt+	Opt+
 Optional	ไม่บังคับ
+Optional, separated by commas	ไม่บังคับ คั่นด้วยจุลภาค
 Optional. Shift+Enter starts a new line.	ไม่บังคับ กด Shift+Enter เพื่อขึ้นบรรทัดใหม่
 Options	ตัวเลือก
 OR	OR
@@ -2455,6 +2535,7 @@ Paste a token	วางโทเค็น
 Paste copied features into the selected layer, or as a new layer.	วางฟีเจอร์ที่คัดลอกลงในชั้นข้อมูลที่เลือก หรือเป็นชั้นข้อมูลใหม่
 Paste Group	วางกลุ่ม
 Paste Groups	วางกลุ่ม
+Paste it into Claude Code or Codex, not an ordinary chat.	วางใน Claude Code หรือ Codex ไม่ใช่ในแชตทั่วไป
 Paste Layer	วางชั้นข้อมูล
 Paste Layers	วางชั้นข้อมูล
 Paste Special	วางแบบพิเศษ
@@ -2614,8 +2695,15 @@ Public GIS portals of US states and the District of Columbia.	พอร์ทั
 Public layers on ArcGIS Online or another ArcGIS portal: feature, map, image and vector tile services, web maps and GeoJSON files.	ชั้นข้อมูลสาธารณะบน ArcGIS Online หรือพอร์ทัล ArcGIS อื่น: บริการฟีเจอร์ แผนที่ ภาพ และไทล์เวกเตอร์ เว็บแมป และไฟล์ GeoJSON
 Publication Layout	เลย์เอาต์สำหรับตีพิมพ์
 Publish	เผยแพร่
+Publish a layer to a GeoLens server, as a dataset you can share from there.	เผยแพร่ชั้นข้อมูลไปยังเซิร์ฟเวอร์ GeoLens เป็นชุดข้อมูลที่แชร์ต่อจากที่นั่นได้
+Publish as New	เผยแพร่เป็นรายการใหม่
+Publish status unknown	ไม่ทราบสถานะการเผยแพร่
 Publish to GeoLens	เผยแพร่ไปยัง GeoLens
 Publish › Output	เผยแพร่ › ผลลัพธ์
+Publish › Share As › Web Layer	เผยแพร่ › แชร์เป็น › ชั้นข้อมูลเว็บ
+Published	เผยแพร่แล้ว
+Publishing to GeoLens runs in the desktop app.	การเผยแพร่ไปยัง GeoLens ใช้ได้ในแอปเดสก์ท็อป
+Publishing…	กำลังเผยแพร่…
 Put the layer back as it was then	คืนชั้นข้อมูลกลับเป็นสถานะ ณ ตอนนั้น
 Put the pane back in the side pane	นำแผงกลับไปไว้ในแผงด้านข้าง
 Put the second map back beside the active one	นำแผนที่ที่สองกลับมาไว้ข้างแผนที่ที่ใช้งานอยู่
@@ -2625,6 +2713,7 @@ Python environment not prepared	ยังไม่ได้เตรียมส
 Python environment ready	สภาพแวดล้อม Python พร้อมใช้งาน
 Python script	สคริปต์ Python
 QGIS layer style	สไตล์ชั้นข้อมูล QGIS
+QGIS points (.points)	จุดของ QGIS (.points)
 QGIS project	โปรเจกต์ QGIS
 QGIS Project…	โปรเจกต์ QGIS…
 Qualitative	เชิงคุณภาพ
@@ -2634,6 +2723,7 @@ Quick\nAccess	เข้าถึง\nด่วน
 Quick Access Toolbar	แถบเครื่องมือเข้าถึงด่วน
 Quick actions	การดำเนินการด่วน
 Quick Analysis	การวิเคราะห์ด่วน
+R (.R)	R (.R)
 Radial	แนวรัศมี
 radius km	รัศมี km
 radius m	รัศมี m
@@ -2660,10 +2750,12 @@ Raster tiles (XYZ)	ไทล์แรสเตอร์ (XYZ)
 Raster to PMTiles	แรสเตอร์เป็น PMTiles
 Raster tool	เครื่องมือแรสเตอร์
 Raster · {w} × {h} · {n} bands · {renderer}	แรสเตอร์ · {w} × {h} · {n} แบนด์ · {renderer}
+Raster: {name}	แรสเตอร์: {name}
 Read and write files on this computer	อ่านและเขียนไฟล์บนคอมพิวเตอร์เครื่องนี้
 Read the bands picked for the view (at most about 6 km a side)	อ่านแบนด์ที่เลือกสำหรับมุมมอง (ด้านละไม่เกินประมาณ 6 km)
 Read the map's layers and features	อ่านชั้นข้อมูลและฟีเจอร์ของแผนที่
 Read the points in the view, coloured by their principal components	อ่านจุดในมุมมอง โดยระบายสีตามองค์ประกอบหลัก
+Read the raster again with its bands' scale and offset applied, or with the values as stored.	อ่านแรสเตอร์ใหม่โดยใช้สเกลและค่าชดเชยของแบนด์ หรือใช้ค่าตามที่เก็บไว้
 Reading a granule's files needs an Earthdata Login token, which works for every NASA DAAC. It is kept until RustGIS closes, never in the project, and sent only to NASA's Earthdata data servers.	การอ่านไฟล์ของ granule ต้องใช้โทเค็น Earthdata Login ซึ่งใช้ได้กับ NASA DAAC ทุกแห่ง โทเค็นจะถูกเก็บไว้จนกว่าจะปิด ARutGIS ไม่เก็บในโปรเจกต์ และส่งไปยังเซิร์ฟเวอร์ข้อมูล Earthdata ของ NASA เท่านั้น
 Reading the catalog: {n} documents read, {m} items found…	กำลังอ่านแค็ตตาล็อก: อ่านแล้ว {n} เอกสาร พบ {m} รายการ…
 Reading the catalog…	กำลังอ่านแค็ตตาล็อก…
@@ -2759,6 +2851,9 @@ Rename Project	เปลี่ยนชื่อโปรเจกต์
 Rename Service Group	เปลี่ยนชื่อกลุ่มบริการ
 Rename…	เปลี่ยนชื่อ…
 Rendering	การเรนเดอร์
+Renew Earth Engine Layer	ต่ออายุชั้นข้อมูล Earth Engine
+Renewal wasn't recorded because the layer could not be identified uniquely. Renew it by a unique name or index.	ไม่ได้บันทึกการต่ออายุ เพราะระบุชั้นข้อมูลให้เหลือชั้นเดียวไม่ได้ ให้ต่ออายุด้วยชื่อที่ไม่ซ้ำหรือลำดับ
+Reorder rows by location, for faster reads by area	จัดลำดับแถวตามตำแหน่ง เพื่อให้อ่านตามพื้นที่ได้เร็วขึ้น
 Replace Web Layer	แทนที่ชั้นข้อมูลเว็บ
 Replaced the saved formula {name}	แทนที่สูตรที่บันทึกไว้ {name} แล้ว
 Replay the route as a drive the map follows	เล่นเส้นทางซ้ำเหมือนขับรถโดยให้แผนที่เคลื่อนตาม
@@ -2780,9 +2875,11 @@ Reset Default	รีเซ็ตเป็นค่าเริ่มต้น
 Reset Effects	รีเซ็ตเอฟเฟกต์
 Reset North	รีเซ็ตทิศเหนือ
 Reset north	รีเซ็ตทิศเหนือ
+Reset the patch of {name}	คืนค่าตัวอย่างสีของ {name}
 Reset unreadable saved shortcuts before importing.	รีเซ็ตแป้นพิมพ์ลัดที่บันทึกไว้แต่อ่านไม่ได้ก่อนนำเข้า
 Resolution (0–30)	ความละเอียด (0–30)
 Response	การตอบกลับ
+Restart your agent	เริ่มเอเจนต์ใหม่
 Restore	คืนค่า
 Restore From Archive	คืนค่าจากที่เก็บถาวร
 Result name	ชื่อผลลัพธ์
@@ -2906,6 +3003,7 @@ Save Map File	บันทึกไฟล์แผนที่
 Save Model	บันทึกโมเดล
 Save Notebook	บันทึกสมุดบันทึก
 save or load a pane set by name	บันทึกหรือโหลดชุดแผงตามชื่อ
+Save Points…	บันทึกจุด…
 Save Project	บันทึกโปรเจกต์
 Save project	บันทึกโปรเจกต์
 Save Project As	บันทึกโปรเจกต์เป็น
@@ -2922,12 +3020,14 @@ Save the open layout as a layout file.	บันทึกเลย์เอา�
 save the open project first	บันทึกโปรเจกต์ที่เปิดอยู่ก่อน
 Save the open project first.	บันทึกโปรเจกต์ที่เปิดอยู่ก่อน
 Save the panes you have open, and switch back to them.	บันทึกแผงที่เปิดอยู่ แล้วสลับกลับมาใช้ได้ภายหลัง
+Save the project before publishing: it keeps the dataset's key, so the next publish updates the same dataset.	บันทึกโปรเจกต์ก่อนเผยแพร่ เพราะโปรเจกต์เก็บคีย์ของชุดข้อมูลไว้ การเผยแพร่ครั้งต่อไปจึงอัปเดตชุดเดิม
 Save the project too: the script opens its saved file, without changes made since.	บันทึกโปรเจกต์ด้วย: สคริปต์จะเปิดไฟล์ที่บันทึกไว้ โดยไม่มีการเปลี่ยนแปลงที่ทำหลังจากนั้น
 Save the project under a new name.	บันทึกโปรเจกต์ด้วยชื่อใหม่
 Save the project with your edits.	บันทึกโปรเจกต์พร้อมการแก้ไขของคุณ
 Save the project's custom color ramps to a color ramp file.	บันทึกชุดไล่สีที่กำหนดเองของโปรเจกต์เป็นไฟล์ชุดไล่สี
 Save the project's setup, without its features, as a template.	บันทึกการตั้งค่าของโปรเจกต์โดยไม่รวมฟีเจอร์ เป็นเทมเพลต
 Save the project's styles to a style file.	บันทึกสไตล์ของโปรเจกต์เป็นไฟล์สไตล์
+Save the project: it keeps the dataset's key, so the next publish updates the same dataset.	บันทึกโปรเจกต์ เพราะโปรเจกต์เก็บคีย์ของชุดข้อมูลไว้ การเผยแพร่ครั้งต่อไปจึงอัปเดตชุดเดิม
 Save the raster as a GeoTIFF.	บันทึกแรสเตอร์เป็น GeoTIFF
 Save the selected layer with its symbology as a layer file.	บันทึกชั้นข้อมูลที่เลือกพร้อมสัญลักษณ์เป็นไฟล์ชั้นข้อมูล
 Save to GeoPackage	บันทึกลง GeoPackage
@@ -2940,6 +3040,7 @@ Saved as the default style for new single-band rasters.	บันทึกเป
 Saved by the host page: {name}	บันทึกโดยหน้าโฮสต์: {name}
 Saved connection	การเชื่อมต่อที่บันทึกไว้
 Saved formulas can't be read	อ่านสูตรที่บันทึกไว้ไม่ได้
+Saved inputs changed outside this canvas. Close and reopen '{name}' to review them before saving.	ข้อมูลเข้าที่บันทึกไว้ถูกเปลี่ยนจากนอกผืนงานนี้ ให้ปิดแล้วเปิด '{name}' ใหม่เพื่อตรวจก่อนบันทึก
 Saved keys	คีย์ที่บันทึกไว้
 Saved keys are kept unencrypted in the browser's storage.	คีย์ที่บันทึกไว้จะเก็บในที่เก็บข้อมูลของเบราว์เซอร์โดยไม่เข้ารหัส
 Saved keys unavailable	ใช้คีย์ที่บันทึกไว้ไม่ได้
@@ -2954,6 +3055,7 @@ Saved symbology: apply it to the selected layer, or save the layer's.	สัญ�
 Saved View	มุมมองที่บันทึกไว้
 Saved {name}	บันทึก {name} แล้ว
 Saved {name}.	บันทึก {name} แล้ว
+Saved {n} points to {file}	บันทึก {n} จุดลง {file} แล้ว
 Saved {path}	บันทึก {path} แล้ว
 saving failed unexpectedly	การบันทึกล้มเหลวโดยไม่คาดคิด
 Scale	มาตราส่วน
@@ -2997,6 +3099,7 @@ Search services and layers…	ค้นหาบริการและชั�
 Search services…	ค้นหาบริการ…
 Search the map	ค้นหาในแผนที่
 Search this view	ค้นหาในมุมมองนี้
+Search time zones	ค้นหาเขตเวลา
 Search tools	ค้นหาเครื่องมือ
 Search where the map is	ค้นหาในบริเวณแผนที่
 Search {name}…	ค้นหา {name}…
@@ -3015,6 +3118,7 @@ Sections	ส่วน
 See and set the camera's position and scale.	ดูและตั้งค่าตำแหน่งและมาตราส่วนของกล้อง
 See the map as people with colour vision deficiencies do.	ดูแผนที่แบบที่ผู้มีภาวะบกพร่องในการมองเห็นสีมองเห็น
 See the tools you've run.	ดูเครื่องมือที่คุณเรียกใช้ไปแล้ว
+See what would be published. Nothing from the layer is sent.	ดูสิ่งที่จะเผยแพร่ โดยยังไม่ส่งข้อมูลใดจากชั้นข้อมูล
 See whether a newer RustGIS has been released.	ตรวจสอบว่ามี ARutGIS เวอร์ชันใหม่กว่าออกมาแล้วหรือไม่
 SELECT	SELECT
 Select	เลือก
@@ -3073,6 +3177,8 @@ Send Backward	เลื่อนลงหนึ่งชั้น
 Send offline edits back and refresh.	ส่งการแก้ไขแบบออฟไลน์กลับและรีเฟรช
 Send to Back	ส่งไปไว้หลังสุด
 Sent as	ส่งในรูปแบบ
+Sent, and held for review	ส่งแล้ว และรอการตรวจทาน
+Sent: GeoLens is still importing it	ส่งแล้ว: GeoLens ยังนำเข้าอยู่
 Sentinel-2 Explorer	Sentinel-2 Explorer
 Sentinel-2 Explorer…	Sentinel-2 Explorer…
 Sentinel-2 scenes (Collection 1, Level-2A) from Earth Search, clearest first: add the true colour image (visual) or a band.	ฉาก Sentinel-2 (Collection 1, Level-2A) จาก Earth Search เรียงจากที่ชัดที่สุด: เพิ่มภาพสีจริง (visual) หรือแบนด์
@@ -3081,6 +3187,7 @@ Sepia	ซีเปีย
 Sequential	ลำดับต่อเนื่อง
 Serif	Serif
 Server	เซิร์ฟเวอร์
+Server limit	ขีดจำกัดของเซิร์ฟเวอร์
 Service	บริการ
 Service Group	กลุ่มบริการ
 Service group data exceeds 64 MB.	ข้อมูลกลุ่มบริการเกิน 64 MB
@@ -3100,6 +3207,9 @@ Set Scale	กำหนดมาตราส่วน
 Set Subtypes	กำหนดประเภทย่อย
 Set the pixels inside a polygon	กำหนดค่าพิกเซลภายในรูปหลายเหลี่ยม
 Set the pixels inside a polygon.	กำหนดค่าพิกเซลภายในรูปหลายเหลี่ยม
+Set Time Zone	ตั้งเขตเวลา
+Set Time Zone…	ตั้งเขตเวลา…
+Set up another agent	ตั้งค่าเอเจนต์อื่น
 Settings	การตั้งค่า
 Settings are busy. The whole-read memory cap changed for this run. RustGIS will retry saving it.	การตั้งค่าไม่ว่าง ขีดจำกัดหน่วยความจำสำหรับการอ่านทั้งหมดเปลี่ยนสำหรับการใช้งานครั้งนี้แล้ว ARutGIS จะลองบันทึกอีกครั้ง
 Settings › Customize	การตั้งค่า › ปรับแต่ง
@@ -3115,6 +3225,7 @@ Share	แชร์
 Share As	แชร์เป็น
 Share every layer and table as OGC API Features collections.	แชร์ทุกชั้นข้อมูลและตารางเป็นคอลเลกชัน OGC API Features
 Share the last model as a tool file.	แชร์โมเดลล่าสุดเป็นไฟล์เครื่องมือ
+Share the layer somewhere other than a file.	แชร์ชั้นข้อมูลไปที่อื่นนอกจากไฟล์
 Share the map as a web page that needs no server.	แชร์แผนที่เป็นหน้าเว็บที่ไม่ต้องใช้เซิร์ฟเวอร์
 Share the map in 3D (glTF), polygons extruded.	แชร์แผนที่แบบ 3D (glTF) โดยยกรูปหลายเหลี่ยมขึ้นเป็นแท่ง
 Share the map's relationships as a link chart page.	แชร์ความสัมพันธ์ของแผนที่เป็นหน้าแผนภูมิลิงก์
@@ -3131,6 +3242,7 @@ Shift+drag	Shift+ลาก
 Shift+Enter starts a new line.	Shift+Enter ขึ้นบรรทัดใหม่
 Shifts the stroke sideways: positive to the right of the line's direction, negative to the left	เลื่อนเส้นไปด้านข้าง: ค่าบวกไปทางขวาของทิศทางเส้น ค่าลบไปทางซ้าย
 Shortcuts	ปุ่มลัด
+Shorten the description or the tags first.	ย่อคำอธิบายหรือแท็กให้สั้นลงก่อน
 Shortest route over a line network	เส้นทางที่สั้นที่สุดบนโครงข่ายเส้น
 Show	แสดง
 Show a second map beside this one.	แสดงแผนที่ที่สองข้างแผนที่นี้
@@ -3155,7 +3267,9 @@ Show or hide the Data Sources pane: favourites, recent data, saved services, dat
 Show or hide the group's layers	แสดงหรือซ่อนชั้นข้อมูลของกลุ่ม
 Show or hide the layer.	แสดงหรือซ่อนชั้นข้อมูล
 Show or hide the Layers pane.	แสดงหรือซ่อนแผงชั้นข้อมูล
+Show or hide the To GeoLens pane: publish a layer to a GeoLens server.	แสดงหรือซ่อนบานหน้าต่าง ไปยัง GeoLens: เผยแพร่ชั้นข้อมูลไปยังเซิร์ฟเวอร์ GeoLens
 Show or hide the Tools pane.	แสดงหรือซ่อนแผงเครื่องมือ
+Show Physical Units	แสดงหน่วยจริง
 Show rulers. Drag from a ruler to add a guide; drag a guide back onto it to remove it.	แสดงไม้บรรทัด ลากจากไม้บรรทัดเพื่อเพิ่มเส้นไกด์ ลากเส้นไกด์กลับไปที่ไม้บรรทัดเพื่อนำออก
 Show the bands picked, read in place as the map needs them	แสดงแบนด์ที่เลือก โดยอ่านจากที่เดิมเฉพาะส่วนที่แผนที่ต้องใช้
 Show the description	แสดงคำอธิบาย
@@ -3414,7 +3528,9 @@ Table or layer	ตารางหรือชั้นข้อมูล
 Tables	ตาราง
 Tags	แท็ก
 Take the data in view offline, to edit and sync back later.	นำข้อมูลในมุมมองไปใช้แบบออฟไลน์ เพื่อแก้ไขแล้วซิงค์กลับภายหลัง
+Take the legend's headings off first: they lay out its columns	นำหัวเรื่องของคำอธิบายสัญลักษณ์ออกก่อน เพราะหัวเรื่องเป็นตัวจัดคอลัมน์
 Take this bound out	นำขอบเขตนี้ออก
+Take this heading off: what it names goes back before the first heading	นำหัวเรื่องนี้ออก: สิ่งที่หัวเรื่องระบุจะกลับไปอยู่ก่อนหัวเรื่องแรก
 Target Features	ฟีเจอร์เป้าหมาย
 Target Key Field	ฟิลด์คีย์เป้าหมาย
 Target Records	เรคคอร์ดเป้าหมาย
@@ -3435,11 +3551,16 @@ Terrain	ภูมิประเทศ
 Test	ทดสอบ
 Test Connection	ทดสอบการเชื่อมต่อ
 Testing…	กำลังทดสอบ…
+Tests RustGIS's side of the connection, not your agent's.	ทดสอบการเชื่อมต่อฝั่ง ARutGIS ไม่ใช่ฝั่งเอเจนต์ของคุณ
 Text	ข้อความ
 Text Symbol	สัญลักษณ์ข้อความ
 That connection would create a loop.	การเชื่อมต่อนั้นจะทำให้เกิดวงวน
+That folder's name isn't readable as text, so nothing was added: choose another folder.	ชื่อโฟลเดอร์นั้นอ่านเป็นข้อความไม่ได้ จึงไม่ได้เพิ่มอะไร ให้เลือกโฟลเดอร์อื่น
 The active project or map changed; reopen Define Projection for the intended layer.	โปรเจกต์หรือแผนที่ที่ใช้งานอยู่เปลี่ยนไป เปิด "กำหนดเส้นโครงแผนที่" ใหม่สำหรับชั้นข้อมูลที่ต้องการ
+The active project or map changed; reopen the dialog for the intended group.	โปรเจกต์หรือแผนที่ที่ใช้งานอยู่เปลี่ยนไป ให้เปิดกล่องโต้ตอบใหม่สำหรับกลุ่มที่ต้องการ
+The active project or map changed; reopen the dialog for the intended layer.	โปรเจกต์หรือแผนที่ที่ใช้งานอยู่เปลี่ยนไป ให้เปิดกล่องโต้ตอบใหม่สำหรับชั้นข้อมูลที่ต้องการ
 The address fields are empty in every row.	ฟิลด์ที่อยู่ว่างเปล่าในทุกแถว
+The address of the connection {name} doesn't end in /api, as a GeoLens server's does. If it is one, add /api to the address.	ที่อยู่ของการเชื่อมต่อ {name} ไม่ได้ลงท้ายด้วย /api อย่างที่เซิร์ฟเวอร์ GeoLens ใช้ หากเป็นเซิร์ฟเวอร์ GeoLens ให้เติม /api ต่อท้ายที่อยู่
 The answer isn't UTF-8 text	คำตอบไม่ใช่ข้อความ UTF-8
 the answer isn't UTF-8 text	คำตอบไม่ใช่ข้อความ UTF-8
 The answer was to another request.	คำตอบนั้นเป็นของคำขออื่น
@@ -3450,6 +3571,7 @@ The attribute table goes to a window of its own only in the desktop interface.	�
 the authenticated request failed	คำขอที่ยืนยันตัวตนแล้วล้มเหลว
 The autosave couldn't be opened.	เปิดไฟล์บันทึกอัตโนมัติไม่ได้
 The available fonts can't display {language}. The interface stays in {previous}; choose the language again to retry.	ฟอนต์ที่มีอยู่แสดง{language}ไม่ได้ อินเทอร์เฟซยังคงเป็น{previous} เลือกภาษานั้นอีกครั้งเพื่อลองใหม่
+The axis' classes, low to high, separated by commas; empty for the usual order	ชั้นของแกน จากต่ำไปสูง คั่นด้วยจุลภาค เว้นว่างเพื่อใช้ลำดับปกติ
 The Basemaps plugin's tab of public basemaps.	แท็บแผนที่ฐานสาธารณะของปลั๊กอิน Basemaps
 the capture failed unexpectedly	การจับภาพล้มเหลวโดยไม่คาดคิด
 The connection failed; trying again in {seconds} s.	การเชื่อมต่อล้มเหลว จะลองใหม่ใน {seconds} วินาที
@@ -3463,6 +3585,11 @@ The first 1,000 entries; narrow it down a folder at a time.	1,000 รายก�
 The first {n} are listed.	แสดงรายการ {n} รายการแรก
 The first {n} are shown: search to narrow them.	แสดง {n} รายการแรก: ค้นหาเพื่อจำกัดให้แคบลง
 The first {n} rows	{n} แถวแรก
+The fit holds more than {max} points	การปรับพิกัดนี้มีมากกว่า {max} จุด
+The fit's points system EPSG:{code} isn't known	ไม่รู้จักระบบพิกัด EPSG:{code} ของจุดที่ใช้ปรับพิกัด
+The fit's points system isn't an EPSG code	ระบบพิกัดของจุดที่ใช้ปรับพิกัดไม่ใช่รหัส EPSG
+The fit's saved points aren't readable: type the points in again and apply	อ่านจุดที่บันทึกไว้ของการปรับพิกัดไม่ได้ ให้พิมพ์จุดใหม่แล้วนำไปใช้
+The fit's transformation isn't one the table offers	การแปลงของการปรับพิกัดนี้ไม่มีให้เลือกในตาราง
 The fixed division length sets the bar's length	ความยาวช่องแบ่งคงที่เป็นตัวกำหนดความยาวของแถบมาตราส่วน
 The flowtrace didn't answer: the whole flowline nearest the point is shown.	flowtrace ไม่ตอบกลับ: แสดงเส้นการไหลทั้งเส้นที่ใกล้จุดที่สุดแทน
 The installed GeoLibre runner lists no tools.	ตัวเรียกใช้ GeoLibre ที่ติดตั้งไว้ไม่มีเครื่องมือใดเลย
@@ -3477,6 +3604,7 @@ The layer shows the step the time slider is at, and turns the slider on over the
 The layer's file couldn't be read: {error}	อ่านไฟล์ของชั้นข้อมูลไม่ได้: {error}
 The layer's strokes	เส้นของชั้นข้อมูล
 the layout export	การส่งออกเลย์เอาต์
+The layout is no longer in the project; reopen the dialog for the intended layout.	เลย์เอาต์นี้ไม่อยู่ในโปรเจกต์แล้ว ให้เปิดกล่องโต้ตอบใหม่สำหรับเลย์เอาต์ที่ต้องการ
 the layout export failed unexpectedly	การส่งออกเลย์เอาต์ล้มเหลวโดยไม่คาดคิด
 The link doesn't say its STAC API: Find Items searches {api}	ลิงก์ไม่ได้ระบุ STAC API: "ค้นหารายการ" จะค้นหาใน {api}
 The list of plugins to browse. Leave it empty for the RustGIS plugin registry.	รายการปลั๊กอินสำหรับเรียกดู เว้นว่างไว้เพื่อใช้รีจิสทรีปลั๊กอินของ ARutGIS
@@ -3501,6 +3629,7 @@ the NLDI's answer isn't UTF-8 text	คำตอบของ NLDI ไม่ใช
 the old file's list must disappear immediately	the old file's list must disappear immediately
 the open project has unsaved changes: save them before recovering other work	โปรเจกต์ที่เปิดอยู่มีการเปลี่ยนแปลงที่ยังไม่บันทึก ให้บันทึกก่อนกู้งานอื่นคืน
 the page is too large to draw	หน้ามีขนาดใหญ่เกินกว่าจะวาดได้
+The pane can't tell which codes these warnings have, so it can't accept them: change what they name and publish again.	บานหน้าต่างนี้บอกไม่ได้ว่าคำเตือนเหล่านี้มีรหัสใด จึงยอมรับไม่ได้ ให้แก้สิ่งที่คำเตือนระบุแล้วเผยแพร่อีกครั้ง
 The password was refused. Type a password to try again.	รหัสผ่านถูกปฏิเสธ พิมพ์รหัสผ่านเพื่อลองอีกครั้ง
 the picture is too large to show	ภาพมีขนาดใหญ่เกินกว่าจะแสดงได้
 the picture is too large to show, or isn't one	ภาพมีขนาดใหญ่เกินกว่าจะแสดงได้ หรือไม่ใช่ภาพ
@@ -3519,6 +3648,9 @@ The range is two numbers, low and high (0, 0.9)	ช่วงคือตัว�
 The raster overview is still being read. Identify again when it finishes.	ยังอ่านภาพรวมของแรสเตอร์อยู่ ให้ระบุข้อมูลอีกครั้งเมื่ออ่านเสร็จ
 The raster's data couldn't be read.	อ่านข้อมูลของแรสเตอร์ไม่ได้
 The raster's data couldn't be read: {error}	อ่านข้อมูลของแรสเตอร์ไม่ได้: {error}
+The reason typed wasn't kept: its Exclude… closed before it was saved.	เหตุผลที่พิมพ์ไม่ได้ถูกเก็บไว้: ช่อง ยกเว้น… ปิดไปก่อนบันทึก
+The reason was cut to its first {count} characters.	ตัดเหตุผลเหลือ {count} อักขระแรก
+The reason's last change wasn't kept: the features were already excluded. Undo, or use Include, to exclude them again.	การแก้เหตุผลครั้งล่าสุดไม่ได้ถูกเก็บไว้ เพราะยกเว้นฟีเจอร์ไปแล้ว ให้เลิกทำ หรือใช้ รวม แล้วยกเว้นใหม่อีกครั้ง
 The record of which changes are missing couldn't be saved. {error}	บันทึกรายการว่าการเปลี่ยนแปลงใดหายไปไม่ได้ {error}
 The record of your changes couldn't be opened.	เปิดบันทึกการเปลี่ยนแปลงของคุณไม่ได้
 the record of your changes is damaged	บันทึกการเปลี่ยนแปลงของคุณเสียหาย
@@ -3551,9 +3683,14 @@ The saved S3 connection no longer matches this source.	การเชื่อ�
 The saved sign-in changed. Select your account again.	การลงชื่อเข้าใช้ที่บันทึกไว้เปลี่ยนไป เลือกบัญชีของคุณอีกครั้ง
 The scale the layer's symbol and label sizes are set for. At other scales they grow and shrink with the map, as on paper.	มาตราส่วนที่ใช้กำหนดขนาดสัญลักษณ์และป้ายชื่อของชั้นข้อมูล ที่มาตราส่วนอื่นจะขยายและย่อตามแผนที่ เหมือนบนกระดาษ
 The scale the map zooms to when it goes to one point: a search result (a feature or a layer that is one point, or a typed coordinate), Zoom To Selection or Zoom To Layer on a single point, Zoom To in a feature's pop-up, or a place with no extent. Automatic shows the point's neighbourhood. Kept for the next start; not saved with a project.	มาตราส่วนที่แผนที่ซูมไปเมื่อไปยังจุดเดียว: ผลการค้นหา (ฟีเจอร์หรือชั้นข้อมูลที่เป็นจุดเดียว หรือพิกัดที่พิมพ์) ซูมไปยังรายการที่เลือกหรือซูมไปยังชั้นข้อมูลที่มีจุดเดียว ซูมไปยังในป๊อปอัปของฟีเจอร์ หรือสถานที่ที่ไม่มีขอบเขต อัตโนมัติจะแสดงบริเวณรอบจุดนั้น ค่านี้เก็บไว้สำหรับการเปิดครั้งถัดไป ไม่ได้บันทึกกับโปรเจกต์
+The scales the status bar's scale drop-down offers, such as 1:500, 1:1,000 and 1:2,500 for detailed work. Kept for the next start; not saved with a project.	มาตราส่วนที่ให้เลือกในรายการมาตราส่วนบนแถบสถานะ เช่น 1:500, 1:1,000 และ 1:2,500 สำหรับงานละเอียด เก็บไว้ใช้เมื่อเปิดโปรแกรมครั้งต่อไป แต่ไม่บันทึกไปกับโปรเจกต์
+The scan can't be laid there: its box would be off the map or past its latitude limit	วางภาพสแกนตรงนั้นไม่ได้: กรอบภาพจะหลุดแผนที่หรือเกินขีดจำกัดละติจูด
+The script came back without its text: nothing was saved	สคริปต์ที่ได้กลับมาไม่มีข้อความ: ไม่ได้บันทึกอะไร
 The server had a problem answering.	เซิร์ฟเวอร์เกิดปัญหาในการตอบกลับ
 The server is limiting requests.	เซิร์ฟเวอร์กำลังจำกัดจำนวนคำขอ
 The server refused the request.	เซิร์ฟเวอร์ปฏิเสธคำขอ
+The server refused this login (HTTP 401). Check the user, password, key or token.	เซิร์ฟเวอร์ปฏิเสธการเข้าสู่ระบบนี้ (HTTP 401) ให้ตรวจชื่อผู้ใช้ รหัสผ่าน คีย์ หรือโทเค็น
+The server refused this login (HTTP 403). It may be wrong, or not allowed to read this service.	เซิร์ฟเวอร์ปฏิเสธการเข้าสู่ระบบนี้ (HTTP 403) ข้อมูลอาจไม่ถูกต้อง หรือไม่มีสิทธิ์อ่านบริการนี้
 The server took too long to answer.	เซิร์ฟเวอร์ใช้เวลาตอบนานเกินไป
 The service may be private or need a token.	บริการอาจเป็นแบบส่วนตัวหรือต้องใช้โทเค็น
 The service needs a sign-in or a token.	บริการต้องลงชื่อเข้าใช้หรือใช้โทเค็น
@@ -3573,6 +3710,7 @@ the store is gone	สโตร์ไม่มีอยู่แล้ว
 The summary couldn't start: {error}	เริ่มการสรุปไม่ได้: {error}
 The summary failed unexpectedly	การสรุปล้มเหลวโดยไม่คาดคิด
 The summary finished after another project was opened, so it wasn't added	การสรุปเสร็จหลังจากเปิดโปรเจกต์อื่นแล้ว จึงไม่ได้เพิ่ม
+The summary finished with another map in view, so it wasn't added	สรุปข้อมูลเสร็จขณะที่เปิดแผนที่อื่นอยู่ จึงไม่ได้เพิ่ม
 The system keychain could not complete the request.	พวงกุญแจของระบบดำเนินการตามคำขอไม่สำเร็จ
 The system keychain is locked or access was refused.	พวงกุญแจของระบบถูกล็อกหรือการเข้าถึงถูกปฏิเสธ
 The system keychain is unavailable.	พวงกุญแจของระบบใช้งานไม่ได้
@@ -3582,6 +3720,7 @@ The token expires on {date}.	โทเค็นหมดอายุในวั
 The trend couldn't start: {error}	เริ่มการวิเคราะห์แนวโน้มไม่ได้: {error}
 The trend failed unexpectedly	การวิเคราะห์แนวโน้มล้มเหลวโดยไม่คาดคิด
 The trend finished after another project was opened, so it wasn't added	การวิเคราะห์แนวโน้มเสร็จหลังจากเปิดโปรเจกต์อื่นแล้ว จึงไม่ได้เพิ่มผลลัพธ์
+The trend finished with another map in view, so it wasn't added	คำนวณแนวโน้มเสร็จขณะที่เปิดแผนที่อื่นอยู่ จึงไม่ได้เพิ่ม
 The unsaved changes couldn't be read.	อ่านการเปลี่ยนแปลงที่ยังไม่ได้บันทึกไม่ได้
 The values shown from black to white, the same for every date and tile (the band's own units). Empty: each file's own stretch.	ช่วงค่าที่แสดงจากสีดำถึงสีขาว ใช้เหมือนกันทุกวันที่และทุกไทล์ (ในหน่วยของแบนด์เอง) เว้นว่าง: ใช้การยืดค่าของแต่ละไฟล์เอง
 the view has no extent	มุมมองไม่มีขอบเขต
@@ -3606,6 +3745,7 @@ This addition needs a map layer, not a table.	การเพิ่มนี้�
 this build can't download plugins	บิลด์นี้ดาวน์โหลดปลั๊กอินไม่ได้
 this build can't reach AI providers	บิลด์นี้เชื่อมต่อผู้ให้บริการ AI ไม่ได้
 this build saves projects with Save As	บิลด์นี้บันทึกโปรเจกต์ด้วย บันทึกเป็น
+This catalog has no search to export: Find Items walks it, so a script can't search it	แค็ตตาล็อกนี้ไม่มีการค้นหาให้ส่งออก: ค้นหารายการ ใช้วิธีไล่ดูทีละส่วน สคริปต์จึงค้นหาไม่ได้
 This ChatGPT account was already saved. Next time, choose it in the list instead of adding it again.	บัญชี ChatGPT นี้บันทึกไว้แล้ว ครั้งหน้าให้เลือกจากรายการแทนการเพิ่มซ้ำ
 This class is drawn with the layer's strokes. Changing them here gives it its own.	คลาสนี้วาดด้วยเส้นของชั้นข้อมูล การเปลี่ยนเส้นที่นี่จะทำให้คลาสนี้มีเส้นของตัวเอง
 This class is hidden, so it labels nothing.	คลาสนี้ถูกซ่อนอยู่ จึงไม่ติดป้ายชื่อใดเลย
@@ -3624,12 +3764,14 @@ This request uses an unsupported capability. Check the parameter and change the 
 This result is kept	ผลลัพธ์นี้จะถูกเก็บไว้
 This run has no tool form to open	การรันนี้ไม่มีฟอร์มเครื่องมือให้เปิด
 This S3 connection choice is no longer available.	ตัวเลือกการเชื่อมต่อ S3 นี้ไม่มีให้ใช้แล้ว
+This scan's fit holds no points to load	การปรับพิกัดของภาพสแกนนี้ไม่มีจุดให้โหลด
 This step	ขั้นนี้
 This step names no tool to show.	ขั้นนี้ไม่ได้ระบุเครื่องมือที่จะแสดง
 This value cannot be shown as a list. Edit its JSON below.	ค่านี้แสดงเป็นรายการไม่ได้ แก้ไข JSON ของค่าได้ด้านล่าง
 This version of RustGIS can't check {file} to restore these changes.	ARutGIS รุ่นนี้ตรวจสอบ {file} เพื่อคืนค่าการเปลี่ยนแปลงเหล่านี้ไม่ได้
 This version of RustGIS can't check {file}, so your changes up to the last autosave will open as a separate copy.	ARutGIS รุ่นนี้ตรวจสอบ {file} ไม่ได้ การเปลี่ยนแปลงของคุณจนถึงการบันทึกอัตโนมัติครั้งล่าสุดจึงจะเปิดเป็นสำเนาแยก
 Thumbnail	ภาพขนาดย่อ
+Tick Include two-digit years if the values use two-digit years.	เลือก รวมปีสองหลัก หากค่าใช้ปีแบบสองหลัก
 Tick length	ความยาวขีดแบ่ง
 Ticks	ขีดแบ่ง
 Ticks only	ขีดแบ่งเท่านั้น
@@ -3647,11 +3789,14 @@ Time\nSeries	อนุกรม\nเวลา
 Time\nSlider	แถบ\nเวลา
 time bar	แถบเวลา
 Time Fields	ฟิลด์เวลา
+Time out of range	เวลาอยู่นอกช่วง
 Time Series	อนุกรมเวลา
 Time series	อนุกรมเวลา
 Time Series at a Point	อนุกรมเวลา ณ จุด
 Time Slider	แถบเวลา
 Time Slider Settings	การตั้งค่าแถบเวลา
+Time Zone	เขตเวลา
+Time zones of date-times without one	เขตเวลาของวันเวลาที่ไม่ได้ระบุเขต
 timed out waiting	รอจนหมดเวลา
 Tint by elevation	แต้มสีตามความสูง
 Tissot's Indicatrix	Tissot's Indicatrix
@@ -3668,6 +3813,7 @@ Toggle Imperial Measurements	สลับหน่วยวัดแบบอิ
 Token Required	ต้องใช้โทเค็น
 Tolerance (km)	ค่าความคลาดเคลื่อนที่ยอมรับ (km)
 Tolls	ทางด่วนเก็บค่าผ่านทาง
+Tone	โทน
 Too many shortcut changes to save.	มีการเปลี่ยนแปลงแป้นพิมพ์ลัดมากเกินกว่าจะบันทึกได้
 Tool Gallery	คลังเครื่องมือ
 Toolbox	กล่องเครื่องมือ
@@ -3733,6 +3879,7 @@ UM	UM
 Unavailable: {reason}	ไม่พร้อมใช้งาน: {reason}
 Unbind From Time Slider	ยกเลิกการผูกกับแถบเวลา
 Unbind from Time Slider	ยกเลิกการผูกกับแถบเวลา
+Unchanged: GeoLens already has this data	ไม่มีการเปลี่ยนแปลง: GeoLens มีข้อมูลนี้อยู่แล้ว
 Undo	เลิกทำ
 Undo (Ctrl+Z)	เลิกทำ (Ctrl+Z)
 Undo doesn't remove the recorded step: delete it in Edit Steps once you stop recording.	การเลิกทำไม่ได้ลบขั้นตอนที่บันทึกไว้: ลบขั้นตอนนั้นใน แก้ไขขั้นตอน เมื่อหยุดบันทึกแล้ว
@@ -3770,11 +3917,15 @@ Up a level	ขึ้นหนึ่งระดับ
 Update	อัปเดต
 Update Bookmark	อัปเดตบุ๊กมาร์ก
 Update Features	ปรับปรุงฟีเจอร์ (Update)
+Update It	อัปเดต
+Update It…	อัปเดต…
 Update Job	อัปเดตงาน
 Update Label Class	อัปเดตคลาสป้ายชื่อ
 Update to {version}	อัปเดตเป็น {version}
+Updated	อัปเดตแล้ว
 Upload File	อัปโหลดไฟล์
 Upload File…	อัปโหลดไฟล์…
+Upload size	ขนาดที่อัปโหลด
 url is required	ต้องระบุ url
 US EPA EnviroAtlas: maps of ecosystem services, land cover, people and the built environment across the United States.	US EPA EnviroAtlas: แผนที่บริการของระบบนิเวศ สิ่งปกคลุมดิน ประชากร และสภาพแวดล้อมที่สร้างขึ้นทั่วสหรัฐอเมริกา
 US Federal GIS	GIS ของรัฐบาลกลางสหรัฐฯ
@@ -3787,6 +3938,7 @@ USA Contiguous Albers Equal Area	USA Contiguous Albers Equal Area
 Use	ใช้
 Use a browser download to export shortcuts.	ส่งออกแป้นพิมพ์ลัดด้วยการดาวน์โหลดผ่านเบราว์เซอร์
 Use a Single Stroke	ใช้เส้นเดียว
+Use an API key	ใช้คีย์ API
 Use another account	ใช้บัญชีอื่น
 Use ArcGIS Token	ใช้โทเค็น ArcGIS
 Use as typed: {code}	ใช้ตามที่พิมพ์: {code}
@@ -3883,6 +4035,7 @@ Web\nMap	แผนที่\nเว็บ
 Web Basemaps	แผนที่ฐานเว็บ
 Web Data	ข้อมูลเว็บ
 Web Layer	ชั้นข้อมูลเว็บ
+Web Layer options	ตัวเลือกชั้นข้อมูลเว็บ
 Web Link Chart	แผนภูมิลิงก์เว็บ
 Web maps	แผนที่เว็บ
 Web Mercator	Web Mercator
@@ -3899,15 +4052,19 @@ West	ตะวันตก
 WFS	WFS
 WGS 84 / Globe	WGS 84 / ลูกโลก
 WGS 84 / Web Mercator	WGS 84 / Web Mercator
+What an earlier text field sent for the reason wasn't kept: newer text was typed.	ข้อความที่ช่องข้อความเดิมส่งมาเป็นเหตุผลไม่ได้ถูกเก็บไว้ เพราะมีการพิมพ์ข้อความใหม่กว่า
 What RustGIS opens with: the World Atlas sample or a blank map.	สิ่งที่ ARutGIS เปิดเมื่อเริ่มต้น: ตัวอย่าง World Atlas หรือแผนที่เปล่า
 What RustGIS opens with: the World Atlas sample, a blank map, a project you choose, or the last project opened or saved.	สิ่งที่ ARutGIS เปิดเมื่อเริ่มต้น: ตัวอย่าง World Atlas แผนที่เปล่า โปรเจกต์ที่คุณเลือก หรือโปรเจกต์ล่าสุดที่เปิดหรือบันทึก
 What to do, where to find it and why	ต้องทำอะไร หาได้ที่ไหน และทำไม
+What was published	สิ่งที่เผยแพร่ไป
+What was sent	สิ่งที่ส่งไป
 What was typed for {field} wasn't kept: another field was opened while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์สำหรับ {field}: มีการเปิดช่องอื่นขณะที่กำลังพิมพ์
 What's near a point	มีอะไรอยู่ใกล้จุด
 WHERE	WHERE
 Where	เงื่อนไข
 Where Clause	อนุประโยค Where
 Where labels sit relative to their features.	ตำแหน่งของป้ายชื่อเทียบกับฟีเจอร์
+Where lines join: at any vertex they share, or only where both end.	ตำแหน่งที่เส้นเชื่อมกัน: ที่จุดยอดใดก็ได้ที่ใช้ร่วมกัน หรือเฉพาะที่เป็นปลายของทั้งสองเส้น
 Where new features get their elevation (the z field).	แหล่งค่าความสูงของฟีเจอร์ใหม่ (ฟิลด์ z)
 Where the map opens: the full extent or a view you saved.	ตำแหน่งที่แผนที่เปิด: ขอบเขตทั้งหมดหรือมุมมองที่คุณบันทึกไว้
 Where tools work	ขอบเขตการทำงานของเครื่องมือ
@@ -3921,6 +4078,7 @@ Wider (±3 steps)	กว้างขึ้น (±3 ขั้น)
 Width	ความกว้าง
 Width (mm)	ความกว้าง (mm)
 Windows	หน้าต่าง
+Windows cmd with curl (.cmd)	Windows cmd พร้อม curl (.cmd)
 Winkel Tripel	Winkel Tripel
 Wireframe	โครงลวด
 Withdrawn	ถูกถอนออก
@@ -3960,6 +4118,7 @@ X (mm)	X (mm)
 X column	คอลัมน์ X
 X Field	ฟิลด์ X
 X field	ฟิลด์ X
+X title	ชื่อแกน X
 X · {field}	X · {field}
 XY Table To Point	ตาราง XY เป็นจุด
 XY Table To Point…	ตาราง XY เป็นจุด…
@@ -3967,6 +4126,7 @@ Y (mm)	Y (mm)
 Y column	คอลัมน์ Y
 Y Field	ฟิลด์ Y
 Y field	ฟิลด์ Y
+Y title	ชื่อแกน Y
 Y · {field}	Y · {field}
 Year	ปี
 Yes	ใช่
@@ -4037,6 +4197,12 @@ Zoom: the map's zoom level, as web maps count it. Bearing: the direction the top
 © OpenStreetMap contributors	© ผู้ร่วมพัฒนา OpenStreetMap
 ±, dequantised	±, ลดการควอนไทซ์
 — fps	— fps
+“{text}” ({count} characters) wasn't written: another cell was opened first.	ไม่ได้เขียน “{text}” ({count} อักขระ): มีการเปิดเซลล์อื่นก่อน
+“{text}” ({count} characters) wasn't written: its box didn't show in time.	ไม่ได้เขียน “{text}” ({count} อักขระ): ช่องกรอกแสดงไม่ทัน
+“{text}” ({count} characters) wasn't written: its cell closed before its box showed.	ไม่ได้เขียน “{text}” ({count} อักขระ): เซลล์ปิดก่อนที่ช่องกรอกจะแสดง
+“{text}” ({count} characters) wasn't written: no next cell opened after Tab.	ไม่ได้เขียน “{text}” ({count} อักขระ): ไม่มีเซลล์ถัดไปเปิดหลังกด Tab
+“{text}” isn't a date and time: write it as YYYY-MM-DD HH:MM. {field} is left as it was.	“{text}” ไม่ใช่วันที่และเวลา ให้เขียนเป็น YYYY-MM-DD HH:MM โดย {field} ยังเป็นค่าเดิม
+“{text}” isn't a date: write it as YYYY-MM-DD. {field} is left as it was.	“{text}” ไม่ใช่วันที่ ให้เขียนเป็น YYYY-MM-DD โดย {field} ยังเป็นค่าเดิม
 “{text}” isn't a {type} value: {field} is left as it was.	“{text}” ไม่ใช่ค่าชนิด {type} จึงคง {field} ไว้ตามเดิม
 ⌘+Enter	⌘+Enter
 ⌘K	⌘K
@@ -4056,6 +4222,7 @@ classes	จำนวนคลาส
 epochs	จำนวนรอบ (epoch)
 factor	ตัวคูณ
 Use layers instead	ใช้ชั้นข้อมูลแทน
+Use LM Studio or another OpenAI-compatible server	ใช้ LM Studio หรือเซิร์ฟเวอร์อื่นที่เข้ากันได้กับ OpenAI
 from the names	จากชื่อ
 year	ปี
 decade	ทศวรรษ
@@ -4122,6 +4289,7 @@ features	ฟีเจอร์
 coverage	คัฟเวอเรจ
 style	สไตล์
 record	เรคคอร์ด
+Record a new dataset key and leave existing datasets unchanged.	บันทึกคีย์ชุดข้อมูลใหม่ และไม่เปลี่ยนชุดข้อมูลที่มีอยู่
 download	ดาวน์โหลด
 collection	คอลเลกชัน
 catalog	แค็ตตาล็อก
@@ -4135,6 +4303,7 @@ file	ไฟล์
 {n} collections	{n} คอลเลกชัน
 {n} items in {bucket}	{n} รายการใน {bucket}
 {n} buckets	{n} บักเก็ต
+{n} by the definition query	{n} โดยคิวรีกำหนดข้อมูล
 {kind} {title}: {count} layers	{kind} {title}: {count} ชั้นข้อมูล
 {name} now reads {n} project sources	ขณะนี้ {name} อ่านแหล่งข้อมูลของโปรเจกต์ {n} รายการ
 {name} now reads {n} project sources; {failed} could not be read	ขณะนี้ {name} อ่านแหล่งข้อมูลของโปรเจกต์ {n} รายการ อ่านไม่ได้ {failed} รายการ
@@ -4154,6 +4323,7 @@ Data cubes ready to open: a series of images over time, with its collection, ban
 NDVI, MODIS, rain…	NDVI, MODIS, ฝน…
 NDVI, NDWI, SAVI, NBR, NDBI, EVI, CIgreen, GEMI.	NDVI, NDWI, SAVI, NBR, NDBI, EVI, CIgreen, GEMI
 Only cubes with data where the map is	เฉพาะคิวบ์ที่มีข้อมูลในบริเวณแผนที่
+Only feature layers can be published here, so rasters and tables aren't listed.	ที่นี่เผยแพร่ได้เฉพาะชั้นข้อมูลฟีเจอร์ จึงไม่แสดงแรสเตอร์และตาราง
 only HTTPS addresses, or plain HTTP on this computer or network, are allowed	อนุญาตเฉพาะที่อยู่ HTTPS หรือ HTTP ธรรมดาบนคอมพิวเตอร์หรือเครือข่ายนี้
 With no period, a cube is added over its last full calendar year.	หากไม่ระบุช่วงเวลา จะเพิ่มคิวบ์ตามปีปฏิทินเต็มปีล่าสุด
 No data cube matches	ไม่มีดาต้าคิวบ์ที่ตรงกัน
@@ -4166,6 +4336,7 @@ Opens Trend Analysis with this cube, read whole	เปิด การวิเ�
 Add to Time Slider	เพิ่มลงในแถบเวลา
 Trend Analysis…	การวิเคราะห์แนวโน้ม…
 Give both ends of the period, or neither	ระบุทั้งวันเริ่มต้นและวันสิ้นสุดของช่วงเวลา หรือไม่ระบุทั้งคู่
+give coded values, or min and max, not both	ให้ค่าแบบรหัส หรือ min และ max อย่างใดอย่างหนึ่ง ไม่ใช่ทั้งสองอย่าง
 {start} – to date	{start} – ปัจจุบัน
 {layers} tiles, {dates} dates from {start} to {end}: the time slider steps through them	{layers} ไทล์ {dates} วันที่ ตั้งแต่ {start} ถึง {end}: แถบเวลาจะเลื่อนไปทีละขั้นตามวันที่เหล่านี้
 Added from {start} to {end}: the time slider steps through it	เพิ่มแล้ว ตั้งแต่ {start} ถึง {end}: แถบเวลาจะเลื่อนไปทีละขั้นตามช่วงนี้
@@ -4173,6 +4344,7 @@ the map has no GeoPackage layer loaded for editing (Home › Add Data › Edit G
 The active project or map changed; reopen the GeoPackage dialog for the intended layer.	โปรเจกต์หรือแผนที่ที่ใช้งานอยู่เปลี่ยนไป เปิดกล่องโต้ตอบ GeoPackage ใหม่สำหรับชั้นข้อมูลที่ต้องการ
 Choose a GeoPackage layer	เลือกชั้นข้อมูล GeoPackage
 The selected GeoPackage layer is no longer available; choose a layer	ชั้นข้อมูล GeoPackage ที่เลือกไม่มีอยู่แล้ว เลือกชั้นข้อมูล
+The selected layer changed. Select '{name}' again on the intended map before running.	ชั้นข้อมูลที่เลือกเปลี่ยนไป ให้เลือก '{name}' ใหม่ในแผนที่ที่ต้องการก่อนเรียกใช้
 Step through the layer's times with the time slider (View › Time), which starts with them	เลื่อนไปตามเวลาของชั้นข้อมูลด้วยแถบเวลา (มุมมอง › เวลา) ซึ่งจะเริ่มจากเวลาเหล่านั้น
 its default	ค่าเริ่มต้น
 for the layers that change with time, as they list their times (2024-06-01, 1995)	สำหรับชั้นข้อมูลที่เปลี่ยนตามเวลา ตามรูปแบบที่ชั้นข้อมูลระบุเวลาไว้ (2024-06-01, 1995)
@@ -4190,6 +4362,7 @@ Most rows: a whole number	จำนวนแถวสูงสุด: ต้อ�
 Loads one feature table of a GeoPackage on this computer (up to 100,000 rows) so its edits can be saved back to that table with Edit › Save to GeoPackage. It needs an INTEGER PRIMARY KEY.	โหลดตารางฟีเจอร์หนึ่งตารางจาก GeoPackage บนคอมพิวเตอร์เครื่องนี้ (สูงสุด 100,000 แถว) เพื่อให้บันทึกการแก้ไขกลับไปยังตารางนั้นได้ด้วย แก้ไข › บันทึกลง GeoPackage ตารางต้องมี INTEGER PRIMARY KEY
 Browse…	เรียกดู…
 Choose a layer	เลือกชั้นข้อมูล
+Choose a layer and a GeoLens connection first.	เลือกชั้นข้อมูลและการเชื่อมต่อ GeoLens ก่อน
 New rows	แถวใหม่
 Changed rows	แถวที่เปลี่ยนแปลง
 Changes before “{step}” are back. Do that step and any after it again.	การเปลี่ยนแปลงก่อน “{step}” กลับมาแล้ว ให้ทำขั้นนั้นและขั้นหลังจากนั้นอีกครั้ง
@@ -4219,6 +4392,7 @@ north	เหนือ
 {n} edits	{n} การแก้ไข
 {n} found where the map is	พบ {n} รายการในบริเวณแผนที่
 {n} found; the map holds more than one search reads: zoom in for the rest	พบ {n} รายการ แผนที่ครอบคลุมมากกว่าที่การค้นหาหนึ่งครั้งอ่านได้: ซูมเข้าเพื่อดูส่วนที่เหลือ
+{n} GB	{n} GB
 {kind} · {res} · {dims} values · {years}	{kind} · {res} · {dims} ค่า · {years}
 The clipboard came after you moved on, so nothing was pasted: paste with {keys}.	คลิปบอร์ดมาถึงหลังจากคุณไปทำอย่างอื่นแล้ว จึงไม่ได้วางสิ่งใด: วางด้วย {keys}
 The cluster circle's diameter.	เส้นผ่านศูนย์กลางของวงกลมกลุ่มจุด
@@ -4237,6 +4411,8 @@ A colour, hatch lines, markers on a grid, a gradient, or a shapeburst (shaded fr
 A command id is required.	ต้องระบุรหัสคำสั่ง
 Use each feature's fill color	ใช้สีพื้นของแต่ละฟีเจอร์
 Second color	สีที่สอง
+Second end	ปลายที่สอง
+Second field	ฟิลด์ที่สอง
 Second Map	แผนที่ที่สอง
 Straight across, in rings from its first point, or round its first point	ไล่ตรง ไล่เป็นวงจากจุดแรก หรือไล่รอบจุดแรก
 Spread	การกระจาย
@@ -4246,11 +4422,13 @@ whole-read cap	ขีดจำกัดการอ่านทั้งหม�
 Whole-Read Memory	หน่วยความจำสำหรับการอ่านทั้งหมด
 Shade to the point deepest inside	ไล่เฉดไปยังจุดที่อยู่ลึกที่สุดด้านใน
 Ignore holes	ไม่สนใจรู
+IIIF Georeference Annotation (.json)	คำอธิบายประกอบพิกัดภาพ IIIF (.json)
 Shade from the outer edge alone	ไล่เฉดจากขอบนอกเท่านั้น
 {label} •	{label} •
 Fill {n}	สีพื้น {n}
 {n} colors between	{n} สีระหว่างกลาง
 {n} addresses couldn't be looked up ({why}); run again later for them	ค้นหาที่อยู่ {n} รายการไม่ได้ ({why}) เรียกใช้อีกครั้งภายหลังสำหรับที่อยู่เหล่านั้น
+{n} B	{n} ไบต์
 16 imported Zarr stores are already queued	มี Zarr store ที่นำเข้า 16 รายการอยู่ในคิวแล้ว
 Zarr URL is required	ต้องระบุ URL ของ Zarr
 Imported Zarr slice exceeds the 128 MiB download limit	ส่วนตัด (slice) ของ Zarr ที่นำเข้าเกินขีดจำกัดการดาวน์โหลด 128 MiB
@@ -4300,19 +4478,28 @@ EPSG:25832, WKT or a PROJ string; empty: the map's when projected, else the UTM 
 no download service	ไม่มีบริการดาวน์โหลด
 this build has no download service	บิลด์นี้ไม่มีบริการดาวน์โหลด
 Shared vertices must be on or off	จุดยอดร่วมต้องเป็นเปิดหรือปิด
+Shares	สัดส่วน
 Projects and JSON data (RustGIS, QGIS, GeoLibre)	โปรเจกต์และข้อมูล JSON (ARutGIS, QGIS, GeoLibre)
 Give a valid tile archive index.	ระบุดัชนีไฟล์เก็บไทล์ที่ถูกต้อง
 The map has no tile archive read from a file.	แผนที่ไม่มีไฟล์เก็บไทล์ที่อ่านจากไฟล์
 The map is drawn in this system already	แผนที่ถูกวาดในระบบพิกัดนี้อยู่แล้ว
+The map is no longer in the project; reopen the dialog for the intended map.	แผนที่นี้ไม่อยู่ในโปรเจกต์แล้ว ให้เปิดกล่องโต้ตอบใหม่สำหรับแผนที่ที่ต้องการ
 Not a GeoLibre project	ไม่ใช่โปรเจกต์ GeoLibre
 Another dropped file wasn't opened: drop it again once you've answered about the unsaved changes.	ไฟล์อื่นที่วางไว้ไม่ได้เปิด: วางไฟล์อีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
 Another file wasn't opened: open it again once you've answered about the unsaved changes.	ยังไม่ได้เปิดไฟล์อีกไฟล์หนึ่ง ให้เปิดอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่ได้บันทึกแล้ว
 {name} is not a text file: RustGIS opens GeoJSON, CSV, GeoTIFF and .rgis here	{name} ไม่ใช่ไฟล์ข้อความ: ที่นี่ ARutGIS เปิด GeoJSON, CSV, GeoTIFF และ .rgis ได้
 {n} layer address(es) were saved without their keys, tokens or passwords: after RustGIS closes, add those layers again to give them	บันทึกที่อยู่ชั้นข้อมูล {n} รายการโดยไม่มีคีย์ โทเค็น หรือรหัสผ่าน: หลังปิด ARutGIS ให้เพิ่มชั้นข้อมูลเหล่านั้นอีกครั้งเพื่อระบุค่าเหล่านี้
 {command} isn't recorded: the downloaded data is kept for this session only, so a task couldn't add it again.	ไม่ได้บันทึก {command}: ข้อมูลที่ดาวน์โหลดเก็บไว้เฉพาะเซสชันนี้ งานจึงเพิ่มข้อมูลนั้นอีกครั้งไม่ได้
+{command} isn't recorded: what it read or worked out is kept for this session only, so a task couldn't run it again.	ไม่ได้บันทึก {command}: สิ่งที่อ่านหรือคำนวณได้เก็บไว้เฉพาะเซสชันนี้ งานจึงเรียกใช้ซ้ำไม่ได้
+{command} isn't recorded: what was copied belongs to this session, so a task couldn't paste it again.	ไม่ได้บันทึก {command}: สิ่งที่คัดลอกเป็นของเซสชันนี้ งานจึงวางซ้ำไม่ได้
 {command} isn't recorded: its parameters may hold a password, key or token (one is named like it, an address carries one, or they nest too deep to check), and a task would keep it.	ไม่ได้บันทึก {command}: พารามิเตอร์อาจมีรหัสผ่าน คีย์ หรือโทเค็น (มีพารามิเตอร์ที่ชื่อคล้ายกัน มีที่อยู่ที่แนบค่าดังกล่าว หรือซ้อนกันลึกเกินกว่าจะตรวจสอบ) และงานจะเก็บค่านั้นไว้
 {command} isn't recorded: its parameters are over 4 MB, too much for a task to keep. Add that data to the project before recording.	ไม่ได้บันทึก {command}: พารามิเตอร์มีขนาดเกิน 4 MB มากเกินกว่าที่งานจะเก็บได้ เพิ่มข้อมูลนั้นลงในโปรเจกต์ก่อนบันทึก
 {command}'s step keeps its key parameter. If that is an access key, delete the step (Edit Steps) before sharing the task.	ขั้นตอนของ {command} เก็บพารามิเตอร์ key ไว้ หากเป็นคีย์การเข้าถึง ให้ลบขั้นตอนนั้น (แก้ไขขั้นตอน) ก่อนแชร์งาน
+{connected}, but its list of layers couldn't be read{status}. {what} {next}	{connected} แต่อ่านรายการชั้นข้อมูลไม่ได้{status} {what} {next}
+{connected}, but its list of layers is at another address, which doesn't get this login (HTTP {status}).	{connected} แต่รายการชั้นข้อมูลอยู่ที่อีกที่อยู่หนึ่ง ซึ่งจะไม่ได้รับข้อมูลเข้าสู่ระบบนี้ (HTTP {status})
+{connected}, but its list of layers is too long for this test to check.	{connected} แต่รายการชั้นข้อมูลยาวเกินกว่าที่การทดสอบนี้จะตรวจได้
+{connected}, but its list of layers isn't found from this address, which redirects to {address}. Use that address instead.	{connected} แต่ไม่พบรายการชั้นข้อมูลจากที่อยู่นี้ ซึ่งเปลี่ยนเส้นทางไปที่ {address} ให้ใช้ที่อยู่นั้นแทน
+{connected}, but the server answered with something other than its list of layers, such as a sign-in page.	{connected} แต่เซิร์ฟเวอร์ตอบกลับด้วยสิ่งอื่นที่ไม่ใช่รายการชั้นข้อมูล เช่น หน้าลงชื่อเข้าใช้
 ui.mcpRelay: port {port} is not a port number (0 to 65535)	ui.mcpRelay: พอร์ต {port} ไม่ใช่หมายเลขพอร์ต (0 ถึง 65535)
 {url}: downloaded after its project was closed, so it wasn't added	{url}: ดาวน์โหลดเสร็จหลังจากปิดโปรเจกต์แล้ว จึงไม่ได้เพิ่ม
 {n} other dropped files weren't opened: drop them again once you've answered about the unsaved changes.	ไฟล์อื่นที่วางไว้ {n} ไฟล์ไม่ได้เปิด: วางไฟล์เหล่านั้นอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
@@ -4350,6 +4537,8 @@ Hide legend	ซ่อนคำอธิบายสัญลักษณ์
 Show legend	แสดงคำอธิบายสัญลักษณ์
 Hide source layers	ซ่อนชั้นข้อมูลต้นทาง
 Show source layers	แสดงชั้นข้อมูลต้นทาง
+Show Stored Values	แสดงค่าที่เก็บไว้
+Show Stored Values or Physical Units	แสดงค่าที่เก็บไว้หรือหน่วยจริง
 Repair Data Source…	ซ่อมแซมแหล่งข้อมูล…
 Repair is disabled while discovery is in flight	Repair is disabled while discovery is in flight
 Repair Tile Archive	ซ่อมไฟล์ไทล์
@@ -4443,6 +4632,7 @@ The class these label groups and the Labeling pane edit.	คลาสที่�
 Every {n} min	ทุก {n} นาที
 empty for AWS; https://… for others	เว้นว่างสำหรับ AWS ใส่ https://… สำหรับบริการอื่น
 {e}: access denied (check the connection's keys, region and the bucket's name)	{e}: ปฏิเสธการเข้าถึง (ตรวจสอบคีย์และภูมิภาคของการเชื่อมต่อ และชื่อบักเก็ต)
+{field} ({type}) · click to sort, Shift-click to add to the sort, right-click for columns	{field} ({type}) · คลิกเพื่อเรียง Shift-คลิกเพื่อเพิ่มลงในการเรียง คลิกขวาเพื่อจัดคอลัมน์
 Your changes will be lost if you don't save them.	การเปลี่ยนแปลงจะสูญหายหากไม่บันทึก
 Your ChatGPT account	บัญชี ChatGPT ของคุณ
 Your favourites aren't in this version's catalog.	รายการโปรดของคุณไม่อยู่ในแค็ตตาล็อกของรุ่นนี้
@@ -4454,6 +4644,7 @@ Save changes to {name}?	บันทึกการเปลี่ยนแป�
 All features	ฟีเจอร์ทั้งหมด
 layer	ชั้นข้อมูล
 polygon layer	ชั้นข้อมูลรูปหลายเหลี่ยม
+Polygon layer: {name}	ชั้นข้อมูลรูปหลายเหลี่ยม: {name}
 point layer	ชั้นข้อมูลจุด
 Point Scale	มาตราส่วนของจุด
 point scale	มาตราส่วนของจุด
@@ -4483,6 +4674,7 @@ Your browser may reserve some shortcuts.	เบราว์เซอร์อา
 While typing, shortcuts without Ctrl/⌘ are paused. First-person navigation keeps Escape, Home and Delete.	ขณะพิมพ์ แป้นพิมพ์ลัดที่ไม่มี Ctrl/⌘ จะหยุดทำงานชั่วคราว การนำทางแบบมุมมองบุคคลที่หนึ่งยังคงใช้ Escape, Home และ Delete
 Copy, Cut and Paste keys cannot be reassigned.	กำหนดปุ่มคัดลอก ตัด และวางใหม่ไม่ได้
 Corner radius	รัศมีมุม
+Correct for Multiple Testing (FDR)	ปรับแก้การทดสอบหลายครั้ง (FDR)
 The menu bar keeps that key: choose another.	แถบเมนูใช้ปุ่มนั้นอยู่: เลือกปุ่มอื่น
 Press a key combination to assign it. Escape cancels.	กดชุดปุ่มที่ต้องการกำหนด กด Escape เพื่อยกเลิก
 Assign Escape	กำหนด Escape
@@ -4523,6 +4715,7 @@ time	เวลา
 Add a Zarr variable first (Home › Add › Add Data › Zarr…).	เพิ่มตัวแปร Zarr ก่อน (หน้าหลัก › เพิ่ม › เพิ่มข้อมูล › Zarr…)
 {n} features in view	{n} ฟีเจอร์ในมุมมอง
 {field}: total {sum}	{field}: รวม {sum}
+{file} already exists: choose it by name to replace it	มี {file} อยู่แล้ว ให้เลือกไฟล์นั้นตามชื่อเพื่อแทนที่
 In the web app, give the store's web address (https://…)	ในเว็บแอป ให้ระบุที่อยู่เว็บของสโตร์ (https://…)
 {first} … {last}	{first} … {last}
 Find a place by coordinates, name, or address.	ค้นหาสถานที่ตามพิกัด ชื่อ หรือที่อยู่
@@ -4857,7 +5050,6 @@ Datum	พื้นหลักฐาน
 Thai subdistricts, districts and provinces	ตำบล อำเภอ จังหวัด (กรมการปกครอง)
 Finds a subdistrict, district or province by its name (ต.สุเทพ อ.เมือง จ.เชียงใหม่) or a postcode (50200), from the Department of Provincial Administration's boundaries (CC BY 4.0), downloaded the first time (about 11 MB).	ค้นหาตำบล อำเภอ หรือจังหวัดจากชื่อ (ต.สุเทพ อ.เมือง จ.เชียงใหม่) หรือรหัสไปรษณีย์ (50200) จากแนวเขตของกรมการปกครอง (CC BY 4.0) ครั้งแรกจะดาวน์โหลดข้อมูลประมาณ 11 MB
 Names and postcodes: Department of Provincial Administration, via OpenGISData-Thailand (CC BY 4.0)	ชื่อและรหัสไปรษณีย์: กรมการปกครอง ผ่าน OpenGISData-Thailand (CC BY 4.0)
-# RustGIS 0.6.0's new strings
 "instance" must be a layer's instance number, not {value}	"instance" ต้องเป็นหมายเลขอินสแตนซ์ของชั้นข้อมูล ไม่ใช่ {value}
 "instance" must be a table's instance number, not {value}	"instance" ต้องเป็นหมายเลขอินสแตนซ์ของตาราง ไม่ใช่ {value}
 "layer" must be a layer's id or name, not {value}	"layer" ต้องเป็นรหัสหรือชื่อของชั้นข้อมูล ไม่ใช่ {value}
@@ -4873,6 +5065,7 @@ A project with layers left out of a map frame opens in ARutGIS 0.6.2 and later.	
 A small chart of several numeric fields, drawn on each feature over its symbol	แผนภูมิขนาดเล็กของฟิลด์ตัวเลขหลายฟิลด์ วาดบนแต่ละฟีเจอร์ทับสัญลักษณ์ของฟีเจอร์นั้น
 A soft glow round the layer's features.	แสงเรืองนุ่ม ๆ รอบฟีเจอร์ของชั้นข้อมูล
 A soft shadow under the layer's features.	เงานุ่ม ๆ ใต้ฟีเจอร์ของชั้นข้อมูล
+A standalone table also uses '{name}'. Choose a different input or give the layer a unique name and select it again.	มีตารางเดี่ยวใช้ชื่อ '{name}' ด้วย ให้เลือกข้อมูลเข้าอื่น หรือตั้งชื่อชั้นข้อมูลไม่ให้ซ้ำแล้วเลือกใหม่
 A streamed layer needs Load All Features first	ชั้นข้อมูลแบบสตรีมต้องใช้ "โหลดฟีเจอร์ทั้งหมด" ก่อน
 A table replaced in a GeoPackage	ตารางที่ถูกแทนที่ใน GeoPackage
 A theme file	ไฟล์ธีม
@@ -4904,6 +5097,7 @@ Coordinates in {format}. Click to switch: decimal degrees, DMS, UTM, MGRS. UTM a
 Copied the layout to the clipboard	คัดลอกเลย์เอาต์ไปยังคลิปบอร์ดแล้ว
 Copied the layout to the clipboard at {dpi} dpi, not {wanted}: the page is too large for a larger image	คัดลอกเลย์เอาต์ไปยังคลิปบอร์ดแล้วที่ {dpi} dpi ไม่ใช่ {wanted}: หน้ามีขนาดใหญ่เกินกว่าจะสร้างภาพที่ใหญ่กว่านี้
 Copied. The log cut its parameters short or took their secrets out, so it may not run as it ran.	คัดลอกแล้ว บันทึกได้ตัดพารามิเตอร์ให้สั้นลงหรือนำข้อมูลลับออก จึงอาจทำงานไม่เหมือนตอนที่เรียกใช้จริง
+Copies a layer or table with the numbers that stand for missing values made null.	คัดลอกชั้นข้อมูลหรือตาราง โดยเปลี่ยนตัวเลขที่ใช้แทนค่าที่ขาดหายให้เป็นค่าว่าง (null)
 Copy All	คัดลอกทั้งหมด
 Copy an image of the layout to the clipboard.	คัดลอกภาพของเลย์เอาต์ไปยังคลิปบอร์ด
 Copy coordinates to the clipboard. No {format} here: outside the UTM zones (80° S to 84° N), so latitude and longitude are copied	คัดลอกพิกัดไปยังคลิปบอร์ด ไม่มี {format} ที่นี่: อยู่นอกโซน UTM (80° S ถึง 84° N) จึงคัดลอกละติจูดและลองจิจูดแทน
@@ -4926,6 +5120,7 @@ Destinations ({operation}): {places}	ปลายทาง ({operation}): {place
 Details…	รายละเอียด…
 Diagram	แผนภูมิ
 Diagram Settings	การตั้งค่าแผนภูมิ
+dialog '{which}' doesn't open on a layer	กล่องโต้ตอบ '{which}' เปิดกับชั้นข้อมูลไม่ได้
 Download and Install	ดาวน์โหลดและติดตั้ง
 Download it again and load it.	ดาวน์โหลดอีกครั้งแล้วโหลดใหม่
 Downloading: {done} MB	กำลังดาวน์โหลด: {done} MB
@@ -4941,6 +5136,7 @@ Draw a line across the selected polygons; double-click to cut them	วาดเ�
 Draw every label, over the others where they crowd, rather than leaving some out.	วาดป้ายชื่อทุกป้าย โดยให้ซ้อนทับกันในจุดที่หนาแน่น แทนที่จะละบางป้ายไว้
 Draw every point's marks of one level before the next, so one level's marks stay over another's where points overlap	วาดเครื่องหมายของทุกจุดทีละระดับ เพื่อให้เครื่องหมายของระดับหนึ่งอยู่เหนืออีกระดับหนึ่งในบริเวณที่จุดซ้อนกัน
 Drop this field	นำฟิลด์นี้ออก
+Dropped {n} typed control point(s) of the closed project from the Georeference table	ทิ้งจุดควบคุมที่พิมพ์ไว้ {n} จุดของโปรเจกต์ที่ปิดแล้วจากตารางอ้างอิงพิกัดภาพ
 Duration: {duration} ms	ระยะเวลา: {duration} ms
 Each line's whole result, to read or copy	ผลลัพธ์ทั้งหมดของแต่ละบรรทัด สำหรับอ่านหรือคัดลอก
 Empty Index Cache	ล้างแคชดัชนี
@@ -4968,6 +5164,7 @@ Forget this plugin: the app stops trying to load it at start.	ลืมปลั
 Forget this saved formula	ลืมสูตรที่บันทึกไว้นี้
 given up before its read began: its project was closed, or more than 64 downloads started after it	ยกเลิกก่อนเริ่มอ่าน: โปรเจกต์ของรายการนี้ถูกปิด หรือมีการดาวน์โหลดเริ่มขึ้นหลังจากนั้นมากกว่า 64 รายการ
 Header name	ชื่อส่วนหัว (header)
+Headings	หัวเรื่อง
 Hidden columns: {n}	คอลัมน์ที่ซ่อน: {n}
 Hide Column	ซ่อนคอลัมน์
 How much of each zone each class of polygons covers, with the classes' totals shared out to the zones by area.	สัดส่วนที่รูปหลายเหลี่ยมแต่ละคลาสครอบคลุมในแต่ละโซน โดยแบ่งยอดรวมของแต่ละคลาสให้โซนต่าง ๆ ตามพื้นที่
@@ -4978,6 +5175,7 @@ In place	จากแหล่งข้อมูลโดยตรง
 In place of the Script pane's script ({keys} brings it back)	แทนที่สคริปต์ในแผงสคริปต์ (กด {keys} เพื่อนำกลับมา)
 In place, holding a {w} × {h} overview	จากแหล่งข้อมูลโดยตรง พร้อมภาพรวมขนาด {w} × {h}
 Include End Point	รวมจุดปลาย
+Include In Needs Attention	รวมในรายการที่ต้องตรวจสอบ
 Info	ข้อมูล
 Input Class Features	ฟีเจอร์คลาสอินพุต
 Input Zone Features	ฟีเจอร์โซนอินพุต
@@ -5013,6 +5211,8 @@ Move a label crowded off its spot to a free one nearby, with a line back to its 
 Move Label	ย้ายป้ายชื่อ
 Move Left	ย้ายไปทางซ้าย
 Move Right	ย้ายไปทางขวา
+Move Scan	ย้ายภาพสแกน
+Move Scan needs the Web Mercator map facing north and looking straight down: leave the globe or another projection, Reset North and level the tilt	ย้ายภาพสแกน ต้องใช้แผนที่ Web Mercator ที่หันทิศเหนือและมองตรงลงมา ให้ออกจากลูกโลกหรือเส้นโครงแผนที่อื่น รีเซ็ตทิศเหนือ และปรับมุมเอียงให้ราบ
 Move, rotate, scale, merge, explode, split, cut, reshape or flip the selected features.	ย้าย หมุน ปรับขนาด ผสาน แยกส่วน แบ่ง ตัด ปรับรูปทรง หรือกลับทิศฟีเจอร์ที่เลือก
 Needs two or more numeric fields.	ต้องมีฟิลด์ตัวเลขอย่างน้อยสองฟิลด์
 Network	เครือข่าย
@@ -5029,6 +5229,7 @@ No saved web-service connection with this id.	ไม่มีการเชื�
 No such tile layer	ไม่มีชั้นข้อมูลไทล์นี้
 No theme is named {name}.	ไม่มีธีมชื่อ {name}
 no thread	ไม่มีเธรด
+No time zones match	ไม่พบเขตเวลาที่ตรงกัน
 No {format} here	ไม่มี {format} ที่นี่
 not a UTM or MGRS grid reference	ไม่ใช่พิกัดกริด UTM หรือ MGRS
 not a valid request address	ไม่ใช่ที่อยู่คำขอที่ถูกต้อง
@@ -5051,6 +5252,7 @@ polar (UPS) grid references, north of 84° N or south of 80° S, aren't supporte
 Polygon To Line	รูปหลายเหลี่ยมเป็นเส้น
 Polygons to Raster	รูปหลายเหลี่ยมเป็นแรสเตอร์
 Put this layer's moved labels back where their classes place them.	นำป้ายชื่อที่ย้ายแล้วของชั้นข้อมูลนี้กลับไปยังตำแหน่งที่คลาสกำหนด
+Python (.py)	Python (.py)
 Read	การอ่าน
 Reading in place…	กำลังอ่านจากแหล่งข้อมูลโดยตรง…
 Reading the tileset of {name}	กำลังอ่านชุดไทล์ของ {name}
@@ -5082,6 +5284,7 @@ Select a raster or tile layer in the Layers pane first	เลือกชั้�
 Session log	บันทึกเซสชัน
 Set Diagram	กำหนดแผนภูมิ
 Settings › Theme	การตั้งค่า › ธีม
+Several maps have a layer named '{name}'. Select the input layer again on the intended map before running.	มีหลายแผนที่ที่มีชั้นข้อมูลชื่อ '{name}' ให้เลือกชั้นข้อมูลเข้าใหม่ในแผนที่ที่ต้องการก่อนเรียกใช้
 Several saved connections match this address. Choose a connection explicitly.	มีการเชื่อมต่อที่บันทึกไว้หลายรายการที่ตรงกับที่อยู่นี้ โปรดระบุการเชื่อมต่อให้ชัดเจน
 SHA256SUMS	SHA256SUMS
 Shapefile Index Cache	แคชดัชนี Shapefile
@@ -5090,6 +5293,7 @@ Show all labels	แสดงป้ายชื่อทั้งหมด
 Split Line At Vertices	แบ่งเส้นที่จุดยอด
 split map window	หน้าต่างแผนที่แบบแบ่ง
 Start angle	มุมเริ่มต้น
+Start chatting	เริ่มแชต
 Start Offset	ระยะเว้นจากต้นเส้น
 Starting active layer: {active}; selected layers: [{selected}]	ชั้นข้อมูลที่ใช้งานอยู่ตอนเริ่ม: {active}; ชั้นข้อมูลที่เลือก: [{selected}]
 Steps needing access	ขั้นตอนที่ต้องขอสิทธิ์เข้าถึง
@@ -5114,6 +5318,7 @@ The interface thread was held {held}, over {limit}: {steps}	เธรดขอ�
 the latitude band must be a letter from C to X (not I or O)	แถบละติจูดต้องเป็นตัวอักษร C ถึง X (ยกเว้น I และ O)
 the layer being defined	ชั้นข้อมูลที่กำลังกำหนด
 the layer Export Features was opened on is gone	ชั้นข้อมูลที่เปิด "ส่งออกฟีเจอร์" ไว้ไม่มีอยู่แล้ว
+The layer is no longer in the map; reopen the dialog for the intended layer.	ชั้นข้อมูลนี้ไม่อยู่ในแผนที่แล้ว ให้เปิดกล่องโต้ตอบใหม่สำหรับชั้นข้อมูลที่ต้องการ
 the layer's description took too long	การอธิบายชั้นข้อมูลใช้เวลานานเกินไป
 The log cut it short or took its secrets out: it would run only in part	บันทึกได้ตัดให้สั้นลงหรือนำข้อมูลลับออก: จะทำงานได้เพียงบางส่วน
 The longest a callout's line may be.	ความยาวสูงสุดของเส้นโยง
@@ -5151,6 +5356,7 @@ there are no unsaved changes to restore	ไม่มีการเปลี่�
 This platform does not report the system theme	แพลตฟอร์มนี้ไม่แจ้งธีมของระบบ
 This project	โปรเจกต์นี้
 This project uses a connection for {origin} that is not saved on this computer.	โปรเจกต์นี้ใช้การเชื่อมต่อสำหรับ {origin} ที่ไม่ได้บันทึกไว้ในคอมพิวเตอร์เครื่องนี้
+This project was published to {server} through a connection this computer doesn't have. Send requests to it?	โปรเจกต์นี้เผยแพร่ไปยัง {server} ผ่านการเชื่อมต่อที่คอมพิวเตอร์เครื่องนี้ไม่มี จะส่งคำขอไปที่นั่นหรือไม่?
 This read was already started	เริ่มการอ่านนี้ไปแล้ว
 This release has no installer for this computer: get it from the release page.	รุ่นนี้ไม่มีตัวติดตั้งสำหรับคอมพิวเตอร์เครื่องนี้: ดาวน์โหลดจากหน้าเผยแพร่เวอร์ชัน
 This request's login does not belong to this session.	การลงชื่อเข้าใช้ของคำขอนี้ไม่ได้เป็นของเซสชันนี้
@@ -5169,9 +5375,11 @@ Unsplit Lines	รวมเส้นที่ถูกแบ่ง
 User	ผู้ใช้
 UTM	UTM
 Wait for the run to finish	รอให้การเรียกใช้เสร็จสิ้น
+Wait for the run under way, or cancel it.	รอให้งานที่กำลังทำอยู่เสร็จ หรือยกเลิกงานนั้น
 Wait for the Script pane's run to finish	รอให้การเรียกใช้ในแผงสคริปต์เสร็จสิ้น
 Warning	คำเตือน
 Warnings	คำเตือน
+Warnings from this publish	คำเตือนจากการเผยแพร่ครั้งนี้
 Wavefront OBJ…	Wavefront OBJ…
 Web-service logins last for this session only.	การลงชื่อเข้าใช้บริการเว็บมีผลเฉพาะเซสชันนี้
 What each slice or bar says beside it: its value, its share in percent, or both	สิ่งที่แสดงข้างแต่ละชิ้นหรือแต่ละแท่ง: ค่า สัดส่วนเป็นร้อยละ หรือทั้งสองอย่าง
@@ -5221,6 +5429,7 @@ Open as PDF	เปิดเป็น PDF
 Open the page in the system's PDF viewer and print from there, as before.	เปิดหน้าในโปรแกรมดู PDF ของเครื่อง แล้วพิมพ์จากโปรแกรมนั้นเหมือนเดิม
 Print the map view.	พิมพ์มุมมองแผนที่
 '{date}' isn't a date: write it as YYYY-MM-DD	'{date}' ไม่ใช่วันที่: เขียนเป็น YYYY-MM-DD
+'{line}' isn't code=name with a whole number as the code	'{line}' ไม่ใช่รูปแบบ code=name ที่รหัสเป็นจำนวนเต็ม
 '{size}' isn't a cell size: give a number	'{size}' ไม่ใช่ขนาดเซลล์: ใส่ตัวเลข
 (changed on disk)	(เปลี่ยนบนดิสก์)
 (edits not published)	(การแก้ไขยังไม่ได้เผยแพร่)
@@ -5234,6 +5443,7 @@ A light from the side opposite the sun that lightens the slopes turned toward it
 A line or polygon can't cross the 180° meridian: draw it in two parts, one on each side	เส้นหรือรูปหลายเหลี่ยมข้ามเส้นเมริเดียน 180° ไม่ได้: วาดเป็นสองส่วน ฝั่งละส่วน
 A named endpoint you can reuse. Passwords and keys last for this session unless you choose to remember them on this computer; the connection itself never keeps them.	ปลายทางที่ตั้งชื่อไว้ ใช้ซ้ำได้ รหัสผ่านและคีย์จะอยู่เฉพาะเซสชันนี้ เว้นแต่คุณเลือกให้จำไว้บนคอมพิวเตอร์เครื่องนี้ ตัวการเชื่อมต่อเองไม่เก็บไว้
 A projected system such as EPSG:32616, or EPSG:4326 for degrees	ระบบพิกัดแบบฉาย เช่น EPSG:32616 หรือ EPSG:4326 สำหรับองศา
+A publish can accept at most 64 different warning codes: change what the warnings name and publish again.	การเผยแพร่หนึ่งครั้งยอมรับรหัสคำเตือนได้ไม่เกิน 64 รหัส ให้แก้สิ่งที่คำเตือนระบุแล้วเผยแพร่อีกครั้ง
 a raster layer has no definition query or time binding: the Query and Time tabs are a feature layer's	ชั้นข้อมูลแรสเตอร์ไม่มีคิวรีกำหนดขอบเขตหรือการผูกเวลา: แท็บคิวรีและเวลาเป็นของชั้นข้อมูลฟีเจอร์
 A search area holds at most {n} shapes: Clear it to start again	พื้นที่ค้นหามีรูปร่างได้มากที่สุด {n} รูป: กดล้างเพื่อเริ่มใหม่
 A WGS 84 UTM zone for MGRS labels, by its EPSG code (32632); empty: the map's when it is one, else the zone at the frame's centre.	โซน UTM ของ WGS 84 สำหรับป้าย MGRS ระบุด้วยรหัส EPSG (32632) เว้นว่าง: ใช้ของแผนที่เมื่อแผนที่อยู่ในโซน UTM มิฉะนั้นใช้โซนที่จุดกึ่งกลางกรอบ
@@ -5283,8 +5493,10 @@ Chart every band at points on the map, and compare them.	ทำกราฟท�
 Choose a DXF drawing, then set its coordinate system and whether its blocks are drawn.	เลือกไฟล์แบบร่าง DXF แล้วตั้งระบบพิกัด และเลือกว่าจะวาดบล็อกหรือไม่
 Choose a field from the list: the previous choice is missing or shadowed by an earlier field with the same name ignoring case.	เลือกฟิลด์จากรายการ: ตัวเลือกเดิมหายไป หรือถูกบังโดยฟิลด์ก่อนหน้าที่ชื่อเหมือนกันเมื่อไม่สนตัวพิมพ์เล็กใหญ่
 choose a folder	เลือกโฟลเดอร์
+Choose a folder each time you add an ArcGIS package, instead of unpacking it to the packages folder. RUSTGIS_PACKAGES_DIR, when set, is used without asking.	เลือกโฟลเดอร์ทุกครั้งที่เพิ่มแพ็กเกจ ArcGIS แทนการแตกไว้ในโฟลเดอร์แพ็กเกจ หากตั้งค่า RUSTGIS_PACKAGES_DIR ไว้ จะใช้ค่านั้นโดยไม่ถาม
 Choose a position within the supported map and construction grid.	เลือกตำแหน่งภายในแผนที่และกริดการสร้างที่รองรับ
 Choose where to save {name}.	เลือกที่บันทึก {name}
+Choose Where to Unpack {name}	เลือกที่แตกไฟล์ {name}
 Choose…	เลือก…
 Choosing a file isn't available here on Android yet.	การเลือกไฟล์ยังใช้ไม่ได้ที่นี่บน Android
 Choosing a file isn't available here on iOS yet.	การเลือกไฟล์ยังใช้ไม่ได้ที่นี่บน iOS
@@ -5303,6 +5515,7 @@ Convert Field to Dates	แปลงฟิลด์เป็นวันที่
 Coordinates in {format}. Click to switch: decimal degrees, DMS, UTM, MGRS. UTM and MGRS are grids of the Earth, read in UPS north of 84° N and south of 80° S.	พิกัดในรูปแบบ {format} คลิกเพื่อสลับ: องศาทศนิยม, DMS, UTM, MGRS โดย UTM และ MGRS เป็นกริดของโลก ซึ่งอ่านเป็น UPS ทางเหนือของ 84° เหนือ และทางใต้ของ 80° ใต้
 Could not start service discovery: {error}	เริ่มค้นหาบริการไม่ได้: {error}
 Couldn't download the {view} worldview ({error}); the map keeps the {current} borders	ดาวน์โหลดมุมมองพรมแดนแบบ {view} ไม่ได้ ({error}) แผนที่ยังใช้เส้นเขตแดนแบบ {current}
+Couldn't export {layer}.	ส่งออก {layer} ไม่ได้
 Couldn't start reading: {e}	เริ่มอ่านไม่ได้: {e}
 Couldn't start the search: {e}	เริ่มค้นหาไม่ได้: {e}
 Credit: {credit}	เครดิต: {credit}
@@ -5371,7 +5584,6 @@ Extensions are optional parts of RustGIS: nothing to download. Turn one off to h
 Extensions…	ส่วนขยาย…
 Extrusion Base	ฐานของการยกรูปทรง
 F2	F2
-Fields, numbers, 'text', + - * / % ^, || to join text, comparisons, CASE and functions such as round(), upper(), if() or scale_linear(). Applies to every row of the table.	ฟิลด์ ตัวเลข 'ข้อความ' + - * / % ^ ใช้ || ต่อข้อความ การเปรียบเทียบ CASE และฟังก์ชัน เช่น round(), upper(), if() หรือ scale_linear() ใช้กับทุกแถวของตาราง
 Fill in: {fields}	กรอก: {fields}
 Fill light	แสงเสริม
 Find each tile's file of every year; Add years shows them as one layer that follows the time slider	หาไฟล์ของแต่ละไทล์ในทุกปี ปุ่ม เพิ่มปี จะแสดงเป็นชั้นข้อมูลเดียวที่ตามแถบเลื่อนเวลา
@@ -5384,8 +5596,11 @@ Frame time (ms, GIF)	เวลาต่อเฟรม (มิลลิวิน
 Frames	เฟรม
 Functions ▾	ฟังก์ชัน ▾
 Geocoding cancelled; no layer was added.	ยกเลิกการแปลงที่อยู่เป็นพิกัดแล้ว ไม่ได้เพิ่มชั้นข้อมูล
+Geocoding finished with another map in view, so no points were added (places found: {found})	ค้นหาพิกัดเสร็จขณะที่เปิดแผนที่อื่นอยู่ จึงไม่ได้เพิ่มจุด (สถานที่ที่พบ: {found})
+Geocoding stopped: another project was opened, so no points were added (places found: {found}, addresses not looked up: {left})	หยุดค้นหาพิกัดเพราะเปิดโปรเจกต์อื่น จึงไม่ได้เพิ่มจุด (สถานที่ที่พบ: {found}, ที่อยู่ที่ยังไม่ได้ค้นหา: {left})
 Geocoding…	กำลังแปลงที่อยู่เป็นพิกัด…
 Georeference PDF	ใส่พิกัดใน PDF
+Georeference Pixel	พิกเซลอ้างอิงพิกัดภาพ
 Germany	เยอรมนี
 GET	GET
 given up during its read: its project was closed, or more than 64 downloads started after it	เลิกอ่านกลางคัน: โปรเจกต์ของมันถูกปิด หรือมีการดาวน์โหลดเริ่มหลังจากมันมากกว่า 64 รายการ
@@ -5397,6 +5612,7 @@ Ground heights	ความสูงของพื้นดิน
 Height (points)	ความสูง (พอยต์)
 Higher draws on top of lower, whatever the layer order	ค่าสูงกว่าวาดทับค่าต่ำกว่า ไม่ว่าลำดับชั้นข้อมูลจะเป็นอย่างไร
 How dark the shadows the terrain casts are, from 0 (none) to 1, for the sun set above	ความเข้มของเงาที่ภูมิประเทศทอด ตั้งแต่ 0 (ไม่มี) ถึง 1 สำหรับดวงอาทิตย์ที่ตั้งไว้ด้านบน
+How do you want to use AI with your map?	คุณอยากใช้ AI กับแผนที่อย่างไร
 How far the label sits from the line, to the text's nearest edge; 0 is on the line.	ระยะที่ป้ายชื่ออยู่ห่างจากเส้น วัดถึงขอบข้อความด้านที่ใกล้ที่สุด 0 คืออยู่บนเส้น
 How far the text may run past each end of its line. Off: about three quarters of the text size.	ข้อความยื่นเลยปลายเส้นแต่ละด้านได้ไกลเท่าใด เมื่อปิด: ประมาณสามในสี่ของขนาดตัวอักษร
 How much the sky each cell sees, over the terrain around it, scales its ambient light, from 0 (not at all) to 1	ปริมาณท้องฟ้าที่แต่ละเซลล์มองเห็นเหนือภูมิประเทศรอบตัว ปรับแสงโดยรอบของเซลล์มากน้อยเพียงใด ตั้งแต่ 0 (ไม่ปรับเลย) ถึง 1
@@ -5433,6 +5649,7 @@ Layer: {layer} · Feature {feature}	ชั้นข้อมูล: {layer} · �
 Least cloud first	เมฆน้อยที่สุดก่อน
 Licence	สัญญาอนุญาต
 Load file…	โหลดไฟล์…
+Load Fit's Points	โหลดจุดที่ใช้ปรับพิกัด
 Logged out. Log in explicitly to use this connection again.	ออกจากระบบแล้ว เข้าสู่ระบบเองอีกครั้งเพื่อใช้การเชื่อมต่อนี้
 Making the search area…	กำลังสร้างพื้นที่ค้นหา…
 Manually reread this archive from disk without changing its presentation. Undo cannot restore overwritten file contents.	อ่านไฟล์นี้จากดิสก์ใหม่ด้วยตนเองโดยไม่เปลี่ยนการแสดงผล การเลิกทำไม่สามารถกู้เนื้อหาไฟล์ที่ถูกเขียนทับได้
@@ -5459,6 +5676,7 @@ Not available for {platform}	ใช้ไม่ได้บน {platform}
 Not bound	ไม่ได้ผูก
 Not on a phone: these tools run as a program of their own, which a phone can't run. Use them in RustGIS on a computer.	ใช้ไม่ได้บนโทรศัพท์: เครื่องมือเหล่านี้ทำงานเป็นโปรแกรมแยกต่างหาก ซึ่งโทรศัพท์รันไม่ได้ ใช้ใน ARutGIS บนคอมพิวเตอร์
 Not opened: answer about the unsaved changes first, then open it again.	ยังไม่ได้เปิด: ตอบเรื่องการเปลี่ยนแปลงที่ยังไม่ได้บันทึกก่อน แล้วเปิดอีกครั้ง
+Not published	ยังไม่ได้เผยแพร่
 Now: the map's own, else the UTM zone at the centre	ตอนนี้: ระบบของแผนที่เอง มิฉะนั้นโซน UTM ที่จุดกึ่งกลาง
 Now: {crs}	ตอนนี้: {crs}
 Oldest first	เก่าสุดก่อน
@@ -5529,6 +5747,7 @@ Rock on steep slopes	หินบนลาดชัน
 Rotated\nBox	กล่อง\nหมุน
 Rotated Box	กล่องหมุน
 Russia	รัสเซีย
+Rust (.rs)	Rust (.rs)
 RustGIS field package	แพ็กเกจภาคสนามของ ARutGIS
 RustGIS is closing	ARutGIS กำลังปิด
 RustGIS items	รายการของ ARutGIS
@@ -5600,6 +5819,7 @@ the browser's storage isn't available	พื้นที่จัดเก็บ
 the capture	ภาพที่จับไว้
 The center symbol's diameter.	เส้นผ่านศูนย์กลางของสัญลักษณ์ตรงกลาง
 The collection's own licence wasn't read: {why}	ไม่ได้อ่านสัญญาอนุญาตของคอลเลกชันเอง: {why}
+The colour of its patch in this legend; the map keeps its symbol	สีตัวอย่างในคำอธิบายสัญลักษณ์นี้ ส่วนแผนที่ยังใช้สัญลักษณ์เดิม
 The constant base: used where no field is chosen, or the field holds no number.	ฐานค่าคงที่: ใช้เมื่อไม่ได้เลือกฟิลด์ หรือฟิลด์ไม่มีตัวเลข
 The coordinate format must be map, layer, decimal, dms, utm or mgrs	รูปแบบพิกัดต้องเป็น map, layer, decimal, dms, utm หรือ mgrs
 The distance to widen by is a number, 0 or more	ระยะที่จะขยายเป็นตัวเลข 0 ขึ้นไป
@@ -5667,6 +5887,7 @@ Turn editing on and select a loaded polygon layer in a flat Earth map.	เปิ
 Turn off for collections without eo:cloud_cover	ปิดไว้สำหรับคอลเลกชันที่ไม่มี eo:cloud_cover
 Turn on or off the optional parts of RustGIS, such as Imagery.	เปิดหรือปิดส่วนเสริมที่เลือกใช้ได้ของ ARutGIS เช่น ภาพถ่าย
 Turns a table's addresses into points: each row's address fields are joined with commas (such as street, city, country) and looked up. OpenStreetMap's public Nominatim and Photon take up to 100 addresses a run, one a second; Census (U.S. street addresses) takes up to 10,000, one a second; PDOK and a server of your own take more.	แปลงที่อยู่ในตารางเป็นจุด: ฟิลด์ที่อยู่ของแต่ละแถวจะถูกต่อกันด้วยจุลภาค (เช่น ถนน เมือง ประเทศ) แล้วนำไปค้นหา Nominatim และ Photon สาธารณะของ OpenStreetMap รับได้ครั้งละไม่เกิน 100 ที่อยู่ ที่อยู่ละหนึ่งวินาที Census (ที่อยู่ตามถนนในสหรัฐฯ) รับได้ไม่เกิน 10,000 ที่อยู่ ที่อยู่ละหนึ่งวินาที ส่วน PDOK และเซิร์ฟเวอร์ของคุณเองรับได้มากกว่า
+Turns each line into an arc to the left of its direction of travel, so lines there and back stay apart.	เปลี่ยนแต่ละเส้นเป็นเส้นโค้งไปทางซ้ายของทิศการเดินทาง เส้นขาไปและขากลับจึงไม่ทับกัน
 Turns the view about its centre, keeping its scale and pitch, and writes a frame a step: a .gif loops, a .zip holds the frames as PNGs.	หมุนมุมมองรอบจุดกึ่งกลาง โดยคงมาตราส่วนและมุมก้มไว้ และเขียนหนึ่งเฟรมต่อหนึ่งขั้น: ไฟล์ .gif เล่นวนซ้ำ ไฟล์ .zip เก็บเฟรมเป็น PNG
 Type the password or key to remember it on this computer.	พิมพ์รหัสผ่านหรือคีย์เพื่อจำไว้บนคอมพิวเตอร์เครื่องนี้
 Type the password or key, or leave it blank to use this connection's session or saved login, then Save.	พิมพ์รหัสผ่านหรือคีย์ หรือเว้นว่างไว้เพื่อใช้การเข้าสู่ระบบของเซสชันหรือที่บันทึกไว้ของการเชื่อมต่อนี้ แล้วกดบันทึก
@@ -5678,6 +5899,7 @@ United Kingdom	สหราชอาณาจักร
 unknown tab: give general, source, display, query or time	ไม่รู้จักแท็บ: ระบุ general, source, display, query หรือ time
 Up to {n} points are compared: the oldest one was taken off.	เปรียบเทียบได้สูงสุด {n} จุด: จุดที่เก่าที่สุดถูกเอาออก
 Update Circle	อัปเดตวงกลม
+Update Existing Dataset	อัปเดตชุดข้อมูลเดิม
 Update Rotated Box	อัปเดตกล่องหมุน
 Use System	ใช้ของระบบ
 Variables ▾	ตัวแปร ▾
@@ -5693,6 +5915,8 @@ Whether the Select tool picks this layer's features on the map	เครื่�
 Widen points and lines by ({unit})	ขยายจุดและเส้นออก ({unit})
 Width (points)	ความกว้าง (พอยต์)
 Write a turn of the view about its centre as an animated GIF or PNG frames.	เขียนการหมุนมุมมองรอบจุดกึ่งกลางเป็น GIF เคลื่อนไหวหรือเฟรม PNG
+Write Control Points	เขียนจุดควบคุม
+Write each cell's share of the layer's features, wherever the frame looks	เขียนสัดส่วนของแต่ละเซลล์เทียบกับฟีเจอร์ทั้งชั้นข้อมูล ไม่ว่ากรอบแผนที่จะแสดงส่วนใด
 X-API-Key	X-API-Key
 You choose where the project is saved next.	คุณจะได้เลือกที่บันทึกโปรเจกต์ในขั้นถัดไป
 {name} has no package for {platform}. It is available for: {platforms}.	{name} ไม่มีแพ็กเกจสำหรับ {platform} มีให้ใช้สำหรับ: {platforms}
@@ -5837,6 +6061,7 @@ A box behind the element, which moves with it.	กรอบด้านหลั
 A browser with WebGPU or WebGL2 is required.	ต้องใช้เบราว์เซอร์ที่รองรับ WebGPU หรือ WebGL2
 A message takes at most {n} pictures	ข้อความหนึ่งแนบรูปได้สูงสุด {n} รูป
 A model from a file can't become a script.	โมเดลจากไฟล์แปลงเป็นสคริปต์ไม่ได้
+a model input changed; check the layer and run again	ข้อมูลเข้าของแบบจำลองเปลี่ยนไป ให้ตรวจชั้นข้อมูลแล้วเรียกใช้อีกครั้ง
 A name or EPSG code, WKT or a PROJ string; empty: the map's own when it is projected, else the UTM zone at the view's centre	ชื่อหรือรหัส EPSG, WKT หรือสตริง PROJ; ว่างไว้: ใช้ของแผนที่เมื่อเป็นระบบฉาย มิฉะนั้นใช้โซน UTM ที่กึ่งกลางมุมมอง
 A project save is already in progress.	กำลังบันทึกโปรเจกต์อยู่แล้ว
 A sign-in is remembered on this computer: it signs in when a file needs it.	มีการเข้าสู่ระบบที่จำไว้ในคอมพิวเตอร์เครื่องนี้: จะเข้าสู่ระบบเองเมื่อไฟล์ต้องใช้
@@ -5848,6 +6073,7 @@ Add STAC Index	เพิ่มดัชนี STAC
 Add a spectral index of the item's bands, for the part of the map in view	เพิ่มดัชนีสเปกตรัมจากแบนด์ของรายการ สำหรับส่วนของแผนที่ที่กำลังแสดง
 Add or create a polygon feature layer using Data, then choose it here.	เพิ่มหรือสร้างชั้นข้อมูลรูปหลายเหลี่ยมที่แท็บข้อมูล แล้วเลือกที่นี่
 Add the item's bands as one image, for the part of the map in view	เพิ่มแบนด์ของรายการเป็นภาพเดียว สำหรับส่วนของแผนที่ที่กำลังแสดง
+Add the key of a layer coloured by two variables: a grid of its class colours.	เพิ่มคำอธิบายสีของชั้นข้อมูลที่ให้สีด้วยตัวแปรสองตัว เป็นตารางสีของแต่ละชั้น
 Agriculture	เกษตรกรรม
 Ambient	แสงโดยรอบ
 An API key in the URL path is saved as typed, not in the credential store.	คีย์ API ในพาธของ URL จะบันทึกตามที่พิมพ์ ไม่ได้เก็บในที่เก็บข้อมูลรับรอง
@@ -5946,14 +6172,17 @@ Extrude them all first: the base is what their walls stand on.	ยกระด�
 Facilities	สถานบริการ
 False color urban	สีผสมเท็จเขตเมือง
 Finds the lines reachable within one or more travel costs of points, along a line network.	หาเส้นที่ไปถึงได้ภายในต้นทุนการเดินทางหนึ่งค่าหรือมากกว่าจากจุด ตามโครงข่ายเส้น
+Finds where high or low values of a field cluster among points: a z-score, p-value and hot or cold spot bin for each point, from the point and its nearest neighbors or the points within a distance of it.	หาบริเวณที่ค่าสูงหรือค่าต่ำของฟิลด์เกาะกลุ่มกันในข้อมูลจุด ให้ค่า z ค่า p และระดับจุดร้อนหรือจุดเย็นของแต่ละจุด โดยคำนวณจากจุดนั้นกับจุดข้างเคียงที่ใกล้ที่สุดหรือจุดในระยะที่กำหนด
 Fit: centre of the vertex bounds, radius enclosing all vertices. This is not recovery of the original circle.	ปรับรูป: จุดศูนย์กลางของขอบเขตจุดยอด รัศมีครอบทุกจุดยอด ไม่ใช่การกู้วงกลมเดิมกลับมา
 Fit: minimum-area enclosing rectangle of the vertices in the chosen grid.	ปรับรูป: สี่เหลี่ยมพื้นที่น้อยสุดที่ครอบจุดยอดในกริดที่เลือก
 Fitting in progress. Cancel is also available in the status bar.	กำลังปรับรูป ยกเลิกได้ที่แถบสถานะด้วย
 Flat ground keeps the ramp's colour and slopes facing the sun brighten	พื้นราบคงสีตามแถบสี ส่วนลาดที่หันรับแดดจะสว่างขึ้น
+Flat ground tone	โทนพื้นราบ
 FocusAtPassStart	FocusAtPassStart
 For img1.tiff, suggest img1.geojson. Choose the location in the save dialog.	สำหรับ img1.tiff แนะนำ img1.geojson เลือกตำแหน่งในหน้าต่างบันทึก
 Forgets the sign-in, deletes the one remembered on this computer and empties the download cache.	ลืมการเข้าสู่ระบบ ลบที่จำไว้ในคอมพิวเตอร์เครื่องนี้ และล้างแคชการดาวน์โหลด
 Generate ArcGIS Token	สร้างโทเค็น ArcGIS
+Generate Result	สร้างผลลัพธ์
 Generating token…	กำลังสร้างโทเค็น…
 Geology	ธรณีวิทยา
 Go back to the phone's interface: the map with large buttons under it.	กลับไปหน้าจอแบบโทรศัพท์: แผนที่ที่มีปุ่มใหญ่ด้านล่าง
@@ -6006,6 +6235,7 @@ NDWI (water)	NDWI (น้ำ)
 Needed to make a token from a password	ต้องใช้เพื่อสร้างโทเค็นจากรหัสผ่าน
 Needs {what}, which isn't given: {place}.	ต้องใช้ {what} ซึ่งไม่ได้ระบุ: {place}
 Needs {what}: kept.	ต้องใช้ {what}: เก็บไว้
+Neighborhood	ย่านใกล้เคียง
 Network Lines	เส้นโครงข่าย
 New maps are drawn in the project's coordinate system, and new empty layers hold their coordinates in it. Maps and layers already in the project keep theirs.	แผนที่ใหม่จะวาดในระบบพิกัดของโปรเจกต์ และชั้นข้อมูลว่างใหม่จะเก็บพิกัดในระบบนั้น แผนที่และชั้นข้อมูลที่มีอยู่แล้วคงระบบเดิม
 New maps stay in Web Mercator: {why}	แผนที่ใหม่ยังใช้ Web Mercator: {why}
@@ -6045,6 +6275,7 @@ Project Properties	คุณสมบัติโปรเจกต์
 Project Properties…	คุณสมบัติโปรเจกต์…
 Projected system	ระบบฉาย
 Read Connection File	อ่านไฟล์การเชื่อมต่อ
+Read Control Points	อ่านจุดควบคุม
 Read a script from a file in place of this one ({keys} brings it back)	อ่านสคริปต์จากไฟล์แทนสคริปต์นี้ ({keys} เพื่อเอากลับมา)
 Reading original image grid…	กำลังอ่านกริดภาพต้นฉบับ…
 Reading raster overviews…	กำลังอ่านภาพรวมของแรสเตอร์…
@@ -6114,6 +6345,7 @@ The downloaded translations name none of these tools: they may be for another Ge
 the DXF being imported	ไฟล์ DXF ที่กำลังนำเข้า
 The grid already has the basemap's color	กริดใช้สีของแผนที่ฐานอยู่แล้ว
 The grid's color and opacity	สีและความทึบของกริด
+The group was removed from the map; reopen the dialog for the intended group.	กลุ่มนี้ถูกลบออกจากแผนที่แล้ว ให้เปิดกล่องโต้ตอบใหม่สำหรับกลุ่มที่ต้องการ
 The history jump stopped because the project changed.	การข้ามประวัติหยุดลงเพราะโปรเจกต์เปลี่ยนไป
 The host page couldn't pick files: {reason}	หน้าโฮสต์เลือกไฟล์ไม่ได้: {reason}
 The host page couldn't save {name}: {reason}	หน้าโฮสต์บันทึก {name} ไม่ได้: {reason}
@@ -6121,6 +6353,7 @@ The host page's answer to pick must be a list of files, or null	คำตอบ�
 The image changed or was removed. Select it again or reload its grid.	ภาพถูกเปลี่ยนหรือถูกลบ เลือกภาพอีกครั้งหรือโหลดกริดของภาพใหม่
 The image changed. Reload its grid before drawing.	ภาพเปลี่ยนไป โหลดกริดของภาพใหม่ก่อนวาด
 The image context changed. Select the image again before drawing.	บริบทของภาพเปลี่ยนไป เลือกภาพอีกครั้งก่อนวาด
+The image points are not drawn: {why}	ไม่ได้วาดจุดบนภาพ: {why}
 The kept tool translations can't be read: {error}	อ่านคำแปลเครื่องมือที่เก็บไว้ไม่ได้: {error}
 The label starts at the point and runs square to the nearest line of the layer chosen below.	ป้ายเริ่มที่จุดและวางตั้งฉากกับเส้นที่ใกล้ที่สุดของชั้นข้อมูลที่เลือกด้านล่าง
 The last changes weren't restored: {reason}. Changes made after the last autosave weren't restored either. Do your last changes again.	การเปลี่ยนแปลงครั้งล่าสุดไม่ได้ถูกคืนค่า: {reason} การเปลี่ยนแปลงหลังการบันทึกอัตโนมัติครั้งล่าสุดก็ไม่ได้ถูกคืนค่าเช่นกัน ให้ทำการเปลี่ยนแปลงครั้งล่าสุดอีกครั้ง
@@ -6137,6 +6370,7 @@ the portal	พอร์ทัล
 The preview replaces the boundary; curved grid edges remain straight-edge approximations after projection. Saved/exported results are ordinary polygons.	ภาพตัวอย่างจะแทนที่ขอบเขต ขอบกริดที่โค้งจะยังเป็นเส้นตรงโดยประมาณหลังฉายพิกัด ผลที่บันทึก/ส่งออกเป็นรูปหลายเหลี่ยมทั่วไป
 the private file left out is said once, from the internet only	ไฟล์ส่วนตัวที่ถูกข้ามจะแจ้งเพียงครั้งเดียว และเฉพาะที่มาจากอินเทอร์เน็ต
 the project	โปรเจกต์
+The project changed before the script was made: nothing was saved	โปรเจกต์เปลี่ยนไปก่อนสร้างสคริปต์เสร็จ: ไม่ได้บันทึกอะไร
 The project changed while restoring. Save it and try again.	โปรเจกต์เปลี่ยนไประหว่างการคืนค่า ให้บันทึกแล้วลองอีกครั้ง
 The project or map changed. Choose an image again or select Web Mercator grid metres before drawing.	โปรเจกต์หรือแผนที่เปลี่ยนไป เลือกภาพอีกครั้งหรือเลือกเมตรกริด Web Mercator ก่อนวาด
 The recovery copy could not keep the opened package's path because it is not UTF-8.	สำเนากู้คืนเก็บพาธของแพ็กเกจที่เปิดไว้ไม่ได้เพราะไม่ใช่ UTF-8
@@ -6146,12 +6380,15 @@ The saved area coordinates are invalid	พิกัดของพื้นท�
 The server answered, but the response is not a usable tile.	เซิร์ฟเวอร์ตอบกลับ แต่ผลตอบกลับไม่ใช่ไทล์ที่ใช้ได้
 The server didn't answer the token request in time.	เซิร์ฟเวอร์ไม่ตอบคำขอโทเค็นภายในเวลาที่กำหนด
 The server didn't give a token. Check the user name, password and token endpoint.	เซิร์ฟเวอร์ไม่ให้โทเค็น ตรวจสอบชื่อผู้ใช้ รหัสผ่าน และปลายทางโทเค็น
+The server gave no link to the dataset yet.	เซิร์ฟเวอร์ยังไม่ได้ให้ลิงก์ไปยังชุดข้อมูล
 The server's answer to the token request was too large.	คำตอบของเซิร์ฟเวอร์ต่อคำขอโทเค็นมีขนาดใหญ่เกินไป
 The server's answer wasn't an ArcGIS token.	คำตอบของเซิร์ฟเวอร์ไม่ใช่โทเค็น ArcGIS
 The share of the colour a slope turned fully from the sun keeps, from 0 to 1	สัดส่วนของสีที่ลาดซึ่งหันหนีดวงอาทิตย์เต็มที่ยังคงไว้ ตั้งแต่ 0 ถึง 1
 The sign-in expired. Sign in again.	การลงชื่อเข้าใช้หมดอายุ ลงชื่อเข้าใช้อีกครั้ง
 The source changed. Preview the conversion again.	แหล่งข้อมูลเปลี่ยนไป ดูตัวอย่างการแปลงอีกครั้ง
 The tile URL has an unsupported placeholder.	URL ของไทล์มีตัวแทนที่ไม่รองรับ
+The tilted map has more point markers than the graphics card can draw while the map moves, so a moving frame left out {left} of the {of} in view; they are drawn when it stops.	แผนที่เอียงมีเครื่องหมายจุดมากเกินกว่าที่การ์ดจอจะวาดได้ขณะแผนที่เคลื่อน เฟรมที่เคลื่อนจึงละไว้ {left} จาก {of} จุดในมุมมอง และจะวาดเมื่อหยุดเคลื่อน
+The tilted map's 3D layers ({shapes} shapes) are more than the graphics card can draw while the map moves, so a moving frame left them out; they are drawn when it stops.	ชั้นข้อมูล 3 มิติของแผนที่เอียง ({shapes} รูปทรง) มากเกินกว่าที่การ์ดจอจะวาดได้ขณะแผนที่เคลื่อน เฟรมที่เคลื่อนจึงละไว้ และจะวาดเมื่อหยุดเคลื่อน
 The time series couldn't start: {error}	เริ่มอนุกรมเวลาไม่ได้: {error}
 The time series failed unexpectedly	อนุกรมเวลาล้มเหลวโดยไม่คาดคิด
 The time series was cancelled: nothing was added to the chart	อนุกรมเวลาถูกยกเลิก: ไม่มีสิ่งใดถูกเพิ่มลงในแผนภูมิ
@@ -6168,8 +6405,11 @@ There is no touch interface to go back to: it is on phones.	ไม่มีอ�
 These layers share no numeric field.	ชั้นข้อมูลเหล่านี้ไม่มีฟิลด์ตัวเลขร่วมกัน
 This app can't request ArcGIS tokens.	แอปนี้ขอโทเค็น ArcGIS ไม่ได้
 This box can't take this system.	ช่องนี้รับระบบพิกัดนี้ไม่ได้
+This browser can't save the file	เบราว์เซอร์นี้บันทึกไฟล์ไม่ได้
+This browser can't save the script: nothing was saved	เบราว์เซอร์นี้บันทึกสคริปต์ไม่ได้: ไม่ได้บันทึกอะไร
 This build cannot save through the native picker.	รุ่นนี้บันทึกผ่านหน้าต่างเลือกไฟล์ของระบบไม่ได้
 This computer's clock can't be read, so an expiring ArcGIS token can't be used.	อ่านนาฬิกาของคอมพิวเตอร์นี้ไม่ได้ จึงใช้โทเค็น ArcGIS ที่มีวันหมดอายุไม่ได้
+This computer's time zone	เขตเวลาของคอมพิวเตอร์เครื่องนี้
 This connection has no user: set user (connection.edit) to generate a token.	การเชื่อมต่อนี้ไม่มีผู้ใช้: ตั้งค่า user (connection.edit) เพื่อสร้างโทเค็น
 This image can't be a marker: RustGIS has decoded as many marker images as it does until it restarts; restart it to use another	ใช้ภาพนี้เป็นมาร์กเกอร์ไม่ได้: ARutGIS ถอดรหัสภาพมาร์กเกอร์ครบจำนวนที่ทำได้จนกว่าจะเริ่มใหม่แล้ว เริ่ม ARutGIS ใหม่เพื่อใช้ภาพอื่น
 This image can't be a marker: it has more pixels than {side} × {side}; make it smaller	ใช้ภาพนี้เป็นมาร์กเกอร์ไม่ได้: มีพิกเซลมากกว่า {side} × {side} ลดขนาดภาพลง
@@ -6230,6 +6470,8 @@ name or code	ชื่อหรือรหัส
 Name the offline area.	ตั้งชื่อพื้นที่ออฟไลน์
 on is required	ต้องระบุ on
 pasted picture	ภาพที่วาง
+Patch colour of {class} in {name}	สีตัวอย่างของ {class} ใน {name}
+Patch colour of {name}	สีตัวอย่างของ {name}
 pixels is required	ต้องระบุ pixels
 the Earthdata Login token	โทเค็น Earthdata Login
 the phone keeps a recovery copy after edits	โทรศัพท์เก็บสำเนากู้คืนหลังแก้ไข
@@ -6301,6 +6543,7 @@ This device gives RustGIS no folder of its own: settings, the tile cache and rec
 {count} other projects in {dir} weren't opened: only the first project is.	ไม่ได้เปิดโปรเจกต์อื่นอีก {count} โปรเจกต์ใน {dir} เปิดเฉพาะโปรเจกต์แรก
 {error}. Every button that asks for a file does nothing.	{error} ปุ่มที่ต้องเลือกไฟล์จะใช้ไม่ได้ทั้งหมด
 {file} is larger than 1 MB	{file} ใหญ่กว่า 1 MB
+{file} is larger than {mb} MB	{file} มีขนาดเกิน {mb} MB
 {names} weren't attached: a message takes at most {n} pictures	ไม่ได้แนบ {names}: ข้อความหนึ่งแนบภาพได้ไม่เกิน {n} ภาพ
 {name} wasn't opened: a shortcut file is at most {limit} bytes.	ไม่ได้เปิด {name}: ไฟล์ทางลัดต้องไม่เกิน {limit} ไบต์
 {n} pictures weren't attached, such as {first}	ไม่ได้แนบภาพ {n} ภาพ เช่น {first}
@@ -6309,7 +6552,9 @@ Reading {name} a part at a time (it is larger than {mb} MB)…	กำลัง�
 opening it needs more than the web app's {mb} MB, as it isn't cloud-optimised (tiled, with overviews); open it in the desktop app	การเปิดไฟล์นี้ต้องใช้หน่วยความจำมากกว่า {mb} MB ที่เว็บแอปมี เพราะไฟล์ไม่ได้ปรับให้เหมาะกับคลาวด์ (แบ่งไทล์และมีภาพย่อ) ให้เปิดในแอปบนเครื่องแทน
 Opening layers…	กำลังเปิดชั้นข้อมูล…
 the file ends before its data does	ไฟล์จบก่อนข้อมูลจะครบ
+the file gave no points	ไฟล์ไม่มีจุด
 too many reads; open it in the desktop app	ต้องอ่านไฟล์หลายครั้งเกินไป ให้เปิดในแอปบนเครื่องแทน
+Too many separate row ranges. Calculate in smaller groups.	ช่วงแถวที่แยกกันมีมากเกินไป ให้คำนวณทีละกลุ่มที่เล็กลง
 ?project= opens a project or imports a map, so {list} links were left out	?project= เปิดโปรเจกต์หรือนำเข้าแผนที่ได้อย่างเดียว จึงข้ามลิงก์ {list} ไป
 The browser cannot verify this redirect's destination. Use the final service address.	เบราว์เซอร์ตรวจปลายทางของการเปลี่ยนเส้นทางนี้ไม่ได้ ให้ใช้ที่อยู่สุดท้ายของบริการแทน
 the browser could not schedule a timer	เบราว์เซอร์ตั้งเวลาไม่ได้
@@ -6330,6 +6575,7 @@ Request {current} of {count}	คำขอที่ {current} จาก {count}
 {count} requests waiting	คำขอรออยู่ {count} รายการ
 {c}° (in degrees only)	{c}° (เป็นองศาเท่านั้น)
 {file} isn't UTF-8 text	{file} ไม่ใช่ข้อความ UTF-8
+{file} names the transformation {t}: it is now the one chosen	{file} ระบุการแปลง {t}: ตอนนี้เลือกการแปลงนี้แล้ว
 {section} is part of the {name} extension, which is off; turn it on in Plugins › Extensions	{section} เป็นส่วนหนึ่งของส่วนขยาย {name} ที่ปิดอยู่ เปิดได้ที่ ปลั๊กอิน › ส่วนขยาย
 {tool} is still running: wait for it, or cancel it.	{tool} ยังทำงานอยู่ รอให้เสร็จ หรือยกเลิก
 {tool} was stopped: its project was closed while it ran.	หยุด {tool} แล้ว เพราะปิดโปรเจกต์ระหว่างที่ทำงานอยู่
@@ -6345,6 +6591,8 @@ Send the login over unencrypted http://	ส่งข้อมูลเข้า�
 The connection's address has no http:// or https:// origin a login can go to.	ที่อยู่ของการเชื่อมต่อนี้ไม่มีต้นทาง http:// หรือ https:// ที่ส่งข้อมูลเข้าสู่ระบบไปได้
 The token endpoint must be an https:// address at this connection's own origin, without user information, a query or a fragment.	ที่อยู่สำหรับขอโทเค็นต้องเป็น https:// ที่ต้นทางเดียวกับการเชื่อมต่อนี้ ไม่มีข้อมูลผู้ใช้ query หรือ fragment
 This connection uses unencrypted http://. Tick the confirmation before sending its password or key.	การเชื่อมต่อนี้ใช้ http:// ที่ไม่เข้ารหัส ติ๊กยืนยันก่อนส่งรหัสผ่านหรือคีย์
+This dataset is private. Organization admins may still have access.	ชุดข้อมูลนี้เป็นส่วนตัว แต่ผู้ดูแลองค์กรอาจยังเข้าถึงได้
+This dataset keeps its sharing settings.	ชุดข้อมูลนี้คงการตั้งค่าการแชร์เดิม
 {name} now reads {n} project sources; {reading} still being read and {failed} could not be read	{name} อ่านแหล่งข้อมูลโปรเจกต์แล้ว {n} แหล่ง ยังอ่านอยู่ {reading} และอ่านไม่ได้ {failed}
 {name} now reads {n} project sources; {reading} still being read	{name} อ่านแหล่งข้อมูลโปรเจกต์แล้ว {n} แหล่ง ยังอ่านอยู่ {reading}
 Forget the recently used coordinate systems, in every coordinate system box	ล้างรายการระบบพิกัดที่ใช้ล่าสุด ในทุกช่องเลือกระบบพิกัด
@@ -6419,7 +6667,10 @@ The graphics card reported an error, so the map may be drawn wrongly. Clicking G
 The graphics card reported an error, so the window may be drawn wrongly.	การ์ดจอแจ้งข้อผิดพลาด หน้าต่างอาจแสดงผิด
 from {host}	จาก {host}
 to	ถึง
+To GeoLens	ไปยัง GeoLens
+To GeoLens…	ไปยัง GeoLens…
 {n} more classes aren't listed: the list's limit doesn't change how they're drawn	ไม่ได้แสดงอีก {n} คลาสในรายการ ข้อจำกัดของรายการไม่มีผลกับการวาด
+{n} more not shown.	ไม่ได้แสดงอีก {n} รายการ
 {type} · {format}, read in place · a sample of {n} of the {matched} features in view matching the definition query (zoom in to see them all) · {renderer}	{type} · {format} อ่านจากไฟล์ต้นทางโดยตรง · ตัวอย่าง {n} จาก {matched} ฟีเจอร์ในมุมมองที่ตรงกับคิวรีกำหนดข้อมูล (ซูมเข้าเพื่อดูทั้งหมด) · {renderer}
 {pick}: click the map · Esc cancels	{pick}: คลิกบนแผนที่ · กด Esc เพื่อยกเลิก
 {pick}: drag a box on the map · Esc cancels	{pick}: ลากกรอบบนแผนที่ · กด Esc เพื่อยกเลิก
@@ -6471,6 +6722,7 @@ ordered field names	ชื่อฟิลด์ตามลำดับ
 All 1 row	ทั้งหมด 1 แถว
 All {n} rows	ทั้งหมด {n} แถว
 An earlier field has this name but for case, and edits by name reach that one: this column can't be changed here.	มีฟิลด์ก่อนหน้าชื่อเดียวกันต่างแค่ตัวพิมพ์เล็ก-ใหญ่ การแก้ไขตามชื่อจะไปถึงฟิลด์นั้น จึงแก้คอลัมน์นี้ที่นี่ไม่ได้
+An IIIF annotation names the layer's file: this layer has none	คำอธิบายประกอบ IIIF ต้องระบุชื่อไฟล์ของชั้นข้อมูล แต่ชั้นข้อมูลนี้ไม่มีไฟล์
 Convert to Date and Time	แปลงเป็นวันที่และเวลา
 Convert to Date	แปลงเป็นวันที่
 Maximum	ค่าสูงสุด
@@ -6484,13 +6736,11 @@ The {n} selected rows	{n} แถวที่เลือก
 more than {n}	มากกว่า {n}
 More unsaved changes will be offered next time RustGIS starts.	การเปลี่ยนแปลงที่ยังไม่ได้บันทึกชุดอื่นจะถูกเสนอให้อีกครั้งเมื่อเปิด ARutGIS ครั้งถัดไป
 none	ไม่มี
-{field} ({type}) · click to sort, right-click for columns	{field} ({type}) · คลิกเพื่อเรียง คลิกขวาเพื่อจัดคอลัมน์
 Checking rows: {done} of {total}	กำลังตรวจแถว: {done} จาก {total}
 Choose what the text means. Dates are never guessed.	เลือกว่าข้อความหมายถึงอะไร แอปจะไม่เดารูปแบบวันที่เอง
 Date format scan stopped	หยุดตรวจรูปแบบวันที่แล้ว
 First year of 100-year window	ปีแรกของช่วง 100 ปี
 Include two-digit years	รวมปีแบบสองหลัก
-No preset reads every non-empty value. Use an explicit format with edit.convertField, or correct the text first.	ไม่มีรูปแบบสำเร็จรูปที่อ่านค่าที่ไม่ว่างได้ครบทุกค่า ให้ระบุรูปแบบเองด้วย edit.convertField หรือแก้ข้อความก่อน
 A theme file must be a JSON object.	ไฟล์ธีมต้องเป็นออบเจกต์ JSON
 No settings folder to keep a theme in.	ไม่มีโฟลเดอร์การตั้งค่าให้เก็บธีม
 a theme file is at most {limit} KB	ไฟล์ธีมต้องไม่เกิน {limit} KB
@@ -6535,6 +6785,7 @@ The unused copies weren't removed: {error}	ไม่ได้ลบสำเน�
 Editing was turned on for this map.	เปิดการแก้ไขสำหรับแผนที่นี้แล้ว
 Move the map to where the point goes, then Move Point Here.	เลื่อนแผนที่ไปยังที่ที่จะวางจุด แล้วกด ย้ายจุดมาที่นี่
 Nothing was moved: only a single point moves here, not a multipoint's points.	ไม่ได้ย้ายอะไร: ที่นี่ย้ายได้เฉพาะจุดเดี่ยว ไม่ใช่จุดในกลุ่มจุด
+Nothing was published: the server warns	ไม่ได้เผยแพร่อะไร: เซิร์ฟเวอร์เตือน
 Put the cross on a vertex and pick it.	วางกากบาทบนจุดยอดแล้วเลือก
 Vertex {n} of {all} picked: move the map to where it goes, then Move Here. Add After puts a new vertex at the cross after it.	เลือกจุดยอดที่ {n} จาก {all} แล้ว: เลื่อนแผนที่ไปยังที่ที่จะวาง แล้วกด ย้ายมาที่นี่ ส่วน เพิ่มต่อจากนี้ จะเพิ่มจุดยอดใหม่ที่กากบาทต่อจากจุดนี้
 snapped to a line's end	สแนปที่ปลายเส้น
@@ -6548,6 +6799,7 @@ February	กุมภาพันธ์
 January	มกราคม
 July	กรกฎาคม
 June	มิถุนายน
+Jupyter notebook (.ipynb)	สมุดบันทึก Jupyter (.ipynb)
 March	มีนาคม
 May	พฤษภาคม
 November	พฤศจิกายน
@@ -6618,6 +6870,7 @@ The desktop interface is on. View › Touch Interface brings this one back.	เ�
 The device is low on memory: RustGIS dropped the map tiles and drawings it kept to draw faster. They are made or downloaded again when needed.	อุปกรณ์มีหน่วยความจำเหลือน้อย: ARutGIS จึงทิ้งไทล์แผนที่และภาพวาดที่เก็บไว้เพื่อให้วาดได้เร็วขึ้น ข้อมูลเหล่านี้จะถูกสร้างหรือดาวน์โหลดใหม่เมื่อจำเป็น
 The photo wasn't attached to the feature. It is kept at {paths}.	ไม่ได้แนบภาพกับฟีเจอร์ ภาพเก็บไว้ที่ {paths}
 The template {name} is no longer on this layer.	แม่แบบ {name} ไม่อยู่ในชั้นข้อมูลนี้แล้ว
+The test cleared the login from this form. Type it again to save it.	การทดสอบล้างข้อมูลเข้าสู่ระบบออกจากแบบฟอร์มนี้แล้ว ให้พิมพ์อีกครั้งเพื่อบันทึก
 The track is kept and still recorded: Stop tries to add it again.	เก็บเส้นทางไว้และยังบันทึกอยู่ กด หยุด เพื่อลองเพิ่มอีกครั้ง
 The {field} field added for it was taken away again.	นำฟิลด์ {field} ที่เพิ่มไว้ออกแล้ว
 This device's position isn't known yet.	ยังไม่ทราบตำแหน่งของอุปกรณ์นี้
@@ -6639,6 +6892,7 @@ a number	ตัวเลข
 Added a photos field to {layer}: it lists each feature's photos.	เพิ่มฟิลด์ภาพใน {layer} แล้ว ฟิลด์นี้เก็บรายการภาพของแต่ละฟีเจอร์
 Attached {n} photo(s) to the feature, in its {field} field.	แนบภาพ {n} ภาพกับฟีเจอร์ในฟิลด์ {field} แล้ว
 Nothing was added or attached: {layer}'s field {field} isn't a text field to list the photos in.	ไม่ได้เพิ่มหรือแนบอะไร: ฟิลด์ {field} ของ {layer} ไม่ใช่ฟิลด์ข้อความที่ใช้เก็บรายการภาพได้
+Nothing was added.	ไม่ได้เพิ่มอะไร
 The feature's {field} field lists the photo(s) already.	ฟิลด์ {field} ของฟีเจอร์มีภาพนี้อยู่แล้ว
 Added the track to {layer}: {notes}.	เพิ่มเส้นทางลงใน {layer} แล้ว: {notes}
 Averaging {n} positions: about {spread} m from their average (root mean square).	กำลังเฉลี่ย {n} ตำแหน่ง: ห่างจากค่าเฉลี่ยประมาณ {spread} m (รากที่สองของค่าเฉลี่ยกำลังสอง)
@@ -6646,9 +6900,11 @@ Averaging: waiting for the first position…	กำลังเฉลี่ย: 
 AVIF	AVIF
 Recording a track: {n} positions	กำลังบันทึกเส้นทาง: {n} ตำแหน่ง
 Recording a track: {n} positions, {m} min	กำลังบันทึกเส้นทาง: {n} ตำแหน่ง {m} นาที
+Recording skipped {n} Earth Engine renewals because the requested layers could not be identified uniquely.	การบันทึกข้ามการต่ออายุ Earth Engine {n} ครั้ง เพราะระบุชั้นข้อมูลที่ขอให้เหลือชั้นเดียวไม่ได้
 The track has breaks where this device's position was off: it is stored in {n} parts, not joined across them.	เส้นทางขาดเป็นช่วงตอนที่ปิดตำแหน่งของอุปกรณ์ จึงเก็บเป็น {n} ส่วน ไม่ได้ต่อเข้าด้วยกัน
 The track wasn't added: it has fewer than two positions.	ไม่ได้เพิ่มเส้นทาง: มีน้อยกว่าสองตำแหน่ง
 The track wasn't added: this device's position was off between each of its positions, so no part of it has two.	ไม่ได้เพิ่มเส้นทาง: ตำแหน่งของอุปกรณ์ปิดอยู่ระหว่างทุกตำแหน่ง จึงไม่มีส่วนไหนมีสองตำแหน่ง
+The transformation {t} that {file} names isn't taken: the table keeps its own	ไม่ได้ใช้การแปลง {t} ที่ระบุใน {file}: ตารางคงการแปลงเดิมไว้
 Track paused: this device's position is off.	หยุดบันทึกเส้นทางชั่วคราว: ตำแหน่งของอุปกรณ์ปิดอยู่
 Track {start}	เส้นทาง {start}
 Tracks	เส้นทาง
@@ -6692,6 +6948,7 @@ Another layer has a listed layer's name: rename one of them	ชั้นข้�
 ArcGIS Pro connection file	ไฟล์การเชื่อมต่อของ ArcGIS Pro
 As listed	ตามลำดับที่ระบุ
 Ask OpenRouter to exclude endpoints that collect request data. Turning this off permits more endpoints, subject to your OpenRouter account settings.	ขอให้ OpenRouter ไม่ใช้ปลายทางที่เก็บข้อมูลคำขอ ปิดตัวเลือกนี้จะยอมให้ใช้ปลายทางได้มากขึ้น ตามการตั้งค่าบัญชี OpenRouter ของคุณ
+Ask Where to Unpack Packages	ถามว่าจะแตกแพ็กเกจไว้ที่ใด
 Assets	รายการ
 At most {count} messages wait for the assistant: this one isn't sent.	ข้อความที่รอผู้ช่วยมีได้ไม่เกิน {count} ข้อความ: ข้อความนี้จึงไม่ถูกส่ง
 At the default address: {description}	ที่ที่อยู่เริ่มต้น: {description}
@@ -6704,6 +6961,7 @@ Check DEM	ตรวจ DEM
 Choose a PostGIS layer	เลือกชั้นข้อมูล PostGIS
 Choose an image, or the grid without an image (Web Mercator grid metres, or the layer's own grid), before drawing.	เลือกภาพ หรือกริดโดยไม่มีภาพ (เมตรกริด Web Mercator หรือกริดของชั้นข้อมูลเอง) ก่อนวาด
 Clearance	ระยะเว้น
+Cleared by the test: type it again to save it	ถูกล้างเมื่อทดสอบ พิมพ์อีกครั้งเพื่อบันทึก
 Clip a raster to polygons or the view, or resample it.	ตัดราสเตอร์ตามรูปหลายเหลี่ยมหรือมุมมอง หรือสุ่มค่าใหม่
 Conflicts	ความขัดแย้ง
 Conflicts: {area}	ความขัดแย้ง: {area}
@@ -6737,6 +6995,7 @@ Degrees as decimals or degrees, minutes and seconds; or a UTM or MGRS reference,
 Deleted in the field after a change in the map	ถูกลบในภาคสนามหลังจากมีการแก้ไขในแผนที่
 Deleted in the field, kept for a change in the map	ถูกลบในภาคสนาม เก็บไว้เพราะมีการแก้ไขในแผนที่
 Detail (Alpha)	รายละเอียด (Alpha)
+Detailed instructions	คำแนะนำโดยละเอียด
 Dismiss	ปิด
 Dismiss All	ปิดทั้งหมด
 Dismiss Conflicts	ปิดความขัดแย้ง
@@ -6786,6 +7045,7 @@ Group as	จัดกลุ่มเป็น
 Group Classes	จัดกลุ่มคลาส
 High Percentile	เปอร์เซ็นไทล์บน
 Highest Elevation	ความสูงสูงสุด
+Highlight tone	โทนส่วนสว่าง
 How close two labels of one text may be before the one placed later is left out.	ป้ายชื่อของข้อความเดียวกันสองป้ายอยู่ใกล้กันได้แค่ไหน ก่อนที่ป้ายที่วางทีหลังจะถูกตัดออก
 How many cells around each cell its height is compared with, from 1 to 32	จำนวนเซลล์รอบแต่ละเซลล์ที่ใช้เทียบความสูง ตั้งแต่ 1 ถึง 32
 How soft the edges of the cast shadows are: half the sun's apparent size, from 0.5° (crisp) to 15°	ขอบเงาที่ทอดลงนุ่มเพียงใด: ครึ่งหนึ่งของขนาดปรากฏของดวงอาทิตย์ ตั้งแต่ 0.5° (คม) ถึง 15°
@@ -6822,6 +7082,7 @@ Links	ลิงก์
 Ln {line}, Col {col}	บรรทัด {line}, คอลัมน์ {col}
 Ln {line}, Col {col} ({n} selected)	บรรทัด {line}, คอลัมน์ {col} (เลือก {n})
 Look at the versions that lost when an offline area's edits came back.	ดูฉบับที่ถูกแทนที่เมื่อการแก้ไขของพื้นที่ออฟไลน์กลับมา
+Look for values that aren't dates or are written differently from the rest.	หาค่าที่ไม่ใช่วันที่หรือเขียนต่างจากค่าอื่น
 Low ground, by its height on the stretch, lit with less contrast and hazed, so the high ground stands out, from 0 (none) to 1	พื้นที่ต่ำตามความสูงในช่วงที่แสดง ให้แสงคอนทราสต์น้อยลงและเป็นหมอก เพื่อให้พื้นที่สูงเด่นขึ้น ตั้งแต่ 0 (ไม่มี) ถึง 1
 Low Percentile	เปอร์เซ็นไทล์ล่าง
 Lowest Elevation	ความสูงต่ำสุด
@@ -6845,6 +7106,7 @@ No conflicts are kept for the offline area '{area}'.	ไม่มีความ
 no element is selected	ไม่ได้เลือกองค์ประกอบใด
 No favourite matches.	ไม่มีรายการโปรดที่ตรงกัน
 No favourites yet. Star a system to keep it here.	ยังไม่มีรายการโปรด กดดาวที่ระบบพิกัดเพื่อเก็บไว้ที่นี่
+No feature flagged in the latest check	ไม่พบฟีเจอร์ที่ต้องตรวจสอบในการตรวจล่าสุด
 No place at this position: {reason}	ไม่พบสถานที่ที่ตำแหน่งนี้: {reason}
 No results	ไม่มีผลลัพธ์
 no shape	ไม่มีรูปร่าง
@@ -6885,11 +7147,14 @@ See the diagnostics a bug report needs, then copy them or open a bug report on G
 Select the feature in the map and zoom to it.	เลือกฟีเจอร์ในแผนที่และซูมไปที่ฟีเจอร์นั้น
 Server or server\\instance	เซิร์ฟเวอร์ หรือ เซิร์ฟเวอร์\\อินสแตนซ์
 Shadow softness	ความนุ่มของเงา
+Shadow tone	โทนเงา
 Show it outside the range	แสดงเมื่ออยู่นอกช่วง
 Show the layer only inside another layer's polygons, or where a raster's values are in a range.	แสดงชั้นข้อมูลเฉพาะภายในรูปหลายเหลี่ยมของอีกชั้นหนึ่ง หรือที่ค่าของราสเตอร์อยู่ในช่วง
 Showing the first {shown} of {total} bytes; Copy takes all of it	แสดง {shown} ไบต์แรกจาก {total} ไบต์ การคัดลอกจะเอาทั้งหมด
 something assumed	มีการสันนิษฐานบางอย่าง
 Sorted by name, or by number when the values are numbers	เรียงตามชื่อ หรือตามตัวเลขเมื่อค่าเป็นตัวเลข
+Sorting the table	การเรียงลำดับตาราง
+Sorting the table…	กำลังเรียงลำดับตาราง…
 Spike Height	ความสูงของยอดแหลม
 Step Height	ความสูงของขั้น
 Step Ratio	อัตราส่วนขั้น
@@ -6929,26 +7194,35 @@ The formula was not forgotten: {why}	ไม่ได้ลืมสูตร: {w
 the geodatabase catalog couldn't be read: {why}	อ่านแคตตาล็อกของฐานข้อมูลภูมิศาสตร์ไม่ได้: {why}
 the GeoLibre runner returned no tool list	ตัวเรียกใช้ GeoLibre ไม่ได้ส่งรายการเครื่องมือกลับมา
 the geoprocessing environment	สภาพแวดล้อมการประมวลผลเชิงพื้นที่
+The graphics card ran out of memory for the tilted map's 3D layers, so they are now placed without it (CPU), which is slower, until GPU rendering is turned off and on again.	หน่วยความจำการ์ดจอไม่พอสำหรับชั้นข้อมูล 3 มิติของแผนที่เอียง ตอนนี้จึงวาดโดยไม่ใช้การ์ดจอ (ใช้ CPU) ซึ่งช้ากว่า จนกว่าจะปิดแล้วเปิดการวาดด้วย GPU อีกครั้ง
+The graphics card ran out of memory for the tilted map's 3D layers, so they are now placed without it (CPU), which is slower, until GPU rendering is turned on again.	หน่วยความจำการ์ดจอไม่พอสำหรับชั้นข้อมูล 3 มิติของแผนที่เอียง ตอนนี้จึงวาดโดยไม่ใช้การ์ดจอ (ใช้ CPU) ซึ่งช้ากว่า จนกว่าจะเปิดการวาดด้วย GPU อีกครั้ง
+The graphics card ran out of memory for the tilted map's 3D layers, so they are now placed without it (CPU), which is slower, until the app is restarted.	หน่วยความจำการ์ดจอไม่พอสำหรับชั้นข้อมูล 3 มิติของแผนที่เอียง ตอนนี้จึงวาดโดยไม่ใช้การ์ดจอ (ใช้ CPU) ซึ่งช้ากว่า จนกว่าจะเริ่มแอปใหม่
 the item's id or collection is too long to check against its document	รหัสหรือคอลเลกชันของรายการยาวเกินกว่าจะตรวจกับเอกสารของมันได้
 The item's own document was not read: {e}. This is what RustGIS read of it instead: the first 100 plain properties, long text cut.	ไม่ได้อ่านเอกสารของรายการเอง: {e} นี่คือสิ่งที่ ARutGIS อ่านได้แทน: คุณสมบัติธรรมดา 100 รายการแรก ข้อความยาวถูกตัด
 The label goes where it fits best inside the polygon; if that is taken, where it goes without this.	ป้ายชื่อจะไปอยู่ตำแหน่งที่เหมาะที่สุดภายในรูปหลายเหลี่ยม ถ้าตำแหน่งนั้นถูกใช้แล้ว จะไปอยู่ตำแหน่งที่ได้หากไม่มีตัวเลือกนี้
 The map from side to side of the page; a kicker and title over it, the footer under a thin rule.	แผนที่เต็มความกว้างหน้า มีคำนำหัวเรื่องและชื่อเรื่องอยู่ด้านบน ส่วนท้ายอยู่ใต้เส้นบาง
 The map's system ({system})	ระบบของแผนที่ ({system})
 The message is in the message box, above what was being written: send it from there.	ข้อความอยู่ในช่องข้อความ เหนือสิ่งที่กำลังเขียนอยู่: ส่งจากตรงนั้น
+The message waits in the message box: set up an AI, then send it from there.	ข้อความรออยู่ในช่องข้อความ ให้ตั้งค่า AI แล้วส่งจากช่องนั้น
 The messages waiting for the assistant are at most {size} KiB together: this one isn't sent.	ข้อความที่รอผู้ช่วยรวมกันได้ไม่เกิน {size} KiB: ข้อความนี้จึงไม่ถูกส่ง
 The paste would make the script larger than 1 MB: nothing was pasted	การวางจะทำให้สคริปต์ใหญ่เกิน 1 MB: จึงไม่ได้วาง
 the preview	ตัวอย่าง
 the project has no standalone tables	โปรเจกต์ไม่มีตารางเดี่ยว
+The project is saved in your home folder or above it, so agents ask, as at Ask.	โปรเจกต์บันทึกอยู่ในโฟลเดอร์หลักของคุณหรือสูงกว่านั้น เอเจนต์จึงถามก่อน เหมือนตอนตั้งเป็น ถาม
 The project keeps where the file is. Read in place, a view at a time: to edit it or define its projection, Load All Features first.	โปรเจกต์เก็บตำแหน่งของไฟล์ อ่านจากที่เดิมทีละมุมมอง หากต้องการแก้ไขหรือกำหนดเส้นโครงแผนที่ ให้โหลดฟีเจอร์ทั้งหมดก่อน
 The project or map changed. Choose an image again, or the grid without an image (Web Mercator grid metres, or the layer's own grid), before drawing.	โปรเจกต์หรือแผนที่เปลี่ยนไป เลือกภาพอีกครั้ง หรือเลือกกริดโดยไม่มีภาพ (เมตรของกริด Web Mercator หรือกริดของชั้นข้อมูลเอง) ก่อนวาด
 The Replace field takes {max} characters: {n} left out	ช่องแทนที่รับได้ {max} อักขระ: ตัดออก {n} อักขระ
+The replacement changes the dataset's columns: accept it on the dataset's page. Who can see it is unchanged.	ข้อมูลใหม่ทำให้คอลัมน์ของชุดข้อมูลเปลี่ยนไป ให้ยอมรับในหน้าของชุดข้อมูล ส่วนผู้ที่เห็นข้อมูลได้ยังเหมือนเดิม
 The room this class's labels keep free of other labels.	ระยะที่ป้ายชื่อของคลาสนี้กันไม่ให้ป้ายชื่ออื่นเข้ามา
 The selected layer is read in place. Points will go into a new layer instead.	ชั้นข้อมูลที่เลือกอ่านจากที่เดิม จุดจะถูกใส่ในชั้นข้อมูลใหม่แทน
 The selected PostGIS layer is no longer available; choose a layer	ชั้นข้อมูล PostGIS ที่เลือกไม่มีอยู่แล้ว เลือกชั้นข้อมูลใหม่
 The service import was cancelled because the map or project in view changed.	การนำเข้าบริการถูกยกเลิกเพราะแผนที่หรือโปรเจกต์ที่แสดงอยู่เปลี่ยนไป
 The system refused a thread to do this on ({error}); try again	ระบบไม่ให้เธรดสำหรับงานนี้ ({error}) ลองอีกครั้ง
 the system refused a thread to read them on ({error})	ระบบไม่ให้เธรดสำหรับอ่านข้อมูลเหล่านี้ ({error})
+The table already holds points. Replace them with the file's, or add the file's after them.	ตารางมีจุดอยู่แล้ว จะแทนที่ด้วยจุดจากไฟล์ หรือเพิ่มจุดจากไฟล์ต่อท้าย
 the table Export Table was opened on is gone	ตารางที่เปิดคำสั่งส่งออกตารางไว้ไม่มีอยู่แล้ว
+The table would hold more than {max} points, so nothing was added	ตารางจะมีมากกว่า {max} จุด จึงไม่ได้เพิ่มอะไร
+The table's last edit is still being made: calculate once it has finished.	การแก้ไขล่าสุดของตารางยังไม่เสร็จ ให้คำนวณเมื่อแก้ไขเสร็จแล้ว
 The trend	แนวโน้ม
 The value of 1 feature isn't listed: longer than {max} characters, with a line break or other control character, or too large	ไม่ได้แสดงค่าของ 1 ฟีเจอร์: ยาวเกิน {max} อักขระ มีการขึ้นบรรทัดหรืออักขระควบคุมอื่น หรือใหญ่เกินไป
 The values of {n} features aren't listed: longer than {max} characters, with a line break or other control character, or too large	ไม่ได้แสดงค่าของ {n} ฟีเจอร์: ยาวเกิน {max} อักขระ มีการขึ้นบรรทัดหรืออักขระควบคุมอื่น หรือใหญ่เกินไป
@@ -6989,6 +7263,7 @@ Undo to before this	เลิกทำกลับไปก่อนหน้า
 Until you choose, each table follows its own size: large ones are linked, small ones copied.	จนกว่าคุณจะเลือก แต่ละตารางจะเป็นไปตามขนาดของมัน: ตารางใหญ่จะเชื่อมโยง ตารางเล็กจะคัดลอก
 Use the form instead	ใช้แบบฟอร์มแทน
 Vertical alignment	การจัดแนวตั้ง
+Vertices	จุดยอด
 Wait for the request under way to finish, then add the asset	รอให้คำขอที่กำลังทำเสร็จก่อน แล้วจึงเพิ่มรายการ
 Weight	น้ำหนัก
 Weight Statistics	สถิติถ่วงน้ำหนัก
@@ -7006,7 +7281,9 @@ Write the mosaic to a GeoTIFF too	เขียนภาพโมเสกเป�
 Write the number of points on each cluster.	เขียนจำนวนจุดบนแต่ละกลุ่ม
 Writes the texture of an elevation model (Leland Brown's texture shading, a fractional Laplacian): ridges light and valleys dark at every scale, with no light direction, stretched to 0–1.	เขียนพื้นผิวของแบบจำลองความสูง (Texture Shading ของ Leland Brown, Laplacian แบบเศษส่วน): สันเขาสว่างและหุบเขามืดในทุกมาตราส่วน โดยไม่มีทิศทางแสง ยืดค่าเป็น 0–1
 X / Longitude	X / ลองจิจูด
+X classes	ชั้นของแกน X
 Y / Latitude	Y / ละติจูด
+Y classes	ชั้นของแกน Y
 RustGIS has no window to type in yet.	ARutGIS ยังไม่มีหน้าต่างให้พิมพ์
 the file can't be written to	เขียนไฟล์ไม่ได้
 the system didn't let it be written	ระบบไม่ยอมให้เขียน
@@ -7071,6 +7348,7 @@ Not added: the clause wouldn't read with it there. Put the cursor where a value 
 Not added: the quote at the cursor is never closed, so the rest of the clause is in it. Close it first	ไม่ได้เพิ่ม: เครื่องหมายคำพูดที่เคอร์เซอร์ไม่ได้ปิด ส่วนที่เหลือของเงื่อนไขจึงอยู่ในนั้น ปิดก่อน
 Not added: {field} is already a value here. Type an operator after it, or put the cursor after one	ไม่ได้เพิ่ม: {field} เป็นค่าตรงนี้อยู่แล้ว พิมพ์ตัวดำเนินการหลังค่านั้น หรือวางเคอร์เซอร์หลังตัวดำเนินการ
 not an anchor	ไม่ใช่จุดยึด
+Not analyzed	ยังไม่ได้วิเคราะห์
 Values ▾	ค่า ▾
 {field} has no values to list	{field} ไม่มีค่าให้แสดง
 {value} has a % or _, which matches more than itself after LIKE: use = for it	{value} มี % หรือ _ ซึ่งหลัง LIKE จะตรงกับค่าอื่นด้วย: ใช้ = แทน
@@ -7119,6 +7397,7 @@ Show this field in the table	แสดงฟิลด์นี้ในตาร
 The field names over the rows	ชื่อฟิลด์เหนือแถว
 {what} failed unexpectedly, a bug in RustGIS (incident {id}). The details are in Messages; please include them in a bug report	{what} ล้มเหลวโดยไม่คาดคิด เป็นข้อบกพร่องของ ARutGIS (เหตุการณ์ {id}) รายละเอียดอยู่ในข้อความ โปรดแนบไปกับรายงานข้อบกพร่อง
 {agent}: the system refused a thread to talk to it on ({error})	{agent}: ระบบไม่ให้เธรดสำหรับติดต่อ ({error})
+{alias}: field {field} ({type}) · click to sort, Shift-click to add to the sort, right-click for columns	{alias}: ฟิลด์ {field} ({type}) · คลิกเพื่อเรียงลำดับ Shift-คลิกเพื่อเพิ่มลงในการเรียง คลิกขวาเพื่อจัดการคอลัมน์
 Approximate · click centre or drag	โดยประมาณ · คลิกจุดศูนย์กลางหรือลาก
 Radius must be at most 5,000 km (approximate).	รัศมีต้องไม่เกิน 5,000 กม. (โดยประมาณ)
 Scroll the map tabs left	เลื่อนแท็บแผนที่ไปทางซ้าย
@@ -7204,6 +7483,7 @@ There is no legend to list them in.	ไม่มีคำอธิบายส�
 There is no legend to split.	ไม่มีคำอธิบายสัญลักษณ์ให้แบ่ง
 There is no legend to title.	ไม่มีคำอธิบายสัญลักษณ์ให้ใส่ชื่อเรื่อง
 Veil the map outside the extent if the legend needs room	ทำให้แผนที่นอกขอบเขตจางลง หากคำอธิบายสัญลักษณ์ต้องการที่
+Version	เวอร์ชัน
 A map on the globe takes no coordinates: pick another map extent.	แผนที่บนลูกโลกไม่รับพิกัด: เลือกขอบเขตแผนที่อื่น
 An area typed as easting and northing in the map's coordinate system.	พื้นที่ที่พิมพ์เป็นค่าตะวันออกและค่าเหนือในระบบพิกัดของแผนที่
 An area typed as longitude and latitude (WGS 84), in decimal degrees.	พื้นที่ที่พิมพ์เป็นลองจิจูดและละติจูด (WGS 84) เป็นองศาทศนิยม
@@ -7233,6 +7513,9 @@ A figure is the map edge to edge: its title, texts and style go in its caption.	
 A file from the host page has no usable name, so it was left out	ไฟล์จากหน้าโฮสต์ไม่มีชื่อที่ใช้ได้ จึงถูกข้ามไป
 Accent	สีเน้น
 Accept	ยอมรับ
+Accept and Publish	ยอมรับและเผยแพร่
+Accept and Publish goes ahead despite {codes}, this time only.	ยอมรับและเผยแพร่ จะดำเนินการต่อแม้มี {codes} เฉพาะครั้งนี้เท่านั้น
+Accept and Publish goes ahead despite {codes}, this time only. That includes the warnings not shown here.	ยอมรับและเผยแพร่ จะดำเนินการต่อแม้มี {codes} เฉพาะครั้งนี้เท่านั้น รวมถึงคำเตือนที่ไม่ได้แสดงที่นี่ด้วย
 Each field takes at most {limit} characters.	แต่ละช่องรับได้ไม่เกิน {limit} อักขระ
 Elements	องค์ประกอบ
 Insert Statistic	แทรกตัวเลขสถิติ
@@ -7289,10 +7572,12 @@ Page color	สีหน้ากระดาษ
 1 more is not shown: see JSON	ไม่ได้แสดงอีก 1 รายการ: ดู JSON
 1 number has more digits than are kept and is shown rounded.	ตัวเลข 1 ค่ามีหลักมากกว่าที่เก็บได้ จึงแสดงแบบปัดเศษ
 1 system	1 ระบบ
+1 whole layer	ทั้งชั้นข้อมูล 1 ชั้น
 Showing {n} items (1 catalog link was refused)	แสดง {n} รายการ (ลิงก์แคตตาล็อก 1 ลิงก์ถูกปฏิเสธ)
 Showing {n} items (1 catalog link was skipped)	แสดง {n} รายการ (ข้ามลิงก์แคตตาล็อก 1 ลิงก์)
 {n} more are not shown: see JSON	ไม่ได้แสดงอีก {n} รายการ: ดู JSON
 {n} numbers have more digits than are kept and are shown rounded.	ตัวเลข {n} ค่ามีหลักมากกว่าที่เก็บได้ จึงแสดงแบบปัดเศษ
+{n} of 1 row shown	แสดง {n} จาก 1 แถว
 {url} was not read: {e}. This is what RustGIS read of the item instead: the first 100 plain properties, long text cut.	ไม่ได้อ่าน {url}: {e} นี่คือสิ่งที่ ARutGIS อ่านได้จากรายการนี้แทน: คุณสมบัติธรรมดา 100 รายการแรก ข้อความยาวถูกตัด
 A standalone table has no features on the map.	ตารางเดี่ยวไม่มีฟีเจอร์บนแผนที่
 A standalone table has no selection.	ตารางเดี่ยวไม่มีการเลือก
@@ -7305,6 +7590,9 @@ None of these rows has a shape to zoom to.	ไม่มีแถวใดมี�
 Remove This Row from Selection	นำแถวนี้ออกจากการเลือก
 Remove from Selection	นำออกจากการเลือก
 This layer is read in place from its file. Use Load All Features in the Layers pane to edit it.	ชั้นข้อมูลนี้อ่านจากไฟล์ที่เดิม ใช้ โหลดฟีเจอร์ทั้งหมด ในแผงชั้นข้อมูลเพื่อแก้ไข
+This layer was last published to its dataset from {project}, so nothing was sent.	ชั้นข้อมูลนี้เผยแพร่ลงชุดข้อมูลครั้งล่าสุดจาก {project} จึงไม่ได้ส่งอะไร
+This layer was last published to its dataset from {project}. Update that dataset from this project?	ชั้นข้อมูลนี้เผยแพร่ลงชุดข้อมูลครั้งล่าสุดจาก {project} จะอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้หรือไม่?
+This layer was read from this GeoLens server, so it is already there: nothing is uploaded.	ชั้นข้อมูลนี้อ่านมาจากเซิร์ฟเวอร์ GeoLens นี้ จึงมีอยู่ที่นั่นแล้ว: ไม่ได้อัปโหลดอะไร
 This row has no shape to zoom to.	แถวนี้ไม่มีรูปร่างให้ซูมไป
 This row isn't selected.	แถวนี้ไม่ได้ถูกเลือก
 Zoom To {n} Rows	ซูมไปที่ {n} แถว
@@ -7332,6 +7620,7 @@ Ran the tool {tool}	เรียกใช้เครื่องมือ {tool
 Read about a tool	อ่านเกี่ยวกับเครื่องมือ
 Read features	อ่านฟีเจอร์
 Read the user guide	อ่านคู่มือผู้ใช้
+Read where a date-time has to be one moment: beside date-times that have a zone, on the time slider and when saved to PostGIS. The values stay as written.	ใช้เมื่อวันเวลาต้องเป็นชั่วขณะเดียวแน่นอน ได้แก่ เมื่ออยู่คู่กับวันเวลาที่มีเขตเวลา บนแถบเลื่อนเวลา และเมื่อบันทึกลง PostGIS โดยค่ายังคงเดิมตามที่เขียนไว้
 Reading the Assistant's settings…	กำลังอ่านการตั้งค่าของผู้ช่วย…
 Remember the key on this device	จำคีย์ไว้บนอุปกรณ์นี้
 Show the Assistant	แสดงผู้ช่วย
@@ -7346,6 +7635,7 @@ What was typed wasn't kept: another field was opened while it was typed.	ไม�
 What was typed wasn't kept: the AI Assistant was turned off while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: ผู้ช่วย AI ถูกปิดขณะพิมพ์
 What was typed wasn't kept: the Assistant's provider changed while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: ผู้ให้บริการของผู้ช่วยเปลี่ยนขณะพิมพ์
 What was typed wasn't kept: the message was sent while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์: ข้อความถูกส่งขณะพิมพ์
+What would be published	สิ่งที่จะเผยแพร่
 Working…	กำลังทำ…
 Writing its reply…	กำลังเขียนคำตอบ…
 paste the provider's key here	วางคีย์ของผู้ให้บริการที่นี่
@@ -7356,6 +7646,8 @@ the provider's address	ที่อยู่ของผู้ให้บริ
 out of memory	หน่วยความจำไม่พอ
 ModelBuilder: {name}	ModelBuilder: {name}
 Set Up the Assistant	ตั้งค่าผู้ช่วย
+Set up your agent	ตั้งค่าเอเจนต์ของคุณ
+Set Values To Null	ตั้งค่าเป็นค่าว่าง (null)
 What was typed for {field} wasn't kept: Capture no longer adds to its layer, or the layer no longer has the field.	ไม่ได้เก็บสิ่งที่พิมพ์ให้ {field}: การเก็บข้อมูลไม่ได้เพิ่มลงชั้นข้อมูลแล้ว หรือชั้นข้อมูลไม่มีฟิลด์นั้นแล้ว
 What was typed for {field} wasn't kept: the field was opened again while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์สำหรับ {field}: ช่องนี้ถูกเปิดอีกครั้งขณะที่กำลังพิมพ์
 Layers sets the text the legend shows; here a layer's name or a class's label takes a type of its own. Symbology changes the symbols.	ส่วนชั้นข้อมูลกำหนดข้อความที่คำอธิบายสัญลักษณ์แสดง ส่วนนี้ให้ชื่อชั้นข้อมูลหรือป้ายของคลาสมีแบบตัวอักษรของตัวเอง กดปุ่มสัญลักษณ์เพื่อเปลี่ยนสัญลักษณ์
@@ -7392,6 +7684,7 @@ The agent session closed after being idle. Send a message to start a new session
 The agent's requests that offer a one-time approval are allowed automatically.	คำขอของเอเจนต์ที่ให้อนุมัติครั้งเดียวจะได้รับอนุญาตโดยอัตโนมัติ
 Using	ใช้
 Who answers	ผู้ตอบ
+Who can see it is unchanged.	ผู้ที่เห็นข้อมูลได้ยังเหมือนเดิม
 rustgis-cli isn't beside RustGIS or where the macOS installs put it	ไม่พบ rustgis-cli ข้าง ARutGIS หรือในตำแหน่งที่ตัวติดตั้งบน macOS วางไว้
 rustgis-cli isn't beside RustGIS	ไม่พบ rustgis-cli ข้าง ARutGIS
 Attach	ติดกลับ
@@ -7417,17 +7710,20 @@ Selecting an image defaults circles and rotated boxes to its pixel grid.	กา�
 Space, middle-drag or right-drag pans; releasing Space returns to the active drawing tool. Map rotation and tilt gestures are disabled while annotating. Undo/Redo use the existing commands.	Space ลากด้วยปุ่มกลาง หรือลากด้วยปุ่มขวาเพื่อเลื่อนแผนที่ ปล่อย Space เพื่อกลับไปยังเครื่องมือวาดที่ใช้อยู่ ระหว่างใส่คำอธิบายจะหมุนหรือเอียงแผนที่ไม่ได้ เลิกทำ/ทำซ้ำใช้คำสั่งเดิม
 The map is tilted. Circle and box editing requires zero pitch.	แผนที่เอียงอยู่ การแก้ไขวงกลมและกล่องต้องใช้มุมเอียงเป็นศูนย์
 This is an ordinary polygon. To edit it as an exact shape, right-click it and choose Convert to Shape…; otherwise use Edit Vertices.	นี่เป็นรูปหลายเหลี่ยมธรรมดา หากต้องการแก้ไขเป็นรูปทรงที่แม่นยำ ให้คลิกขวาแล้วเลือก แปลงเป็นรูปทรง… หรือใช้ แก้ไขจุดยอด
+This is now off, also for next time.	ตอนนี้ปิดแล้ว และจะปิดในครั้งต่อไปด้วย
 A field named class already exists. Choose a text field, or rename the existing field in Data.	มีฟิลด์ชื่อ class อยู่แล้ว เลือกฟิลด์ข้อความ หรือเปลี่ยนชื่อฟิลด์เดิมในแท็บข้อมูล
 Active class	คลาสที่ใช้อยู่
 Assign to selected annotation	กำหนดให้คำอธิบายประกอบที่เลือก
 Change class	เปลี่ยนคลาส
 Choose a class field first.	เลือกฟิลด์คลาสก่อน
+Choose a connection	เลือกการเชื่อมต่อ
 Choose a non-empty class name, or null for no class default.	เลือกชื่อคลาสที่ไม่ว่าง หรือ null เพื่อไม่ใช้คลาสเริ่มต้น
 Choose a non-empty class name.	เลือกชื่อคลาสที่ไม่ว่าง
 Choose a point or polygon layer that is visible at this scale.	เลือกชั้นข้อมูลจุดหรือรูปหลายเหลี่ยมที่แสดงที่มาตราส่วนนี้
 Choose a text class field in Annotate first.	เลือกฟิลด์คลาสที่เป็นข้อความในใส่คำอธิบายก่อน
 Choose a text field, or create class, to label new shapes.	เลือกฟิลด์ข้อความ หรือสร้าง class เพื่อใช้กำกับรูปทรงใหม่
 Choose an active class first.	เลือกคลาสที่ใช้อยู่ก่อน
+Choose an AI	เลือก AI
 Choose an existing text field for classes.	เลือกฟิลด์ข้อความที่มีอยู่สำหรับคลาส
 Class colours…	สีของคลาส…
 Class field creation is already running.	กำลังสร้างฟิลด์คลาสอยู่แล้ว
@@ -7448,6 +7744,7 @@ Selected class: {value}	คลาสที่เลือก: {value}
 Showing the first 64 styled classes and recent choices. Enter another class below.	แสดง 64 คลาสแรกที่มีสไตล์และตัวเลือกล่าสุด ป้อนคลาสอื่นด้านล่าง
 Showing the first 64 styled classes and recent choices.	แสดง 64 คลาสแรกที่มีสไตล์และตัวเลือกล่าสุด
 The annotation target changed. Start drawing again.	ชั้นข้อมูลเป้าหมายของคำอธิบายประกอบเปลี่ยนไป เริ่มวาดใหม่
+The answer has no {what}	คำตอบไม่มี {what}
 The class field is missing or is no longer text. Choose another class field.	ไม่มีฟิลด์คลาส หรือฟิลด์นั้นไม่ใช่ข้อความแล้ว เลือกฟิลด์คลาสอื่น
 The existing class field is not text. Add a text field in Data, or rename the existing field first.	ฟิลด์คลาสที่มีอยู่ไม่ใช่ข้อความ เพิ่มฟิลด์ข้อความในแท็บข้อมูล หรือเปลี่ยนชื่อฟิลด์เดิมก่อน
 The selected annotation is no longer available.	คำอธิบายประกอบที่เลือกไม่มีอยู่แล้ว
@@ -7459,6 +7756,7 @@ Secret values are hidden here, but the request runs with them.	ค่าลั�
 A pending action from this reply can change the project later. Use Undo History.	การทำงานที่ค้างอยู่จากคำตอบนี้อาจเปลี่ยนโปรเจกต์ภายหลัง ใช้ประวัติการเลิกทำ
 Adding data from files in the saved project's folder, and exporting maps, layers and tables to new files there, run without asking. It still asks before overwriting a file, using files elsewhere or hidden ones, the internet, SQL, scripts and plugins. The assistant is told the folder's path. This choice is remembered.	การเพิ่มข้อมูลจากไฟล์ในโฟลเดอร์ของโปรเจกต์ที่บันทึกไว้ และการส่งออกแผนที่ ชั้นข้อมูล และตารางเป็นไฟล์ใหม่ในโฟลเดอร์นั้น ทำได้โดยไม่ต้องถาม แต่ยังถามก่อนเขียนทับไฟล์ ใช้ไฟล์ที่อื่นหรือไฟล์ที่ซ่อนไว้ อินเทอร์เน็ต SQL สคริปต์ และปลั๊กอิน ผู้ช่วยจะได้รับแจ้งพาธของโฟลเดอร์ และจะจำตัวเลือกนี้ไว้
 Any files this reply touched stay where they are.	ไฟล์ที่คำตอบนี้แตะต้องยังอยู่ที่เดิม
+Any vertex	จุดยอดใดก็ได้
 Asks before opening or writing files until the project is saved.	ถามก่อนเปิดหรือเขียนไฟล์ จนกว่าจะบันทึกโปรเจกต์
 Continue or stop the Assistant first.	ให้ผู้ช่วยทำต่อหรือหยุดก่อน
 Full access, for this session	สิทธิ์เข้าถึงเต็มที่ สำหรับเซสชันนี้
@@ -7474,6 +7772,7 @@ The AI Assistant's full access ended.	สิทธิ์เข้าถึงเ
 The assistant can use files, the internet, scripts and installed plugins without asking. It still asks about protected or unidentified file paths, SQL queries, plugin installs, connections, sign-ins, saved credentials, app settings and replacing the project. It lasts until RustGIS closes.	ผู้ช่วยใช้ไฟล์ อินเทอร์เน็ต สคริปต์ และปลั๊กอินที่ติดตั้งไว้ได้โดยไม่ต้องถาม แต่ยังถามเรื่องพาธไฟล์ที่ได้รับการปกป้องหรือระบุไม่ได้ คำสั่ง SQL การติดตั้งปลั๊กอิน การเชื่อมต่อ การลงชื่อเข้าใช้ ข้อมูลรับรองที่บันทึกไว้ การตั้งค่าแอป และการแทนที่โปรเจกต์ ใช้ได้จนกว่าจะปิด ARutGIS
 The effort {effort} isn't offered for {model}; {used} is used.	{model} ไม่มีระดับความพยายาม {effort} จึงใช้ {used}
 The element's map frame shows no place there: it stays where it is	กรอบแผนที่ขององค์ประกอบไม่ได้แสดงตำแหน่งตรงนั้น องค์ประกอบจึงอยู่ที่เดิม
+The engine gave no text to save	เอนจินไม่ได้ให้ข้อความสำหรับบันทึก
 The internet, downloads of exported files, scripts and installed plugins run without asking. It still asks before installing plugins, changing connections, sign-ins, saved credentials or app settings, and replacing the project. It lasts until you close or reload this page.	อินเทอร์เน็ต การดาวน์โหลดไฟล์ที่ส่งออก สคริปต์ และปลั๊กอินที่ติดตั้งไว้ทำงานได้โดยไม่ต้องถาม แต่ยังถามก่อนติดตั้งปลั๊กอิน เปลี่ยนการเชื่อมต่อ การลงชื่อเข้าใช้ ข้อมูลรับรองที่บันทึกไว้ หรือการตั้งค่าแอป และก่อนแทนที่โปรเจกต์ ใช้ได้จนกว่าจะปิดหรือโหลดหน้านี้ใหม่
 The old automatic approval setting for agent windows has been retired, and agent windows now start at Project folder. To use automatic approval, choose Full access under Agent access in the Assistant settings.	การตั้งค่าอนุมัติอัตโนมัติแบบเดิมสำหรับหน้าต่างเอเจนต์ถูกยกเลิกแล้ว และหน้าต่างเอเจนต์จะเริ่มที่โฟลเดอร์โปรเจกต์ หากต้องการอนุมัติอัตโนมัติ ให้เลือก สิทธิ์เข้าถึงเต็มที่ ใต้ สิทธิ์ของเอเจนต์ ในการตั้งค่าผู้ช่วย
 The project is saved in your home folder or above it, so the assistant asks, as at Ask.	โปรเจกต์บันทึกอยู่ในโฟลเดอร์บ้านหรือสูงกว่านั้น ผู้ช่วยจึงถามก่อน เหมือนแบบถามก่อน
@@ -7485,6 +7784,7 @@ Undo the later changes first.	เลิกทำการเปลี่ยน�
 Undo this reply	เลิกทำคำตอบนี้
 Wait for the Assistant to finish.	รอให้ผู้ช่วยทำงานเสร็จ
 Wait for the current history jump to finish.	รอให้การย้ายในประวัติที่ทำอยู่เสร็จก่อน
+Wait for the Earth Engine request to finish before starting a recording.	รอให้คำขอ Earth Engine เสร็จก่อนเริ่มบันทึก
 Worked through {count} actions	ทำไปแล้ว {count} การทำงาน
 and more	และอื่นๆ
 {count} actions so far	ทำไปแล้ว {count} การทำงาน
@@ -7494,11 +7794,15 @@ and more	และอื่นๆ
 A step is one reply of the model's that uses tools. By default, runs pause only where the provider bills each request, not on a ChatGPT plan or a model on this computer or its network.	หนึ่งขั้นคือคำตอบหนึ่งครั้งของโมเดลที่ใช้เครื่องมือ โดยค่าเริ่มต้น การทำงานจะหยุดพักเฉพาะเมื่อผู้ให้บริการคิดเงินต่อคำขอ ไม่ใช่เมื่อใช้แผน ChatGPT หรือโมเดลบนคอมพิวเตอร์เครื่องนี้หรือในเครือข่าย
 Agent access	สิทธิ์ของเอเจนต์
 An action is waiting for your approval.	มีการทำงานรอการอนุมัติจากคุณ
+An agent connects when it starts, once RustGIS is added to it.	เอเจนต์จะเชื่อมต่อเมื่อเริ่มทำงาน หลังจากเพิ่ม ARutGIS ให้เอเจนต์แล้ว
 An agent's own shell, files and web access follow that agent's permissions.	เชลล์ ไฟล์ และการเข้าถึงเว็บของเอเจนต์เองเป็นไปตามสิทธิ์ของเอเจนต์นั้น
 As the provider counts them, under the last reply. Some servers don't say.	ตามที่ผู้ให้บริการนับ แสดงใต้คำตอบล่าสุด บางเซิร์ฟเวอร์ไม่ได้ระบุ
 Ask a question about your data, or describe what to do with the map. The assistant runs RustGIS commands for you. Changes to the project can be undone; files it writes can't.	ถามคำถามเกี่ยวกับข้อมูลของคุณ หรือบอกสิ่งที่ต้องการทำกับแผนที่ ผู้ช่วยจะเรียกใช้คำสั่งของ ARutGIS ให้คุณ การเปลี่ยนแปลงโปรเจกต์เลิกทำได้ แต่ไฟล์ที่เขียนไปแล้วเลิกทำไม่ได้
 Assistant has full access	ผู้ช่วยมีสิทธิ์เข้าถึงเต็มที่
 Back to Ask	กลับไปที่ถามก่อน
+Back to choices	กลับไปที่ตัวเลือก
+Back to Connect my agent	กลับไปที่ เชื่อมต่อเอเจนต์ของฉัน
+Back to settings	กลับไปที่การตั้งค่า
 Configure a model	ตั้งค่าโมเดล
 Continue and don't pause again	ทำต่อและไม่ต้องหยุดพักอีก
 Copy code	คัดลอกโค้ด
@@ -7516,6 +7820,8 @@ Review it	ตรวจดู
 Right-click to copy a link address	คลิกขวาเพื่อคัดลอกที่อยู่ลิงก์
 Runs with this provider no longer pause by their steps. The settings turn it back on.	การทำงานกับผู้ให้บริการนี้จะไม่หยุดพักตามจำนวนขั้นอีก เปิดกลับได้ในการตั้งค่า
 Show every step	แสดงทุกขั้น
+Show excluded	แสดงรายการที่ยกเว้น
+Show excluded ({counts})	แสดงรายการที่ยกเว้น ({counts})
 Show the tokens each message uses	แสดงโทเค็นที่แต่ละข้อความใช้
 With a plan you have	ด้วยแผนที่คุณมี
 With an API key, billed by use	ด้วยคีย์ API คิดเงินตามการใช้งาน
@@ -7533,7 +7839,6 @@ Ctrl+Shift+Space	Ctrl+Shift+Space
 Drag to move it. Double-click to put it back.	ลากเพื่อย้าย ดับเบิลคลิกเพื่อนำกลับที่เดิม
 Less	น้อยลง
 Move the help	ย้ายคำอธิบาย
-An agent connects when it starts, once RustGIS is added to it. One that uses HTTP doesn't stay connected: only its calls show here.	เอเจนต์จะเชื่อมต่อเมื่อเริ่มทำงาน หลังจากเพิ่ม ARutGIS ให้เอเจนต์แล้ว เอเจนต์ที่ใช้ HTTP จะไม่เชื่อมต่อค้างไว้ ที่นี่จะแสดงเฉพาะการเรียกของเอเจนต์นั้น
 Connect my agent	เชื่อมต่อเอเจนต์ของฉัน
 Connected agent access	สิทธิ์ของเอเจนต์ที่เชื่อมต่อ
 Connected agent approval	การอนุมัติของเอเจนต์ที่เชื่อมต่อ
@@ -7546,8 +7851,10 @@ Copy HTTP registration command	คัดลอกคำสั่งลงทะ�
 Copy MCP configuration	คัดลอกการกำหนดค่า MCP
 Copy result path	คัดลอกพาธผลลัพธ์
 Copy script path	คัดลอกพาธสคริปต์
+Copy setup prompt	คัดลอกข้อความสำหรับตั้งค่า
 Found on this computer: {names}. You can connect one to work on this map with its own sign-in, alongside the assistant here.	พบบนคอมพิวเตอร์เครื่องนี้: {names} คุณเชื่อมต่อเอเจนต์หนึ่งให้ทำงานกับแผนที่นี้ด้วยการลงชื่อเข้าใช้ของเอเจนต์เองได้ ควบคู่กับผู้ช่วยที่นี่
 If your agent sets RUSTGIS_MCP_PORT to another port, add {port} after --attach to connect here.	หากเอเจนต์ของคุณตั้ง RUSTGIS_MCP_PORT เป็นพอร์ตอื่น ให้เพิ่ม {port} หลัง --attach เพื่อเชื่อมต่อที่นี่
+If your agent still can't connect, restart it or set it up again.	หากเอเจนต์ยังเชื่อมต่อไม่ได้ ให้เริ่มเอเจนต์ใหม่หรือตั้งค่าอีกครั้ง
 Install rustgis-cli with brew install opengeos/rustgis/rustgis-cli in the standard Homebrew location, or place the release's rustgis-cli in ~/.local/bin.	ติดตั้ง rustgis-cli ด้วย brew install opengeos/rustgis/rustgis-cli ในตำแหน่งมาตรฐานของ Homebrew หรือวาง rustgis-cli จากรุ่นที่เผยแพร่ไว้ใน ~/.local/bin
 Keep using Claude Code, Codex, Cursor or another agent in its own terminal or app, with its own sign-in. It works on the map open here with RustGIS's tools.	ใช้ Claude Code, Codex, Cursor หรือเอเจนต์อื่นต่อไปในเทอร์มินัลหรือแอปของเอเจนต์ ด้วยการลงชื่อเข้าใช้ของเอเจนต์เอง เอเจนต์จะทำงานกับแผนที่ที่เปิดที่นี่ด้วยเครื่องมือของ ARutGIS
 MCP relay on	รีเลย์ MCP เปิดอยู่
@@ -7555,9 +7862,9 @@ No agent is connected.	ไม่มีเอเจนต์ที่เชื่
 Not now	ไม่ใช่ตอนนี้
 Show how to connect	แสดงวิธีเชื่อมต่อ
 Starts rustgis-cli as your agent would and asks this app for an answer. It doesn't check the agent's own setup.	เริ่ม rustgis-cli เหมือนที่เอเจนต์ทำ แล้วขอคำตอบจากแอปนี้ ไม่ได้ตรวจการตั้งค่าของเอเจนต์เอง
-Test connection	ทดสอบการเชื่อมต่อ
 Test failed: {error}	ทดสอบไม่ผ่าน: {error}
 Test passed: rustgis-cli reached this app.	ทดสอบผ่าน: rustgis-cli ติดต่อแอปนี้ได้
+Test RustGIS	ทดสอบ ARutGIS
 The agent's own shell, files and web access follow that agent's permissions. RustGIS controls only what it does through RustGIS.	เชลล์ ไฟล์ และการเข้าถึงเว็บของเอเจนต์เองเป็นไปตามสิทธิ์ของเอเจนต์นั้น ARutGIS ควบคุมเฉพาะสิ่งที่ทำผ่าน ARutGIS
 The connection test's token file path isn't valid text	พาธไฟล์โทเค็นของการทดสอบการเชื่อมต่อไม่ใช่ข้อความที่ถูกต้อง
 Use Claude Code, Codex or another agent you already have on this map	ใช้ Claude Code, Codex หรือเอเจนต์อื่นที่คุณมีอยู่แล้วกับแผนที่นี้
@@ -7586,12 +7893,14 @@ Credit	เครดิต
 Credits keep up to 500 characters.	เครดิตยาวได้ไม่เกิน 500 ตัวอักษร
 Show the credit the file gives	แสดงเครดิตที่ไฟล์ระบุไว้
 Use Load All Features to preview the match count.	ใช้ โหลดฟีเจอร์ทั้งหมด เพื่อดูตัวอย่างจำนวนที่ตรงเงื่อนไข
+Use Ollama	ใช้ Ollama
 Use Restore to recover these changes from the project file.	ใช้ คืนค่า เพื่อกู้การเปลี่ยนแปลงเหล่านี้จากไฟล์โปรเจกต์
 Use the File's Credit	ใช้เครดิตของไฟล์
 Who the data is from, shown in the map's credits	แหล่งที่มาของข้อมูล แสดงในเครดิตของแผนที่
 Whole layer	ทั้งชั้นข้อมูล
 Whole layer · {n} features	ทั้งชั้นข้อมูล · {n} ฟีเจอร์
 {n} of {total} features match	ตรงเงื่อนไข {n} จาก {total} ฟีเจอร์
+{n} of {total} rows shown	แสดง {n} จาก {total} แถว
 As percentages	เป็นร้อยละ
 Form	รูปแบบแผนภูมิ
 form, server, database and sdeFile are for a SQL Server geodatabase form: give "kind": "sqlserver" and "form": true	form, server, database และ sdeFile ใช้กับฟอร์มของ SQL Server geodatabase: ให้ระบุ "kind": "sqlserver" และ "form": true
@@ -7620,7 +7929,9 @@ The pixel could not be read	อ่านพิกเซลไม่ได้
 The place grabbed went off the map; the graphic stays where it was.	ตำแหน่งที่จับไว้หลุดออกนอกแผนที่ กราฟิกจึงอยู่ที่เดิม
 This polygon was started in Edit. To apply the active class, choose Assign to selected annotation.	รูปหลายเหลี่ยมนี้เริ่มสร้างในการแก้ไข หากต้องการใช้คลาสที่ใช้อยู่ ให้เลือก กำหนดให้คำอธิบายประกอบที่เลือก
 Values rounded to f32	ค่าถูกปัดเป็น f32
+Values that include a time need Convert to Date and Time.	ค่าที่มีเวลาต้องใช้ แปลงเป็นวันที่และเวลา
 A warm sun and a cool light in the shadows, which come from the sky: on a grey relief the hue changes, not the brightness	แสงแดดอุ่นและแสงเย็นในเงาที่มาจากท้องฟ้า: บนภาพนูนสีเทาจะเปลี่ยนเฉดสี ไม่ใช่ความสว่าง
+A warning without a code such as A053 can't be accepted: change what it names and publish again.	คำเตือนที่ไม่มีรหัส เช่น A053 จะยอมรับไม่ได้ ให้แก้สิ่งที่คำเตือนระบุแล้วเผยแพร่อีกครั้ง
 Alpine	เทือกเขาสูง
 Apply…	ใช้…
 Channel	แชนเนล
@@ -7647,10 +7958,12 @@ Saves this relief's light under the name, for any map	บันทึกแส�
 Save…	บันทึก…
 Shadow colour	สีเงา
 Soft for print	นุ่มนวลสำหรับงานพิมพ์
+Softness	ความนุ่ม
 Sun colour	สีแสงแดด
 The values drawn smallest and largest: give two maps the same ones to share a scale	ค่าที่วาดเล็กที่สุดและใหญ่ที่สุด: กำหนดค่าเดียวกันให้สองแผนที่เพื่อใช้สเกลร่วมกัน
 This channel back to a straight line	แชนเนลนี้กลับเป็นเส้นตรง
 Tone curve	เส้นโค้งโทนสี
+Tones	โทน
 Turns the light, at most this many degrees, toward the faces of the major landforms, so a ridge along the light is lit across rather than lost; 0 (one light) to 45	หมุนแสงได้ไม่เกินจำนวนองศานี้ เข้าหาด้านของภูมิประเทศหลัก เพื่อให้สันเขาที่ขนานกับแสงได้รับแสงขวาง แทนที่จะหายไป ตั้งแต่ 0 (แสงเดียว) ถึง 45
 Widen each line by a number field, such as a stream's order, keeping its colours	ขยายความกว้างของแต่ละเส้นตามฟิลด์ตัวเลข เช่น ลำดับของลำน้ำ โดยคงสีไว้
 Width by	ความกว้างตาม
@@ -7673,6 +7986,7 @@ The bracketed form of Null is reserved for missing values. Choose another class 
 the browser blocked the sign-in window: allow pop-ups for this site, then Sign in again	เบราว์เซอร์บล็อกหน้าต่างลงชื่อเข้าใช้: อนุญาตป๊อปอัปสำหรับไซต์นี้ แล้วลงชื่อเข้าใช้อีกครั้ง
 The map has no bookmarks.	แผนที่ไม่มีบุ๊กมาร์ก
 The map has no center in longitude and latitude.	แผนที่ไม่มีจุดกึ่งกลางเป็นลองจิจูดและละติจูด
+The map has no feature layer to publish.	แผนที่ไม่มีชั้นข้อมูลฟีเจอร์ให้เผยแพร่
 The map was switched or renamed since the bookmark was picked: pick it again.	มีการสลับหรือเปลี่ยนชื่อแผนที่หลังจากเลือกบุ๊กมาร์ก: เลือกใหม่อีกครั้ง
 Cancel preview	ยกเลิกการแสดงตัวอย่าง
 Cancelling the preview…	กำลังยกเลิกการแสดงตัวอย่าง…
@@ -7690,6 +8004,7 @@ The same ground at every zoom.	ระยะบนพื้นดินเท่�
 The same size on the screen at every zoom.	ขนาดบนหน้าจอเท่ากันทุกระดับการซูม
 Use theme color	ใช้สีของธีม
 Use {code}	ใช้ {code}
+Use {zone}	ใช้ {zone}
 A question waits for its answer in the main window.	มีคำถามรอคำตอบอยู่ในหน้าต่างหลัก
 Bring it back	นำกลับมา
 Command Search is open in the main window.	การค้นหาคำสั่งเปิดอยู่ในหน้าต่างหลัก
@@ -7732,8 +8047,11 @@ Load All Features before renaming a column.	โหลดฟีเจอร์ท
 Rename Column…	เปลี่ยนชื่อคอลัมน์…
 Show the column by another name; the field keeps its own.	แสดงคอลัมน์ด้วยชื่ออื่น ฟิลด์ยังคงชื่อเดิม
 Too many separate row ranges. Delete in smaller groups.	ช่วงแถวแยกกันมากเกินไป ลบเป็นกลุ่มที่เล็กลง
-{alias}: field {field} ({type}) · click to sort, right-click for columns	{alias}: ฟิลด์ {field} ({type}) · คลิกเพื่อเรียงลำดับ คลิกขวาเพื่อจัดการคอลัมน์
 “{text}” wasn't written to {field}: the table's last edit is still being made. Type it again once it has finished.	“{text}” ไม่ได้เขียนลงใน {field}: การแก้ไขล่าสุดของตารางยังไม่เสร็จ พิมพ์อีกครั้งเมื่อเสร็จแล้ว
+“{text}” wasn't written: another cell was opened first.	ไม่ได้เขียน “{text}”: มีการเปิดเซลล์อื่นก่อน
+“{text}” wasn't written: its box didn't show in time.	ไม่ได้เขียน “{text}”: ช่องกรอกแสดงไม่ทัน
+“{text}” wasn't written: its cell closed before its box showed.	ไม่ได้เขียน “{text}”: เซลล์ปิดก่อนที่ช่องกรอกจะแสดง
+“{text}” wasn't written: no next cell opened after Tab.	ไม่ได้เขียน “{text}”: ไม่มีเซลล์ถัดไปเปิดหลังกด Tab
 “{title}”	“{title}”
 Ask about the map, or tell the Assistant what to do with it. It runs RustGIS's commands for you. Changes to the project can be undone; files it writes can't.	ถามเกี่ยวกับแผนที่ หรือบอกผู้ช่วยว่าต้องการทำอะไรกับแผนที่ ผู้ช่วยจะเรียกใช้คำสั่งของ ARutGIS ให้คุณ การเปลี่ยนแปลงโปรเจกต์เลิกทำได้ แต่ไฟล์ที่เขียนไปแล้วเลิกทำไม่ได้
 Full access · {step}	สิทธิ์เข้าถึงเต็มที่ · {step}
@@ -7753,6 +8071,7 @@ Analyze › Geoprocessing	วิเคราะห์ › การประม�
 Box	ขอบเขต
 Box (west, south, east, north)	กรอบ (ตะวันตก, ใต้, ตะวันออก, เหนือ)
 Cancelling… {size}	กำลังยกเลิก… {size}
+Cannot identify a unique layer named '{name}'. Choose a different input or give the intended layer a unique name.	ระบุชั้นข้อมูลชื่อ '{name}' ให้เหลือชั้นเดียวไม่ได้ ให้เลือกข้อมูลเข้าอื่น หรือตั้งชื่อชั้นข้อมูลที่ต้องการไม่ให้ซ้ำ
 Clear Spectral Zone Result	ล้างผลโซนสเปกตรัม
 Downloading… {size}	กำลังดาวน์โหลด… {size}
 Draw points as bins coloured by how many fall in each, or as a heat map.	วาดจุดเป็นช่องที่ระบายสีตามจำนวนจุดในแต่ละช่อง หรือเป็นแผนที่ความร้อน
@@ -7770,15 +8089,17 @@ Joins a line layer's lines at exact endpoint matches through degree-two nodes wh
 Leftarrow	Leftarrow
 Leftrightarrow	Leftrightarrow
 Model\nDesigner	ตัวออกแบบ\nโมเดล
+Model and key	โมเดลและคีย์
 Model Designer	ตัวออกแบบโมเดล
 no raster layer	ไม่มีชั้นข้อมูลราสเตอร์
 no spectral layer	ไม่มีชั้นข้อมูลสเปกตรัม
 no surfaces to test	ไม่มีพื้นผิวให้ทดสอบ
 nothing is selected	ไม่ได้เลือกสิ่งใด
-only {each} controls were read on a surface, on average	อ่านตัวควบคุมได้เฉลี่ยเพียง {each} ตัวต่อพื้นผิว
 PNG	PNG
 Read from	อ่านจาก
+Read marks	อ่านเครื่องหมาย
 read parameters must be an object	พารามิเตอร์การอ่านต้องเป็นออบเจกต์
+Read Surface Elevation	อ่านระดับความสูงของพื้นผิว
 Relief Preset	ค่าที่ตั้งไว้ล่วงหน้าของภาพนูน
 Rename Column	เปลี่ยนชื่อคอลัมน์
 Rightarrow	Rightarrow
@@ -7791,8 +8112,10 @@ SVG	SVG
 Texture	เนื้อผิว
 The heat map's radius, weight, maximum and colours.	รัศมี น้ำหนัก ค่าสูงสุด และสีของแผนที่ความร้อน
 the table's last edit is still being made: delete once it has finished	การแก้ไขล่าสุดของตารางยังไม่เสร็จ: ลบเมื่อเสร็จแล้ว
+The table's selected rows aren't shown. Open the table to calculate them, or clear its selection.	แถวที่เลือกไว้ในตารางไม่ได้แสดงอยู่ ให้เปิดตารางเพื่อคำนวณแถวเหล่านั้น หรือล้างการเลือก
 two surfaces share a name	มีพื้นผิวสองรายการชื่อเดียวกัน
 Writes a separate two-vertex line for each consecutive vertex pair of a line layer.	เขียนเส้นแยกที่มีสองจุดยอด สำหรับจุดยอดแต่ละคู่ที่ต่อกันของชั้นข้อมูลเส้น
+Writes a table of the invalid features, changing nothing, with what Repair Geometry would make of each under its two rules, Shells Minus Holes (smh_) and Even-Odd (eo_): what it would write in repairs, the repaired area on the ground in square metres, parts and holes; the area Even-Odd adds to (eo_added_m2) and takes from (eo_removed_m2) the Shells Minus Holes result; and whether the rules differ. Read it to choose the rule before running Repair Geometry.	เขียนตารางของฟีเจอร์ที่รูปทรงไม่ถูกต้องโดยไม่แก้ข้อมูลใด พร้อมผลที่ ซ่อมแซมรูปทรงเรขาคณิต จะได้จากกฎสองแบบ คือ Shells Minus Holes (smh_) และ Even-Odd (eo_): สิ่งที่จะเขียนใน repairs พื้นที่บนพื้นดินหลังซ่อมเป็นตารางเมตร จำนวนส่วนและรู พื้นที่ที่ Even-Odd เพิ่ม (eo_added_m2) และตัดออก (eo_removed_m2) เทียบกับผลของ Shells Minus Holes และกฎทั้งสองให้ผลต่างกันหรือไม่ ใช้อ่านเพื่อเลือกกฎก่อนเรียกใช้ ซ่อมแซมรูปทรงเรขาคณิต
 XYZ tiles	ไทล์ XYZ
 Find similar places	ค้นหาพื้นที่ที่คล้ายกัน
 Every cell of the map's view is scored from −1 to 1 by how alike it is to the examples (the selected points or polygons, or all of them), for the year above	ทุกช่องในขอบเขตแผนที่ได้คะแนน −1 ถึง 1 ตามความคล้ายกับตัวอย่าง (จุดหรือรูปหลายเหลี่ยมที่เลือกไว้ หรือทั้งหมด) ของปีที่เลือกด้านบน
@@ -7827,10 +8150,19 @@ rustgisHost.onReady failed: {reason}	rustgisHost.onReady ล้มเหลว: 
 {name} is {value}, not a number of steps from 1 to {max} or off: the default is used.	{name} มีค่า {value} ซึ่งไม่ใช่จำนวนขั้นตั้งแต่ 1 ถึง {max} หรือ off: จึงใช้ค่าเริ่มต้น
 {count} sets of unsaved changes are damaged.	การเปลี่ยนแปลงที่ยังไม่ได้บันทึก {count} ชุดเสียหาย
 {count} sets of unsaved changes need a newer version of RustGIS.	การเปลี่ยนแปลงที่ยังไม่ได้บันทึก {count} ชุดต้องใช้ ARutGIS รุ่นใหม่กว่า
+{count} shapes	{count} รูปทรง
 {file} has been changed since. Saving will replace it.	{file} ถูกเปลี่ยนไปหลังจากนั้น การบันทึกจะแทนที่ไฟล์นั้น
+{file} is in a local engineering system, which the points can't be given in	{file} ใช้ระบบพิกัดวิศวกรรมเฉพาะที่ ซึ่งกำหนดให้จุดไม่ได้
 {file} is too large to open here, so your changes up to the last autosave will open as a separate copy.	{file} ใหญ่เกินกว่าจะเปิดที่นี่ได้ การเปลี่ยนแปลงของคุณจนถึงการบันทึกอัตโนมัติครั้งล่าสุดจึงจะเปิดเป็นสำเนาแยก
 {file} is too large to open on this computer.	{file} ใหญ่เกินกว่าจะเปิดบนคอมพิวเตอร์เครื่องนี้ได้
 {file} was changed since, so your changes up to the last autosave will open as a separate copy.	{file} ถูกเปลี่ยนไปหลังจากนั้น การเปลี่ยนแปลงของคุณจนถึงการบันทึกอัตโนมัติครั้งล่าสุดจึงจะเปิดเป็นสำเนาแยก
+{file} was made for an image of {theirs} pixels and this layer's file is {mine}: its pixel positions are read as they are	{file} ทำขึ้นสำหรับภาพขนาด {theirs} พิกเซล แต่ไฟล์ของชั้นข้อมูลนี้มีขนาด {mine}: จะอ่านตำแหน่งพิกเซลตามที่เขียนไว้
+{file} was made for an image of {theirs} pixels and this layer's file size isn't known: its pixel positions are read as they are	{file} ทำขึ้นสำหรับภาพขนาด {theirs} พิกเซล แต่ไม่ทราบขนาดไฟล์ของชั้นข้อมูลนี้: จะอ่านตำแหน่งพิกเซลตามที่เขียนไว้
+{file} wasn't loaded: a newer file came	ไม่ได้โหลด {file}: มีไฟล์ใหม่กว่าเข้ามา
+{file} wasn't loaded: another file is waiting for your answer	ไม่ได้โหลด {file}: ไฟล์อื่นกำลังรอคำตอบจากคุณ
+{file} wasn't loaded: the points it was for changed	ไม่ได้โหลด {file}: จุดที่ไฟล์นี้ใช้ด้วยเปลี่ยนไปแล้ว
+{file} wasn't loaded: the request for it is no longer there	ไม่ได้โหลด {file}: ไม่มีคำขอของไฟล์นี้แล้ว
+{file} with {n} points was sent to be downloaded: check it was kept	ส่ง {file} ที่มี {n} จุดไปดาวน์โหลดแล้ว: ตรวจดูว่าไฟล์ถูกเก็บไว้
 {name} (recovered)	{name} (กู้คืนแล้ว)
 {name} has changes that weren't saved.	{name} มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก
 {newer} sets of unsaved changes need a newer version of RustGIS. One set of unsaved changes is damaged.	การเปลี่ยนแปลงที่ยังไม่ได้บันทึก {newer} ชุดต้องใช้ ARutGIS รุ่นใหม่กว่า การเปลี่ยนแปลงที่ยังไม่ได้บันทึกหนึ่งชุดเสียหาย
@@ -7896,8 +8228,11 @@ Affine	แอฟฟีน (Affine)
 Check Fit	ตรวจความพอดี
 Choose a raster layer	เลือกชั้นข้อมูลแรสเตอร์
 Click inside the image of the layer	คลิกภายในภาพของชั้นข้อมูล
+Click its image point, then its place on the map, to give it again	คลิกจุดบนภาพ แล้วคลิกตำแหน่งบนแผนที่ เพื่อกำหนดใหม่
 Column	คอลัมน์
+column	คอลัมน์
 Compare All	เปรียบเทียบทั้งหมด
+Compare Repairs	เปรียบเทียบการซ่อมแซม
 Convert Points	แปลงพิกัดจุด
 Coordinate system of the points	ระบบพิกัดของจุด
 Discard Points	ทิ้งจุด
@@ -7918,6 +8253,7 @@ Other ({code})	อื่นๆ ({code})
 Other EPSG…	EPSG อื่น…
 Pick on Map	เลือกบนแผนที่
 Point {n} has no place in {crs}, so nothing was converted	จุดที่ {n} ไม่มีตำแหน่งใน {crs} จึงไม่ได้แปลงจุดใดเลย
+Point {n} of the file has no place in {crs}, so nothing was added	จุดที่ {n} ของไฟล์ไม่มีตำแหน่งใน {crs} จึงไม่ได้เพิ่มอะไร
 Point {n}: {field} isn't a number	จุดที่ {n}: {field} ไม่ใช่ตัวเลข
 Point {n}: {field} isn't a number, so nothing was converted	จุดที่ {n}: {field} ไม่ใช่ตัวเลข จึงไม่ได้แปลงจุดใดเลย
 Points CRS	ระบบพิกัดของจุด
@@ -7934,13 +8270,16 @@ Residual in the file's pixels	ค่าคลาดเคลื่อนเป�
 Residual	ค่าคลาดเคลื่อน
 Residuals in map units are in {crs}	ค่าคลาดเคลื่อนในหน่วยแผนที่อยู่ใน {crs}
 Row	แถว
+row	แถว
 Second weight	น้ำหนักที่สอง
 Seed	ค่าเริ่มสุ่ม (Seed)
 Shift and scale only takes degrees: choose another transformation to give the points in a projected system	การเลื่อนและย่อขยายอย่างเดียวรับเฉพาะองศา: เลือกการแปลงแบบอื่นเพื่อกำหนดจุดในระบบพิกัดฉาย
+Shift and scale only takes WGS 84 longitude and latitude: {file} is in {crs}, so the transformation is now Affine	การเลื่อนและย่อขยายใช้ได้เฉพาะลองจิจูดและละติจูด WGS 84 แต่ {file} อยู่ในระบบ {crs} จึงเปลี่ยนการแปลงเป็นแอฟฟีน (Affine)
 Shift and scale only	เลื่อนและย่อขยายอย่างเดียว
 Similarity	คล้าย (Similarity)
 Stretch it over the map view, or give control points: the column and row in the raster, and the coordinates where it belongs, in the system chosen below (the map's own, or WGS 84 longitude and latitude).	ยืดภาพให้เต็มมุมมองแผนที่ หรือกำหนดจุดควบคุม: คอลัมน์และแถวในแรสเตอร์ กับพิกัดที่ภาพควรอยู่ ในระบบที่เลือกด้านล่าง (ระบบของแผนที่เอง หรือลองจิจูดและละติจูด WGS 84)
 That place can't be given in {crs}: click another	ตำแหน่งนั้นกำหนดใน {crs} ไม่ได้: คลิกที่อื่น
+That row was removed while its point was dragged	แถวนั้นถูกลบขณะที่กำลังลากจุดของแถว
 The control points in the table belong to another layer and will be lost.	จุดควบคุมในตารางเป็นของชั้นข้อมูลอื่นและจะหายไป
 The layer or map changed, so the image point was dropped; pick it again	ชั้นข้อมูลหรือแผนที่เปลี่ยนไป จึงทิ้งจุดบนภาพแล้ว ให้เลือกใหม่
 The layer these control points belong to is no longer in the map	ชั้นข้อมูลที่จุดควบคุมเหล่านี้เป็นของไม่อยู่ในแผนที่แล้ว
@@ -7984,12 +8323,14 @@ the connection dialog	หน้าต่างเชื่อมต่อ
 The desktop app works out a Zarr cube's trend	แอปเดสก์ท็อปคำนวณแนวโน้มของคิวบ์ Zarr ได้
 1 feature has invalid geometry.	มีฟีเจอร์ 1 รายการที่มีเรขาคณิตไม่ถูกต้อง
 1 feature	1 ฟีเจอร์
+1 feature flagged in the latest check	พบ 1 ฟีเจอร์ที่ต้องตรวจสอบในการตรวจล่าสุด
 1 flagged in the latest check	1 รายการถูกแจ้งในการตรวจล่าสุด
 1 more is excluded: see Show excluded.	ยกเว้นไว้อีก 1 รายการ: ดูที่ แสดงรายการที่ยกเว้น
 1 needs attention	1 รายการต้องตรวจสอบ
 A later read succeeded.	การอ่านครั้งหลังสำเร็จแล้ว
 Add the file again with Add Data in the browser.	เพิ่มไฟล์อีกครั้งด้วย เพิ่มข้อมูล ในเบราว์เซอร์
 Check Geometry found no invalid geometry this time.	ตรวจเรขาคณิตครั้งนี้ไม่พบเรขาคณิตที่ไม่ถูกต้อง
+Check model input '{name}' before running. A rename may hide or expose a standalone table.	ตรวจข้อมูลเข้าของแบบจำลอง '{name}' ก่อนเรียกใช้ การเปลี่ยนชื่ออาจซ่อนหรือเผยตารางเดี่ยว
 Check again	ตรวจอีกครั้ง
 Checked only the {checked} of its {of} features its definition query keeps: 1 has invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} จาก {of} ฟีเจอร์ที่ผ่านเงื่อนไขการกรองของชั้นข้อมูล: 1 รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
 Checked only the {checked} of its {of} features its definition query keeps: {count} have invalid geometry. The rest weren't checked.	ตรวจเฉพาะ {checked} จาก {of} ฟีเจอร์ที่ผ่านเงื่อนไขการกรองของชั้นข้อมูล: {count} รายการมีเรขาคณิตไม่ถูกต้อง ส่วนที่เหลือไม่ได้ตรวจ
@@ -8002,6 +8343,7 @@ Couldn't read {layer} in {map}.	อ่าน {layer} ใน {map} ไม่ไ�
 Couldn't read {layer}.	อ่าน {layer} ไม่ได้
 Couldn't run {command} on {layer}.	รัน {command} กับ {layer} ไม่ได้
 Couldn't run {command}.	รัน {command} ไม่ได้
+Couldn't save the project.	บันทึกโปรเจกต์ไม่ได้
 Details shortened; Copy diagnostics includes the full message.	ย่อรายละเอียดไว้ คัดลอกข้อมูลการวินิจฉัย จะรวมข้อความเต็ม
 Details were shortened to protect secrets; Copy diagnostics copies the shortened text.	ย่อรายละเอียดเพื่อปกป้องข้อมูลลับ คัดลอกข้อมูลการวินิจฉัย จะคัดลอกข้อความที่ย่อแล้ว
 Error code: {code}	รหัสข้อผิดพลาด: {code}
@@ -8010,6 +8352,7 @@ Exclude these {count}	ยกเว้น {count} รายการนี้
 Exclude this one	ยกเว้นรายการนี้
 Exclude up to {limit}	ยกเว้นไม่เกิน {limit} รายการ
 Exclude	ยกเว้น
+Exclude From Needs Attention	ยกเว้นจากรายการที่ต้องตรวจสอบ
 Exclude…	ยกเว้น…
 Feature {id}	ฟีเจอร์ {id}
 Fixed by updating the source location.	แก้แล้วโดยปรับตำแหน่งของไฟล์ต้นทาง
@@ -8018,6 +8361,7 @@ Invalid geometry in {layer} in {map}.	เรขาคณิตไม่ถูก
 Invalid geometry in {layer}.	เรขาคณิตไม่ถูกต้องใน {layer}
 Learn more	ดูเพิ่มเติม
 Needs attention ({count})	ต้องตรวจสอบ ({count})
+Needs Attention Exclusions	รายการที่ยกเว้นจากการตรวจสอบ
 Needs rechecking	ต้องตรวจใหม่
 Next page	หน้าถัดไป
 Not checked since the project opened: 1 feature is excluded. Check again to see whether any feature needs attention.	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์: ยกเว้นไว้ 1 ฟีเจอร์ ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ที่ต้องตรวจสอบหรือไม่
@@ -8055,9 +8399,14 @@ Why do these need no attention? The reason is saved with the project.	ทำไ�
 Zoom to	ซูมไปที่
 isn't at its row as checked: moved, deleted, or its id changed	ไม่อยู่ที่แถวเดิมตอนตรวจ: ถูกย้าย ถูกลบ หรือรหัสเปลี่ยน
 not checked since the project opened	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์
+Not checked since the project opened: 1 shape is excluded. Check again to see whether any feature needs attention.	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์: ยกเว้นไว้ 1 รูปทรง ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ใดต้องตรวจสอบหรือไม่
+Not checked since the project opened: {count} shapes are excluded. Check again to see whether any feature needs attention.	ยังไม่ได้ตรวจตั้งแต่เปิดโปรเจกต์: ยกเว้นไว้ {count} รูปทรง ตรวจอีกครั้งเพื่อดูว่ามีฟีเจอร์ใดต้องตรวจสอบหรือไม่
 not compared since the edit	ยังไม่ได้เปรียบเทียบตั้งแต่แก้ไข
+Not connected: a slice of the open Zarr store is still downloading. Try again once it is added.	ยังไม่ได้เชื่อมต่อ: กำลังดาวน์โหลดส่วนหนึ่งของ Zarr ที่เปิดอยู่ ลองอีกครั้งเมื่อเพิ่มเสร็จ
+Not connecting?	เชื่อมต่อไม่ได้?
 {count} features have invalid geometry.	มี {count} ฟีเจอร์ที่มีเรขาคณิตไม่ถูกต้อง
 {count} features	{count} ฟีเจอร์
+{count} features flagged in the latest check	พบ {count} ฟีเจอร์ที่ต้องตรวจสอบในการตรวจล่าสุด
 {count} flagged in the latest check	{count} รายการถูกแจ้งในการตรวจล่าสุด
 {count} more are excluded: see Show excluded.	ยกเว้นไว้อีก {count} รายการ: ดูที่ แสดงรายการที่ยกเว้น
 {count} need attention	{count} รายการต้องตรวจสอบ
@@ -8070,6 +8419,8 @@ the dialog	หน้าต่างโต้ตอบ
 the data store	ที่เก็บข้อมูล
 The download did not save a mosaic list, so the mosaic was not added.	การดาวน์โหลดไม่ได้บันทึกรายการโมเสก จึงไม่ได้เพิ่มโมเสก
 The download did not save a point cloud list, so the point cloud was not added.	การดาวน์โหลดไม่ได้บันทึกรายการพอยต์คลาวด์ จึงไม่ได้เพิ่มพอยต์คลาวด์
+The download finished after another project was opened, so it wasn't added	ดาวน์โหลดเสร็จหลังจากเปิดโปรเจกต์อื่น จึงไม่ได้เพิ่มข้อมูล
+The download finished with another map in view, so it wasn't added	ดาวน์โหลดเสร็จขณะที่เปิดแผนที่อื่นอยู่ จึงไม่ได้เพิ่มข้อมูล
 The downloaded files and mosaic list {path} were saved, but the mosaic was not added. To add it, run this in the Script pane: {line}	บันทึกไฟล์ที่ดาวน์โหลดและรายการโมเสก {path} แล้ว แต่ไม่ได้เพิ่มโมเสก หากต้องการเพิ่ม ให้รันคำสั่งนี้ในหน้าต่างสคริปต์: {line}
 The downloaded files and point cloud list {path} were saved, but the point cloud was not added. To add it, open it with Add Data or run this in the Script pane: {line}	บันทึกไฟล์ที่ดาวน์โหลดและรายการพอยต์คลาวด์ {path} แล้ว แต่ไม่ได้เพิ่มพอยต์คลาวด์ หากต้องการเพิ่ม ให้เปิดด้วย เพิ่มข้อมูล หรือรันคำสั่งนี้ในหน้าต่างสคริปต์: {line}
 The mosaic from {path} will be added when the map {map} is active again.	จะเพิ่มโมเสกจาก {path} เมื่อแผนที่ {map} กลับมาใช้งานอีกครั้ง
@@ -8077,6 +8428,7 @@ The mosaic was not added because its list {path} was changed or removed after it
 The point cloud from {path} will be added when the map {map} is active again.	จะเพิ่มพอยต์คลาวด์จาก {path} เมื่อแผนที่ {map} กลับมาใช้งานอีกครั้ง
 The point cloud was not added because its list {path} was changed or removed after its download.	ไม่ได้เพิ่มพอยต์คลาวด์ เพราะรายการ {path} ถูกเปลี่ยนหรือลบหลังการดาวน์โหลด
 {tool} finished after its task recording ended, so it was not added to the current recording.	{tool} ทำงานเสร็จหลังจากการบันทึกงานสิ้นสุดแล้ว จึงไม่ได้เพิ่มลงในการบันทึกปัจจุบัน
+{tool} is still running, so the recording stopped without its step.	{tool} ยังทำงานอยู่ การบันทึกจึงหยุดโดยไม่มีขั้นตอนนี้
 {tool} is still running: wait for it, or cancel it, then save.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อน แล้วจึงบันทึก
 '{t}' isn't an EPSG code this program knows	'{t}' ไม่ใช่รหัส EPSG ที่โปรแกรมนี้รู้จัก
 The refused text for the graphic wasn't kept: the graphic's text changed elsewhere before it was corrected.	ไม่ได้เก็บข้อความที่ถูกปฏิเสธของกราฟิกไว้: ข้อความของกราฟิกถูกเปลี่ยนจากที่อื่นก่อนจะแก้
@@ -8086,11 +8438,13 @@ Both ways	ทั้งสองทาง
 Callout line	เส้นโยงป้าย
 Every label and obstacle weight of the map, in one window.	น้ำหนักของป้ายและสิ่งกีดขวางทั้งหมดของแผนที่ในหน้าต่างเดียว
 Labels left out or put elsewhere for want of room are moved apart together, with those round them of classes that do the same, where that shows more of them; a line joins one moved far to its feature. It can be used with trying other places, stacking and callouts, but a label stacked or made smaller to fit stays where it is. Not for a label turned, curved or moved by hand, nor for a class that shows all labels or removes duplicates. Turning it off sets its settings back to the usual ones.	ป้ายที่ถูกตัดออกหรือย้ายไปที่อื่นเพราะไม่มีที่ว่าง จะถูกขยับแยกออกจากกันพร้อมกับป้ายรอบๆ ในคลาสที่ทำแบบเดียวกัน เมื่อช่วยให้แสดงป้ายได้มากขึ้น ป้ายที่ถูกย้ายไปไกลจะมีเส้นโยงกลับไปยังฟีเจอร์ ใช้ร่วมกับการลองตำแหน่งอื่น การซ้อนบรรทัด และเส้นโยงป้ายได้ แต่ป้ายที่ซ้อนบรรทัดหรือย่อให้พอดีแล้วจะอยู่ที่เดิม ไม่ใช้กับป้ายที่หมุน โค้ง หรือย้ายด้วยมือ และคลาสที่แสดงป้ายทั้งหมดหรือลบป้ายซ้ำ การปิดจะคืนค่าการตั้งค่าเป็นค่าปกติ
+Labels were locked while these layers were not fully drawn: still loading, unreadable or sampled ({count}): {layers}. Features that appear later have no label; turn Lock off and on once they are drawn (move the view or fix the source of an unreadable one).	ป้ายถูกล็อกขณะที่ชั้นข้อมูลเหล่านี้ยังวาดไม่ครบ เพราะยังโหลดอยู่ อ่านไม่ได้ หรือสุ่มแสดงบางส่วน ({count}): {layers} ฟีเจอร์ที่ปรากฏทีหลังจะไม่มีป้าย ให้ปิดแล้วเปิด ล็อก อีกครั้งเมื่อวาดครบ (เลื่อนมุมมอง หรือแก้แหล่งข้อมูลของชั้นที่อ่านไม่ได้)
 Line from	เส้นเริ่มจาก
 Lowest value first	ค่าต่ำสุดก่อน
 Most lines	จำนวนบรรทัดสูงสุด
 Move crowded labels apart	ขยับป้ายที่แออัดให้แยกกัน
 Priority field	ฟิลด์ลำดับความสำคัญ
+Privacy details	รายละเอียดความเป็นส่วนตัว
 Simple	แบบธรรมดา
 Simple: the line back to the feature ends by the name's letters. Underline: the name is underlined and the line ends at the underline; a name whose feature is above it keeps the simple line.	แบบธรรมดา: เส้นกลับไปยังฟีเจอร์สิ้นสุดที่ตัวอักษรของชื่อ ขีดเส้นใต้: ชื่อมีเส้นใต้และเส้นสิ้นสุดที่เส้นใต้ ชื่อที่ฟีเจอร์อยู่เหนือชื่อจะใช้เส้นแบบธรรมดา
 The lower value wins instead, as for a road class where 1 is the main road.	ค่าที่ต่ำกว่าจะชนะแทน เช่น ลำดับชั้นถนนที่ 1 คือถนนสายหลัก
@@ -8116,6 +8470,7 @@ Map graticule	เส้นกริดพิกัดภูมิศาสตร
 The map's own graticule, where the map view has it on.	เส้นกริดพิกัดภูมิศาสตร์ของแผนที่เอง ในกรณีที่มุมมองแผนที่เปิดไว้
 Widens the outline by this much on the page, or narrows it when negative.	ขยายเส้นขอบบนหน้ากระดาษเท่านี้ หรือหดเมื่อเป็นค่าลบ
 A shape other than Rectangle is covered by the picture, centred and cut	รูปทรงอื่นที่ไม่ใช่สี่เหลี่ยมผืนผ้าจะถูกรูปภาพเติมเต็ม โดยจัดกึ่งกลางแล้วตัดขอบ
+A shared item on this server has the same name. Choose Publish as New to give this layer its own dataset key.	มีรายการที่แชร์บนเซิร์ฟเวอร์นี้ใช้ชื่อเดียวกันอยู่แล้ว เลือก เผยแพร่เป็นรายการใหม่ เพื่อให้ชั้นข้อมูลนี้มีคีย์ชุดข้อมูลของตัวเอง
 A soft shadow under the element, along its shape, which moves with it.	เงานุ่มใต้องค์ประกอบ ตามรูปทรงขององค์ประกอบ และเคลื่อนตามองค์ประกอบ
 A text casts the shadow of its background: turn its Background on first.	ข้อความทอดเงาของพื้นหลัง: เปิดพื้นหลังของข้อความก่อน
 Shadow	เงา
@@ -8123,7 +8478,6 @@ Projects, ArcGIS packages and JSON data (RustGIS, QGIS, ArcGIS, GeoLibre)	โป
 This point is outside the coordinate range Center Map Here and Zoom In Here reach	จุดนี้อยู่นอกช่วงพิกัดที่ จัดแผนที่ให้อยู่กึ่งกลางที่นี่ และ ขยายที่นี่ ไปถึงได้
 3D layers still being drawn	ชั้นข้อมูล 3 มิติที่ยังวาดอยู่
 Area cannot be measured: the ring goes around a pole with two sides each about half the Earth, or winds around it more than 16 times · Perimeter {perimeter}	วัดพื้นที่ไม่ได้: วงล้อมรอบขั้วโลกโดยมีสองด้านที่แต่ละด้านยาวราวครึ่งโลก หรือพันรอบขั้วเกิน 16 รอบ · เส้นรอบรูป {perimeter}
-Labels were locked while these layers were still loading or couldn't be read ({count}): {layers}. Features that arrive later have no label; turn Lock off and on once they have loaded.	ป้ายถูกล็อกขณะที่ชั้นข้อมูลเหล่านี้ยังโหลดอยู่หรืออ่านไม่ได้ ({count}): {layers} ฟีเจอร์ที่มาทีหลังจะไม่มีป้าย ปิดแล้วเปิด ล็อก อีกครั้งเมื่อโหลดเสร็จ
 While Lock is on, a flat Web Mercator map draws no labels from these tile layers ({count}): {layers}. Turn Lock off to see them again, and Pause too if it is on.	ขณะเปิด ล็อก แผนที่ Web Mercator แบบแบนจะไม่วาดป้ายจากชั้นข้อมูลไทล์เหล่านี้ ({count}): {layers} ปิด ล็อก เพื่อดูอีกครั้ง และปิด หยุดชั่วคราว ด้วยถ้าเปิดอยู่
 A model file picked before another project opened wasn't imported: import it again.	ไม่ได้นำเข้าไฟล์โมเดลที่เลือกไว้ก่อนเปิดโปรเจกต์อื่น: นำเข้าอีกครั้ง
 {n} model files picked before another project opened weren't imported: import them again.	ไม่ได้นำเข้าไฟล์โมเดล {n} ไฟล์ที่เลือกไว้ก่อนเปิดโปรเจกต์อื่น: นำเข้าอีกครั้ง
@@ -8138,6 +8492,7 @@ End width	ความกว้างปลาย
 Export QGIS Style…	ส่งออกสไตล์ QGIS…
 Fill outside	เติมด้านนอก
 Fill the map outside the polygons with each class's symbol, for a mask around a study area; with Merge features, outlined along the merged edges only	เติมแผนที่ด้านนอกรูปปิดด้วยสัญลักษณ์ของแต่ละคลาส เพื่อทำหน้ากากรอบพื้นที่ศึกษา เมื่อเปิด รวมฟีเจอร์ จะวาดเส้นขอบเฉพาะตามขอบที่รวมแล้ว
+Fill the table with the points this scan was fitted with. Apply then uses the points' system, an automatic cell size and bilinear resampling (nearest for a palette image)	เติมตารางด้วยจุดที่ใช้อ้างอิงพิกัดภาพสแกนนี้ แล้ว นำไปใช้ จะใช้ระบบพิกัดของจุด ขนาดเซลล์อัตโนมัติ และการสุ่มค่าใหม่แบบ bilinear (ภาพจานสีใช้แบบใกล้ที่สุด)
 Georeference…	อ้างอิงพิกัดภาพ…
 Head length	ความยาวหัวลูกศร
 Head thickness	ความหนาหัวลูกศร
@@ -8159,6 +8514,7 @@ Outline the arrow, as wide as the stroke	วาดเส้นขอบลูก
 Per segment	ต่อส่วนของเส้น
 Reading the file…	กำลังอ่านไฟล์…
 Save this layer's look as a QGIS layer style file (.qml)	บันทึกลักษณะของชั้นข้อมูลนี้เป็นไฟล์สไตล์ชั้นข้อมูล QGIS (.qml)
+Save this search as a script that makes the same request without RustGIS	บันทึกการค้นหานี้เป็นสคริปต์ที่ส่งคำขอเดียวกันได้โดยไม่ต้องใช้ ARutGIS
 Start width	ความกว้างต้น
 The arrow's width at its tail	ความกว้างของลูกศรที่ส่วนหาง
 The arrow's width where it meets the head	ความกว้างของลูกศรตรงที่ต่อกับหัวลูกศร
@@ -8179,6 +8535,7 @@ the open project changed after the open was asked for; open it again to save tho
 {n} additions asked for while a project was opening weren't added, as the project didn't open: add them again.	ไม่ได้เพิ่มรายการ {n} รายการที่ขอระหว่างเปิดโปรเจกต์ เพราะเปิดโปรเจกต์ไม่สำเร็จ: เพิ่มอีกครั้ง
 the repair dialog	หน้าต่างซ่อมแซม
 1 scale	1 มาตราส่วน
+1 shape	1 รูปทรง
 Block Diagram	แผนภาพบล็อก
 Block Extent	ขอบเขตบล็อก
 Colours: {ramp}	สี: {ramp}
@@ -8236,6 +8593,7 @@ Justify	จัดชิดสองข้าง
 Field: {field}	ฟิลด์: {field}
 A local engineering drawing's map has no place on the globe to pick a point on	แผนที่แบบแปลนวิศวกรรมท้องถิ่นไม่มีตำแหน่งบนโลกให้เลือกจุด
 the Zarr dialog	หน้าต่าง Zarr
+The zone of the date-times without one, read where they have to be one moment. The values stay as written.	เขตเวลาของวันเวลาที่ไม่ได้ระบุเขต ใช้เมื่อค่าต้องเป็นชั่วขณะเดียวแน่นอน โดยค่ายังคงเดิมตามที่เขียนไว้
 What was typed wasn't kept: the field was opened again while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์ไว้: ฟิลด์ถูกเปิดใหม่ระหว่างพิมพ์
 What was typed wasn't kept: the field was opened again, or another field was, while it was typed.	ไม่ได้เก็บสิ่งที่พิมพ์ไว้: ฟิลด์นี้หรือฟิลด์อื่นถูกเปิดใหม่ระหว่างพิมพ์
 snapped to a circle's center	สแนปไปที่จุดศูนย์กลางวงกลม
@@ -8263,7 +8621,6 @@ Builds aligned terrain and surface rasters from classified points in a projected
 Cancel Earth Engine Sign-In	ยกเลิกการลงชื่อเข้าใช้ Earth Engine
 Cell Size	ขนาดเซลล์
 Centroid	เซนทรอยด์
-Check Mosaic List	ตรวจรายการโมเสก
 Circle Center	จุดศูนย์กลางวงกลม
 Classified Points	จุดที่จำแนกประเภทแล้ว
 Creates a point at each feature's centroid, or inside it.	สร้างจุดที่เซนทรอยด์ของแต่ละฟีเจอร์ หรือภายในฟีเจอร์
@@ -8309,6 +8666,7 @@ Selected Features Only	เฉพาะฟีเจอร์ที่เลือ
 Separate Starts	แยกจุดเริ่มต้น
 Shells	เปลือก (Shells)
 Sign In to Earth Engine	ลงชื่อเข้าใช้ Earth Engine
+Sign in with ChatGPT	ลงชื่อเข้าใช้ด้วย ChatGPT
 Sign Out of Earth Engine	ออกจากระบบ Earth Engine
 Snap new vertices to nearby vertices, edges, line ends, midpoints, intersections, circle centers and quadrants, and polygon centroids.	สแนปจุดยอดใหม่ไปยังจุดยอด ขอบ ปลายเส้น จุดกึ่งกลาง จุดตัด จุดศูนย์กลางและจุดควอดแรนต์ของวงกลม และเซนทรอยด์ของรูปปิดที่อยู่ใกล้
 Start Points	จุดเริ่มต้น
@@ -8333,8 +8691,22 @@ Zoom To Flagged Feature	ซูมไปที่ฟีเจอร์ที่�
 {count} directory entry error(s)	ข้อผิดพลาดของรายการในไดเรกทอรี {count} รายการ
 {count} folder(s) reached the scan limit	{count} โฟลเดอร์ถึงขีดจำกัดการสแกน
 {count} unreadable folder(s)	อ่านโฟลเดอร์ไม่ได้ {count} โฟลเดอร์
+{count} whole layers	ทั้งชั้นข้อมูล {count} ชั้น
+{crs} can't be used to convert the points, so nothing was added	ใช้ {crs} แปลงจุดไม่ได้ จึงไม่ได้เพิ่มอะไร
 {name} is a QGIS style: pick it together with its data file, or apply it to a layer with Import QGIS Style	{name} เป็นสไตล์ QGIS: เลือกพร้อมกับไฟล์ข้อมูล หรือใช้กับชั้นข้อมูลด้วย นำเข้าสไตล์ QGIS
 {name}: the map in view changed while its tileset was read, so it wasn't added with that map's mask	{name}: แผนที่ในมุมมองเปลี่ยนไประหว่างอ่านชุดไทล์ จึงไม่ได้เพิ่มพร้อมหน้ากากของแผนที่นั้น
 {n} other files weren't opened: open them again once you've answered about the control points.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องจุดควบคุมแล้ว
 {n} other files weren't opened: open them again once you've answered about the unsaved changes.	ไม่ได้เปิดไฟล์อื่นอีก {n} ไฟล์: เปิดอีกครั้งหลังจากตอบเรื่องการเปลี่ยนแปลงที่ยังไม่บันทึกแล้ว
 {tool} is still running: wait for it, or cancel it, before stopping recording.	{tool} ยังทำงานอยู่: รอให้เสร็จหรือยกเลิกก่อนหยุดการบันทึก
+. Choose Publish as New to give this layer a dataset of its own	 เลือก เผยแพร่เป็นรายการใหม่ เพื่อให้ชั้นข้อมูลนี้มีชุดข้อมูลของตัวเอง
+. To publish to that dataset, give this layer the item's name and choose Update Existing Dataset	 หากต้องการเผยแพร่ไปยังชุดข้อมูลนั้น ให้ตั้งชื่อชั้นข้อมูลนี้ตามชื่อรายการ แล้วเลือก อัปเดตชุดข้อมูลเดิม
+Publish asks before it updates that dataset from this project, and Publish as New makes another one	เผยแพร่ จะถามก่อนอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้ ส่วน เผยแพร่เป็นรายการใหม่ จะสร้างชุดใหม่อีกชุด
+analyze 	วิเคราะห์ 
+analyze again	วิเคราะห์อีกครั้ง
+analyze it	วิเคราะห์ชั้นข้อมูลนี้
+choose Update Existing Dataset where the pane offers it, or Publish as New	เลือก อัปเดตชุดข้อมูลเดิม เมื่อมีให้เลือกในบานหน้าต่าง หรือเลือก เผยแพร่เป็นรายการใหม่
+GeoLens layer	ชั้นข้อมูล GeoLens
+GeoLens map	แผนที่ GeoLens
+Analyze again	วิเคราะห์อีกครั้ง
+Nothing was published. 	ไม่ได้เผยแพร่อะไร 
+GeoLens already has this layer's dataset, sent by a copy of this project or before it was closed without saving. Update that dataset from this project?	GeoLens มีชุดข้อมูลของชั้นข้อมูลนี้อยู่แล้ว ซึ่งส่งจากสำเนาของโปรเจกต์นี้หรือส่งก่อนปิดโดยไม่ได้บันทึก จะอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้หรือไม่?

@@ -241,11 +241,10 @@ pub(super) fn grid_rows(
             .labelled_by(input_label.id);
         ui.end_row();
         ui.label(tl!("Color"));
-        let mut c = crate::theme::c32(g.color);
-        let resp = crate::widgets::color_button(ui, &mut c);
-        if resp.changed() {
+        let (resp, picked) = crate::widgets::rgba_button(ui, g.color);
+        if let Some(c) = picked {
             crate::widgets::one_step_per_press(app, &resp);
-            set(app, json!({"color": crate::theme::rgba(c).hex()}));
+            set(app, json!({"color": c.hex()}));
         }
         ui.end_row();
         let input_label = ui.label(tl!("Line width"));
@@ -641,10 +640,10 @@ pub(super) fn frame_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Eleme
     let input_label = ui.label(tl!("Map"));
     let maps: Vec<String> = app.session.project.maps.iter().map(|m| m.name.clone()).collect();
     egui::ComboBox::from_id_salt(("frame_map", id))
-        .selected_text(map.as_str())
+        .selected_text(crate::i18n::shaped(map))
         .show_ui(ui, |ui| {
             for m in maps {
-                if ui.selectable_label(m == *map, m.as_str()).clicked() {
+                if ui.selectable_label(m == *map, crate::i18n::shaped(&m)).clicked() {
                     update(app, json!({"map": m}));
                 }
             }

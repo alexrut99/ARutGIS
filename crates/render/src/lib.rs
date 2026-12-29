@@ -12,6 +12,7 @@ mod bands;
 mod block;
 pub mod cancel;
 mod canvas;
+mod chart_pixels;
 mod diagrams;
 mod effects;
 pub mod families;
@@ -70,8 +71,8 @@ pub use tiles::{Live, live as live_tiles};
 
 pub use rustgis_tiles;
 pub use tiles::{
-    draws_labels as tile_draws_labels, draws_pictures as tile_draws_pictures, fetch_error as tile_fetch_error,
-    source_layers as tile_source_layers, spec as tile_spec, style_view,
+    draws_pictures as tile_draws_pictures, fetch_error as tile_fetch_error, labelled_tile_layers, source_layers as tile_source_layers,
+    spec as tile_spec, style_view,
 };
 
 /// Drops what is kept only to draw again sooner, for a system short of memory: the tile cache
@@ -430,6 +431,7 @@ use rustgis_data::capped::Limit;
 use rustgis_data::query::Env;
 use rustgis_data::{Dataset, Geometry, GeometryType};
 use rustgis_geom::{Coord, Extent, extent_to_merc, lonlat_to_merc};
+use rustgis_map::effects::{Tone, ToneMask};
 use rustgis_map::globe::{V3, densify};
 use rustgis_map::label_by::{LabelRank, Rank};
 use rustgis_map::layout::TextAlign;
@@ -629,6 +631,12 @@ pub struct Rendered {
 }
 
 impl Rendered {
+    /// For a flat or north-up frame of a map whose Lock was off: what Lock pressed on the view it
+    /// shows would keep (#5115). Only a frame drawn by the CPU has it.
+    pub fn take_lock_candidate(&mut self) -> Option<LockCandidate> {
+        self.label_layers.lock_candidate.take()
+    }
+
     /// Each placed label with the key of its feature, class and repeat, as the placement keeps it
     /// for a lock (#4178); graphics text, graticule labels and a tile style's labels have none and
     /// are left out. Only a frame drawn by the CPU has them: a GPU scene (`RenderOutput::Gpu`)
@@ -656,6 +664,15 @@ pub(crate) struct LabelLayers {
     /// whether or not the layers are kept, for what reads where a label was placed (#4178).
     /// `u32::MAX` as the layer marks a label with no feature (graphics text, graticule).
     keys: Vec<rustgis_map::LabelKey>,
+    /// The lock a frame of an unlocked map would have taken ([`Rendered::take_lock_candidate`]).
+    lock_candidate: Option<LockCandidate>,
+}
+
+/// Where a frame placed its labels, as a lock keeps them ([`rustgis_map::Map::label_lock`]). None
+/// is offered where a label tries other places along its line or in its polygon: a lock keeps those
+/// by their anchors on the map, which only a locked frame works out.
+pub struct LockCandidate {
+    pub keys: Vec<(rustgis_map::LabelKey, rustgis_map::LockedPlace)>,
 }
 
 impl LabelLayers {
@@ -669,6 +686,7 @@ impl LabelLayers {
             keys,
             placed: std::iter::repeat_n(u32::MAX, fixed).chain(placement.keys.iter().map(|(key, _)| key.0)).collect(),
             unplaced: placement.unplaced_layers.clone(),
+            lock_candidate: None,
         }
     }
 }
@@ -1058,7 +1076,7 @@ fn add_heat(
     grid: &mut effects::HeatGrid,
     ctx: &Ctx,
     ds: &rustgis_data::Dataset,
-    geoms: &[Option<&Geometry>],
+    geoms: rustgis_map::Shapes<'_>,
     rows: &[bool],
     weight: Option<&str>,
     env: &Env,
@@ -2429,7 +2447,7 @@ fn blend_over(dst: &mut tiny_skia::PixmapMut, src: &Pixmap, x: i64, y: i64) {
 
 /// How far past `view`, in physical pixels on each side, `layer`'s drop shadow and outer glow
 /// reach when the renderer will cast them: none when neither shows (`Beneath::of`) or when the pad
-/// does not fit in memory (`pad_fits`), matching `render_frame_attempt`.
+/// does not fit in memory (`pad_fits`), matching `draw_frame_attempt`.
 fn shadow_pad_for(layer: &rustgis_map::Layer, view: &View, scale: f64) -> shadow::Pad {
     if !(view.width.is_finite()
         && view.width > 0.0
@@ -2471,17 +2489,19 @@ fn grown_box(
     Some((grown_lonlat, Some(grown_own)))
 }
 
-/// The view grown in projected map units for `layer`'s drop shadow and outer glow (#4613),
-/// returning `None` when the layer has no visible effect or its pad does not fit in memory.
+/// The view grown in projected map units for `layer`'s drop shadow and outer glow (#4613), and by
+/// `fade` ([`tone_fades`]), returning `None` when nothing of the layer reaches past the view or its
+/// pad does not fit in memory.
 fn grown_for_shadow(
     flat: &rustgis_map::projection::Flat,
     base_own: Option<Extent>,
     view: &View,
     scale: f64,
     layer: &rustgis_map::Layer,
+    fade: f64,
 ) -> Option<(Extent, Option<Extent>)> {
     let pad = shadow_pad_for(layer, view, scale);
-    if pad.is_none() {
+    if pad.is_none() && fade <= 0.0 {
         return None;
     }
     let map_per_px = view.camera.res / view.pixels_per_point;
@@ -2492,24 +2512,41 @@ fn grown_for_shadow(
         grown_box(
             flat,
             base_own,
-            f64::from(pad.left) * map_per_px,
-            f64::from(pad.bottom) * map_per_px,
-            f64::from(pad.right) * map_per_px,
-            f64::from(pad.top) * map_per_px,
+            (f64::from(pad.left) * map_per_px).max(fade),
+            (f64::from(pad.bottom) * map_per_px).max(fade),
+            (f64::from(pad.right) * map_per_px).max(fade),
+            (f64::from(pad.top) * map_per_px).max(fade),
         )
     } else {
-        let reach = f64::from(pad.left.max(pad.top).max(pad.right).max(pad.bottom)) * map_per_px;
+        let reach = (f64::from(pad.left.max(pad.top).max(pad.right).max(pad.bottom)) * map_per_px).max(fade);
         grown_box(flat, base_own, reach, reach, reach, reach)
     }
 }
 
+/// The layers that mask the tones drawn at `scale` (#5200), by id, and how far past a view at `res`
+/// map units to a point their shapes' faded edges reach it from, in map units.
+fn tone_fades(map: &Map, scale: f64, res: f64) -> Vec<(u32, f64)> {
+    let of = |m: ToneMask| Some((map.layers.get(map.mask_polygon_layer(&m.layer)?)?.id, feather_pt(&m) * res));
+    drawn_tone_masks(map, scale).into_iter().filter_map(of).collect()
+}
+
+/// The widest of `fades` for `layer`; 0 for one that masks no tone.
+fn fade_of(fades: &[(u32, f64)], layer: &rustgis_map::Layer) -> f64 {
+    fades.iter().filter(|(id, _)| *id == layer.id).map(|(_, fade)| *fade).fold(0.0, f64::max)
+}
+
 /// Syncs streamed sources for a flat or globe `view`, growing each shadowed layer's view in
-/// projected map units (#4613).
+/// projected map units (#4613), and that of a layer whose shapes a tone fades out from.
 fn sync_view_sources(map: &mut Map, view: &View, scale: f64, block: bool, env: &Env) -> bool {
     let lonlat = view_lonlat(map, view);
     let own = view_own(map, view);
     let flat = map.flat();
-    map.sync_sources_reaching(&lonlat, own.as_ref(), scale, block, env, |layer| grown_for_shadow(&flat, own, view, scale, layer))
+    let fades = tone_fades(map, scale, view.camera.res);
+    // The distance the draw reads label classes' `closest`/`farthest` against (#5507).
+    let distance = Some(viewing_distance(map.ground_res_at(&view.camera), view.height));
+    map.sync_sources_reaching(&lonlat, own.as_ref(), scale, distance, block, env, |layer| {
+        grown_for_shadow(&flat, own, view, scale, layer, fade_of(&fades, layer))
+    })
 }
 
 /// What a view shows in map units, for streamed layers in the map's own system to read by
@@ -2619,6 +2656,60 @@ fn render_offscreen_with(map: &mut Map, view: &View, env: &Env) -> Option<Render
     raster::with_screen_tiles(false, || render_cpu(map, view, false, false, &mut None, env))
 }
 
+thread_local! {
+    /// Exports allocate their outer canvases fallibly without changing interactive maps.
+    static FALLIBLE_RENDER_CANVAS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A canvas allocation failed while [`FALLIBLE_RENDER_CANVAS`] was set.
+    static RENDER_CANVAS_ALLOCATION_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs an export render with fallible outer canvases, returning whether one could not be
+/// allocated. The previous state is restored for a nested render and while unwinding.
+pub(crate) fn with_fallible_render_canvas<T>(draw: impl FnOnce() -> T) -> (T, bool) {
+    struct Restore {
+        fallible: bool,
+        failed: bool,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FALLIBLE_RENDER_CANVAS.set(self.fallible);
+            RENDER_CANVAS_ALLOCATION_FAILED.set(self.failed);
+        }
+    }
+    let restore = Restore { fallible: FALLIBLE_RENDER_CANVAS.replace(true), failed: RENDER_CANVAS_ALLOCATION_FAILED.replace(false) };
+    let drawn = draw();
+    let failed = RENDER_CANVAS_ALLOCATION_FAILED.get();
+    drop(restore);
+    (drawn, failed)
+}
+
+/// An outer map-rendering canvas: fallible only while an export is being made.
+fn render_canvas(record: bool, width: u32, height: u32) -> Option<Canvas> {
+    let fallible = FALLIBLE_RENDER_CANVAS.get();
+    let canvas = if fallible {
+        if record { Canvas::try_recording(width, height) } else { Canvas::try_new(width, height) }
+    } else if record {
+        Canvas::recording(width, height)
+    } else {
+        Canvas::new(width, height)
+    };
+    // A non-finite view becomes a zero side and remains the ordinary "could not draw" case.
+    if fallible && width > 0 && height > 0 && canvas.is_none() {
+        RENDER_CANVAS_ALLOCATION_FAILED.set(true);
+    }
+    canvas
+}
+
+/// Marks an incomplete fallible export canvas and says whether the export must stop.
+fn incomplete_render_canvas(canvas: &Canvas) -> bool {
+    if FALLIBLE_RENDER_CANVAS.get() && canvas.allocation_failed() {
+        RENDER_CANVAS_ALLOCATION_FAILED.set(true);
+        true
+    } else {
+        false
+    }
+}
+
 /// Renders on the CPU, kept as vectors where it can be (`record`, see
 /// [`render_frame`]).
 fn render_cpu(
@@ -2724,10 +2815,13 @@ fn render_any(
     revisions.current([&*map]).then_some(output).flatten()
 }
 
-/// The scales a frame of `view` from `camera` (normalised) draws layers at: its centre's, and each
-/// tilt band's when it is tilted (not on a globe). A layer drawn at any of them is drawn.
-fn drawn_scales(map: &Map, camera: &Camera, view: &View) -> Vec<f64> {
-    let mut scales = vec![map.ground_res_at(camera) / rustgis_geom::PIXEL_M];
+/// The scales a frame of `view` draws layers at: its centre's, and each tilt band's when it is
+/// tilted (not on a globe). A layer drawn at any of them is drawn.
+pub fn drawn_scales(map: &Map, view: &View) -> Vec<f64> {
+    let mut camera = view.camera;
+    camera.bearing = rustgis_map::camera::normalize_bearing(camera.bearing);
+    camera.pitch = rustgis_map::camera::normalize_pitch(camera.pitch);
+    let mut scales = vec![map.ground_res_at(&camera) / rustgis_geom::PIXEL_M];
     if camera.pitch != 0.0 && !map.projection.is_globe() {
         scales.extend(camera.tilt_bands(view.width, view.height).iter().map(|b| map.ground_res_at(&b.camera) / rustgis_geom::PIXEL_M));
     }
@@ -2753,25 +2847,14 @@ fn render_pass(
     // A persisted Shapefile has no chunk handle until it opens. Preflight required local
     // sources in every view so an open failure cannot become a successful incomplete export.
     let complete_layers: std::collections::HashSet<u32> = {
-        let scales = drawn_scales(map, &camera, view);
+        let scales = drawn_scales(map, view);
+        let polygons = |name: &str| map.mask_polygon_layer(name).and_then(|i| map.layers.get(i)).map(|m| m.id);
         map.layers
             .iter()
             .filter(|l| scales.iter().any(|scale| map.draws_at(l, *scale)))
-            .flat_map(|l| {
-                let mask = l
-                    .mask
-                    .as_ref()
-                    .and_then(|name| {
-                        map.layers.iter().find(|m| m.name.eq_ignore_ascii_case(name) && m.geometry_type() == GeometryType::Polygon)
-                    })
-                    .map(|m| m.id);
-                std::iter::once(l.id).chain(mask)
-            })
-            // A drawn tile layer's mask layer too (#2530).
-            .chain(map.tiles.iter().filter(|t| t.draws() && t.opacity > 0.0).filter_map(|t| {
-                let name = t.mask.as_deref()?;
-                map.layers.iter().find(|m| m.name.eq_ignore_ascii_case(name) && m.geometry_type() == GeometryType::Polygon).map(|m| m.id)
-            }))
+            .flat_map(|l| std::iter::once(l.id).chain(l.mask_names().filter_map(polygons)))
+            // A drawn tile layer's mask layers too (#2530).
+            .chain(map.tiles.iter().filter(|t| t.draws() && t.opacity > 0.0).flat_map(|t| t.mask_names().filter_map(polygons)))
             .collect()
     };
     if !complete_layers.is_empty() {
@@ -2916,6 +2999,7 @@ pub(crate) fn is_local_shapefile(source: &rustgis_map::source::SourceLayer) -> b
 fn needs_tilted_snapshot(map: &Map, layer: &rustgis_map::Layer, complete_layers: &std::collections::HashSet<u32>, scale: f64) -> bool {
     complete_layers.contains(&layer.id)
         && map.draws_at(layer, scale)
+        && (map.layer_opacity(layer) > 0.0 || layer.labels.enabled || !layer.selection.is_empty())
         && layer.source.as_ref().and_then(|s| s.chunk_source()).is_some()
         && (stands_up(map, layer) || (layer.geometry_type() == GeometryType::Polygon && layer.extrusion.is_some()))
 }
@@ -2931,6 +3015,13 @@ thread_local! {
     /// The layers meshed on this test thread, in order (`mesh::collect_layer`), and whether each
     /// came back too dense to mesh.
     pub(crate) static MESHED: std::cell::RefCell<Vec<(String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The layers whose own drawing ran on this test thread, a batch at a time: a raster's pixels,
+    /// a vector layer's fills, strokes and markers (what a layer wholly transparent leaves out).
+    pub(crate) static OWN_DRAWING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -3030,7 +3121,8 @@ fn draw_fields(layer: &rustgis_map::Layer) -> Option<Vec<usize>> {
     let ds = &layer.dataset;
     let mut used = vec![false; ds.fields.len()];
     let mut names = vec![layer.renderer.field()];
-    let mut expressions = vec![layer.renderer.expression(), layer.definition_query.as_deref()];
+    let mut expressions = layer.drawing_expressions(None, None, true);
+    expressions.extend(layer.definition_query.as_deref());
     if let Some(r) = &layer.marker_rotation {
         names.push(Some(&r.field));
     }
@@ -3045,30 +3137,18 @@ fn draw_fields(layer: &rustgis_map::Layer) -> Option<Vec<usize>> {
     }
     if let Some(weight) = layer.aggregation.as_ref().and_then(|a| a.heat.as_ref()).and_then(|h| h.weight.as_deref()) {
         names.push(Some(weight));
-        expressions.push(Some(weight));
     }
-    expressions.extend(layer.display_filters.iter().map(|f| Some(f.where_.as_str())));
-    let by = &layer.symbol_by;
-    expressions.extend([by.size.as_deref(), by.fill.as_deref(), by.stroke.as_deref(), by.stroke_width.as_deref(), by.angle.as_deref()]);
     for class in layer.labels.in_order().filter(|_| layer.labels.enabled) {
         names.extend([Some(class.field.as_str()), class.guide.as_ref().and_then(|guide| guide.field.as_deref())]);
         // The fields a callout's line starts at (#4558).
         names.extend(class.callout_from.iter().flatten().map(|name| Some(name.as_str())));
-        expressions.extend([
-            class.where_.as_deref(),
-            class.by.text.as_deref(),
-            class.by.size.as_deref(),
-            class.by.color.as_deref(),
-            class.by.angle.as_deref(),
-            class.priority.as_deref(),
-        ]);
     }
     for name in names.into_iter().flatten() {
         if let Some(slot) = ds.field_index(name).and_then(|i| used.get_mut(i)) {
             *slot = true;
         }
     }
-    for expr in expressions.into_iter().flatten().filter_map(|text| rustgis_data::query::parse_fields(text, ds).ok()) {
+    for expr in expressions.into_iter().filter_map(|text| rustgis_data::query::parse_fields(text, ds).ok()) {
         for (i, slot) in used.iter_mut().enumerate() {
             *slot |= rustgis_data::query::reads_field(&expr, i);
         }
@@ -3230,6 +3310,8 @@ struct Candidate {
     /// Its polygon on the screen, where its class may draw a line back to it: a name mostly over
     /// its own polygon needs none (#4825).
     ground: Option<std::sync::Arc<label_line::Ground>>,
+    /// Whether a lock keeping this label needs its anchor on the map ([`LockCandidate`]).
+    needs_anchor: bool,
 }
 
 /// Moves a label's polygon as `at` moves the label into another view or onto its ground.
@@ -3483,6 +3565,7 @@ impl From<(PlacedLabel, f64, rustgis_map::LabelKey)> for Candidate {
             marks_point: false,
             repel: None,
             ground: None,
+            needs_anchor: false,
         }
     }
 }
@@ -3568,15 +3651,75 @@ enum Labels<'a> {
 const LABEL_MIN_DEPTH_SCALE: f64 = 0.3;
 
 /// Adds to `attribution` the credits (`Layer::credit_shown`) of `map`'s layers that `which` takes
-/// and draw at `scale`, each once and on one line: a credit typed or read with line breaks is
-/// drawn as its words.
-fn add_layer_credits(attribution: &mut Vec<String>, map: &Map, scale: f64, which: impl Fn(&rustgis_map::Layer) -> bool) {
-    for credit in map.layers.iter().filter(|l| which(l) && map.draws_at(l, scale)).filter_map(rustgis_map::Layer::credit_shown) {
+/// and draw (at any of `scales` when given, else any shown layer), each once and on one line: a
+/// credit typed or read with line breaks is drawn as its words.
+fn add_layer_credits(attribution: &mut Vec<String>, map: &Map, scales: Option<&[f64]>, which: impl Fn(&rustgis_map::Layer) -> bool) {
+    let shown = |l: &rustgis_map::Layer| scales.map_or_else(|| map.shows(l), |ss| ss.iter().any(|&s| map.draws_at(l, s)));
+    for credit in map.layers.iter().filter(|l| which(l) && shown(l)).filter_map(rustgis_map::Layer::credit_shown) {
         let credit = credit.split_whitespace().collect::<Vec<_>>().join(" ");
         if !attribution.contains(&credit) {
             attribution.push(credit);
         }
     }
+}
+
+/// Distinct credits of a map's visible layers (layer credits first, tile basemap and overlay
+/// attributions last) and visible layers whose credits are missing, not yet read or unreadable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapCredits {
+    pub credits: Vec<String>,
+    /// Visible dataset layers that have no credit.
+    pub uncredited_layers: Vec<String>,
+    /// Visible tile layers known to have no attribution.
+    pub uncredited_tiles: Vec<String>,
+    /// Visible tile layers whose style, TileJSON or local archive metadata has not been read yet.
+    pub pending_tiles: Vec<String>,
+    /// Visible tile layers whose archive metadata or style source failed to read: `(name, reason)`.
+    pub failed_tiles: Vec<(String, String)>,
+}
+
+/// Collects the distinct credits of `map`'s visible layers (layer credits in layer order, then
+/// tile basemap and overlay attributions) and names the visible layers whose credits are missing,
+/// pending or unreadable, reusing the same visibility and credit rules as exported frames.
+/// Tile layers with a recorded `error` (skipped by `TileLayer::draws`) draw nothing on the map
+/// or frame, so they are intentionally omitted here as well.
+pub fn map_credits(map: &Map, scales: Option<&[f64]>) -> MapCredits {
+    let mut credits = Vec::new();
+    add_layer_credits(&mut credits, map, scales, |_| true);
+    let shown = |l: &rustgis_map::Layer| scales.map_or_else(|| map.shows(l), |ss| ss.iter().any(|&s| map.draws_at(l, s)));
+    let uncredited_layers: Vec<String> =
+        map.layers.iter().filter(|l| shown(l) && l.credit_shown().is_none()).map(|l| l.name.clone()).collect();
+    let mut uncredited_tiles = Vec::new();
+    let mut pending_tiles = Vec::new();
+    let mut failed_tiles = Vec::new();
+    let mut push_unique = |list: Vec<String>| {
+        for credit in list {
+            if !credits.contains(&credit) {
+                credits.push(credit);
+            }
+        }
+    };
+    for i in map.tiles_in_draw_order() {
+        let Some(t) = map.tiles.get(i).filter(|t| t.draws() && t.opacity > 0.0) else { continue };
+        match tiles::known_attributions(t) {
+            rustgis_tiles::source::KnownAttribution::Known(tile_credits) => {
+                if tile_credits.is_empty() {
+                    uncredited_tiles.push(t.name.clone());
+                } else {
+                    push_unique(tile_credits);
+                }
+            }
+            rustgis_tiles::source::KnownAttribution::Pending(partial) => {
+                push_unique(partial);
+                pending_tiles.push(t.name.clone());
+            }
+            rustgis_tiles::source::KnownAttribution::Failed(partial, err) => {
+                push_unique(partial);
+                failed_tiles.push((t.name.clone(), err));
+            }
+        }
+    }
+    MapCredits { credits, uncredited_layers, uncredited_tiles, pending_tiles, failed_tiles }
 }
 
 /// A tilted view, on the CPU: the ground it shows is drawn flat in bands
@@ -3597,7 +3740,7 @@ fn render_tilted(
     // Labels are placed in the tilted view: a lock on a flat view's labels doesn't apply.
     let mut gathered = Gathered::default();
     let (w, h) = view.pixel_size();
-    let mut pm = Canvas::new(w, h)?;
+    let mut pm = render_canvas(false, w, h)?;
     let lock = map.label_lock.take();
     let mut warp = Warp::new(view, map);
     // On terrain the bands are kept, to lay over the ground's relief once all are drawn: every
@@ -3626,17 +3769,14 @@ fn render_tilted(
             render_frame(map, &v, full_res_rasters, Backend::Cpu, Labels::Tilted(view, &mut gathered), false, failed_source, env)
         else {
             let scale = map.ground_res_at(&v.camera) / rustgis_geom::PIXEL_M;
+            // One tone's mask that can't be held or read fails the frame, as in a flat view (#5200).
             let complete = sources_ready
+                || !drawn_tone_masks(map, scale).is_empty()
                 || map.layers.iter().filter(|l| map.draws_at(l, scale)).any(|l| {
                     l.source.as_ref().and_then(|s| s.chunk_source()).is_some()
-                        || l.mask
-                            .as_deref()
-                            .and_then(|name| {
-                                map.layers.iter().find(|m| m.name.eq_ignore_ascii_case(name) && m.geometry_type() == GeometryType::Polygon)
-                            })
-                            .and_then(|m| m.source.as_ref())
-                            .and_then(|s| s.chunk_source())
-                            .is_some()
+                        || l.mask_names()
+                            .filter_map(|name| map.layers.get(map.mask_polygon_layer(name)?)?.source.as_ref())
+                            .any(|s| s.chunk_source().is_some())
                 });
             if failed_source.is_some() || complete {
                 map.label_lock = lock;
@@ -3711,11 +3851,14 @@ fn render_tilted(
     }
     // Upright markers and extrusions draw at the view's centre scale, not a band's: the credits of
     // the layers drawn at that scale too.
-    add_layer_credits(&mut attribution, map, map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M, |_| true);
+    add_layer_credits(&mut attribution, map, Some(&[map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M]), |_| true);
     let label_layers = LabelLayers::of(&placed, full_res_rasters);
     let unplaced = if map.label_display.show_unplaced { placed.unplaced } else { Vec::new() };
     let absent = absences.finish();
     tile_errors.extend(absent.iter().cloned());
+    if incomplete_render_canvas(&pm) {
+        return None;
+    }
     Some(Rendered {
         pixmap: pm.into_pixmap(),
         labels: placed.labels,
@@ -4336,7 +4479,7 @@ fn gpu_turned(
     }
     // Upright markers and extrusions draw at the view's centre scale, not a band's: the credits of
     // the layers drawn at that scale too.
-    add_layer_credits(&mut attribution, map, map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M, |_| true);
+    add_layer_credits(&mut attribution, map, Some(&[map.ground_res_at(&view.camera) / rustgis_geom::PIXEL_M]), |_| true);
     let unplaced = if map.label_display.show_unplaced { placed.unplaced } else { Vec::new() };
     Some(GpuScene {
         clear,
@@ -4407,7 +4550,7 @@ fn place_tilted_labels(map: &Map, view: &View, gathered: impl Into<Gathered>, gr
     }
     let (w, h) = (view.width as f32, view.height as f32);
     // Graphics text is always drawn: fixed, as in a flat frame, so it stays first among the placed
-    // labels (`LabelLayers::fixed`) for what filters them after (#3359).
+    // labels for what filters them after (#3359).
     let (fixed, groups): (Vec<_>, Vec<_>) = groups.into_iter().partition(|c| c.key == GRAPHIC_TEXT_KEY);
     let fixed = fixed.into_iter().map(|c| c.label).collect();
     place_labels_with_previews(groups, fixed, obstacles, w, h, false, map.label_display.show_unplaced)
@@ -4417,8 +4560,10 @@ fn place_tilted_labels(map: &Map, view: &View, gathered: impl Into<Gathered>, gr
 /// what the GPU draws itself shows (no tiles, rasters, see-through, masked, swiped, blended or
 /// shadowed layers, aggregations, graphics or stacked line strokes; no view effects; extrusions only
 /// stand up in a tilted one; nor characters or images standing up, which the GPU has no
-/// template for). A cheap check made before any drawing; labels with icons can still decline
-/// the scene once it is drawn.
+/// template for). A layer wholly transparent and unselected draws nothing of its own, on the GPU
+/// as on the CPU (`draw_frame_attempt`): with no labels it doesn't count, and labelled it counts
+/// as an opaque layer, for its labels. A cheap check made before any drawing; labels with icons can
+/// still decline the scene once it is drawn.
 pub fn gpu_may_turn(map: &Map, view: &View) -> bool {
     if map.projection.is_globe()
         || !map.view.effects.is_none()
@@ -4434,9 +4579,12 @@ pub fn gpu_may_turn(map: &Map, view: &View) -> bool {
     // Layers in a see-through group (none, mostly: then nothing is collected).
     let faded = map.group_opacities();
     map.layers.iter().filter(|l| l.visible && l.in_scale_range(scale) && !held.contains(&l.id)).all(|l| {
+        let shows_nothing = map.layer_opacity(l) <= 0.0 && l.selection.is_empty();
+        if shows_nothing && !l.labels.enabled {
+            return true;
+        }
         l.raster.is_none()
-            && l.opacity() >= 0.999
-            && !faded.contains_key(&l.id)
+            && (shows_nothing || (l.opacity() >= 0.999 && !faded.contains_key(&l.id)))
             && l.mask.is_none()
             && l.raster_mask.is_none()
             && l.blend == rustgis_map::effects::Blend::Normal
@@ -4989,6 +5137,10 @@ fn upright_markers_with(map: &mut Map, view: &View, margin: f64, env: &Env) -> V
             continue;
         }
         let opacity = layer.opacity() * group_opacity.get(&layer.id).copied().unwrap_or(1.0);
+        // Wholly transparent, its markers show only as a selection's halo.
+        if opacity <= 0.0 && layer.selection.is_empty() {
+            continue;
+        }
         // Markers sized for a reference scale grow and shrink with the map.
         let size_factor = layer.size_factor(scale);
         let rows = layer.drawn_rows_with(scale, env);
@@ -5015,7 +5167,7 @@ fn upright_markers_with(map: &mut Map, view: &View, margin: f64, env: &Env) -> V
                 _ => continue,
             };
             if let Some((local, d)) = local_clip {
-                let own = layer.dataset.features.geometry(row).map(Geometry::extent).filter(|e| !e.is_empty());
+                let own = layer.dataset.features.row(row).map(rustgis_data::RowRef::extent).filter(|e| !e.is_empty());
                 let keep = local.is_finite()
                     && own.is_some_and(|e| {
                         let near = Coord::new(local.x.clamp(e.min_x, e.max_x), local.y.clamp(e.min_y, e.max_y));
@@ -5026,7 +5178,7 @@ fn upright_markers_with(map: &mut Map, view: &View, margin: f64, env: &Env) -> V
                 }
             } else {
                 let lonlat = clip.and_then(|_| {
-                    let own = layer.dataset.features.geometry(row)?.extent();
+                    let own = layer.dataset.features.row(row).filter(|f| f.has_geometry())?.extent();
                     Some(to_lonlat.as_ref().map_or(rustgis_geom::Extent::EMPTY, |t| t.feature_extent(&own)))
                 });
                 #[expect(
@@ -5514,14 +5666,14 @@ fn extrusions_tilted(
         layer.projected_in(&flat, &key);
         let layer: &rustgis_map::Layer = layer;
         let styler = layer.styler_with(env.at_scale(Some(scale)));
-        let geoms: Vec<Option<&Geometry>> = layer.projected_cache().iter().collect();
+        let geoms = layer.projected_cache();
         // Below 1, `extrude_tilted_with_opacity` renders onto a pixmap sized to the layer's
         // clamped screen box and composites it once so back walls don't show through roofs.
         effects::extrude_tilted_with_opacity(
             pm,
             view,
             &layer.dataset,
-            &geoms,
+            geoms,
             &rows,
             &x,
             |c| if engineering { 1.0 } else { flat.ground_per_unit(c) } * body,
@@ -5588,9 +5740,12 @@ fn sync_tilted(map: &mut Map, view: &View, bands: &[rustgis_map::camera::Band], 
     let flat = map.flat();
     let band_views: Vec<(View, f64)> =
         bands.iter().map(|b| (band_view(view, b), map.ground_res_at(&b.camera) / rustgis_geom::PIXEL_M)).collect();
+    let fades: Vec<(u32, f64)> = band_views.iter().flat_map(|(_, scale)| tone_fades(map, *scale, view.camera.res)).collect();
     let mut pending = false;
-    for &(_, scale) in &band_views {
-        pending |= map.sync_sources_reaching(&lonlat, own.as_ref(), scale, block, env, |layer| {
+    for (bv, scale) in &band_views {
+        // The distance this band's draw reads label classes' `closest`/`farthest` against (#5507).
+        let distance = Some(viewing_distance(map.ground_res_at(&bv.camera), bv.height));
+        pending |= map.sync_sources_reaching(&lonlat, own.as_ref(), *scale, distance, block, env, |layer| {
             let reach = band_views
                 .iter()
                 .filter(|(_, s)| layer.in_scale_range(*s))
@@ -5600,7 +5755,7 @@ fn sync_tilted(map: &mut Map, view: &View, bands: &[rustgis_map::camera::Band], 
                     let mpp = bv.camera.res / bv.pixels_per_point;
                     if px > 0.0 && mpp.is_finite() && mpp > 0.0 { px * mpp } else { 0.0 }
                 })
-                .fold(0.0_f64, f64::max);
+                .fold(fade_of(&fades, layer), f64::max);
             grown_box(&flat, own, reach, reach, reach, reach)
         });
     }
@@ -5781,7 +5936,7 @@ fn render_turned(
     let recorded = r.recorded.take();
     let (pw, ph) = recorded.as_ref().map_or((r.pixmap.width(), r.pixmap.height()), |c| (c.width(), c.height()));
     let (w, h) = view.pixel_size();
-    let mut pm = if recorded.is_some() { Canvas::recording(w, h)? } else { Canvas::new(w, h)? };
+    let mut pm = render_canvas(recorded.is_some(), w, h)?;
     // Physical pixels per logical point of each frame (the north-up one may have been capped
     // at MAX_SIDE).
     let k_out = w as f64 / view.width.max(1e-9);
@@ -5803,6 +5958,9 @@ fn render_turned(
         if let Some(icon) = &l.icon {
             draw_icon(&mut pm, icon, view.pixels_per_point as f32);
         }
+    }
+    if incomplete_render_canvas(&pm) {
+        return None;
     }
     if pm.is_recording() {
         return Some(Rendered { pixmap: Pixmap::new(1, 1)?, recorded: Some(pm), ..r });
@@ -5919,6 +6077,7 @@ fn relief_water(map: &Map, view: &View, labels_to: &Labels, scale: f64) -> Optio
     let relief = map.layers.iter().any(|l| {
         l.visible
             && map.draws_at(l, scale)
+            && map.layer_opacity(l) > 0.0
             && l.raster.as_ref().is_some_and(|r| matches!(r.style.renderer, rustgis_map::RasterRenderer::ShadedRelief { .. }))
     });
     if !relief {
@@ -5981,19 +6140,20 @@ fn holds_picture(cmds: &[gpu_scene::DrawCmd]) -> bool {
 }
 
 /// Whether a frame of `map` for `view` can start from a kept picture and keep its own
-/// ([`frame_cache`]): flat and north-up, with no layer drawing from another (a mask, a tile layer's too, the swipe,
-/// labels turned square to another layer's lines or curved along a guide layer, terrain water).
+/// ([`frame_cache`]): flat and north-up, with no layer drawing from another (a mask, a tile layer's
+/// or a tone's too, the swipe, labels turned square to another layer's lines or curved along a guide layer, terrain water).
 fn keeps_pictures(map: &Map, view: &View) -> bool {
     view.camera.bearing == 0.0
         && view.camera.pitch == 0.0
         && !map.projection.is_globe()
         && map.swipe.is_none()
         && map.view.terrain.as_ref().is_none_or(|t| t.water.is_none())
-        && map
-            .layers
-            .iter()
-            .all(|l| l.mask.is_none() && l.raster_mask.is_none() && l.labels.in_order().all(|c| c.square_to.is_none() && c.guide.is_none()))
-        && map.tiles.iter().all(|t| t.mask.is_none())
+        && map.layers.iter().all(|l| {
+            l.mask_names().next().is_none()
+                && l.raster_mask.is_none()
+                && l.labels.in_order().all(|c| c.square_to.is_none() && c.guide.is_none())
+        })
+        && map.tiles.iter().all(|t| t.mask_names().next().is_none())
 }
 
 #[derive(PartialEq, Eq)]
@@ -6003,13 +6163,9 @@ enum LinkedProjectionReuse {
     Fresh,
 }
 
-/// Per-attempt reports read by callers after a frame. Drawing jobs and keyed caches can
-/// keep their work for the next attempt; these reports describe the frame the caller gets.
+/// A linked projection retry restores state written by other drawing code or read during the draw.
 struct FrameCheckpoint {
     approximations: approximations::Checkpoint,
-    shadows_pending: bool,
-    turns_pending: bool,
-    shadow_notices: Vec<String>,
     held_reads: Option<Vec<u32>>,
     cjk_pending: bool,
 }
@@ -6018,9 +6174,6 @@ impl FrameCheckpoint {
     fn capture() -> Self {
         Self {
             approximations: approximations::Checkpoint::capture(),
-            shadows_pending: SHADOWS_TO_COME.get(),
-            turns_pending: TURNS_TO_COME.get(),
-            shadow_notices: SHADOW_NOTICES.with_borrow(Clone::clone),
             held_reads: HELD_READS.with_borrow(Clone::clone),
             cjk_pending: fonts::PENDING_CJK_HIT.get(),
         }
@@ -6028,9 +6181,6 @@ impl FrameCheckpoint {
 
     fn restore(self) {
         self.approximations.restore();
-        SHADOWS_TO_COME.set(self.shadows_pending);
-        TURNS_TO_COME.set(self.turns_pending);
-        SHADOW_NOTICES.set(self.shadow_notices);
         HELD_READS.set(self.held_reads);
         fonts::PENDING_CJK_HIT.set(self.cjk_pending);
     }
@@ -6053,7 +6203,7 @@ fn render_frame(
     env: &Env,
 ) -> Option<RenderOutput> {
     // Only a frame that may keep a linked source's projection can be asked to draw again
-    // (`may_keep_projection` in `render_frame_attempt`), so only it needs the checkpoint.
+    // (`may_keep_projection` in `draw_frame_attempt`), so only it needs the checkpoint.
     let may_retry = matches!(labels_to, Labels::Own | Labels::Turned(_));
     // Lend the label destination to the first attempt so the retry can use it too.
     let attempt_labels = match &mut labels_to {
@@ -6064,30 +6214,77 @@ fn render_frame(
     };
     let checkpoint = (may_retry && map.layers.iter().any(|layer| layer.source.is_some())).then(FrameCheckpoint::capture);
     let mut reuse = if checkpoint.is_some() { LinkedProjectionReuse::Allow } else { LinkedProjectionReuse::Fresh };
-    let frame = render_frame_attempt(map, view, full_res_rasters, backend, attempt_labels, record, failed_source, env, &mut reuse);
-    if reuse == LinkedProjectionReuse::Retry
+    let attempt = render_frame_attempt(map, view, full_res_rasters, backend, attempt_labels, record, failed_source, env, &mut reuse);
+    let attempt = if reuse == LinkedProjectionReuse::Retry
         && let Some(checkpoint) = checkpoint
     {
         checkpoint.restore();
-        if !cancel::requested() {
-            // The first attempt dropped its buffers. Draw with the current source and datum grids.
-            return render_frame_attempt(
-                map,
-                view,
-                full_res_rasters,
-                backend,
-                labels_to,
-                record,
-                failed_source,
-                env,
-                &mut LinkedProjectionReuse::Fresh,
-            );
+        if cancel::requested() {
+            // The first attempt was abandoned even if cancellation prevents a redraw.
+            return attempt.frame;
+        }
+        // Discard this attempt and draw with the current source and datum grids.
+        drop(attempt);
+        render_frame_attempt(map, view, full_res_rasters, backend, labels_to, record, failed_source, env, &mut LinkedProjectionReuse::Fresh)
+    } else {
+        attempt
+    };
+    // Report the kept attempt, including a draw that stopped without requesting a retry.
+    attempt.reports.publish();
+    attempt.frame
+}
+
+struct FrameAttempt {
+    frame: Option<RenderOutput>,
+    reports: FrameReports,
+}
+
+#[derive(Default)]
+struct FrameReports {
+    shadow_notices: Vec<String>,
+    shadows_pending: bool,
+    turns_pending: bool,
+}
+
+impl FrameReports {
+    fn publish(self) {
+        if self.shadows_pending {
+            SHADOWS_TO_COME.set(true);
+        }
+        if self.turns_pending {
+            TURNS_TO_COME.set(true);
+        }
+        if !self.shadow_notices.is_empty() {
+            SHADOW_NOTICES.with_borrow_mut(|said| {
+                for notice in self.shadow_notices {
+                    if !said.contains(&notice) {
+                        said.push(notice);
+                    }
+                }
+            });
         }
     }
-    frame
 }
 
 fn render_frame_attempt(
+    map: &mut Map,
+    view: &View,
+    full_res_rasters: bool,
+    backend: Backend,
+    labels_to: Labels<'_>,
+    record: bool,
+    failed_source: &mut Option<u64>,
+    env: &Env,
+    reuse: &mut LinkedProjectionReuse,
+) -> FrameAttempt {
+    let mut reports = FrameReports::default();
+    let frame = draw_frame_attempt(map, view, full_res_rasters, backend, labels_to, record, failed_source, env, reuse, &mut reports);
+    #[cfg(test)]
+    stream_tests::report_test_attempt(&mut reports, *reuse == LinkedProjectionReuse::Retry);
+    FrameAttempt { frame, reports }
+}
+
+fn draw_frame_attempt(
     map: &mut Map,
     view: &View,
     full_res_rasters: bool,
@@ -6097,6 +6294,7 @@ fn render_frame_attempt(
     failed_source: &mut Option<u64>,
     env: &Env,
     reuse: &mut LinkedProjectionReuse,
+    reports: &mut FrameReports,
 ) -> Option<RenderOutput> {
     *failed_source = None;
     let (w, h) = view.pixel_size();
@@ -6111,7 +6309,7 @@ fn render_frame_attempt(
         && !map.projection.is_globe()
         && map.view.effects.is_none()
         && (full_res_rasters || map.view.color_vision == rustgis_map::view::ColorVision::Normal);
-    let mut pm = if record { Canvas::recording(w, h)? } else { Canvas::new(w, h)? };
+    let mut pm = render_canvas(record, w, h)?;
     // Streamed layers read the view: in the background for the screen, in place for an export
     // (the full-resolution render), which waits for them; only the layers drawn at the view's
     // scale read. A tilted view's bands share its read.
@@ -6327,7 +6525,7 @@ fn render_frame_attempt(
     let complete = |t: &tiles::TileOutput| {
         !t.pending
             && t.errors.is_empty()
-            && t.elevation.iter().all(|(_, _, gaps)| gaps.failed == 0)
+            && t.elevation.iter().all(|(_, _, gaps)| gaps.failed() == 0)
             && t.partial.is_empty()
             && t.pending_in_place.is_empty()
             && rustgis_tiles::lacking().is_none()
@@ -6521,6 +6719,14 @@ fn render_frame_attempt(
     let tile_slots = map.tile_slots();
     // Tile layers shown only inside a polygon layer's shapes (#2530).
     let mut mask_paths = MaskPaths::new();
+    // Tones applied only inside or outside a polygon layer's (#5200): first, as they read the
+    // shapes furthest past the picture.
+    let tone_masks = tone_masks(map, &ctx, w, h, &flat, &key, scale, &mut mask_paths, failed_source)?;
+    let tone_share = |tone: Option<&Tone>| {
+        let by = tone.and_then(|t| t.drawn().mask);
+        let mask = by.and_then(|by| tone_masks.iter().find(|(m, _)| *m == by)).map(|(_, m)| m);
+        move |i: usize| mask.map_or(255, |m| m.data().get(i).copied().unwrap_or(0))
+    };
     let tile_masks = tile_masks(map, &ctx, w, h, &flat, &key, &mut mask_paths, failed_source)?;
     macro_rules! draw_tiles {
         ($over:expr) => {{
@@ -6543,16 +6749,25 @@ fn render_frame_attempt(
                 let live = backend == Backend::GpuLive && matches!(labels_to, Labels::Own);
                 let blended = |i: &usize| map.tiles.get(*i).is_some_and(|t| t.blend != rustgis_map::effects::Blend::Normal);
                 let mask_of = |i: &usize| tile_masks.iter().find(|(t, _)| t == i).map(|(_, m)| m);
+                // A layer's own tone (#5200), for one that shows.
+                let tone_of =
+                    |i: &usize| map.tiles.get(*i).filter(drawn).filter(|t| t.opacity > 0.0).and_then(|t| post::Adjust::of(t.tone.as_ref()));
                 let recording = pm.is_recording();
-                if which.iter().any(|i| mask_of(i).is_some()) || (recording && which.iter().any(blended)) {
+                // The lowest of them masked or toned.
+                let lowest = which.iter().rev().find(|i| mask_of(i).is_some() || tone_of(i).is_some());
+                if lowest.is_some() || (recording && which.iter().any(blended)) {
                     // A recording's pixels hold nothing of the vectors under them, so a blended
                     // tile layer is drawn alone (over nothing its blend leaves it as it is) and
                     // placed with its blend; the others go on the pixels in their turn. A masked
                     // one (#2530) is drawn alone too, on the CPU, cut by its mask, as a masked
-                    // layer is.
+                    // layer is, and so is one with a tone (#5200), which changes its pixels only.
                     // Bottom first: the layers between them drawn together, as without them, so they
-                    // blend with each other as they did (on the globe, in one mosaic).
-                    let alone = |i: &usize| mask_of(i).is_some() || (recording && blended(i));
+                    // blend with each other as they did (on the globe, in one mosaic). A blended one
+                    // over any drawn alone is too: in a mosaic without that one it would blend with
+                    // nothing and cover it.
+                    let alone = |i: &usize| {
+                        mask_of(i).is_some() || tone_of(i).is_some() || (blended(i) && (recording || lowest.is_some_and(|l| i < l)))
+                    };
                     let mut run: Vec<usize> = Vec::new();
                     for next in which.iter().rev().map(Some).chain([None]) {
                         if next.is_none_or(&alone) && !run.is_empty() {
@@ -6575,14 +6790,20 @@ fn render_frame_attempt(
                         }
                         let one = std::slice::from_ref(i);
                         let mask = mask_of(i);
+                        let tone = tone_of(i);
                         let Some(mut own) = Pixmap::new(w, h) else {
-                            // Drawn uncut, a masked layer would show outside its mask.
-                            if mask.is_some() {
-                                return None;
-                            }
-                            continue;
+                            // Drawn uncut, a masked layer would show outside its mask; any other
+                            // would be left out.
+                            return None;
                         };
                         let mut drawn = tiles::draw(&mut own, map, one, view, tile_place, tile_labels, None);
+                        if let Some(t) = tone {
+                            let share = tone_share(map.tiles.get(*i).and_then(|t| t.tone.as_ref()));
+                            t.pixels(&mut own, &share);
+                            // A label by the tone at its anchor, one off the picture at the nearest edge.
+                            let px = |v: f32, n: u32| (f64::from(v) * view.pixels_per_point).clamp(0.0, f64::from(n - 1)) as usize;
+                            drawn.tone(t, |l| share(px(l.y, h) * w as usize + px(l.x, w)));
+                        }
                         if let Some(m) = mask {
                             own.apply_mask(m);
                             // And its labels whose anchor the mask hides.
@@ -6888,8 +7109,11 @@ fn render_frame_attempt(
                 } else {
                     1.0
                 };
-                let paint = PixmapPaint { opacity, ..PixmapPaint::default() };
-                pm.draw_pixmap(0, 0, (**px).as_ref(), &paint, Transform::identity(), None);
+                // (Nothing to place for a layer its groups now make wholly transparent.)
+                if opacity > 0.0 {
+                    let paint = PixmapPaint { opacity, ..PixmapPaint::default() };
+                    pm.draw_pixmap(0, 0, (**px).as_ref(), &paint, Transform::identity(), None);
+                }
             }
             if !pic.sprites.is_empty() {
                 let mut dst = ctx.sprites.borrow_mut();
@@ -6913,7 +7137,11 @@ fn render_frame_attempt(
         // The water under the shore band, read only when its layer is drawn; shore tiles on
         // their way leave the frame pending, for the band to be drawn once they land.
         let shore = shore_of
-            .filter(|(id, _)| map.layers.get(li).is_some_and(|l| l.id == *id && l.visible && l.in_scale_range(scale) && !held.contains(id)))
+            .filter(|(id, _)| {
+                map.layers.get(li).is_some_and(|l| {
+                    l.id == *id && l.visible && l.in_scale_range(scale) && !held.contains(id) && map.layer_opacity(l) > 0.0
+                })
+            })
             .and_then(|(_, darkness)| {
                 let (water, pending) = frame_water(map, view, &labels_to)?;
                 tile_out.pending |= pending;
@@ -6965,19 +7193,35 @@ fn render_frame_attempt(
         pm.layer_with_id(&layer_name(layer), u64::from(layer.id));
         approximations::layer(Some(&layer.name));
         let opacity = layer.opacity() * group_opacity.get(&layer.id).copied().unwrap_or(1.0);
+        // Whether anything of its own drawing shows: a layer wholly transparent draws only what
+        // takes no transparency, its labels and its selection's highlight.
+        let shows = opacity > 0.0;
+        // Whether its features are drawn: when they show, and in a layer with a selection, whose
+        // highlight draws a selected line's marks over it and says those it leaves out.
+        let draws = shows || !layer.selection.is_empty();
         let mask = masks.iter().find(|(id, _)| *id == layer.id).map(|(_, m)| m);
         let (blend, layer_blend) = (blend_mode(layer.blend), layer.blend);
         // A vector layer's drop shadow and outer glow (#3734), cast from its own drawing: none from
         // one that shows nothing (no opacity, or a colour with no alpha), nor under a layer that
         // shows nothing, so neither is drawn on a canvas of its own for it.
         let mut drop_shadow = if layer.raster.is_none() && opacity > 0.0 { shadow::Beneath::of(layer.shadow, layer.glow) } else { None };
-        // Drawn on its own and composited when it is see-through, masked, blended or casts a
-        // shadow.
-        let mut offscreen =
-            opacity < 0.999 || mask.is_some() || layer.blend != rustgis_map::effects::Blend::Normal || drop_shadow.is_some();
+        // A raster's own tone (#5200), given to its pixels before they are composited.
+        let tone = if layer.raster.is_some() { post::Adjust::of(layer.tone.as_ref()) } else { None };
+        // Drawn on its own and composited when it is see-through, masked, blended, toned or casts
+        // a shadow.
+        let mut offscreen = opacity < 0.999
+            || mask.is_some()
+            || layer.blend != rustgis_map::effects::Blend::Normal
+            || drop_shadow.is_some()
+            || tone.is_some();
         // On the GPU, a picture of its own placed at its opacity (see `GPU_ALONE`).
         let mut gpu_own = gpu && offscreen && mask.is_none() && layer.blend == rustgis_map::effects::Blend::Normal && gpu_alone < GPU_ALONE;
         let composite = |pm: &mut Canvas, target: &Pixmap| {
+            // Wholly transparent: nothing of the layer's pixels to place. (A recording or a GPU
+            // picture of one drawn for its selection is placed below, not here, at opacity 0.)
+            if !shows {
+                return;
+            }
             // A recording keeps the masked layer as a picture cut by its mask, placed with its
             // opacity and blend over the vectors beneath.
             if pm.is_recording()
@@ -7027,7 +7271,8 @@ fn render_frame_attempt(
             // waits for it first (`export_overviews`). One read whole that failed or was cancelled
             // is drawn as on the command line, without it.
             if preview && full_res_rasters && (rl.reads_in_place() || rl.is_reading()) {
-                if rl.is_reading() {
+                // One drawn wholly transparent isn't waited for: nothing of it would show.
+                if rl.is_reading() && shows {
                     tile_out.pending = true;
                     tile_out.pending_in_place.push(layer.id);
                 } else if let Some(error) = &rl.error {
@@ -7039,6 +7284,13 @@ fn render_frame_attempt(
                 }
                 continue;
             }
+            // Wholly transparent (its opacity or a group's at 0), it shows nothing: neither drawn,
+            // nor its tiles read, nor its light worked out (a hidden layer's way).
+            if !shows {
+                continue;
+            }
+            #[cfg(test)]
+            OWN_DRAWING.with_borrow_mut(|d| d.push(layer.name.clone()));
             let address = in_place_address(layer);
             // Made once its header lands, then kept on the layer for the rest of the read.
             let remote_grid = (preview && rl.in_place && rl.is_reading() && rl.drawing_grid().is_none())
@@ -7066,7 +7318,7 @@ fn render_frame_attempt(
                     rustgis_map::raster::CastShadows::Ready(grid) => Some(grid),
                     rustgis_map::raster::CastShadows::Pending => {
                         if full_res_rasters {
-                            SHADOWS_TO_COME.with(|c| c.set(true));
+                            reports.shadows_pending = true;
                         } else {
                             tile_out.pending = true;
                         }
@@ -7074,13 +7326,10 @@ fn render_frame_attempt(
                     }
                     rustgis_map::raster::CastShadows::Unavailable(why) => {
                         let e = format!("{}: {why}", layer.name);
-                        // A page's frames say it on the page too (see `layout::shadow_notices`).
-                        SHADOW_NOTICES.with(|n| {
-                            let mut n = n.borrow_mut();
-                            if !n.contains(&e) {
-                                n.push(e.clone());
-                            }
-                        });
+                        // A page's frames say it on the page too.
+                        if !reports.shadow_notices.contains(&e) {
+                            reports.shadow_notices.push(e.clone());
+                        }
                         if !tile_out.errors.contains(&e) {
                             tile_out.errors.push(e);
                         }
@@ -7093,7 +7342,7 @@ fn render_frame_attempt(
                 // The light's turns still to come are said as such, not as shadows (#3149).
                 let turns = match rl.light_turns(false, owner, shadows_landed) {
                     rustgis_map::raster::CastShadows::Pending if full_res_rasters => {
-                        TURNS_TO_COME.with(|c| c.set(true));
+                        reports.turns_pending = true;
                         None
                     }
                     got => lit(got),
@@ -7153,6 +7402,9 @@ fn render_frame_attempt(
                 if offscreen {
                     let mut target = Pixmap::new(w, h)?;
                     draw_it(&mut target, 1.0);
+                    if let Some(t) = tone {
+                        t.pixels(&mut target, tone_share(layer.tone.as_ref()));
+                    }
                     let target = std::sync::Arc::new(target);
                     if gpu_own {
                         place_alone(pm.pixels(), &mut cmds, &mut cpu_dirty, &mut runs, std::sync::Arc::clone(&target), opacity)?;
@@ -7175,6 +7427,19 @@ fn render_frame_attempt(
             continue;
         }
         let source = layer.source.as_ref().and_then(|s| s.chunk_source());
+        // Wholly transparent, with no labels and nothing selected, nothing of it shows: its rows
+        // aren't read, as a hidden layer's aren't. A file of it gone or changed so it can't be
+        // read still fails the frame, as reading it would.
+        if !shows && !layer.labels.enabled && layer.selection.is_empty() {
+            if let Some(Err(e)) = source.as_ref().map(|s| s.same_as_opened()) {
+                if let Some(s) = &mut layer.source {
+                    s.error = Some(e.to_string());
+                }
+                *failed_source = Some(layer.instance_id());
+                return None;
+            }
+            continue;
+        }
         let complete_source = source.is_some();
         // Whether its selection is drawn as a pass of its own ([`selection_apart`]): not once its
         // file has changed since it was opened, when the rows it holds may be of another version
@@ -7407,6 +7672,8 @@ fn render_frame_attempt(
         let mut target = match (offscreen, records, reserved) {
             (true, true, Some(pic)) => Canvas::recording_on(pic),
             (true, false, Some(pic)) => Canvas::padded(pic, pad),
+            // Wholly transparent, nothing is drawn on it (see `shows`).
+            (true, _, None) if !draws => Canvas::new(1, 1)?,
             (true, true, None) => pm.sub(w, h)?,
             (true, false, None) => Canvas::new(w, h)?,
             (false, ..) => Canvas::new(1, 1)?,
@@ -7449,7 +7716,9 @@ fn render_frame_attempt(
         // one, whose batches are tiled apart, nor one mesh (a tilted view).
         let mut mesh_room =
             if mesh_tiled.is_some() && !complete_source { mesh::layer_room(scene_budget, scene_meshed) } else { mesh::MAX_LAYER_VERTICES };
+        // (None for a layer drawing nothing of its own, which would spool nothing; see `draws`.)
         let mut extrusions = if complete_source
+            && draws
             && layer.geometry_type() == GeometryType::Polygon
             && layer.extrusion.is_some()
             && globe.is_none()
@@ -7606,14 +7875,15 @@ fn render_frame_attempt(
                 |row: usize| !selection.is_empty() && selected_rows.get_or_init(|| layer.selection_mask()).get(row) == Some(&true);
             // The globe draws the lon/lat geometry itself (a layer held in another system, its
             // copy in longitude/latitude); the flat map its Web Mercator copy.
-            let geoms: Vec<Option<&Geometry>> = if globe.is_some() && ds_ptr.coord_crs() != rustgis_data::raster::Crs::LonLat {
-                layer.lonlat_cache().iter().map(Option::as_ref).collect()
+            // Read row by row where they are kept: nothing is collected for the frame.
+            let geoms: rustgis_map::Shapes<'_> = if globe.is_some() && ds_ptr.coord_crs() != rustgis_data::raster::Crs::LonLat {
+                rustgis_map::Shapes::Copies(layer.lonlat_cache())
             } else if globe.is_some() {
-                ds_ptr.features.rows().map(|f| f.geometry()).collect()
+                rustgis_map::Shapes::Rows(&ds_ptr.features)
             } else if display_only {
-                layer.display_cache().map_or(&[][..], |(g, _)| g).iter().map(Option::as_ref).collect()
+                rustgis_map::Shapes::Copies(layer.display_cache().map_or(&[][..], |(g, _)| g))
             } else {
-                layer.projected_cache().iter().collect()
+                layer.projected_cache()
             };
             // What the features draw from, and their extents for culling (on the flat map, cached).
             // Only the fills and strokes below draw thinned: the selection, labels, aggregation and
@@ -7630,12 +7900,12 @@ fn render_frame_attempt(
             } else {
                 Vec::new()
             };
-            let drawn: Vec<Option<&Geometry>> = if globe.is_some() || display_only {
-                geoms.clone()
+            let drawn: rustgis_map::Shapes<'_> = if globe.is_some() || display_only {
+                geoms
             } else if complete_source {
-                if thin_complete { chunk_thinned.iter().map(Option::as_ref).collect() } else { geoms.clone() }
+                if thin_complete { rustgis_map::Shapes::Copies(&chunk_thinned) } else { geoms }
             } else {
-                layer.thinned_cache(thin_tol).iter().collect()
+                layer.thinned_cache(thin_tol)
             };
             let extents = if globe.is_some() {
                 &[][..]
@@ -7665,7 +7935,7 @@ fn render_frame_attempt(
                 let (points, _) = c.drawn();
                 let fill = |r: usize| styler.symbol(r).fill;
                 clusters.add(
-                    &geoms,
+                    geoms,
                     &mut rows,
                     points * page_res(&labels_to, view),
                     globe.is_some().then_some(&flat),
@@ -7685,7 +7955,7 @@ fn render_frame_attempt(
                     (sym, marks, styler.marker_turn(r), size)
                 };
                 displaced_rows = displaced.add(
-                    &geoms,
+                    geoms,
                     &mut rows,
                     points * page_res(&labels_to, view),
                     globe.is_some().then_some(&flat),
@@ -7703,14 +7973,15 @@ fn render_frame_attempt(
             // themselves (`unmerged`). On the flat map only: the globe and its drape draw them apart. A
             // layer read in place draws apart, as its batches and views change every frame, and so
             // does one larger than memory allows merging; all three said.
-            if let Some(why) = layer.merged_apart() {
+            if draws && let Some(why) = layer.merged_apart() {
                 approximations::merged_kept_not_drawn(&layer.name, why);
             }
             let on_globe = globe.is_some() || DRAPING_GLOBE.with(std::cell::Cell::get);
-            if layer.merges() && on_globe {
+            if draws && layer.merges() && on_globe {
                 approximations::merged_on_the_globe(&layer.name);
             }
-            let merging = layer.merges() && !on_globe;
+            // (False for a layer wholly transparent, which draws no fills or strokes.)
+            let merging = draws && layer.merges() && !on_globe;
             if merging && in_place {
                 approximations::merged_read_in_place(&layer.name);
             }
@@ -7720,23 +7991,16 @@ fn render_frame_attempt(
             }
             let merged = (merging && !in_place && merge_room)
                 .then(|| {
-                    let kept: Vec<usize> = (0..unmerged.len())
-                        .filter(|&r| rows.get(r) == Some(&true) && unmerged.get(r).is_some_and(Option::is_some))
-                        .collect();
+                    let kept: Vec<usize> =
+                        (0..unmerged.len()).filter(|&r| rows.get(r) == Some(&true) && unmerged.get(r).is_some()).collect();
                     // Merged from the projected shapes at full detail (`geoms`), then thinned for the
                     // level drawn when the drawing is thinned: thinned each on its own, neighbours
                     // would no longer share their edges.
-                    let at = |g: &[Option<&Geometry>]| g.iter().flatten().next().map_or(0, |g| std::ptr::from_ref::<Geometry>(g) as usize);
-                    let level = (at(&unmerged) != at(&geoms)).then(|| rustgis_map::lod::level(thin_tol)).flatten();
-                    let made = layer.merged_shapes(
-                        &kept,
-                        |r| geoms.get(r).copied().flatten(),
-                        (at(&geoms), geoms.len()),
-                        key.to_string(),
-                        level,
-                        &class_env,
-                        &styler,
-                    );
+                    let at =
+                        |g: rustgis_map::Shapes<'_>| g.iter().flatten().next().map_or(0, |g| std::ptr::from_ref::<Geometry>(g) as usize);
+                    let level = (at(unmerged) != at(geoms)).then(|| rustgis_map::lod::level(thin_tol)).flatten();
+                    let made =
+                        layer.merged_shapes(&kept, |r| geoms.get(r), (at(geoms), geoms.len()), key.to_string(), level, &class_env, &styler);
                     if made.is_none() {
                         approximations::merged_past_memory(&layer.name);
                     }
@@ -7765,7 +8029,7 @@ fn render_frame_attempt(
                 }
                 None => (Vec::new(), Vec::new()),
             };
-            let drawn: &[Option<&Geometry>] = if merged.is_some() { &merged_drawn } else { &unmerged };
+            let drawn = if merged.is_some() { rustgis_map::Shapes::Refs(&merged_drawn) } else { unmerged };
             let drawn_extents: &[Extent] = if merged.is_some() { &merged_extents } else { extents };
             // Polygons filled outside ([`rustgis_map::Layer::inverted`], [`inverted`]): each class
             // drawn as one polygon, the frame past the view with the class's rings (merged, where the
@@ -7774,10 +8038,10 @@ fn render_frame_attempt(
             // features themselves. On the flat map only, and not a layer read in place, whose
             // batches would each fill the view; all said, as is a layer whose rings in view are
             // more than memory allows copying.
-            if let Some(why) = layer.inverted_apart_on(on_globe, in_place) {
+            if draws && let Some(why) = layer.inverted_apart_on(on_globe, in_place) {
                 approximations::inverted_not_drawn(&layer.name, why);
             }
-            let inverted = (layer.inverts() && !on_globe && !in_place)
+            let inverted = (draws && layer.inverts() && !on_globe && !in_place)
                 .then(|| {
                     // A tilted view's bands each show what the whole view does.
                     let view_box = TILTED_VIEW.with(std::cell::Cell::get).unwrap_or_else(|| cull_extent(view, 0.0));
@@ -7796,7 +8060,7 @@ fn render_frame_attempt(
                     // Whether a class is in view is asked of its features, not of the shapes merged
                     // from them: two polygons on either side of the view merge into one whose box
                     // spans it.
-                    let seen = inverted::Seen { drawn: &unmerged, extents };
+                    let seen = inverted::Seen { drawn: unmerged, extents };
                     let made =
                         inverted::invert(drawn, drawn_extents, seen, &rows, |r| styler.class_key(r), classes, frame, reach, view_box, room);
                     if made.is_err() {
@@ -7812,12 +8076,11 @@ fn render_frame_attempt(
             let (inverted_drawn, inverted_extents, others): (Vec<Option<&Geometry>>, Vec<Extent>, Vec<usize>) = match &inverted {
                 Some(inv) => {
                     let polygon = |g: &Option<&Geometry>| matches!(g, Some(Geometry::Polygon(_)));
-                    let others: Vec<usize> =
-                        (0..drawn.len()).filter(|&r| drawn.get(r).is_some_and(|g| g.is_some() && !polygon(g))).collect();
+                    let others: Vec<usize> = (0..drawn.len()).filter(|&r| drawn.get(r).is_some() && !polygon(&drawn.get(r))).collect();
                     let mut d = vec![None; drawn.len()];
                     let mut e = vec![Extent::EMPTY; drawn.len()];
                     for &r in &others {
-                        let g = drawn.get(r).copied().flatten();
+                        let g = drawn.get(r);
                         d[r] = g;
                         e[r] = drawn_extents.get(r).copied().unwrap_or_else(|| g.map_or(Extent::EMPTY, Geometry::extent));
                     }
@@ -7831,7 +8094,7 @@ fn render_frame_attempt(
                 }
                 None => (Vec::new(), Vec::new(), Vec::new()),
             };
-            let drawn: &[Option<&Geometry>] = if inverted.is_some() { &inverted_drawn } else { drawn };
+            let drawn = if inverted.is_some() { rustgis_map::Shapes::Refs(&inverted_drawn) } else { drawn };
             let drawn_extents: &[Extent] = if inverted.is_some() { &inverted_extents } else { drawn_extents };
             // GPU-eligible: a plain vector layer drawn at full opacity with no mask, blend,
             // aggregation, extrusion or per-row graphics (an inert aggregation/extrusion on the
@@ -7968,7 +8231,8 @@ fn render_frame_attempt(
             }
             // The layer's diagram, its fields, and how far a chart reaches past its feature (map
             // units). Graphics take none (`layer.diagram` refuses them).
-            let diagram = layer.diagram.as_ref().filter(|_| !layer.graphics).map(|d| {
+            // (None drawn in a layer wholly transparent: they take its opacity.)
+            let diagram = layer.diagram.as_ref().filter(|_| !layer.graphics && draws).map(|d| {
                 // Grown by the largest diagram, as a point's marks are.
                 (d, d.field_indices(ds_ptr), f64::from(diagrams::reach(d) * ctx.ppp) * map_per_px)
             });
@@ -7983,10 +8247,11 @@ fn render_frame_attempt(
             let layer_anchors = (diagram.is_some() && !display_only).then(|| {
                 diagrams::LayerAnchors::open(ds_ptr, layer.geometry_rev, anchor_grids, anchor_cache_gen, globe.is_some(), &key, anchor_lod)
             });
-            // Where row's chart goes in the view, and what it shows; `None` when it has none there.
-            let chart_at = |row: usize| -> Option<(f32, f32, Vec<(f64, rustgis_map::Rgba)>, f64)> {
+            // Where row's chart goes in the view and its total, its values put in `values`; `None`
+            // when it has none there.
+            let chart_at = |row: usize, values: &mut Vec<(f64, rustgis_map::Rgba)>| -> Option<(f32, f32, f64)> {
                 let (d, fields, r) = diagram.as_ref()?;
-                let g = geoms.get(row).copied().flatten()?;
+                let g = geoms.get(row)?;
                 if rows.get(row) != Some(&true) && displaced_rows.binary_search(&row).is_err() {
                     return None;
                 }
@@ -7999,22 +8264,28 @@ fn render_frame_attempt(
                     None => diagrams::anchor(g)?,
                 };
                 let (x, y) = ctx.px(anchor);
-                let (values, total) = d.values_at(ds_ptr, row, fields)?;
-                Some((x, y, values, total))
+                let total = d.values_into(ds_ptr, row, fields, values)?;
+                Some((x, y, total))
             };
-            // Draws the layer's diagrams on `on`, a feature at a time.
+            // Whether some row has a chart in the view.
+            let any_chart = || {
+                let mut values = Vec::new();
+                (0..geoms.len()).any(|row| chart_at(row, &mut values).is_some())
+            };
+            // Draws the layer's diagrams on `on`, a feature at a time, leaving out those painted
+            // over in full by the ones after them (`diagrams::draw_all`).
             let draw_diagrams = |on: &mut Canvas| {
                 let Some((d, ..)) = diagram.as_ref() else { return };
-                for row in 0..geoms.len() {
-                    if let Some((x, y, values, total)) = chart_at(row) {
-                        diagrams::draw(on, x, y, d, &values, total, if direct { opacity } else { 1.0 }, ctx.ppp, display.paused);
-                    }
-                }
+                diagrams::draw_all(on, geoms.len(), d, if direct { opacity } else { 1.0 }, ctx.ppp, display.paused, &chart_at);
             };
             // False for a layer drawn elsewhere: nothing goes into the picture for it.
             let upright_layer = upright.contains(&lid);
             let mut drawn_here = true;
-            if !gpu_done {
+            // Its fills, strokes, markers, pictures, diagrams and aggregates, drawn only when they
+            // show (or for a selection, see `draws`); its labels and highlight come below either way.
+            if !gpu_done && draws {
+                #[cfg(test)]
+                OWN_DRAWING.with_borrow_mut(|d| d.push(layer.name.clone()));
                 let dest = if direct { &mut pm } else { &mut target };
                 let aggregate = layer.aggregation.as_ref().filter(|_| layer.bins_points());
                 let extrude = layer.extrusion.as_ref().filter(|_| layer.geometry_type() == GeometryType::Polygon && globe.is_none());
@@ -8032,7 +8303,7 @@ fn render_frame_attempt(
                         }
                         // (`heat_env` is there whenever the layer has a heat map.)
                         if let (Some(grid), Some(env)) = (&mut heat_grid, &heat_env) {
-                            add_heat(grid, ctx, ds_ptr, &geoms, &rows, heat.weight.as_deref(), env);
+                            add_heat(grid, ctx, ds_ptr, geoms, &rows, heat.weight.as_deref(), env);
                             if grid.heat_past() {
                                 approximations::heat_shadow_short(&layer.name, drop_shadow.map_or("drop shadow", |b| b.what()));
                                 // Not kept so: a frame drawn from the kept layer wouldn't say it.
@@ -8040,7 +8311,7 @@ fn render_frame_attempt(
                             }
                         }
                     } else {
-                        bins.add((w, h), ctx, &geoms, &rows, a);
+                        bins.add((w, h), ctx, geoms, &rows, a);
                     }
                     aggregate_symbol.get_or_insert_with(|| layer.symbol(0));
                 } else if extrude.is_some() && matches!(labels_to, Labels::Tilted(..)) {
@@ -8057,11 +8328,11 @@ fn render_frame_attempt(
                     // The diagrams go over the extruded polygons (#1596): after the spool draws them
                     // all, or straight after these.
                     if let Some(spool) = &mut extrusions {
-                        spool.add(ctx, ds_ptr, &geoms, &rows, x, px_per_m, |r| styler.symbol(r))?;
+                        spool.add(ctx, ds_ptr, geoms, &rows, x, px_per_m, |r| styler.symbol(r))?;
                         // On a sheet of their own the size of the view (recording if the layer's
                         // picture does), laid over the extrusions once the spool has drawn them;
                         // made only once a chart shows.
-                        if extruded_charts.is_none() && (0..geoms.len()).any(|row| chart_at(row).is_some()) {
+                        if extruded_charts.is_none() && any_chart() {
                             extruded_charts = Some(
                                 dest.sub(dest.width(), dest.height())
                                     .ok_or_else(|| rustgis_data::DataError::Format("cannot allocate the layer's diagrams".into()))?,
@@ -8071,7 +8342,7 @@ fn render_frame_attempt(
                             draw_diagrams(sheet);
                         }
                     } else {
-                        effects::extrude(dest, ctx, ds_ptr, &geoms, &rows, x, px_per_m, |r| styler.symbol(r));
+                        effects::extrude(dest, ctx, ds_ptr, geoms, &rows, x, px_per_m, |r| styler.symbol(r));
                         draw_diagrams(dest);
                     }
                 } else {
@@ -8109,8 +8380,8 @@ fn render_frame_attempt(
                     // Vertices drawn since the stop was last looked at (see `cancel`).
                     let mut since_look = 0usize;
                     // A layer filled outside its polygons draws its classes in their order.
-                    let in_order: Box<dyn Iterator<Item = (usize, &Option<&Geometry>)>> = match &inverted {
-                        Some(inv) => Box::new(inv.hosts.iter().chain(&others).filter_map(|&r| Some((r, drawn.get(r)?)))),
+                    let in_order: Box<dyn Iterator<Item = (usize, Option<&Geometry>)>> = match &inverted {
+                        Some(inv) => Box::new(inv.hosts.iter().chain(&others).filter(|&&r| r < drawn.len()).map(|&r| (r, drawn.get(r)))),
                         None => Box::new(drawn.iter().enumerate()),
                     };
                     for (row, g) in in_order {
@@ -8383,7 +8654,7 @@ fn render_frame_attempt(
                     if !tilted_extrusion && layer.displacement().is_some() {
                         // Over the displaced points' symbols, which are drawn once all the layer's
                         // points are in: on a sheet of their own laid over them then.
-                        if extruded_charts.is_none() && (0..geoms.len()).any(|row| chart_at(row).is_some()) {
+                        if extruded_charts.is_none() && any_chart() {
                             extruded_charts = Some(
                                 dest.sub(dest.width(), dest.height())
                                     .ok_or_else(|| rustgis_data::DataError::Format("cannot allocate the layer's diagrams".into()))?,
@@ -8403,7 +8674,7 @@ fn render_frame_attempt(
                 cpu_dirty |= drawn_here;
                 layer_drew |= drawn_here;
             }
-            if !complete_source {
+            if !complete_source && draws {
                 if let (Some(a), Some(base)) = (&layer.aggregation, aggregate_symbol) {
                     draw_aggregate(if direct { &mut pm } else { &mut target }, ctx, a, &base, &bins, heat_grid.as_ref());
                 }
@@ -8492,7 +8763,7 @@ fn render_frame_attempt(
             // to its own pass, after the layer, where it is one ([`selection_apart`]): their
             // selection is empty then, which this says outright.
             for row in selection.iter().filter(|_| !apart) {
-                if let Some(Some(g)) = geoms.get(*row)
+                if let Some(g) = geoms.get(*row)
                     && rows.get(*row) == Some(&true)
                 {
                     if upright.contains(&layer.id) && matches!(g, Geometry::Point(_) | Geometry::MultiPoint(_)) {
@@ -8509,7 +8780,7 @@ fn render_frame_attempt(
                     if complete_source {
                         let rank = ds_ptr.features.row(*row).and_then(|f| selected_order.get(&f.id())).copied().unwrap_or(usize::MAX);
                         let (symbol, strokes) = styler.style(*row);
-                        highlights.push((rank, (**g).clone(), symbol, styler.marks(*row, strokes).to_vec(), styler.marker_turn(*row)));
+                        highlights.push((rank, g.clone(), symbol, styler.marks(*row, strokes).to_vec(), styler.marker_turn(*row)));
                     } else if gpu_done && mesh::collect_highlight(&mut cmds, g, &styler.symbol(*row), ctx.ppp, map_per_px).is_ok() {
                         // highlight tessellated into the scene, right after its layer
                     } else {
@@ -8646,7 +8917,7 @@ fn render_frame_attempt(
                         // or outline costs here what it costs there, and an obstacle follows what shows.
                         // (An extrusion is drawn from the whole copy.)
                         let raised = roofs.as_ref().filter(|_| matches!(g, Geometry::Polygon(_)));
-                        let Some(Some(shape)) = (if raised.is_some() { geoms.get(row) } else { unmerged.get(row) }) else { continue };
+                        let Some(shape) = (if raised.is_some() { geoms.get(row) } else { unmerged.get(row) }) else { continue };
                         // Its stretches near the view, as far as its stroke reaches. Once the frame is
                         // full, it is only checked for a stretch near the view, to count it.
                         let (sym, strokes, fills) = if has_fills && matches!(shape, Geometry::Polygon(_)) {
@@ -9311,12 +9582,15 @@ fn render_frame_attempt(
                         let mut squared = false;
                         // The forms whole inside its polygon at its first place (`LabelPlace::inside`).
                         let mut inside = 0;
+                        // Whether a lock of this label needs a saved map anchor ([`LockCandidate`]).
+                        let mut needs_anchor = false;
                         if let Some((mx, my)) = moved {
                             places.push((0, mx as f32, my as f32, None, Vec::new()));
                         } else if let (LabelPlacement::Parallel | LabelPlacement::Curved, Geometry::Line(parts)) = (class.placement, g) {
                             let key = (lid, label_id(row), ci, 0);
                             let repeat = class.repeat.map(|r| r * 1.33 * label_factor);
                             let try_others = class.other_positions && repeat.is_none();
+                            needs_anchor = try_others;
                             let saved_anchor = lock.as_ref().and(map.label_lock_line_anchors.get(&key)).copied().filter(|_| try_others);
                             // A lock naming this label without its saved anchor (a failed back-projection) has
                             // no place to hold: sliding it to whatever stretch shows now would move it.
@@ -9674,6 +9948,7 @@ fn render_frame_attempt(
                             // shape fits best inside (a pole of inaccessibility), then here. A curved
                             // or guided one has its own course, which this is only what's left of.
                             let tries = moved.is_none() && goes_inside(class, g);
+                            needs_anchor = tries;
                             let key = (lid, label_id(row), ci, 0);
                             // A polygon's label that may take another form (stack, shrink) and tries
                             // other places keeps a slot for each it may try, so a lock's number in
@@ -9696,7 +9971,7 @@ fn render_frame_attempt(
                             // The box round it is the whole one's, which the search inside thins first.
                             let rings: [std::cell::OnceCell<_>; 2] = Default::default();
                             // (As it is drawn, also while a selection has the exact shapes at hand.)
-                            let shape = if shape_needed { g } else { unmerged.get(row).copied().flatten().unwrap_or(drawn) };
+                            let shape = if shape_needed { g } else { unmerged.get(row).unwrap_or(drawn) };
                             let ringed = |clip: bool| {
                                 rings[usize::from(clip)].get_or_init(|| area_labels::shown_rings(ctx, shape, shown, clip)).as_ref()
                             };
@@ -10140,6 +10415,7 @@ fn render_frame_attempt(
                                 marks_point: is_point,
                                 repel,
                                 ground,
+                                needs_anchor,
                             });
                             // A layer held in memory gives its candidates up as they are
                             // gathered, not after the last, when nothing keeps them for a later frame.
@@ -10293,7 +10569,7 @@ fn render_frame_attempt(
                         && chunk.dataset.features.rows().zip(extents).all(|(row, e)| {
                             // A shape of another kind than the layer's (a malformed file) may be
                             // drawn past its box (a point's marker): no index.
-                            row.geometry().is_none_or(|g| g.kind() == chunk.dataset.geometry_type)
+                            row.kind().is_none_or(|kind| kind == chunk.dataset.geometry_type)
                                 && (e.is_empty()
                                     // Never more than it has room for: a source that gives more
                                     // than it said gets no index.
@@ -10458,7 +10734,7 @@ fn render_frame_attempt(
             let dest = if direct { &mut pm } else { &mut target };
             dest.place(sheet, Transform::identity(), 1.0, rustgis_map::effects::Blend::Normal, None);
         }
-        if complete_source {
+        if complete_source && draws {
             if let (Some(a), Some(base)) = (&layer.aggregation, aggregate_symbol) {
                 draw_aggregate(if direct { &mut pm } else { &mut target }, ctx, a, &base, &bins, heat_grid.as_ref());
             }
@@ -10694,6 +10970,7 @@ fn render_frame_attempt(
         }
         None => (view.width, view.height),
     };
+    let lock_needs_anchors = label_candidates.iter().any(|c| c.needs_anchor);
     let placed = place_labels_with_previews(
         label_candidates,
         fixed_labels,
@@ -10711,9 +10988,13 @@ fn render_frame_attempt(
     // (The lock is never taken from a tilted view: its labels' places out of sight are dropped,
     // so the numbers of the places they take aren't those of their class's. Nor while paused: no
     // label is placed, so it would lock none, and the first frame unpaused takes it, #4265.)
-    if display.locked && !display.paused && map.label_lock.is_none() && !matches!(labels_to, Labels::Tilted(..)) {
-        map.label_lock_line_anchors = placed.line_anchors.into_iter().collect();
-        map.label_lock = Some(placed.keys);
+    if !display.paused && map.label_lock.is_none() && !matches!(labels_to, Labels::Tilted(..)) {
+        if display.locked {
+            map.label_lock_line_anchors = placed.line_anchors.into_iter().collect();
+            map.label_lock = Some(placed.keys);
+        } else if !lock_needs_anchors {
+            label_layers.lock_candidate = Some(LockCandidate { keys: placed.keys });
+        }
     }
     let unplaced = if display.show_unplaced { placed.unplaced } else { Vec::new() };
     // The placed labels' icons go into the map itself; their text is drawn over it later. A
@@ -10802,7 +11083,7 @@ fn render_frame_attempt(
     }
     // The credits of the map's tile layers, then those of its other layers drawn at this scale.
     let mut attribution = tile_out.attribution;
-    add_layer_credits(&mut attribution, map, scale, |_| true);
+    add_layer_credits(&mut attribution, map, Some(&[scale]), |_| true);
     let tiles_pending = tile_out.pending;
     let absent = tile_out.absent;
     let tile_errors: Vec<String> = tile_out.errors.into_iter().chain(absent.iter().cloned()).collect();
@@ -10810,6 +11091,9 @@ fn render_frame_attempt(
     let pending_in_place = tile_out.pending_in_place;
     match backend {
         Backend::Cpu => {
+            if incomplete_render_canvas(&pm) {
+                return None;
+            }
             if let Some(keep) = keep {
                 keep();
             }
@@ -10838,7 +11122,21 @@ fn render_frame_attempt(
             // them, as they were before they could be (`GPU_ALONE`), so the same scenes stay on
             // the GPU.
             if runs.count > 4 {
-                return render_frame_attempt(map, view, full_res_rasters, Backend::Cpu, labels_to, record, failed_source, env, reuse);
+                // The CPU pass draws every layer again, so it alone reports: what the GPU pass
+                // was still waiting for may have landed since.
+                *reports = FrameReports::default();
+                return draw_frame_attempt(
+                    map,
+                    view,
+                    full_res_rasters,
+                    Backend::Cpu,
+                    labels_to,
+                    record,
+                    failed_source,
+                    env,
+                    reuse,
+                    reports,
+                );
             }
             if let Some(keep) = keep {
                 keep();
@@ -10904,7 +11202,8 @@ type MaskPaths = std::collections::HashMap<usize, Option<tiny_skia::Path>>;
 /// polygon layer of that name, as `layer.mask` finds it), the whole picture when there is none:
 /// a layer's mask or a tile layer's (#2530). The shapes' path is kept in `paths`, by the mask
 /// layer's place, for the frame's other masks by it. `None` when its read failed, its source
-/// layer's identity returned through `failed_source`.
+/// layer's identity returned through `failed_source`. `m` reaches `pad` pixels past the picture on
+/// every side.
 fn polygon_mask(
     map: &mut Map,
     ctx: &Ctx,
@@ -10914,6 +11213,7 @@ fn polygon_mask(
     paths: &mut MaskPaths,
     failed_source: &mut Option<u64>,
     m: &mut tiny_skia::Mask,
+    pad: u32,
 ) -> Option<()> {
     let found = by.and_then(|n| map.mask_polygon_layer(n));
     // No (or no usable) mask layer: everything shows.
@@ -10998,9 +11298,96 @@ fn polygon_mask(
         entry.insert(pb.finish());
     }
     if let Some(p) = paths.get(&mi).and_then(Option::as_ref) {
-        m.fill_path(p, FillRule::EvenOdd, true, Transform::identity());
+        m.fill_path(p, FillRule::EvenOdd, true, Transform::from_translate(pad as f32, pad as f32));
     }
     Some(())
+}
+
+/// The masks (#5200) of the tones of the raster and tile layers drawn at `scale`, as they are drawn
+/// ([`Tone::drawn`]), each once: none that names no polygon layer of the map, whose tone covers its
+/// layer whole.
+fn drawn_tone_masks(map: &Map, scale: f64) -> Vec<ToneMask> {
+    let layers = map.layers.iter().filter(|l| l.is_raster() && map.draws_at(l, scale)).filter_map(|l| l.tone.as_ref());
+    let tiles = map.tiles.iter().filter(|t| t.draws() && t.opacity > 0.0).filter_map(|t| t.tone.as_ref());
+    let mut masks = Vec::new();
+    for tone in layers.chain(tiles).filter(|t| t.mask_layer().is_some_and(|n| map.mask_polygon_layer(n).is_some())) {
+        masks.extend(tone.drawn().mask.filter(|m| !masks.contains(m)));
+    }
+    masks
+}
+
+/// A tone mask's feather in points.
+fn feather_pt(m: &ToneMask) -> f64 {
+    m.feather * rustgis_map::layout::PT_PER_MM
+}
+
+/// How much of a tone with each of [`drawn_tone_masks`] every pixel takes, of 255. A feather spans
+/// the same ground in every band of a tilted view ([`raster::ScaleView::stretch`]). `None` when a
+/// mask can't be allocated, its grid is past what memory allows or its read failed, as
+/// [`tile_masks`]: the layer would be toned whole.
+fn tone_masks(
+    map: &mut Map,
+    ctx: &Ctx,
+    w: u32,
+    h: u32,
+    flat: &rustgis_map::projection::Flat,
+    key: &str,
+    scale: f64,
+    paths: &mut MaskPaths,
+    failed_source: &mut Option<u64>,
+) -> Option<Vec<(ToneMask, tiny_skia::Mask)>> {
+    let wanted = drawn_tone_masks(map, scale);
+    let stretch = raster::ScaleView::stretch(ctx.view);
+    let feather_px = |m: &ToneMask| (feather_pt(m) * stretch) as f32 * ctx.ppp;
+    let widest = wanted.iter().map(feather_px).fold(0.0, f32::max);
+    // The shapes past the picture whose edge fades onto it are read too.
+    let ctx = Ctx { past: ctx.past + f64::from(widest), sprites: Default::default(), bursts: Default::default(), ..*ctx };
+    let mut out = Vec::with_capacity(wanted.len());
+    for by in wanted {
+        let feather = feather_px(&by);
+        let pad = if feather > 0.0 { feather.ceil() as u32 + 1 } else { 0 };
+        let grown = |n: u32| n.checked_add(pad.checked_mul(2)?);
+        let (gw, gh) = (grown(w)?, grown(h)?);
+        if pad > 0 && (gw as usize).saturating_mul(gh as usize) > shadow::grid_limit() {
+            return None;
+        }
+        let mut m = shadow::try_mask(gw, gh)?;
+        polygon_mask(map, &ctx, flat, key, Some(&by.layer), paths, failed_source, &mut m, pad)?;
+        if pad > 0 {
+            m = feathered(&m, feather, pad as usize)?;
+        }
+        if !by.inside {
+            m.invert();
+        }
+        out.push((by, m));
+    }
+    Some(out)
+}
+
+/// `m`, which reaches `pad` pixels past the picture on every side, cut to it, with its shapes
+/// fading out over `feather` pixels past their edge, evenly, as [`rustgis_map::effects::ValueMask::share`]
+/// fades past a range's ends. Its distance grid is four times `m`'s bytes. `None` when that can't
+/// be reserved, or the frame was stopped.
+fn feathered(m: &tiny_skia::Mask, feather: f32, pad: usize) -> Option<tiny_skia::Mask> {
+    let (gw, gh) = (m.width() as usize, m.height() as usize);
+    let mut d: Vec<f32> = Vec::new();
+    d.try_reserve_exact(m.data().len()).ok()?;
+    // From the pixels at least half inside, whose middles are half a pixel from the edge.
+    d.extend(m.data().iter().map(|a| if *a >= 128 { 0.0 } else { f32::INFINITY }));
+    // Wholly inside or outside, there is no edge to measure from.
+    let edge = d.contains(&0.0) && d.contains(&f32::INFINITY);
+    if edge && shadow::distances(&mut d, gw, gh) != shadow::Widened::Done {
+        return None;
+    }
+    let (w, h) = (gw.checked_sub(2 * pad)?, gh.checked_sub(2 * pad)?);
+    let mut out = shadow::try_mask(w as u32, h as u32)?;
+    let rows = d.chunks_exact(gw).zip(m.data().chunks_exact(gw)).skip(pad);
+    for (row, (d, was)) in out.data_mut().chunks_exact_mut(w).zip(rows) {
+        for (o, (d2, was)) in row.iter_mut().zip(d.iter().zip(was).skip(pad)) {
+            *o = (((1.0 - (d2.sqrt() - 0.5).max(0.0) / feather).max(0.0) * 255.0).round() as u8).max(*was);
+        }
+    }
+    Some(out)
 }
 
 /// The mask of every drawn tile layer masked by a polygon layer (#2530), by its place among the
@@ -11028,7 +11415,7 @@ fn tile_masks(
     let mut out = Vec::with_capacity(wanted.len());
     for (i, by) in wanted {
         let mut m = tiny_skia::Mask::new(w, h)?;
-        polygon_mask(map, ctx, flat, key, Some(&by), paths, failed_source, &mut m)?;
+        polygon_mask(map, ctx, flat, key, Some(&by), paths, failed_source, &mut m, 0)?;
         out.push((i, m));
     }
     Some(out)
@@ -11077,7 +11464,8 @@ fn layer_masks_in(
     let wanted: Vec<Wanted> = map
         .layers
         .iter()
-        .filter(|l| map.draws_at(l, scale) && only.is_none_or(|ids| ids.contains(&l.id)))
+        // Not for a layer wholly transparent, which draws nothing a mask would cut.
+        .filter(|l| map.draws_at(l, scale) && map.layer_opacity(l) > 0.0 && only.is_none_or(|ids| ids.contains(&l.id)))
         .filter_map(|l| {
             let swipe = map.swipe.filter(|(id, _)| *id == l.id).map(|(_, x)| x.clamp(0.0, 1.0));
             (l.mask.is_some() || l.raster_mask.is_some() || swipe.is_some()).then(|| (l.id, l.mask.clone(), l.raster_mask.clone(), swipe))
@@ -11087,7 +11475,7 @@ fn layer_masks_in(
     for (id, by, values, swipe) in wanted {
         // A mask that can't be allocated fails the frame: drawn unmasked, its layer would be whole.
         let mut m = tiny_skia::Mask::new(w, h)?;
-        polygon_mask(map, ctx, flat, key, by.as_deref(), paths, failed_source, &mut m)?;
+        polygon_mask(map, ctx, flat, key, by.as_deref(), paths, failed_source, &mut m, 0)?;
         if let Some(x) = swipe
             && let Some(r) = tiny_skia::Rect::from_xywh(0.0, 0.0, (w as f64 * (grown + x) / (1.0 + 2.0 * grown)) as f32, h as f32)
         {
@@ -11739,7 +12127,10 @@ fn guides_of(
     let Ok(to) = layer.dataset.drawn_conversion() else { return guides };
     let reach = layer.dataset.extent_from_lonlat(&view_lonlat(map, ctx.view)).padded(0.05, 0.0);
     for (row, r) in features.rows().enumerate() {
-        let Some(g) = r.geometry().filter(|g| g.extent().intersects(&reach)) else { continue };
+        if !r.extent().intersects(&reach) {
+            continue;
+        }
+        let Some(g) = r.geometry() else { continue };
         let Some(g) = rustgis_data::Dataset::converted_to_lonlat(&to, g) else { continue };
         let Geometry::Line(parts) = &*g else { continue };
         add(row, parts.iter().flat_map(|part| screen_pieces(ctx, flat, part)).collect());
@@ -14088,17 +14479,23 @@ impl ShadowsSaid {
     }
 
     /// What was drawn without grids still to come, naming which, or none when none was.
-    pub fn to_come_text(&self) -> Option<String> {
+    pub fn to_come_note(&self) -> Option<rustgis_data::loss::Note> {
         let what = match (self.shadows_to_come, self.turns_to_come) {
             (true, true) => "the cast shadows, sky visibility, texture or light adapted to the landforms",
             (true, false) => "the cast shadows, sky visibility or texture",
             (false, true) => "the light adapted to the landforms (drawn with one light)",
             (false, false) => return None,
         };
-        Some(format!(
+        Some(unlit_note(format!(
             "made without {what} still being worked out, as the window doesn't wait for them: once the map shows them, draw or export it again"
-        ))
+        )))
     }
+}
+
+/// `text`, which says a Shaded Relief was drawn without one of its light grids (cast shadows, sky,
+/// texture or the light's turns), as that loss.
+fn unlit_note(text: String) -> rustgis_data::loss::Note {
+    rustgis_data::loss::Note::loss(rustgis_data::loss::LossCode::DroppedReliefLight, text)
 }
 
 /// Runs `f`, which draws maps or pages on this thread, and gives what its frames said of their
@@ -14115,7 +14512,7 @@ pub fn shadows_said<T>(f: impl FnOnce() -> T) -> (T, ShadowsSaid) {
 /// else they approximated ([`approximations::take`]).
 fn take_said() -> ShadowsSaid {
     let mut keys = take_shadow_notices();
-    let mut notices: Vec<_> = keys.iter().map(rustgis_data::loss::Note::from).collect();
+    let mut notices: Vec<_> = keys.iter().cloned().map(unlit_note).collect();
     for (kind, e) in approximations::take_keyed(&[]) {
         let key = notice_key(&kind);
         if !keys.contains(&key) {
@@ -14145,6 +14542,13 @@ pub fn take_approximations(relays: &[&ApproximationRelay]) -> Vec<(String, rustg
 }
 
 pub use approximations::{Relay as ApproximationRelay, missing_glyphs_note};
+
+/// What to say of the elevation tiles that drew nothing of live tile layer `index`, named `layer`
+/// ([`Live::elevation`]), as (kind, notice) like [`take_approximations`]; the kinds are those a
+/// drawing of the whole map says them under, so each is said once ([`notice_key`]).
+pub fn elevation_gap_notices(index: usize, layer: &str, gaps: &rustgis_tiles::ElevationGaps) -> Vec<(String, rustgis_data::loss::Note)> {
+    approximations::elevation_gap_notices(index, layer, gaps)
+}
 
 fn take_shadow_notices() -> Vec<String> {
     SHADOW_NOTICES.with(|n| std::mem::take(&mut *n.borrow_mut()))
@@ -14203,14 +14607,11 @@ pub(crate) fn frame_with_shadows_to_come<T>(f: impl FnOnce() -> T) -> (T, bool) 
 
 /// Waits for the cast shadows, sky and texture of the map's Shaded Relief layers drawn in `view` (visible, in
 /// their and their groups' scale range at the view's centre or, tilted, at one of its bands, as
-/// `render_pass` draws them), as an export does (it runs off the interface's thread); the wait
-/// gives up when the run is cancelled.
+/// `render_pass` draws them, and not wholly transparent), as an export does (it runs off the
+/// interface's thread); the wait gives up when the run is cancelled.
 fn wait_for_cast_shadows(map: &Map, view: &View) {
-    let mut camera = view.camera;
-    camera.bearing = rustgis_map::camera::normalize_bearing(camera.bearing);
-    camera.pitch = rustgis_map::camera::normalize_pitch(camera.pitch);
-    let scales = drawn_scales(map, &camera, view);
-    for layer in map.layers.iter().filter(|l| scales.iter().any(|s| map.draws_at(l, *s))) {
+    let scales = drawn_scales(map, view);
+    for layer in map.layers.iter().filter(|l| map.layer_opacity(l) > 0.0 && scales.iter().any(|s| map.draws_at(l, *s))) {
         if let Some(rl) = &layer.raster {
             let owner = (map.instance_id(), layer.instance_id());
             rl.cast_shadows(true, owner, shadows_landed);
@@ -14238,8 +14639,9 @@ fn export_overviews(map: &mut Map, view: &View, wait: bool) -> Vec<(u32, String)
     let mut camera = view.camera;
     camera.bearing = rustgis_map::camera::normalize_bearing(camera.bearing);
     camera.pitch = rustgis_map::camera::normalize_pitch(camera.pitch);
-    let scales = drawn_scales(map, &camera, view);
-    let drawn = map.layers.iter().filter(|l| scales.iter().any(|scale| map.draws_at(l, *scale)));
+    let scales = drawn_scales(map, view);
+    // (Not one wholly transparent, which shows nothing: neither it nor its value mask is waited for.)
+    let drawn = map.layers.iter().filter(|l| map.layer_opacity(l) > 0.0 && scales.iter().any(|scale| map.draws_at(l, *scale)));
     let mut dependencies: std::collections::HashSet<_> =
         drawn.clone().filter_map(|l| value_mask_layer(map, l.id, &l.raster_mask.as_ref()?.raster).map(|mask| mask.id)).collect();
     let dem = map.view.terrain.as_ref().and_then(|terrain| {
@@ -14300,7 +14702,7 @@ fn export_overviews(map: &mut Map, view: &View, wait: bool) -> Vec<(u32, String)
             .unzip();
         for unread in rustgis_map::raster::wait_for_reads_ending(&mut rasters) {
             // A file read whole whose read failed as this waited is drawn as one that failed
-            // before it, without it (see `render_frame_attempt`); one this depends on is refused
+            // before it, without it (see `draw_frame_attempt`); one this depends on is refused
             // below, as it is then. A read in place, or a wait that ended first, is refused.
             if unread.read_failed && rasters.get(unread.index).is_some_and(|r| !r.reads_in_place()) {
                 continue;
@@ -14363,7 +14765,13 @@ fn complete(map: &mut Map, view: &View, record: bool, failed_source: &mut Option
     // to say: an earlier one's may have been drawn again with them. What frames before it said
     // is kept (see `shadows_said`).
     let before = (SHADOWS_TO_COME.with(|c| c.replace(false)), take_shadow_notices(), TURNS_TO_COME.with(|c| c.replace(false)));
+    // Held before this draws, so its frames leave tile labels out; a lock this takes itself
+    // hides none (see `complete_passes`).
+    let held = map.label_display.locked && map.label_lock.is_some();
     let mut r = complete_passes(map, view, record, failed_source, env);
+    if held && r.is_some() {
+        note_locked_tile_labels(map, &view.camera);
+    }
     if let Some(r) = &mut r {
         for (id, error) in overview_errors {
             // `complete_passes` polls every raster before drawing each pass, so a callback that
@@ -14404,8 +14812,29 @@ fn complete(map: &mut Map, view: &View, record: bool, failed_source: &mut Option
     r
 }
 
-/// [`complete`]'s passes, each saying afresh what it drew of cast shadows.
+/// Notes the tile layers whose labels a held lock left out of a picture of `map` (Never silent), in
+/// the words the map view says it in, once a picture however many frames draw the same layers.
+fn note_locked_tile_labels(map: &Map, camera: &rustgis_map::Camera) {
+    let layers = tiles::labelled_tile_layers(map, camera);
+    if layers.is_empty() {
+        return;
+    }
+    let names = layers.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
+    approximations::note_loss(
+        format!("locked tile labels\0{names}"),
+        rustgis_data::loss::LossCode::DroppedLockedTileLabel,
+        format!(
+            "While Lock is on, a flat Web Mercator map draws no labels from these tile layers ({}): {names}. Turn Lock off to see them again, and Pause too if it is on.",
+            layers.len()
+        ),
+    );
+}
+
+/// [`complete`]'s passes, each saying afresh what it drew of cast shadows. With no lock held on
+/// entry, each pass starts without one: an earlier pass's, taken before the tiles came, would leave
+/// their labels out of the later ones.
 fn complete_passes(map: &mut Map, view: &View, record: bool, failed_source: &mut Option<u64>, env: &Env) -> Option<Rendered> {
+    let unlocked = map.label_lock.is_none();
     // What had come when it drew: what lands meanwhile is news to the wait.
     let mut drawn_at = rustgis_tiles::cache::generation();
     // Elevation tiles that couldn't be read are the last pass's to count (a tile on its way in an
@@ -14442,6 +14871,10 @@ fn complete_passes(map: &mut Map, view: &View, record: bool, failed_source: &mut
             approximations::forget_terrain_tiles();
         }
         approximations::forget_elevation_gaps_but(&elevation_gaps_said);
+        if unlocked {
+            map.label_lock = None;
+            map.label_lock_line_anchors.clear();
+        }
         r = render_cpu(map, view, true, record, failed_source, env)?;
     }
     Some(r)
@@ -14459,23 +14892,32 @@ pub fn render_drawing(map: &mut Map, view: &View) -> Result<vector::Drawing, Str
     }
 }
 
+/// A map drawn as pixels, not recorded, placed on a recording for a drawing; refused when the
+/// recording can't be allocated, as an export too large to draw.
+fn pixels_on_recording(pixmap: &Pixmap) -> Result<Canvas, String> {
+    let mut c = Canvas::try_recording(pixmap.width(), pixmap.height()).ok_or_else(|| "the map is too large to draw".to_string())?;
+    c.draw_pixmap(0, 0, pixmap.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    Ok(c)
+}
+
 /// Completes the recording, retaining a fatal source's identity through the pixel fallback.
 fn render_drawing_inner(map: &mut Map, view: &View, failed_source: &mut Option<u64>) -> Result<vector::Drawing, String> {
-    let r = render_complete_recorded(map, view, failed_source).ok_or_else(|| "could not draw the map".to_string())?;
+    let (r, allocation_failed) = with_fallible_render_canvas(|| render_complete_recorded(map, view, failed_source));
+    if allocation_failed {
+        return Err("the map is too large to draw".to_string());
+    }
+    let r = r.ok_or_else(|| "could not draw the map".to_string())?;
     refuse_incomplete(map, (&r.partial, &r.pending_in_place), "drawing")?;
     let mut pm = match r.recorded {
         Some(c) => c,
-        None => {
-            // Not recorded: its pixels, placed on a recording.
-            let mut c =
-                Canvas::recording(r.pixmap.width(), r.pixmap.height()).ok_or_else(|| "could not allocate the drawing".to_string())?;
-            c.draw_pixmap(0, 0, r.pixmap.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-            c
-        }
+        None => pixels_on_recording(&r.pixmap)?,
     };
     draw_labels(&mut pm, (&r.unplaced, &r.labels, &r.label_layers), map, view.pixels_per_point as f32);
     text::scale_bar(&mut pm, view, map.ground_res_at(&view.camera));
     draw_export_attribution(&mut pm, &r.attribution, view.pixels_per_point as f32);
+    if pm.allocation_failed() {
+        return Err("the map is too large to draw".to_string());
+    }
     pm.into_drawing().ok_or_else(|| "could not complete the drawing".to_string())
 }
 
@@ -14566,11 +15008,18 @@ pub fn render_pixmap(map: &mut Map, view: &View) -> Result<Pixmap, String> {
 
 /// The map drawn for an export, with its labels, a scale bar, a north arrow and its credits.
 fn exported_pixmap(map: &mut Map, view: &View) -> Result<Pixmap, String> {
-    let r = render_exported(map, view)?;
+    let (r, allocation_failed) = with_fallible_render_canvas(|| render_exported(map, view));
+    if allocation_failed {
+        return Err("the map is too large to draw".to_string());
+    }
+    let r = r?;
     let mut pm = Canvas::from_pixmap(r.pixmap);
     draw_labels(&mut pm, (&r.unplaced, &r.labels, &r.label_layers), map, view.pixels_per_point as f32);
     text::scale_bar(&mut pm, view, map.ground_res_at(&view.camera));
     draw_export_attribution(&mut pm, &r.attribution, view.pixels_per_point as f32);
+    if pm.allocation_failed() {
+        return Err("the map is too large to draw".to_string());
+    }
     Ok(pm.into_pixmap())
 }
 
@@ -14599,12 +15048,17 @@ pub fn render_placed(map: &mut Map, view: &View) -> Result<Placed, String> {
         (take_shadow_notices(), (SHADOWS_TO_COME.with(|c| c.replace(false)), TURNS_TO_COME.with(|c| c.replace(false))));
     // So is what it approximated: its own, said with it.
     let approximated_before = approximations::keep();
-    let r = render_exported(map, view).map(|mut r| {
+    let (r, allocation_failed) = with_fallible_render_canvas(|| render_exported(map, view));
+    let r = if allocation_failed { Err("the map is too large to draw".to_string()) } else { r };
+    let r = r.and_then(|mut r| {
         // Label drawing can report omissions too; keep them inside this export's notice scope.
         let mut pm = Canvas::from_pixmap(r.pixmap);
         draw_labels(&mut pm, (&r.unplaced, &r.labels, &r.label_layers), map, view.pixels_per_point as f32);
+        if pm.allocation_failed() {
+            return Err("the map is too large to draw".to_string());
+        }
         r.pixmap = pm.into_pixmap();
-        r
+        Ok(r)
     });
     let (shadows, to_come) = (
         take_shadow_notices(),
@@ -14619,11 +15073,9 @@ pub fn render_placed(map: &mut Map, view: &View) -> Result<Placed, String> {
     approximations::restore(approximated_before);
     let r = r?;
     // Tile layers that couldn't be drawn are among what it approximated (see `complete`).
-    let mut gaps: Vec<_> = shadows.into_iter().map(rustgis_data::loss::Note::from).collect();
+    let mut gaps: Vec<_> = shadows.into_iter().map(unlit_note).collect();
     gaps.extend(approximated);
-    if let Some(text) = to_come.to_come_text() {
-        gaps.push(text.into());
-    }
+    gaps.extend(to_come.to_come_note());
     if r.tiles_pending {
         gaps.push("some tiles were still on their way when the export stopped waiting, so parts of tile layers are empty: export again once the map has drawn them".into());
     }
@@ -14794,6 +15246,20 @@ pub(crate) fn draw_attribution(pm: &mut Canvas, attribution: &[String], ppp: f32
 #[expect(clippy::disallowed_methods, reason = "a thread the system refuses fails the test, as it should")]
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_marked_layer_target_is_incomplete_in_a_fallible_render() {
+        let (drawn, failed) = with_fallible_render_canvas(|| {
+            let mut map = Canvas::new(8, 8).unwrap();
+            let mut target = Canvas::new(8, 8).unwrap();
+            target.pixels().fill(tiny_skia::Color::from_rgba8(20, 40, 80, 255));
+            target.mark_allocation_failed();
+            map.place(target, Transform::identity(), 0.5, rustgis_map::effects::Blend::Normal, None);
+            (map.pixmap().pixel(3, 4).is_some_and(|p| p.alpha() > 0), incomplete_render_canvas(&map))
+        });
+        assert_eq!(drawn, (true, true));
+        assert!(failed);
+    }
 
     pub(super) fn label(text: &str, x: f32, icon: Option<PlacedIcon>, align: f32) -> PlacedLabel {
         PlacedLabel {
@@ -15280,7 +15746,7 @@ mod tests {
         let draw = |labels: &[PlacedLabel]| {
             let mut pm = Canvas::new(200, 60).unwrap();
             pm.fill(tiny_skia::Color::WHITE);
-            let layers = LabelLayers { placed: Vec::new(), unplaced: Vec::new(), keys: Vec::new() };
+            let layers = LabelLayers { placed: Vec::new(), unplaced: Vec::new(), keys: Vec::new(), lock_candidate: None };
             draw_labels(&mut pm, (&[], labels, &layers), &Map::new("Map"), 1.0);
             pm.pixels().pixels().to_vec()
         };
@@ -15555,6 +16021,7 @@ mod tests {
             marks_point: false,
             repel: None,
             ground: None,
+            needs_anchor: false,
         };
         let at = |p: &Placement| p.labels.iter().map(|l| (l.text.clone(), l.x, l.y)).collect::<Vec<_>>();
         // None: left out, as before.
@@ -15613,6 +16080,7 @@ mod tests {
             marks_point: false,
             repel: None,
             ground: None,
+            needs_anchor: false,
             alternatives: vec![other.clone()],
         };
         let blocker = label("Blocker", 100.0, None, 0.0);
@@ -15667,6 +16135,7 @@ mod tests {
             marks_point: false,
             repel: None,
             ground: None,
+            needs_anchor: false,
             alternatives: vec![alternative.clone()],
         };
         let projected = tilt_candidate(c, &|x, y| (y > 50.0).then_some((2.0 * x + 10.0, 2.0 * y))).unwrap();
@@ -15707,6 +16176,7 @@ mod tests {
             marks_point: false,
             repel: None,
             ground: None,
+            needs_anchor: false,
         };
         let c = tilt_candidate(offer((10.0, 50.0), vec![(10.0, 60.0), (10.0, 150.0), (20.0, 160.0)]), &at).unwrap();
         assert_eq!((c.label.x, c.label.y), (1010.0, 150.0));
@@ -15776,6 +16246,7 @@ mod tests {
                         marks_point: false,
                         repel: None,
                         ground: None,
+                        needs_anchor: false,
                     }
                 })
                 .collect()
@@ -15915,7 +16386,7 @@ mod tests {
         m.layer_mut(id).unwrap().labels.default.other_positions = false;
         // A geometry changed is projected again, and its label follows it.
         let l = m.layer_mut(id).unwrap();
-        l.dataset.features.set_geometry(0, Some(disc(5.5)));
+        l.dataset.features.set_geometry(0, Some(disc(5.5)), &mut rustgis_data::ZmDrops::default());
         l.touch_geometry();
         let (again, moved) = frame(&mut m, &view_at(5.0));
         assert_eq!(again, 7);
@@ -18711,6 +19182,22 @@ mod tests {
             matches!(render_backend(&mut five, &view, Backend::Gpu), Some(RenderOutput::Cpu(_))),
             "5 blends falls back to the cpu frame"
         );
+        // The CPU pass is the frame, so nothing the GPU pass reported is said of it.
+        let mut reports = FrameReports { shadow_notices: vec!["from the GPU pass".into()], shadows_pending: true, turns_pending: true };
+        let frame = draw_frame_attempt(
+            &mut five,
+            &view,
+            true,
+            Backend::Gpu,
+            Labels::Own,
+            false,
+            &mut None,
+            &Env::default(),
+            &mut LinkedProjectionReuse::Fresh,
+            &mut reports,
+        );
+        assert!(matches!(frame, Some(RenderOutput::Cpu(_))));
+        assert!(reports.shadow_notices.is_empty() && !reports.shadows_pending && !reports.turns_pending);
     }
 
     #[test]
@@ -19204,6 +19691,75 @@ mod tests {
         assert!(!outer.iter().any(|n| n.contains("U+10FFFD")), "{outer:?}");
     }
 
+    /// A plain map whose turned label cannot allocate its picture, and that picture's exact size.
+    fn turned_label_export() -> (Map, View, (u32, u32)) {
+        let mut map = Map::new("Map");
+        map.basemap = rustgis_map::Basemap::Blank;
+        let mut data = Dataset::new("Labels", GeometryType::Point, vec![Field::new("name", FieldType::Text)]);
+        data.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![Value::Text("Turned".into())]);
+        let id = map.add_dataset(data);
+        let class = &mut map.layer_mut(id).unwrap().labels.default;
+        class.field = "name".into();
+        class.by.angle = Some("30".into());
+        map.layer_mut(id).unwrap().labels.enabled = true;
+        let view = View {
+            width: 200.0,
+            height: 160.0,
+            pixels_per_point: 1.0,
+            camera: Camera { center: Coord::new(0.0, 0.0), res: 1000.0, bearing: 0.0, pitch: 0.0 },
+            sky: false,
+        };
+        let drawn = render(&mut map, &view).unwrap();
+        let label = drawn.labels.iter().find(|label| label.text == "Turned").expect("the turned label is placed");
+        assert!(label.angle.is_some());
+        let pad = 4.0 + label.size * 0.5 + text::drawn_halo_reach(label) + text::background_reach(label).into_iter().fold(0.0, f32::max);
+        let side = (
+            (text::label_width(label) + 2.0 * pad).ceil().max(1.0) as u32,
+            (text::block_height(&label.text, label.size).max(text::line_pitch(label.size)) + 2.0 * pad).ceil().max(1.0) as u32,
+        );
+        (map, view, side)
+    }
+
+    #[test]
+    fn a_plain_pixmap_export_refuses_a_failed_label_picture() {
+        let (mut map, view, side) = turned_label_export();
+        crate::canvas::FAIL_SIDE.set(Some(side));
+        let result = exported_pixmap(&mut map, &view);
+        crate::canvas::FAIL_SIDE.set(None);
+        assert_eq!(result.err().as_deref(), Some("the map is too large to draw"));
+    }
+
+    #[test]
+    fn a_ground_image_export_refuses_a_failed_label_picture() {
+        let (mut map, view, side) = turned_label_export();
+        crate::canvas::FAIL_SIDE.set(Some(side));
+        let result = render_placed(&mut map, &view);
+        crate::canvas::FAIL_SIDE.set(None);
+        assert_eq!(result.err().as_deref(), Some("the map is too large to draw"));
+    }
+
+    #[test]
+    fn a_vector_map_export_refuses_a_failed_outer_canvas() {
+        let (mut map, view, _) = turned_label_export();
+        crate::canvas::FAIL_SIDE.set(Some(view.pixel_size()));
+        let mut failed_source = None;
+        let result = render_drawing_inner(&mut map, &view, &mut failed_source);
+        crate::canvas::FAIL_SIDE.set(None);
+        assert_eq!(result.err().as_deref(), Some("the map is too large to draw"));
+    }
+
+    /// A drawing whose map came back as pixels refuses, rather than aborts, when the recording
+    /// it places them on can't be allocated.
+    #[test]
+    fn a_vector_map_export_refuses_a_failed_pixel_fallback() {
+        let pixmap = Pixmap::new(40, 30).unwrap();
+        crate::canvas::FAIL_SIDE.set(Some((40, 30)));
+        let refused = pixels_on_recording(&pixmap).err();
+        crate::canvas::FAIL_SIDE.set(None);
+        assert_eq!(refused.as_deref(), Some("the map is too large to draw"));
+        assert!(pixels_on_recording(&pixmap).is_ok_and(|c| c.is_recording()));
+    }
+
     /// A sprite that failed to allocate keeps its key in the cache, so a layer picture records
     /// it, and restoring the picture leaves the cache as long as the cold draw did.
     #[test]
@@ -19474,7 +20030,7 @@ mod tests {
         let id = m.layers.iter().find(|l| l.raster.is_some()).map(|l| l.id).unwrap();
         let camera = Camera { center: lonlat_to_merc(Coord::new(0.0, 0.0)), res: 1200.0, bearing: 0.0, pitch: 60.0 };
         let view = View { width: 200.0, height: 200.0, pixels_per_point: 1.0, camera, sky: false };
-        let scales = drawn_scales(&m, &camera, &view);
+        let scales = drawn_scales(&m, &view);
         let (centre, farthest) = (scales[0], scales.iter().copied().fold(0.0, f64::max));
         assert!(farthest > centre * 1.01, "a far band is drawn at a smaller scale: {scales:?}");
         let l = m.layer_mut(id).unwrap();
@@ -21508,7 +22064,7 @@ mod tests {
     fn desktop_preview_export_waits_for_a_hidden_mask_but_skips_rasters_outside_scale() {
         let (mut map, target, view) = masked_blocks(true);
         let mask_id = map.layer_by_name("r").unwrap().id;
-        let raster = map.layer(mask_id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().as_ref().clone();
+        let raster = map.layer(mask_id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().as_ref().clone();
         map.layer_mut(target).unwrap().raster_mask =
             Some(rustgis_map::effects::ValueMask { raster: "r".into(), min: None, max: None, inside: true, feather: 0.0 });
         let mut missing = None;
@@ -21551,7 +22107,7 @@ mod tests {
         let mut map = hill_map();
         let dem = map.layer_by_name("dem").unwrap().id;
         let layer = map.layer_mut(dem).unwrap();
-        let raster = layer.raster.as_ref().unwrap().data.as_deref().unwrap().clone();
+        let raster = layer.raster.as_ref().unwrap().preview_ok("test fixture").map(std::sync::Arc::as_ref).unwrap().clone();
         assert!(!layer.visible);
         layer.min_scale = Some(1.0);
         map.view.terrain = Some(rustgis_map::view::Terrain {
@@ -21593,7 +22149,16 @@ mod tests {
     fn desktop_export_waits_for_a_drawn_cog_still_reading() {
         let _reader = IN_PLACE_READER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut map = hill_map();
-        let raster = map.layer_by_name("dem").unwrap().raster.as_ref().unwrap().data.as_deref().unwrap().clone();
+        let raster = map
+            .layer_by_name("dem")
+            .unwrap()
+            .raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .map(std::sync::Arc::as_ref)
+            .unwrap()
+            .clone();
         rustgis_map::raster::set_in_place_reader(move |_, done| {
             let raster = raster.clone();
             std::thread::Builder::new()
@@ -21669,7 +22234,16 @@ mod tests {
     #[test]
     fn desktop_preview_export_waits_for_a_hidden_block_water_bed() {
         let mut map = hill_map();
-        let raster = map.layer_by_name("dem").unwrap().raster.as_ref().unwrap().data.as_deref().unwrap().clone();
+        let raster = map
+            .layer_by_name("dem")
+            .unwrap()
+            .raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .map(std::sync::Arc::as_ref)
+            .unwrap()
+            .clone();
         map.view.terrain = Some(rustgis_map::view::Terrain {
             source: rustgis_map::view::TerrainSource::Layer("dem".into()),
             exaggeration: 1.0,
@@ -21726,7 +22300,16 @@ mod tests {
     #[test]
     fn flat_export_ignores_hidden_dem_when_water_layer_was_removed() {
         let mut map = hill_map();
-        let raster = map.layer_by_name("dem").unwrap().raster.as_ref().unwrap().data.as_deref().unwrap().clone();
+        let raster = map
+            .layer_by_name("dem")
+            .unwrap()
+            .raster
+            .as_ref()
+            .unwrap()
+            .preview_ok("test fixture")
+            .map(std::sync::Arc::as_ref)
+            .unwrap()
+            .clone();
         let relief = map.add_raster("relief", rustgis_map::RasterLayer::from_path(raster, "relief.tif"));
         map.layer_mut(relief).unwrap().raster.as_mut().unwrap().style.renderer = rustgis_map::RasterRenderer::ShadedRelief {
             band: 0,
@@ -21787,7 +22370,8 @@ mod tests {
     fn render_drawing_without_wait_clears_overview_error_when_callback_lands_before_draw() {
         let (mut map, target, view) = masked_blocks(true);
         let mask = map.layer_by_name("r").unwrap().id;
-        let raster = map.layer(mask).unwrap().raster.as_ref().unwrap().data.as_deref().unwrap().clone();
+        let raster =
+            map.layer(mask).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").map(std::sync::Arc::as_ref).unwrap().clone();
         map.layer_mut(target).unwrap().raster_mask =
             Some(rustgis_map::effects::ValueMask { raster: "r".into(), min: None, max: None, inside: true, feather: 0.0 });
         let mut finish = None;
@@ -23575,17 +24159,24 @@ mod tests {
         m.layer_mut(id).unwrap().renderer = rustgis_map::Renderer::Single(symbol(Marker::Picture(Picture::new(&picture_png())), 2e5));
         let r = render(&mut m, &view).unwrap();
         assert!(r.pixmap.pixel(100, 100).is_some_and(|p| p.green() > 200 && p.red() < 60), "the circle");
-        // Standing up in a tilted view, the image takes its layer's transparency.
+        // Standing up in a tilted view, the image takes its layer's transparency; wholly
+        // transparent, it stands up only selected, for its halo.
         m.layer_mut(id).unwrap().renderer = rustgis_map::Renderer::Single(symbol(Marker::Picture(Picture::new(&picture_png())), 40.0));
         let camera = Camera { center: Coord::new(0.0, 0.0), res: 1000.0, bearing: 30.0, pitch: 70.0 };
         let view = View { width: 400.0, height: 300.0, pixels_per_point: 1.0, camera, sky: false };
         for (transparency, shows) in [(0.0, true), (100.0, false)] {
             m.layer_mut(id).unwrap().transparency = transparency;
             let up = upright_markers(&mut m, &view, 0.3);
-            assert!(up.first().is_some_and(|u| (u.opacity - (1.0 - transparency / 100.0)).abs() < 1e-6));
+            if shows {
+                assert!(up.first().is_some_and(|u| (u.opacity - (1.0 - transparency / 100.0)).abs() < 1e-6));
+            } else {
+                assert!(up.is_empty());
+            }
             let r = render(&mut m, &view).unwrap();
             assert_eq!(r.pixmap.pixels().iter().any(|p| red(*p)), shows, "{transparency}");
         }
+        m.layer_mut(id).unwrap().selection = vec![0];
+        assert!(upright_markers(&mut m, &view, 0.3).first().is_some_and(|u| u.selected && u.opacity == 0.0));
     }
 
     #[test]
@@ -25158,11 +25749,11 @@ mod tests {
         m.label_display.locked = false;
         m.label_lock = None;
         // Wrapped at its spaces, centred; not curved character by character.
-        m.layer_mut(line).unwrap().dataset.features = vec![rustgis_data::Feature {
-            id: 0,
-            geometry: Some(Geometry::Line(vec![vec![Coord::new(-2.0, 0.0), Coord::new(2.0, 0.0)]])),
-            attrs: vec![Value::Text("Obere Töss".into())],
-        }]
+        m.layer_mut(line).unwrap().dataset.features = vec![rustgis_data::Feature::new(
+            0,
+            Some(Geometry::Line(vec![vec![Coord::new(-2.0, 0.0), Coord::new(2.0, 0.0)]])),
+            vec![Value::Text("Obere Töss".into())],
+        )]
         .into();
         m.layer_mut(line).unwrap().touch_geometry();
         let c = &mut m.layer_mut(line).unwrap().labels.default;
@@ -25348,6 +25939,12 @@ mod stream_tests;
 mod heat_tests;
 
 #[cfg(test)]
+mod layer_tone_tests;
+
+#[cfg(test)]
+mod transparent_tests;
+
+#[cfg(test)]
 mod cluster_tests;
 #[cfg(test)]
 mod displacement_tests;
@@ -25465,12 +26062,16 @@ mod to_come_tests {
     /// the light's turns toward the landforms, both, or nothing.
     #[test]
     fn the_notice_names_the_grids_still_to_come() {
-        let said = |shadows_to_come, turns_to_come| ShadowsSaid { shadows_to_come, turns_to_come, ..ShadowsSaid::default() };
-        assert_eq!(said(false, false).to_come_text(), None);
-        let shadows = said(true, false).to_come_text().unwrap_or_default();
+        let said = |shadows_to_come, turns_to_come| {
+            let note = ShadowsSaid { shadows_to_come, turns_to_come, ..ShadowsSaid::default() }.to_come_note();
+            assert!(note.iter().all(|n| n.loss == Some(rustgis_data::loss::LossCode::DroppedReliefLight)), "{note:?}");
+            note.map(|n| n.text)
+        };
+        assert_eq!(said(false, false), None);
+        let shadows = said(true, false).unwrap_or_default();
         assert!(shadows.contains("cast shadows, sky visibility or texture") && !shadows.contains("landforms"), "{shadows}");
-        let turns = said(false, true).to_come_text().unwrap_or_default();
+        let turns = said(false, true).unwrap_or_default();
         assert!(turns.contains("light adapted to the landforms") && !turns.contains("cast shadows"), "{turns}");
-        assert!(said(true, true).to_come_text().unwrap_or_default().contains("texture or light adapted to the landforms"));
+        assert!(said(true, true).unwrap_or_default().contains("texture or light adapted to the landforms"));
     }
 }

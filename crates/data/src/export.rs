@@ -10,6 +10,7 @@ use crate::io::{CsvWriter, GeoJsonWriter, GpkgTable, GpkgWritten, check_projecte
 use crate::raster::Crs;
 use crate::rows::Query;
 use crate::source::FeatureSource;
+use crate::source::parquet::ParquetLayout;
 use crate::{DataError, Dataset, Feature, Field, GeometryType, Result, Value};
 
 /// The feature storage one chunk of an export holds.
@@ -89,10 +90,14 @@ pub struct Exported {
     pub written_values: Vec<usize>,
     /// GeoParquet timestamp representation changes counted during export.
     pub date_messages: Vec<crate::loss::Note>,
-    /// Output losses and sidecar notices from the GeoJSON, Shapefile and XML writers.
+    /// Output losses and sidecar notices from the GeoJSON, Shapefile and XML writers, and the heights
+    /// and measures the format leaves out ([`crate::zm_left_out_note`]).
     pub format_notes: crate::loss::Notes,
     /// Geographic extent of rows kept by the query, where the writer counts it.
     pub lonlat_extent: Option<rustgis_geom::Extent>,
+    /// The geometry type the file was written with: the layer's, or for one that declares none,
+    /// its first geometry's ([`GeometryType::None`] for a table). `None` before a write.
+    pub written_geometry: Option<GeometryType>,
     /// dBase column declaration changes when replacing a Shapefile.
     pub declaration_changes: crate::io::DeclarationChanges,
     /// What reading the source lost or assumed besides the counts above
@@ -126,33 +131,54 @@ pub fn write_source_in(src: &dyn FeatureSource, layer: &Dataset, path: &Path, cr
 }
 
 /// As [`write_source_in`], a GeoPackage's table placed as `gpkg` says (see
-/// [`crate::io::write_path_to`]), applying the layer's query before projecting or serializing each
-/// chunk: also returns the table written.
+/// [`crate::io::write_path_to`]) and a GeoParquet laid out as `layout` says, applying the layer's
+/// query before projecting or serializing each chunk: also returns the table written.
 pub fn write_source_filtered(
     src: &dyn FeatureSource,
     layer: &Dataset,
     path: &Path,
     crs: Crs,
     gpkg: &GpkgTable,
+    layout: ParquetLayout,
     definition_query: Option<&str>,
 ) -> Result<(Exported, Option<GpkgWritten>)> {
     let (query, report) = export_query(definition_query, layer);
-    let (mut exported, table) = write_chunks_to(src, layer, path, crs, gpkg, CHUNK_BYTES, query.as_ref())?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let (mut exported, table) = write_chunks_as(src, layer, path, crs, (gpkg, layout), &ext, (CHUNK_BYTES, query.as_ref()))?;
     exported.query.parse_error = report.parse_error;
     Ok((exported, table))
 }
 
 /// As [`write_source_filtered`], streaming an in-memory `Dataset` in bounded chunks so a
-/// definition query filters rows while writing instead of cloning the dataset.
+/// definition query filters rows while writing instead of cloning the dataset. A GeoParquet in
+/// spatial order ([`ParquetLayout::spatial_order`]) takes the rows in Hilbert order
+/// ([`crate::hilbert::order`], 8 bytes a row), unless the query reads `@row_number`, whose rows are
+/// counted in the layer's order ([`spatial_order_kept_by`]).
 pub fn write_dataset_filtered(
     ds: &Dataset,
     path: &Path,
     crs: Crs,
     gpkg: &GpkgTable,
+    layout: ParquetLayout,
     definition_query: Option<&str>,
 ) -> Result<(Exported, Option<GpkgWritten>)> {
-    let src = DatasetChunkSource::new(ds);
-    write_source_filtered(&src, ds, path, crs, gpkg, definition_query)
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mut src = DatasetChunkSource::new(ds);
+    if matches!(ext.as_str(), "parquet" | "geoparquet")
+        && layout.spatial_order()
+        && ds.geometry_type != GeometryType::None
+        && !spatial_order_kept_by(definition_query)
+    {
+        src.order = Some(crate::hilbert::order(&ds.features)?);
+    }
+    write_source_filtered(&src, ds, path, crs, gpkg, layout, definition_query)
+}
+
+/// Whether a definition query keeps a GeoParquet's rows in the layer's order: one that reads
+/// `@row_number` picks rows by their place in the layer, which the chunks count in the order
+/// they're given.
+pub fn spatial_order_kept_by(definition_query: Option<&str>) -> bool {
+    definition_query.is_some_and(crate::query::reads_row_number)
 }
 
 /// Chunked [`FeatureSource`] adapter over a borrowed in-memory [`Dataset`]: materializes at most
@@ -160,6 +186,8 @@ pub fn write_dataset_filtered(
 struct DatasetChunkSource<'a> {
     ds: &'a Dataset,
     info: crate::source::SourceInfo,
+    /// The order the rows are given in, as their indexes (`None`: as they are held).
+    order: Option<Vec<usize>>,
 }
 
 impl<'a> DatasetChunkSource<'a> {
@@ -175,8 +203,9 @@ impl<'a> DatasetChunkSource<'a> {
             indexed: false,
             notes: crate::loss::Notes::new(),
             zm_dropped: false,
+            crs_block: None,
         };
-        Self { ds, info }
+        Self { ds, info, order: None }
     }
 }
 
@@ -213,7 +242,11 @@ impl FeatureSource for DatasetChunkSource<'_> {
         let limit = bytes.clamp(1, MAX_CHUNK_BYTES);
         let mut chunk = Vec::new();
         let mut held = 0usize;
-        for row in self.ds.features.rows() {
+        let rows: Box<dyn Iterator<Item = crate::RowRef<'_>>> = match &self.order {
+            Some(order) => Box::new(order.iter().filter_map(|&i| self.ds.features.row(i))),
+            None => Box::new(self.ds.features.rows()),
+        };
+        for row in rows {
             crate::progress::step(1)?;
             let feature = row.to_feature();
             held = held.saturating_add(crate::source::chunk_memory::feature_bytes(&feature));
@@ -246,7 +279,7 @@ fn write_chunks_to(
     query: Option<&Query>,
 ) -> Result<(Exported, Option<GpkgWritten>)> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    write_chunks_as(src, layer, path, crs, gpkg, &ext, (bytes, query))
+    write_chunks_as(src, layer, path, crs, (gpkg, ParquetLayout::default()), &ext, (bytes, query))
 }
 
 /// Writes a source in the explicitly chosen format (ignoring case), regardless of the destination's
@@ -266,7 +299,8 @@ pub fn write_source_as_filtered(
 ) -> Result<Exported> {
     let format = format.to_ascii_lowercase();
     let (query, report) = export_query(definition_query, layer);
-    let (mut exported, _) = write_chunks_as(src, layer, path, crs, &GpkgTable::default(), &format, (CHUNK_BYTES, query.as_ref()))?;
+    let target = (&GpkgTable::default(), ParquetLayout::default());
+    let (mut exported, _) = write_chunks_as(src, layer, path, crs, target, &format, (CHUNK_BYTES, query.as_ref()))?;
     exported.query.parse_error = report.parse_error;
     Ok(exported)
 }
@@ -329,7 +363,7 @@ fn write_chunks_as(
     layer: &Dataset,
     path: &Path,
     crs: Crs,
-    gpkg: &GpkgTable,
+    (gpkg, layout): (&GpkgTable, ParquetLayout),
     ext: &str,
     (bytes, query): (usize, Option<&Query>),
 ) -> Result<(Exported, Option<GpkgWritten>)> {
@@ -388,6 +422,12 @@ fn write_chunks_as(
     let mut beyond_web_mercator = 0usize;
     let mut unplaced = 0usize;
     let mut null_numbers = 0usize;
+    let zm_held = if matches!(ext, "parquet" | "geoparquet") { layout.zm_held() } else { crate::ZmHeld::of(ext) };
+    // Features whose heights or measures the format leaves out, and those with heights at some of
+    // their vertices only.
+    let (mut zm_left_out, mut in_part) = (0usize, 0usize);
+    // Whether any had a height, whose vertical system the file may have no place for.
+    let mut heights = false;
     let mut csv = crate::io::CsvLosses::default();
     let mut text = crate::io::TextLosses::default();
     let mut unread_dates = Vec::new();
@@ -422,6 +462,7 @@ fn write_chunks_as(
         beyond_web_mercator = 0;
         unplaced = 0;
         null_numbers = 0;
+        (zm_left_out, in_part, heights) = (0, 0, false);
         csv = crate::io::CsvLosses::default();
         text = crate::io::TextLosses::default();
         utc_dates.clear();
@@ -492,6 +533,8 @@ fn write_chunks_as(
                     stats(g, true, &mut lonlat_extent);
                 }
             }
+            // Before the places are converted: a feature without one in `crs` loses its heights with it.
+            zm_left_out = zm_left_out.saturating_add(zm_held.left_out(chunk.iter().map(Feature::as_row)));
             if let Some(t) = &t {
                 // The source already counts progress. Leave out a geometry that can't be placed.
                 let (lost, placed) = project_each_leaving_out(&mut chunk, t, false)?;
@@ -500,6 +543,9 @@ fn write_chunks_as(
                     lonlat_extent = lonlat_extent.union(&placed);
                 }
             }
+            // Of the geometries that are written.
+            in_part = in_part.saturating_add(zm_held.heights_in_part(chunk.iter().map(Feature::as_row)));
+            heights = heights || (zm_held != crate::ZmHeld::Neither && chunk.iter().map(Feature::as_row).any(crate::has_height));
             total = total.saturating_add(chunk.len());
             null_numbers = null_numbers.saturating_add(numbers_written_as_null(chunk.iter().map(Feature::as_row), &layer.fields, ext));
             if ext == "csv" {
@@ -551,6 +597,7 @@ fn write_chunks_as(
     };
     let mut feed = |add: &mut dyn FnMut(&[Feature]) -> Result<()>| feed_owned(true, &mut |chunk| add(&chunk));
     let mut table = None;
+    let file_crs = crate::file_crs::FileCrs::of(layer, crs);
     let mut unfit = Vec::new();
     let mut date_messages = Vec::new();
     let (mut format_notes, mut declaration_changes) = (crate::loss::Notes::new(), crate::io::DeclarationChanges::Unchanged);
@@ -572,7 +619,8 @@ fn write_chunks_as(
         #[cfg(not(target_arch = "wasm32"))]
         "gpkg" => {
             // Every feature is written: one of another kind makes the column GEOMETRY.
-            table = Some(crate::source::gpkg::write_features_in(&layer.name, geometry_type, &layer.fields, path, crs, gpkg, &mut feed)?);
+            table =
+                Some(crate::source::gpkg::write_features_in(&layer.name, geometry_type, &layer.fields, path, &file_crs, gpkg, &mut feed)?);
             0
         }
         #[cfg(target_arch = "wasm32")]
@@ -593,10 +641,11 @@ fn write_chunks_as(
             Ok::<_, DataError>(0)
         })?,
         "fgb" => write_atomic_with(path, |out| {
-            crate::source::fgb::write_features(&layer.name, geometry_type, &layer.fields, crs, out, &mut feed)
+            crate::source::fgb::write_features(&layer.name, geometry_type, &layer.fields, file_crs.clone(), out, &mut feed)
         })?,
         _ => write_atomic_with(path, |out| {
-            let (_, counts, messages) = crate::source::parquet::write_features(geometry_type, &layer.fields, crs, out, &mut feed)?;
+            let (_, counts, messages) =
+                crate::source::parquet::write_features_laid(layout, geometry_type, &layer.fields, file_crs.clone(), out, &mut feed)?;
             unfit = counts;
             date_messages = messages;
             Ok::<_, DataError>(0)
@@ -608,6 +657,9 @@ fn write_chunks_as(
     if matches!(ext, "geojson" | "json") {
         format_notes.extend(crate::io::geojson_written_names_note(&layer.fields, written, &path.to_string_lossy()));
     }
+    format_notes.extend(crate::zm_left_out_of(&layer.name, zm_left_out, &path.to_string_lossy(), zm_held));
+    format_notes.extend(crate::heights_in_part_of(&layer.name, in_part, &path.to_string_lossy()));
+    format_notes.extend(crate::vertical_left_out_of(layer, usize::from(heights), &path.to_string_lossy(), crs, zm_held));
     Ok((
         Exported {
             written,
@@ -633,6 +685,7 @@ fn write_chunks_as(
             date_messages,
             format_notes,
             lonlat_extent: track_extent.then_some(lonlat_extent),
+            written_geometry: Some(geometry_type),
             declaration_changes,
             read_notes,
         },
@@ -676,5 +729,7 @@ fn first_kind(src: &dyn FeatureSource, bytes: usize) -> Result<GeometryType> {
     }
 }
 
+#[cfg(test)]
+mod other_programs;
 #[cfg(test)]
 mod tests;

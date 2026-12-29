@@ -55,7 +55,7 @@ fn drawn_at(map: &Map, sizes: LegendSizes, ppp: u32) -> Pixmap {
     let pm_side = (200 * ppp) as f32;
     crate::canvas::with_canvas(&mut pm, |c| {
         let r = Rect::from_xywh(0.0, 0.0, pm_side, pm_side).unwrap();
-        legend_missing(c, r, map, (("", ""), 1, LegendFit::Manual), None, options(sizes), INK, f64::from(ppp));
+        legend_missing(c, r, map, (("", ""), 1, LegendFit::Manual), None, options(sizes), INK, f64::from(ppp), false);
     });
     pm
 }
