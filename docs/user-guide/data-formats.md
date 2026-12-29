@@ -53,8 +53,9 @@ A `.las` file whose text opens with a `~` section is a well log in the Canadian 
 Log ASCII Standard (1.2 and 2.0, wrapped or not), not a point cloud. It becomes a standalone table
 with `WELL` (the header's well name, else its `UWI` or `API`, else the file's name), `DEPTH_M` (feet
 are turned into metres, and said) and a field for each curve; the header's `NULL` value, −999.25 where
-it gives none, is empty. A row without a value for each curve is left out and counted. The table is
-kept in the project. [Log Curves](analysis.md#groundwater) draws it beside its well.
+it gives none, is empty. A row without a value for each curve is left out and counted. A column
+only the data's own line names is read too, values past the last curve are left out and counted, and
+a name such as `N/A` is taken for none. The table is kept in the project. [Log Curves](analysis.md#groundwater) draws it beside its well.
 
 ### Features that mix geometry types
 

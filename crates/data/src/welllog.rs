@@ -39,6 +39,12 @@ fn header(line: &str) -> Option<(&str, &str, &str)> {
     Some((name.trim(), unit.trim(), data.trim())).filter(|(n, ..)| !n.is_empty())
 }
 
+/// What a header gives as a well's name, where it names one: loggers write `N/A` for none.
+fn named(v: &str) -> Option<String> {
+    let none = ["", "N/A", "NA", "NONE", "UNKNOWN", "-"].iter().any(|n| v.eq_ignore_ascii_case(n));
+    (!none).then(|| v.to_string())
+}
+
 /// The text of a log: UTF-8, else Thai Windows-874, which takes any byte.
 fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     match std::str::from_utf8(bytes) {
@@ -56,9 +62,10 @@ pub fn read_bytes(bytes: &[u8], name: &str) -> Result<(Dataset, ReadReport)> {
     let mut swapped = false;
     let (mut well, mut uwi) = (None::<String>, None::<String>);
     let mut curves: Vec<(String, String)> = Vec::new();
+    let mut undescribed: Vec<String> = Vec::new();
     let mut rows: Vec<Vec<f64>> = Vec::new();
     let mut held: Vec<f64> = Vec::new();
-    let mut unread = 0usize;
+    let (mut unread, mut longer, mut garbled) = (0usize, 0usize, 0usize);
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -72,6 +79,18 @@ pub fn read_bytes(bytes: &[u8], name: &str) -> Result<(Dataset, ReadReport)> {
             section = title.chars().next().unwrap_or(' ').to_ascii_uppercase();
             if section == 'A' && curves.is_empty() {
                 return Err(bad("it names no curves before its data".into()));
+            }
+            // Its line can name the columns. Where that is more than the header describes, the
+            // ones after those are columns too.
+            if section == 'A' {
+                let names: Vec<&str> = title[1..].split_whitespace().collect();
+                let depth = names.first().is_some_and(|n| n.to_ascii_uppercase().starts_with("DEP"));
+                if depth && names.len() <= MAX_CURVES {
+                    let more = names.iter().skip(curves.len()).map(|n| ((*n).to_string(), String::new()));
+                    let more: Vec<_> = more.collect();
+                    undescribed.extend(more.iter().map(|(n, _)| n.clone()));
+                    curves.extend(more);
+                }
             }
             continue;
         }
@@ -93,10 +112,8 @@ pub fn read_bytes(bytes: &[u8], name: &str) -> Result<(Dataset, ReadReport)> {
                 (n, unit, line.rsplit_once(':').filter(|_| swapped && named).map_or(v, |(_, after)| after.trim()))
             }) {
                 Some((n, _, v)) if n.eq_ignore_ascii_case("NULL") => null = v.parse().ok(),
-                Some((n, _, v)) if n.eq_ignore_ascii_case("WELL") && !v.is_empty() => well = Some(v.into()),
-                Some((n, _, v)) if (n.eq_ignore_ascii_case("UWI") || n.eq_ignore_ascii_case("API")) && !v.is_empty() => {
-                    uwi.get_or_insert(v.into());
-                }
+                Some((n, _, v)) if n.eq_ignore_ascii_case("WELL") => well = named(v),
+                Some((n, _, v)) if n.eq_ignore_ascii_case("UWI") || n.eq_ignore_ascii_case("API") => uwi = uwi.or_else(|| named(v)),
                 _ => {}
             },
             'C' => {
@@ -122,6 +139,12 @@ pub fn read_bytes(bytes: &[u8], name: &str) -> Result<(Dataset, ReadReport)> {
                 } else {
                     debug_assert_eq!(from, 0, "each line is a row");
                 }
+                // Values past the last curve belong to none; those before are the curves' own.
+                if !wrapped && held.len() > curves.len() {
+                    held.truncate(curves.len());
+                    longer += 1;
+                }
+                garbled += held.iter().skip(1).filter(|v| v.is_nan()).count();
                 if held.len() == curves.len() && held.first().is_some_and(|d| d.is_finite()) {
                     if rows.len() >= MAX_ROWS {
                         return Err(bad(format!("more than {MAX_ROWS} depths")));
@@ -157,6 +180,21 @@ pub fn read_bytes(bytes: &[u8], name: &str) -> Result<(Dataset, ReadReport)> {
             LossCode::DroppedFeature,
             format!("{unread} row(s) of the log don't hold a depth and a value for each curve: left out"),
         ));
+    }
+    if garbled > 0 {
+        messages.push(Note::loss(LossCode::DroppedValue, format!("{garbled} value(s) of the log aren't numbers: left empty")));
+    }
+    if longer > 0 {
+        messages.push(Note::loss(
+            LossCode::DroppedExtraAttributes,
+            format!("{longer} row(s) of the log hold more values than it has curves: the values after the last curve are left out"),
+        ));
+    }
+    if !undescribed.is_empty() {
+        messages.push(format!("its header doesn't describe {}: named as over its data", undescribed.join(", ")));
+    }
+    if well.is_none() && uwi.is_none() {
+        messages.push(format!("it doesn't name its well: '{name}', its file's name, is taken"));
     }
     let mut fields = vec![Field::new("WELL", FieldType::Text), Field::new("DEPTH_M", FieldType::Double)];
     for (n, _) in logged {
@@ -222,6 +260,25 @@ mod tests {
         for (bad, why) in [("~V\n~A\n1 2\n", "names no curves"), ("~C\nD.M:\nA.:\n~A\n", "no row"), ("~V\n", "no curves")] {
             let e = read_bytes(bad.as_bytes(), "x").unwrap_err().to_string();
             assert!(e.contains(why), "{e}");
+        }
+    }
+
+    /// As logs from the field come: no well name, a curve only the data's own line names, and rows
+    /// that go on past the curves.
+    #[test]
+    fn a_log_whose_header_is_short_of_its_data_is_read() {
+        let log = "~V\nVERS.\t2\t:\n~W\nNULL.\t-999.25\t:\nWELL.\tN/A\t:WELL\n~C\nDEPT.M\t\t:DEPTH\nSN.Ohm-M\t\t\":16 Inch\"\n~ADEPTH   SN\tLONG\n0.2 .9\t6\n0.3 8.9. 5\n0.4 1 7 35.7\n0.6 2\n";
+        let (ds, report) = read_bytes(log.as_bytes(), "Wat 50 m").unwrap();
+        assert_eq!(ds.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["WELL", "DEPTH_M", "SN", "LONG"]);
+        assert_eq!((ds.features.len(), ds.value(0, 0).to_string().as_str(), n(&ds, 2, "LONG")), (3, "Wat 50 m", Some(7.0)));
+        for said in [
+            "1 value(s) of the log aren't",
+            "1 row(s) of the log don't",
+            "1 row(s) of the log hold more",
+            "doesn't describe LONG",
+            "doesn't name its well",
+        ] {
+            assert!(report.messages.iter().any(|m| m.text.contains(said)), "{said}");
         }
     }
 }
