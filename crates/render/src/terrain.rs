@@ -204,7 +204,7 @@ impl Ground {
         let exaggeration = rustgis_map::view::drawn_exaggeration(t.exaggeration);
         let heights = match &t.source {
             TerrainSource::Layer(name) => {
-                let raster = map.layer_by_name(name)?.raster.as_ref()?.data.clone()?;
+                let raster = map.layer_by_name(name)?.raster.as_ref()?.preview_ok("drawing terrain at scene resolution").cloned()?;
                 let wrap_width = crate::raster::full_turn_width(&raster);
                 Heights::Raster { raster, wrap_width }
             }
@@ -541,7 +541,8 @@ pub fn grid_heights(map: &Map, source: &TerrainSource, bbox: [f64; 4], cols: usi
             let raster = map
                 .layer_by_name(name)
                 .and_then(|l| l.raster.as_ref())
-                .and_then(|r| r.data.clone())
+                .and_then(|r| r.data.as_ref())
+                .map(|p| p.preview_ok("the heights are read at a coarser grid's centres").clone())
                 .ok_or_else(|| format!("'{name}' isn't a raster layer in the map (a DEM of heights in metres)"))?;
             let wrap = crate::raster::full_turn_width(&raster);
             Ok(GridHeights::Ready((0..n).map(|i| raster_height(&raster, centre(i), wrap).map_or(f32::NAN, |h| h as f32)).collect()))

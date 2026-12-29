@@ -4,6 +4,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
+use crate::lidar_filter::{PointFacts, PointFilter};
 use crate::raster::Crs;
 use crate::{DataError, Dataset, Feature, Field, FieldType, Geometry, GeometryType, ReadReport, Result, Value};
 use rustgis_geom::{Coord, Extent};
@@ -24,8 +25,9 @@ const MAX_VLR_BYTES: u64 = 1 << 20;
 
 /// The extensions read.
 pub fn is_lidar_name(name: &str) -> bool {
-    let l = name.to_ascii_lowercase();
-    l.ends_with(".las") || l.ends_with(".laz")
+    // Compared in place: a name can be as long as a hostile file makes it.
+    let tail = name.len().checked_sub(4).and_then(|at| name.as_bytes().get(at..));
+    tail.is_some_and(|t| t.eq_ignore_ascii_case(b".las") || t.eq_ignore_ascii_case(b".laz"))
 }
 
 /// Whether a point format's records hold colours.
@@ -148,16 +150,14 @@ fn read_vlrs<R: Read + Seek>(r: &mut R, at: u64, n: u32, extended: bool, end: Op
 }
 
 /// The coordinate system the records say, with what its WKT's reading says
-/// ([`crate::raster::wkt::read_wkt_noted`]): WKT, else GeoTIFF keys' EPSG code.
-fn crs_of(vlrs: &[Vlr]) -> Option<std::result::Result<(Crs, Vec<crate::loss::Note>), String>> {
+/// ([`crate::raster::wkt::read_wkt_noted`]): WKT, else GeoTIFF keys' EPSG code. One that can't be
+/// read gives why, and the declaration as the file gives it.
+fn crs_of(vlrs: &[Vlr]) -> Option<std::result::Result<(Crs, Vec<crate::loss::Note>), (String, String)>> {
     if let Some(v) = vlrs.iter().find(|v| v.record == 2112) {
         let wkt = String::from_utf8_lossy(&v.data).trim_end_matches('\0').trim().to_string();
         if !wkt.is_empty() {
-            return Some(if wkt.contains('[') {
-                crate::raster::wkt::read_wkt_noted(&wkt)
-            } else {
-                Crs::parse(&wkt).map(|c| (c, Vec::new()))
-            });
+            let read = if wkt.contains('[') { crate::raster::wkt::read_wkt_noted(&wkt) } else { Crs::parse(&wkt).map(|c| (c, Vec::new())) };
+            return Some(read.map_err(|e| (e, wkt)));
         }
     }
     let keys = vlrs.iter().find(|v| v.user == "LASF_Projection" && v.record == 34735)?;
@@ -178,12 +178,12 @@ fn crs_of(vlrs: &[Vlr]) -> Option<std::result::Result<(Crs, Vec<crate::loss::Not
     Some(
         Crs::from_epsg(u32::from(code))
             .map(|c| (c, Vec::new()))
-            .ok_or_else(|| format!("EPSG:{code} isn't a coordinate system RustGIS converts")),
+            .ok_or_else(|| (format!("EPSG:{code} isn't a coordinate system RustGIS converts"), format!("EPSG:{code}"))),
     )
 }
 
 /// One point's fields, from its record.
-struct Point {
+pub(crate) struct Point {
     x: f64,
     y: f64,
     z: f64,
@@ -193,23 +193,133 @@ struct Point {
     rgb: Option<[u16; 3]>,
 }
 
+impl Point {
+    /// The point's row, or none for one whose place isn't a number. With `colours` the row has
+    /// the colour fields: the point's own (shifted to 8 bits when `wide`), or nulls for a point
+    /// without colours in a list whose other tiles have them.
+    fn row(self, id: u64, colours: bool, wide: bool) -> Option<Feature> {
+        let c = Coord::new(self.x, self.y);
+        if !c.is_finite() {
+            return None;
+        }
+        let mut attrs = vec![
+            Value::Float(self.z),
+            Value::Int(i64::from(self.intensity)),
+            Value::Int(i64::from(self.class)),
+            Value::Int(i64::from(self.ret)),
+        ];
+        if colours {
+            match self.rgb {
+                Some(rgb) => attrs.extend(rgb.map(|v| Value::Int(i64::from(if wide { v >> 8 } else { v })))),
+                None => attrs.extend([Value::Null, Value::Null, Value::Null]),
+            }
+        }
+        Some(Feature::new(id, Some(Geometry::Point(c)), attrs))
+    }
+}
+
 fn point(h: &Header, rec: &[u8]) -> Option<Point> {
     let c = |i: usize| -> Option<f64> { Some(f64::from(i32_at(rec, i * 4)?) * h.scale[i] + h.offset[i]) };
     let (x, y, z) = (c(0)?, c(1)?, c(2)?);
     let intensity = u16_at(rec, 12)?;
     let extended = h.format >= 6;
     let (ret, class) = if extended { (rec.get(14)? & 0x0F, *rec.get(16)?) } else { (rec.get(14)? & 0x07, rec.get(15)? & 0x1F) };
-    let rgb_at = match h.format {
-        2 => Some(20),
-        3 | 5 => Some(28),
-        7 | 8 | 10 => Some(30),
-        _ => None,
-    };
-    let rgb = match rgb_at {
-        Some(at) => Some([u16_at(rec, at)?, u16_at(rec, at + 2)?, u16_at(rec, at + 4)?]),
-        None => None,
-    };
+    let rgb = if has_colour(h.format) { Some(colour(h, rec)?) } else { None };
     Some(Point { x, y, z, intensity, class, ret, rgb })
+}
+
+/// A record's colour, or none for a format without one.
+fn colour(h: &Header, rec: &[u8]) -> Option<[u16; 3]> {
+    let at = match h.format {
+        2 => 20,
+        3 | 5 => 28,
+        7 | 8 | 10 => 30,
+        _ => return None,
+    };
+    Some([u16_at(rec, at)?, u16_at(rec, at + 2)?, u16_at(rec, at + 4)?])
+}
+
+/// The facts of a record a [`PointFilter`] asks (class, return bits, overlap flag), or none for a
+/// record too short to hold them.
+fn point_facts(h: &Header, rec: &[u8]) -> Option<PointFacts> {
+    let returns = *rec.get(14)?;
+    let flags = *rec.get(15)?;
+    let class = if h.format >= 6 { *rec.get(16)? } else { flags & 0x1F };
+    Some(PointFacts::of_record(h.format, class, returns, flags))
+}
+
+/// Keeps every `stride`-th point offered and, when more than `cap` are kept, every other one of
+/// those with the stride doubled: one pass over points whose number isn't known yet. Once more
+/// than `cap` have been kept it leaves between `cap / 2` and `cap` of them, spread evenly from the
+/// first, the same on every run; fewer than that are all kept.
+struct Thinner {
+    cap: usize,
+    stride: u64,
+    offered: u64,
+}
+
+impl Thinner {
+    fn new(cap: usize) -> Thinner {
+        Thinner { cap: cap.max(1), stride: 1, offered: 0 }
+    }
+
+    fn offer(&mut self, out: &mut Vec<Point>, p: Point) {
+        if self.offered.is_multiple_of(self.stride) {
+            out.push(p);
+            if out.len() > self.cap {
+                let mut i = 0usize;
+                out.retain(|_| {
+                    i += 1;
+                    i % 2 == 1
+                });
+                self.stride = self.stride.saturating_mul(2);
+            }
+        }
+        self.offered = self.offered.saturating_add(1);
+    }
+}
+
+/// A filtered read's state: each record is offered in order, and the points the filter keeps are
+/// thinned to the cap ([`Thinner`]).
+struct Sieve<'a> {
+    filter: &'a PointFilter,
+    thinner: Thinner,
+    /// How many points the filter kept, before the thinning.
+    passed: u64,
+    /// The brightest colour value of every point offered, kept or not, so that which points a
+    /// filter keeps doesn't change how the file's colours are read ([`Points::brightest`]).
+    brightest: u16,
+}
+
+impl Sieve<'_> {
+    fn offer(&mut self, h: &Header, rec: &[u8], out: &mut Vec<Point>) {
+        if let Some(c) = colour(h, rec) {
+            self.brightest = self.brightest.max(c.into_iter().max().unwrap_or(0));
+        }
+        if !point_facts(h, rec).is_some_and(|f| self.filter.keeps(f)) {
+            return;
+        }
+        self.passed += 1;
+        if let Some(p) = point(h, rec) {
+            self.thinner.offer(out, p);
+        }
+    }
+}
+
+/// The fields of a cloud's layer, with the colour fields when it has colours.
+pub(crate) fn fields(colours: bool) -> Vec<Field> {
+    let mut fields = vec![
+        Field::new("z", FieldType::Double),
+        Field::new("intensity", FieldType::Integer),
+        Field::new("classification", FieldType::Integer),
+        Field::new("return", FieldType::Integer),
+    ];
+    if colours {
+        for c in ["red", "green", "blue"] {
+            fields.push(Field::new(c, FieldType::Integer));
+        }
+    }
+    fields
 }
 
 /// Reads a LAS or LAZ file, its points kept as the file holds them, held in the coordinate system
@@ -217,7 +327,7 @@ fn point(h: &Header, rec: &[u8]) -> Option<Point> {
 /// in longitude/latitude are kept too, and said. Refuses files over [`MAX_POINTS`] or missing
 /// records; points with a coordinate that isn't a number are counted skips.
 pub fn read<R: Read + Seek + Send + Sync>(r: R, name: &str, crs: Option<Crs>) -> Result<(Dataset, ReadReport)> {
-    let Cloud { ds, report, count, .. } = read_points(r, name, crs, false, MAX_POINTS, false)?;
+    let Cloud { ds, report, count, .. } = read_points(r, name, crs, false, MAX_POINTS, &PointFilter::keep_all())?;
     let read = (ds.features.len() as u64).saturating_add(report.skipped as u64);
     if read < count {
         return Err(DataError::Format(format!(
@@ -231,47 +341,264 @@ pub fn read<R: Read + Seek + Send + Sync>(r: R, name: &str, crs: Option<Crs>) ->
 pub(crate) struct Cloud {
     pub(crate) ds: Dataset,
     pub(crate) report: ReadReport,
-    /// The header's point count.
+    /// How many points the layer stands for ([`Points::count`]).
     pub(crate) count: u64,
     /// For a display sample of points held in a system other than longitude/latitude: each
     /// point's place there, in the order of the features (NaN for one with none).
     pub(crate) places: Option<Vec<Coord>>,
-    /// The coordinate system the file gave, or the override: what a list of tiles compares.
-    pub(crate) stated: Option<Crs>,
-    /// The brightest colour value read (0 without colours). A tile of a list keeps its colours as
-    /// the file holds them, and the list decides from every tile's whether they are 8-bit.
-    pub(crate) brightest: u16,
 }
 
 /// Reads a display sample, retaining the header's original point count for whole-read checks.
 pub(crate) fn read_sample<R: Read + Seek + Send + Sync>(r: R, name: &str, crs: Option<Crs>) -> Result<Cloud> {
-    read_points(r, name, crs, true, MAX_POINTS, false)
+    read_points(r, name, crs, true, MAX_POINTS, &PointFilter::keep_all())
 }
 
-/// A display sample of one tile of a list: at most `cap` points, with no notice of the sampling,
-/// which the list says once for all its tiles, and its colours as the file holds them, which the
-/// list scales once for all its tiles ([`Cloud::brightest`]).
-pub(crate) fn read_tile<R: Read + Seek + Send + Sync>(r: R, name: &str, crs: Option<Crs>, cap: usize) -> Result<Cloud> {
-    read_points(r, name, crs, true, cap.clamp(1, MAX_POINTS), true)
+/// Reads a display sample of the points `filter` keeps. The filter acts while the file is read, so
+/// the sample is spread evenly over the points kept, not over the file: hiding a class from a
+/// sample taken first would leave a few of its points. The whole file is read (a LAZ file up to
+/// [`MAX_DECOMPRESSED`] points) on one thread: a LAZ file only decompresses in order, and going
+/// through 20 million LAS records took under half a second once they were in memory (measured in a
+/// dev build, not a release one). A LAS file has
+/// no such limit: it is read to its end, however large, with progress and Cancel. What the
+/// filter kept is said. A filter no point can pass, or none of the file's does, is an error; a file
+/// with no points is an empty layer, as without one.
+pub(crate) fn read_sample_filtered<R: Read + Seek + Send + Sync>(
+    r: R,
+    name: &str,
+    crs: Option<Crs>,
+    filter: &PointFilter,
+) -> Result<Cloud> {
+    read_points(r, name, crs, true, MAX_POINTS, filter)
 }
 
-/// Shared decoder; only a display read may sample an oversized cloud. A tile of a list
-/// (`of_a_list`) doesn't say its sampling or scale its colours: the list does both once.
+/// A tile's part of its list's read: how many of its points it shows, and how many of a LAZ
+/// tile's are decompressed (a list shares one budget, [`MAX_DECOMPRESSED`], among its tiles).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Share {
+    pub(crate) points: u64,
+    pub(crate) decompress: u64,
+}
+
+/// The most points a list's LAZ tiles decompress together.
+pub(crate) const LIST_DECOMPRESSED: u64 = MAX_DECOMPRESSED;
+
+/// The coordinate systems a tile may take, in order: an override for every tile, its own records'
+/// system, then the one its list gives for it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Given<'a> {
+    pub(crate) over: Option<Crs>,
+    pub(crate) listed: Option<Crs>,
+    /// What reading the list's system dropped or approximated, said when the tile takes it.
+    pub(crate) listed_notes: &'a [crate::loss::Note],
+}
+
+/// A display sample of one tile of a list ([`Share`]), as points not yet rows: the list puts them
+/// in its layer ([`push_rows`]) once it has decided how its colours are read. The sampling isn't
+/// said (the list says it once for all its tiles), nor the decompression budget.
+pub(crate) fn read_tile<R: Read + Seek + Send + Sync>(r: R, name: &str, given: Given<'_>, share: Share) -> Result<Points> {
+    points_of(r, name, given, Plan::Tile(share), &PointFilter::keep_all())
+}
+
+/// How a read picks the points it keeps.
+#[derive(Clone, Copy)]
+enum Plan {
+    /// One file: every `stride`-th point, at most `cap`; a LAZ file is decompressed up to
+    /// [`MAX_DECOMPRESSED`] points, and only until the sample is full.
+    File { cap: usize, sample: bool },
+    /// A tile of a list: its share of the points picked evenly from its count, and a LAZ tile
+    /// decompressed to the end of its part of the budget, so its colours and any damage are seen
+    /// past its last kept point.
+    Tile(Share),
+}
+
+/// Which points a read keeps: `n` of the first `readable`, the `k`-th at [`Picks::at`].
+struct Picks {
+    readable: u64,
+    n: u64,
+    stride: Option<u64>,
+}
+
+impl Picks {
+    fn new(plan: Plan, total: u64, compressed: bool) -> Picks {
+        match plan {
+            Plan::File { cap, .. } => {
+                let readable = if compressed { total.min(MAX_DECOMPRESSED) } else { total };
+                let stride = readable.div_ceil(cap.max(1) as u64).max(1);
+                Picks { readable, n: readable.div_ceil(stride), stride: Some(stride) }
+            }
+            Plan::Tile(share) => {
+                let readable = if compressed { total.min(share.decompress.min(MAX_DECOMPRESSED)) } else { total };
+                Picks { readable, n: share.points.min(readable), stride: None }
+            }
+        }
+    }
+
+    /// The index of the `k`-th point kept (`k < n`), spread evenly from the first.
+    fn at(&self, k: u64) -> u64 {
+        match self.stride {
+            Some(stride) => k.saturating_mul(stride),
+            None => u64::try_from(u128::from(k) * u128::from(self.readable) / u128::from(self.n.max(1))).unwrap_or(u64::MAX),
+        }
+    }
+
+    /// Whether fewer points are kept than the file has, as a sample.
+    fn sampled(&self, total: u64) -> bool {
+        match self.stride {
+            Some(stride) => stride > 1,
+            None => self.n < total,
+        }
+    }
+}
+
+/// What a read keeps of a file, before its points become rows.
+pub(crate) struct Points {
+    pub(crate) points: Vec<Point>,
+    /// For points held in a system other than longitude/latitude: each kept point's place there
+    /// (NaN for one with none), in the order of the rows, which leave out a point whose own place
+    /// isn't a number.
+    pub(crate) places: Option<Vec<Coord>>,
+    pub(crate) report: ReadReport,
+    /// The header's point count. Of a filtered read, the points the filter kept and those it
+    /// couldn't be asked of (past a cut-off or the decompression budget), so that a read that
+    /// missed some never counts as whole.
+    pub(crate) count: u64,
+    /// The coordinate system taken (the override, the file's, or the list's for it).
+    pub(crate) stated: Option<Crs>,
+    /// A declaration the file gives that can't be read, as it gives it.
+    pub(crate) declared: Option<String>,
+    /// The layer's system and the one its points are held in, when they aren't the defaults.
+    pub(crate) held: Option<(Option<Crs>, Crs)>,
+    pub(crate) colours: bool,
+    /// The brightest colour value read (0 without colours): over the points kept of a LAS file,
+    /// over every point decompressed of a LAZ file, and over every point looked at, kept or not,
+    /// of a filtered read. Past the cap an unfiltered read only sees its sample, so a 16-bit file
+    /// dark in all of it is taken as 8-bit there, where a filtered read finds its bright points.
+    pub(crate) brightest: u16,
+}
+
+/// How [`push_rows`] numbers its rows.
+#[derive(Clone, Copy)]
+pub(crate) enum Ids {
+    /// By each point's place among those read, so one left out leaves a gap (one file).
+    ByPoint,
+    /// One after the other, from the given id (a list's tiles, one after another).
+    From(u64),
+}
+
+/// Puts `points` into `ds` as rows numbered by `ids`, with the colour fields when `colours`
+/// (shifted to 8 bits when `wide`), leaving out those whose place isn't a number; how many went
+/// in. Counts its progress with `counting`, else only looks at Cancel.
+pub(crate) fn push_rows(ds: &mut Dataset, points: Vec<Point>, ids: Ids, colours: bool, wide: bool, counting: bool) -> Result<u64> {
+    let mut added = 0u64;
+    for (i, p) in points.into_iter().enumerate() {
+        if i.is_multiple_of(4096) {
+            if counting {
+                crate::progress::step(if i == 0 { 0 } else { 4096 })?;
+            } else {
+                crate::progress::check()?;
+            }
+        }
+        let id = match ids {
+            Ids::ByPoint => i as u64,
+            Ids::From(first) => first + added,
+        };
+        if let Some(row) = p.row(id, colours, wide) {
+            ds.features.push_row(row);
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// Shared decoder; only a display read may sample an oversized cloud.
 fn read_points<R: Read + Seek + Send + Sync>(
-    mut r: R,
+    r: R,
     name: &str,
     crs: Option<Crs>,
     sample: bool,
     cap: usize,
-    of_a_list: bool,
+    filter: &PointFilter,
 ) -> Result<Cloud> {
+    let Points { points, places, report, count, held, colours, brightest, .. } =
+        points_of(r, name, Given { over: crs, ..Given::default() }, Plan::File { cap, sample }, filter)?;
+    let mut ds = Dataset::new(name, GeometryType::Point, fields(colours));
+    if let Some((crs, held_in)) = held {
+        ds.crs = crs;
+        ds.held_in = held_in;
+    }
+    // LAS colours are 16-bit by the standard, but some writers store 8-bit values: a file whose
+    // colours never pass 255 in the points read is taken as 8-bit. A 16-bit file that dark
+    // throughout can't be told apart, and shows dark either way.
+    crate::progress::begin(points.len());
+    push_rows(&mut ds, points, Ids::ByPoint, colours, brightest > 255, true)?;
+    Ok(Cloud { ds, report, count, places })
+}
+
+/// What a filtered read counted: the points it looked at, those the filter kept, the file's
+/// count, whether the sample thinned the kept ones, and how many it shows.
+#[derive(Clone, Copy)]
+struct Tally {
+    looked: u64,
+    passed: u64,
+    total: u64,
+    sampled: bool,
+    shown: usize,
+}
+
+/// What a filtered read says when it ends, or why it can't: a file cut off before its first point
+/// is the file's fault, a filter that keeps nothing is the filter's. The user's own choice is not
+/// a loss; what the sample then leaves out of it is.
+fn finish_filtered(name: &str, filter: &PointFilter, t: &Tally, report: &mut ReadReport) -> Result<()> {
+    let Tally { looked, passed, total, sampled, shown } = *t;
+    if looked == 0 {
+        return Err(DataError::Format(format!("{name}: the file ends before its first point (a damaged or cut-off file)")));
+    }
+    if passed == 0 {
+        let unread = total.saturating_sub(looked);
+        let rest = if unread > 0 { format!(" ({unread} more couldn't be read)") } else { String::new() };
+        return Err(DataError::Format(format!(
+            "{name}: no point passes the filter ({}) among the {looked} points read{rest}: choose more classes or returns",
+            filter.describe()
+        )));
+    }
+    report
+        .messages
+        .push(crate::loss::Note::plain(format!("{name}: {passed} of {looked} points kept by the filter ({})", filter.describe())));
+    if sampled {
+        report.messages.push(crate::loss::Note::loss(
+            crate::loss::LossCode::DroppedOverLimit,
+            format!("{name}: {shown} of the {passed} points the filter kept are shown, evenly spread"),
+        ));
+    }
+    Ok(())
+}
+
+/// Reads a file's header, records and the points `plan` picks, with what is lost.
+fn points_of<R: Read + Seek + Send + Sync>(mut r: R, name: &str, given: Given<'_>, plan: Plan, filter: &PointFilter) -> Result<Points> {
+    // Known before anything is read, so no pass is spent on it.
+    if filter.is_empty() {
+        return Err(DataError::Format(format!(
+            "{name}: no point passes the filter ({}): choose more classes or returns",
+            filter.describe()
+        )));
+    }
+    let of_a_list = matches!(plan, Plan::Tile(_));
+    // A list's tiles are read with no filter yet: refused, not dropped without a word.
+    let filtering = filter.is_active();
+    if filtering && of_a_list {
+        return Err(DataError::Unsupported(format!("{name}: a list's tiles can't be filtered")));
+    }
     let mut head = vec![0u8; 375];
     r.seek(SeekFrom::Start(0))?;
     let got = read_up_to(&mut r, &mut head)?;
     head.truncate(got);
     let h = header(&head)?;
-    if !sample && h.count > MAX_POINTS as u64 {
-        return Err(DataError::Format(format!("{name}: the file has {} points, more than the {MAX_POINTS} read at once", h.count)));
+    if matches!(plan, Plan::File { sample: false, .. }) && h.count > MAX_POINTS as u64 {
+        return Err(DataError::Format(format!(
+            "{name}: the file has {} points, more than the {MAX_POINTS} {}",
+            h.count,
+            crate::source::READ_AT_ONCE
+        )));
     }
     let mut report = ReadReport::default();
     let n_vlrs = u32_at(&head, 100).unwrap_or(0);
@@ -285,8 +612,20 @@ fn read_points<R: Read + Seek + Send + Sync>(
         vlrs.extend(read_vlrs(&mut r, at, n, true, None).unwrap_or_default());
     }
     let mut said = false;
-    let override_given = crs.is_some();
-    let crs = match crs {
+    let mut declared = None;
+    let override_given = given.over.is_some();
+    // The list's system, taken for a tile that gives none it can use: assumed, so said with a code
+    // (#5300), with what reading it lost.
+    let listed = |why: String, report: &mut ReadReport| {
+        report.messages.push(crate::loss::Note::loss(
+            crate::loss::LossCode::AssumedCrs,
+            format!("{name}: {why}; the coordinate system its list gives for it is taken"),
+        ));
+        for note in given.listed_notes.iter().cloned() {
+            report.messages.push(note.prefixed(&format!("{name}: the coordinate system its list gives")));
+        }
+    };
+    let crs = match given.over {
         Some(c) => Some(c),
         None => match crs_of(&vlrs) {
             Some(Ok((c, notes))) => {
@@ -295,15 +634,36 @@ fn read_points<R: Read + Seek + Send + Sync>(
                 }
                 Some(c)
             }
-            Some(Err(e)) => {
-                report.messages.push(crate::loss::Note::loss(
-                    crate::loss::LossCode::AssumedCrs,
-                    format!("{name}: {e}; coordinates are kept as they are"),
-                ));
+            Some(Err((e, raw))) => {
+                declared = Some(raw);
                 said = true;
-                None
+                match given.listed {
+                    Some(c) => {
+                        listed(e, &mut report);
+                        Some(c)
+                    }
+                    None => {
+                        report.messages.push(crate::loss::Note::loss(
+                            crate::loss::LossCode::AssumedCrs,
+                            format!("{name}: {e}; coordinates are kept as they are"),
+                        ));
+                        None
+                    }
+                }
             }
-            None => None,
+            None => {
+                if given.listed.is_some() {
+                    listed("it declares no coordinate system".into(), &mut report);
+                } else {
+                    // Why the list's system can't be taken, when it gives one: the tile's one notice
+                    // of its system.
+                    for note in given.listed_notes.iter().cloned() {
+                        report.messages.push(note.prefixed(name));
+                        said = true;
+                    }
+                }
+                given.listed
+            }
         },
     };
     let lonlat_bounds = (-180.0..=180.0).contains(&h.bounds[0])
@@ -331,35 +691,25 @@ fn read_points<R: Read + Seek + Send + Sync>(
         ));
     }
 
-    let has_rgb = has_colour(h.format);
-    let mut fields = vec![
-        Field::new("z", FieldType::Double),
-        Field::new("intensity", FieldType::Integer),
-        Field::new("classification", FieldType::Integer),
-        Field::new("return", FieldType::Integer),
-    ];
-    if has_rgb {
-        for c in ["red", "green", "blue"] {
-            fields.push(Field::new(c, FieldType::Integer));
-        }
-    }
-    let mut ds = Dataset::new(name, GeometryType::Point, fields);
+    let colours = has_colour(h.format);
     let total = h.count;
-    if override_given || total > 0 && transform.is_some() {
-        ds.crs = crs;
-        ds.held_in = crs.unwrap_or(Crs::LonLat);
-    }
+    let held = (override_given || total > 0 && transform.is_some()).then(|| (crs, crs.unwrap_or(Crs::LonLat)));
+    let mut kept = Points { points: Vec::new(), places: None, report, count: total, stated: crs, declared, held, colours, brightest: 0 };
     if total == 0 {
-        return Ok(Cloud { ds, report, count: total, places: None, stated: crs, brightest: 0 });
+        return Ok(kept);
     }
-    // A LAZ file is decompressed point by point: past MAX_DECOMPRESSED only its first points are
-    // read (and sampled), with a notice.
-    let readable = if h.compressed { total.min(MAX_DECOMPRESSED) } else { total };
-    let stride = readable.div_ceil(cap as u64).max(1);
-    let mut points: Vec<Point> = Vec::new();
-    // The brightest colour value read (over every point decompressed, not only the sample).
-    let mut brightest = 0u16;
-    crate::progress::begin(if h.compressed { readable } else { readable.div_ceil(stride) } as usize);
+    let cap = match plan {
+        Plan::File { cap, .. } => cap,
+        Plan::Tile(_) => MAX_POINTS,
+    };
+    let mut sieve = Sieve { filter, thinner: Thinner::new(cap), passed: 0, brightest: 0 };
+    let mut looked = 0u64;
+    let picks = Picks::new(plan, total, h.compressed);
+    let Points { points, report, brightest, count, .. } = &mut kept;
+    // A filtered read goes through every record. A header may claim more than the browser's 32-bit
+    // `usize` counts: the total stops there, not wraps.
+    let steps = if h.compressed || filtering { picks.readable } else { picks.n };
+    crate::progress::begin(usize::try_from(steps).unwrap_or(usize::MAX));
     crate::progress::check()?;
     let rec_len = usize::from(h.record_len);
     if h.compressed {
@@ -367,14 +717,24 @@ fn read_points<R: Read + Seek + Send + Sync>(
             .iter()
             .find(|v| v.user == "laszip encoded" && v.record == 22204)
             .ok_or_else(|| bad("a LAZ file without its laszip record"))?;
-        if total > MAX_DECOMPRESSED {
+        // A list says its decompression budget once, for all its tiles.
+        if total > MAX_DECOMPRESSED && !of_a_list {
             report.messages.push(crate::loss::Note::loss(
                 crate::loss::LossCode::DroppedOverLimit,
                 format!("{name}: only its first {MAX_DECOMPRESSED} of {total} points are read (use a smaller extract for the rest)"),
             ));
         }
-        let read = laz_points(&mut r, &h, &vlr.data, readable, stride, cap, &mut points, &mut brightest)?;
-        if read < readable {
+        let full = match plan {
+            Plan::File { cap, .. } => Some(cap),
+            Plan::Tile(_) => None,
+        };
+        let read = if filtering {
+            laz_filtered(&mut r, &h, &vlr.data, picks.readable, &mut sieve, points)?
+        } else {
+            laz_points(&mut r, &h, &vlr.data, &picks, full, points, brightest)?
+        };
+        looked = read;
+        if read < picks.readable {
             // A damaged or cut-off file: the points before the fault, or nothing to show.
             if read == 0 {
                 return Err(bad(
@@ -383,57 +743,68 @@ fn read_points<R: Read + Seek + Send + Sync>(
             }
             report.messages.push(crate::loss::Note::loss(
                 crate::loss::LossCode::DroppedFeature,
-                format!("{name}: decompression stopped after {read} of {readable} points (a damaged or cut-off file)"),
+                format!("{name}: decompression stopped after {read} of {} points (a damaged or cut-off file)", picks.readable),
             ));
         }
     } else {
         let mut rec = vec![0u8; rec_len];
-        let mut i = 0u64;
         // Where the reader is, so records read one after the other aren't sought (a seek empties a
         // buffered reader).
         let mut pos = None;
-        while i < total && points.len() < cap {
-            if (i / stride).is_multiple_of(4096) {
-                crate::progress::step(if i == 0 { 0 } else { 4096 })?;
+        for k in 0..(if filtering { picks.readable } else { picks.n }) {
+            if k.is_multiple_of(4096) {
+                crate::progress::step(if k == 0 { 0 } else { 4096 })?;
             }
-            let at = u64::from(h.point_offset).saturating_add(i.saturating_mul(rec_len as u64));
+            let index = if filtering { k } else { picks.at(k) };
+            let at = u64::from(h.point_offset).saturating_add(index.saturating_mul(rec_len as u64));
             if pos != Some(at) {
                 r.seek(SeekFrom::Start(at))?;
             }
             pos = Some(at.saturating_add(rec_len as u64));
             if r.read_exact(&mut rec).is_err() {
+                // A read of every record knows how many are missing; a sample that seeks doesn't.
+                let missing =
+                    if filtering { format!(" ({} of {total} couldn't be read)", total.saturating_sub(looked)) } else { String::new() };
                 report.messages.push(crate::loss::Note::loss(
                     crate::loss::LossCode::DroppedFeature,
-                    format!("{name}: the file ends before its last points"),
+                    format!("{name}: the file ends before its last points{missing}"),
                 ));
                 break;
             }
-            if let Some(p) = point(&h, &rec) {
-                brightest = brightest.max(p.rgb.map_or(0, |c| c.into_iter().max().unwrap_or(0)));
+            if filtering {
+                looked += 1;
+                sieve.offer(&h, &rec, points);
+            } else if let Some(p) = point(&h, &rec) {
+                *brightest = (*brightest).max(p.rgb.map_or(0, |c| c.into_iter().max().unwrap_or(0)));
                 points.push(p);
             }
-            i += stride;
         }
     }
-    if stride > 1 && !of_a_list {
+    let passed = sieve.passed;
+    // Those whose place isn't a number are left out below, and said there.
+    let shown = |points: &[Point]| points.iter().filter(|p| Coord::new(p.x, p.y).is_finite()).count();
+    let sampled = if filtering { (points.len() as u64) < passed } else { picks.sampled(total) };
+    if filtering {
+        let unread = total.saturating_sub(looked);
+        *brightest = sieve.brightest;
+        *count = passed.saturating_add(unread);
+        finish_filtered(name, filter, &Tally { looked, passed, total, sampled, shown: shown(points) }, report)?;
+    } else if sampled && !of_a_list {
         report.messages.push(crate::loss::Note::loss(
             crate::loss::LossCode::DroppedOverLimit,
-            format!("{name}: {} of its {total} points are shown, evenly spread", points.len()),
+            format!("{name}: {} of its {total} points are shown, evenly spread", shown(points)),
         ));
     }
-    // LAS colours are 16-bit by the standard, but some writers store 8-bit values: a file whose
-    // colours never pass 255 (over every point read) is taken as 8-bit. A 16-bit file that dark
-    // throughout can't be told apart, and shows dark either way. A list's tiles are scaled together.
-    let wide = !of_a_list && brightest > 255;
     // Kept as the file holds them, held in its system when RustGIS converts it (#2032 C2f-4b).
     // Each point is converted once to be checked: one with no place in longitude/latitude is
     // kept too and counted, and a sample keeps the places for its reads to test.
     let (mut not_numbers, mut unplaced, mut beyond) = (0usize, 0usize, 0usize);
+    let sample = matches!(plan, Plan::File { sample: true, .. } | Plan::Tile(_));
     let mut places = (sample && transform.is_some()).then(|| Vec::with_capacity(points.len()));
     crate::progress::begin(points.len());
-    for (id, p) in points.into_iter().enumerate() {
-        if id.is_multiple_of(4096) {
-            crate::progress::step(if id == 0 { 0 } else { 4096 })?;
+    for (i, p) in points.iter().enumerate() {
+        if i.is_multiple_of(4096) {
+            crate::progress::step(if i == 0 { 0 } else { 4096 })?;
         }
         let c = Coord::new(p.x, p.y);
         if !c.is_finite() {
@@ -452,15 +823,6 @@ fn read_points<R: Read + Seek + Send + Sync>(
                 places.push(place.unwrap_or(Coord::new(f64::NAN, f64::NAN)));
             }
         }
-        let mut attrs =
-            vec![Value::Float(p.z), Value::Int(i64::from(p.intensity)), Value::Int(i64::from(p.class)), Value::Int(i64::from(p.ret))];
-        if has_rgb {
-            let rgb = p.rgb.unwrap_or([0; 3]);
-            for v in rgb {
-                attrs.push(Value::Int(i64::from(if wide { v >> 8 } else { v })));
-            }
-        }
-        ds.features.push_row(Feature { id: id as u64, geometry: Some(Geometry::Point(c)), attrs });
     }
     if not_numbers > 0 {
         report.skipped += not_numbers;
@@ -472,15 +834,16 @@ fn read_points<R: Read + Seek + Send + Sync>(
         report.messages.push(crate::loss::Note::loss(crate::loss::LossCode::DroppedFeature, format!("{name}: {n}")));
     }
     if let (Some(c), Some(_)) = (crs, &transform) {
-        let kept = ds.features.len();
+        let rows = points.len() - not_numbers;
         // A sample counts the points it shows, which the notice above says are a sample.
-        let what = if stride > 1 { "points shown" } else { "points" };
-        let notes = crate::io::kept_unplaced_note(what, unplaced, unplaced == kept, c).into_iter();
+        let what = if sampled { "points shown" } else { "points" };
+        let notes = crate::io::kept_unplaced_note(what, unplaced, unplaced == rows, c).into_iter();
         report
             .messages
             .extend(notes.chain(crate::io::beyond_lonlat_note(what, beyond, c).map(crate::loss::Note::from)).map(|m| m.prefixed(name)));
     }
-    Ok(Cloud { ds, report, count: total, places, stated: crs, brightest })
+    kept.places = places;
+    Ok(kept)
 }
 
 fn read_up_to<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize> {
@@ -494,15 +857,15 @@ fn read_up_to<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize> {
     Ok(got)
 }
 
-/// Decompresses a LAZ file's first `count` points in order, keeping every `stride`-th; how many
-/// were decompressed (fewer when the file is damaged or cut off).
+/// Decompresses a LAZ file's first `picks.readable` points in order, keeping those `picks` names;
+/// how many were decompressed (fewer when the file is damaged or cut off). With `full`, it stops
+/// once that many are kept, and the rest count as read.
 fn laz_points<R: Read + Seek + Send + Sync>(
     r: &mut R,
     h: &Header,
     vlr: &[u8],
-    count: u64,
-    stride: u64,
-    cap: usize,
+    picks: &Picks,
+    full: Option<usize>,
     out: &mut Vec<Point>,
     brightest: &mut u16,
 ) -> Result<u64> {
@@ -511,7 +874,8 @@ fn laz_points<R: Read + Seek + Send + Sync>(
     let mut dec = laz::LasZipDecompressor::new(&mut *r, vlr).map_err(|e| DataError::Format(format!("LAZ: {e}")))?;
     let mut rec = vec![0u8; usize::from(h.record_len)];
     let mut read = 0u64;
-    for i in 0..count {
+    let (mut k, mut next) = (0u64, if picks.n > 0 { picks.at(0) } else { u64::MAX });
+    for i in 0..picks.readable {
         if i.is_multiple_of(4096) {
             crate::progress::step(if i == 0 { 0 } else { 4096 })?;
         }
@@ -524,15 +888,46 @@ fn laz_points<R: Read + Seek + Send + Sync>(
         if let Some(c) = p.as_ref().and_then(|p| p.rgb) {
             *brightest = (*brightest).max(c.into_iter().max().unwrap_or(0));
         }
-        if i % stride == 0
-            && let Some(p) = p
-        {
-            out.push(p);
-            if out.len() >= cap {
-                // The sample is full: the rest of the points count as read.
-                return Ok(count);
+        if i == next {
+            k += 1;
+            next = if k < picks.n { picks.at(k) } else { u64::MAX };
+            if let Some(p) = p {
+                out.push(p);
+                if full.is_some_and(|cap| out.len() >= cap) {
+                    // The sample is full: the rest of the points count as read.
+                    return Ok(picks.readable);
+                }
             }
         }
+    }
+    Ok(read)
+}
+
+/// Decompresses a LAZ file's first `readable` points in order, offering each to `sieve`, which puts
+/// those it keeps in `out`; how many were decompressed (fewer when the file is damaged or cut off).
+fn laz_filtered<R: Read + Seek + Send + Sync>(
+    r: &mut R,
+    h: &Header,
+    vlr: &[u8],
+    readable: u64,
+    sieve: &mut Sieve<'_>,
+    out: &mut Vec<Point>,
+) -> Result<u64> {
+    let vlr = laz::LazVlr::from_buffer(vlr).map_err(|e| DataError::Format(format!("LAZ: {e}")))?;
+    r.seek(SeekFrom::Start(u64::from(h.point_offset)))?;
+    let mut dec = laz::LasZipDecompressor::new(&mut *r, vlr).map_err(|e| DataError::Format(format!("LAZ: {e}")))?;
+    let mut rec = vec![0u8; usize::from(h.record_len)];
+    let mut read = 0u64;
+    for i in 0..readable {
+        if i.is_multiple_of(4096) {
+            crate::progress::step(if i == 0 { 0 } else { 4096 })?;
+        }
+        if dec.decompress_one(&mut rec).is_err() {
+            // A cut-off file: the points read so far.
+            break;
+        }
+        read += 1;
+        sieve.offer(h, &rec, out);
     }
     Ok(read)
 }
@@ -545,6 +940,7 @@ pub fn read_bytes(bytes: &[u8], name: &str, crs: Option<Crs>) -> Result<(Dataset
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::lidar_filter::ReturnGroups;
 
     /// A LAS file built in code: `format`, the points (x, y, z, class) and an optional WKT.
     pub(crate) fn las(minor: u8, format: u8, points: &[(f64, f64, f64, u8)], wkt: Option<&str>) -> Vec<u8> {
@@ -609,6 +1005,337 @@ pub(crate) mod tests {
             b.extend_from_slice(&r);
         }
         b
+    }
+
+    /// Gives point `i` of a format 2 file from [`las`] these colours.
+    pub(crate) fn colour(bytes: &mut [u8], i: usize, rgb: [u16; 3]) {
+        let h = header(bytes).unwrap();
+        let at = h.point_offset as usize + i * usize::from(h.record_len) + 20;
+        for (k, v) in rgb.into_iter().enumerate() {
+            bytes[at + k * 2..at + k * 2 + 2].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    /// A file from [`las`] with its points compressed as LAZ, in chunks of `chunk` points.
+    pub(crate) fn laz(plain: &[u8], chunk: u32) -> Vec<u8> {
+        let h = header(plain).unwrap();
+        let start = h.point_offset as usize;
+        let items = laz::LazItemRecordBuilder::default_for_point_format_id(h.format, 0).unwrap();
+        let vlr = laz::LazVlrBuilder::new(items).with_fixed_chunk_size(chunk).build();
+        let mut data = Vec::new();
+        vlr.write_to(&mut data).unwrap();
+        let mut record = vec![0u8; 54];
+        record[2..16].copy_from_slice(b"laszip encoded");
+        record[18..20].copy_from_slice(&22204u16.to_le_bytes());
+        record[20..22].copy_from_slice(&(data.len() as u16).to_le_bytes());
+        let mut out = plain[..start].to_vec();
+        out.extend_from_slice(&record);
+        out.extend_from_slice(&data);
+        let offset = out.len() as u32;
+        out[96..100].copy_from_slice(&offset.to_le_bytes());
+        let vlrs = u32::from_le_bytes(out[100..104].try_into().unwrap()) + 1;
+        out[100..104].copy_from_slice(&vlrs.to_le_bytes());
+        out[104] |= 0x80;
+        // Compressed after the header, so the chunk table's place is the file's.
+        let mut file = std::io::Cursor::new(out);
+        file.set_position(u64::from(offset));
+        let mut compressor = laz::LasZipCompressor::new(&mut file, vlr).unwrap();
+        for rec in plain[start..].chunks(usize::from(h.record_len)) {
+            compressor.compress_one(rec).unwrap();
+        }
+        compressor.done().unwrap();
+        drop(compressor);
+        file.into_inner()
+    }
+
+    /// A LAZ file reads as the LAS file it was made from (the helper the lists' tests use).
+    #[test]
+    fn a_laz_file_reads_as_its_las() {
+        let points: Vec<_> = (0..10).map(|i| (f64::from(i), 2.0 * f64::from(i), 1.0, 2)).collect();
+        let plain = las(2, 2, &points, None);
+        let (from_las, _) = read_bytes(&plain, "a", None).unwrap();
+        let (from_laz, _) = read_bytes(&laz(&plain, 4), "a", None).unwrap();
+        assert_eq!(from_laz.features, from_las.features);
+    }
+
+    /// Sets point `i`'s return number and count (and, for an extended format, its overlap flag).
+    fn set_returns(bytes: &mut [u8], i: usize, number: u8, count: u8, overlap: bool) {
+        let h = header(bytes).unwrap();
+        let at = h.point_offset as usize + i * usize::from(h.record_len);
+        if h.format >= 6 {
+            bytes[at + 14] = number | (count << 4);
+            bytes[at + 15] = if overlap { 0x08 } else { 0 };
+        } else {
+            bytes[at + 14] = number | (count << 3);
+        }
+    }
+
+    fn filtered(bytes: &[u8], filter: &PointFilter, cap: usize) -> Result<Cloud> {
+        read_points(std::io::Cursor::new(bytes), "t", None, true, cap, filter)
+    }
+
+    fn classes_of(c: &Cloud) -> Vec<i64> {
+        c.ds.features.rows().map(|f| if let crate::value::ValueRef::Int(v) = f.value(2) { v } else { -1 }).collect()
+    }
+
+    /// The filter acts on the points as the file holds them: classes, return groups, the overlap
+    /// flag; the user's choice is said without a loss code, and no filter says nothing.
+    #[test]
+    fn a_filter_keeps_the_points_it_names_and_says_how_many() {
+        let classes = [2u8, 1, 2, 6, 2, 7, 2, 1];
+        let pts: Vec<_> = classes.iter().enumerate().map(|(i, c)| (i as f64, 0.0, 1.0, *c)).collect();
+        for (minor, format) in [(2, 1), (4, 6)] {
+            let mut bytes = las(minor, format, &pts, None);
+            // Point 2 is the first of two returns, point 4 the last of two, point 6 flagged overlap.
+            set_returns(&mut bytes, 2, 1, 2, false);
+            set_returns(&mut bytes, 4, 2, 2, false);
+            set_returns(&mut bytes, 6, 1, 1, format >= 6);
+            let ground = filtered(&bytes, &PointFilter::classes([2]), 100).unwrap();
+            assert_eq!(classes_of(&ground), [2, 2, 2, 2], "format {format}");
+            let note = ground.report.messages.iter().find(|m| m.contains("kept by the filter")).unwrap();
+            assert!(note.text.contains("4 of 8") && note.text.contains("Ground"), "{}", note.text);
+            assert!(ground.report.messages.iter().all(|m| m.loss.is_none()), "a choice is not a loss: {:?}", ground.report.messages);
+            let last = PointFilter::new(0..=255, ReturnGroups::SINGLE.with(ReturnGroups::LAST), false);
+            let kept = filtered(&bytes, &last, 100).unwrap();
+            assert_eq!(kept.ds.features.len(), 7, "all but the first of two");
+            if format >= 6 {
+                let no_overlap = PointFilter::new(0..=255, ReturnGroups::ALL, true);
+                assert_eq!(filtered(&bytes, &no_overlap, 100).unwrap().ds.features.len(), 7);
+            }
+            // No filter: the sample reads as before and says nothing of one.
+            let all = filtered(&bytes, &PointFilter::keep_all(), 100).unwrap();
+            assert_eq!(all.ds.features.len(), 8);
+            assert!(all.report.messages.is_empty(), "{:?}", all.report.messages);
+        }
+    }
+
+    /// Without overlap points, a file of a format with no overlap flag loses its class 12; one with
+    /// the flag keeps that class, reserved there.
+    #[test]
+    fn overlap_is_class_12_in_a_format_without_the_flag() {
+        let pts = [(0.0, 0.0, 1.0, 2), (1.0, 0.0, 1.0, 12), (2.0, 0.0, 1.0, 2)];
+        let no_overlap = PointFilter::new(0..=255, ReturnGroups::ALL, true);
+        for (minor, format, classes) in [(2, 1, &[2, 2][..]), (4, 6, &[2, 12, 2])] {
+            let plain = las(minor, format, &pts, None);
+            for file in [laz(&plain, 5), plain] {
+                assert_eq!(classes_of(&filtered(&file, &no_overlap, 100).unwrap()), classes, "format {format}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_filter_that_keeps_nothing_is_an_error_that_says_why() {
+        let bytes = las(2, 1, &[(0.0, 0.0, 1.0, 2), (1.0, 0.0, 1.0, 2)], None);
+        let err = filtered(&bytes, &PointFilter::classes([6]), 100).err().unwrap().to_string();
+        assert!(err.contains("no point passes the filter") && err.contains("Building") && err.contains("2 points"), "{err}");
+    }
+
+    /// The sample is spread over the points the filter kept, not over the file: a thin class of a
+    /// large file still shows up to the cap, evenly, and the same on every run.
+    #[test]
+    fn the_sample_is_spread_over_the_kept_points_and_is_the_same_each_time() {
+        let pts: Vec<_> = (0..1000).map(|i| (f64::from(i), 0.0, 1.0, if i % 4 == 0 { 2 } else { 1 })).collect();
+        let bytes = las(2, 1, &pts, None);
+        let first = filtered(&bytes, &PointFilter::classes([2]), 20).unwrap();
+        let again = filtered(&bytes, &PointFilter::classes([2]), 20).unwrap();
+        assert_eq!(first.ds.features, again.ds.features);
+        let xs: Vec<f64> =
+            first.ds.features.rows().map(|f| if let Some(Geometry::Point(c)) = f.geometry() { c.x } else { f64::NAN }).collect();
+        // 250 points kept, 20 allowed: between 10 and 20 shown, every one of class 2, the first
+        // kept point among them, at an even step.
+        assert!((10..=20).contains(&xs.len()), "{}", xs.len());
+        assert_eq!(xs[0], 0.0);
+        let step = xs[1] - xs[0];
+        assert!(xs.windows(2).all(|w| (w[1] - w[0] - step).abs() < 1e-9), "{xs:?}");
+        assert!(classes_of(&first).iter().all(|c| *c == 2));
+        let said = &first.report.messages;
+        assert!(said.iter().any(|m| m.loss.is_none() && m.contains("250 of 1000 points kept")), "{said:?}");
+        assert!(
+            said.iter().any(|m| m.loss == Some(crate::loss::LossCode::DroppedOverLimit) && m.contains("of the 250 points the filter kept")),
+            "{said:?}"
+        );
+    }
+
+    /// A LAZ file reads, through the filter, as the LAS file it was made from.
+    #[test]
+    fn a_laz_file_filters_as_its_las_does() {
+        let pts: Vec<_> = (0..40).map(|i| (f64::from(i), 0.0, 1.0, (i % 3) as u8)).collect();
+        let plain = las(2, 1, &pts, None);
+        let filter = PointFilter::classes([1, 2]);
+        let from_las = filtered(&plain, &filter, 15).unwrap();
+        let from_laz = filtered(&laz(&plain, 7), &filter, 15).unwrap();
+        assert_eq!(from_laz.ds.features, from_las.ds.features);
+        assert_eq!(from_laz.report.messages, from_las.report.messages);
+    }
+
+    #[test]
+    fn a_filtered_read_of_a_cut_off_or_hostile_file_never_panics() {
+        let pts: Vec<_> = (0..20).map(|i| (f64::from(i), 0.0, 1.0, 2)).collect();
+        let bytes = las(4, 6, &pts, None);
+        let packed = laz(&bytes, 5);
+        for cut in [bytes.len(), bytes.len() - 7, bytes.len() / 2, 400, 376, 10, 0] {
+            let _ = filtered(&bytes[..cut], &PointFilter::classes([2]), 8);
+            let _ = filtered(&packed[..cut.min(packed.len())], &PointFilter::without_noise(), 8);
+        }
+        let cut = filtered(&bytes[..bytes.len() - 7], &PointFilter::classes([2]), 100).unwrap();
+        let said = &cut.report.messages;
+        assert!(said.iter().any(|m| m.contains("ends before its last points (1 of 20 couldn't be read)")), "{said:?}");
+    }
+
+    /// A filter no point can pass is refused before the points are read, even of a file without any
+    /// after its header; a file that says it has none is an empty layer, as without a filter.
+    #[test]
+    fn an_empty_filter_is_refused_and_an_empty_file_is_not() {
+        let bytes = las(2, 1, &[(0.0, 0.0, 1.0, 2)], None);
+        for empty in [PointFilter::classes([]), PointFilter::new(0..=255, ReturnGroups::NONE, false)] {
+            for file in [&bytes[..], &bytes[..227]] {
+                let err = filtered(file, &empty, 100).err().unwrap().to_string();
+                assert!(err.contains("no point passes the filter") && !err.contains("points read"), "{err}");
+            }
+        }
+        let none = filtered(&las(2, 1, &[], None), &PointFilter::classes([2]), 100).unwrap();
+        assert_eq!((none.ds.features.len(), none.count), (0, 0));
+    }
+
+    /// A file cut off before its first point is said to be damaged; one cut off later, with nothing
+    /// kept before, says how many points weren't read.
+    #[test]
+    fn a_cut_off_file_is_not_blamed_on_the_filter() {
+        let bytes = las(2, 1, &[(0.0, 0.0, 1.0, 1), (1.0, 0.0, 1.0, 2), (2.0, 0.0, 1.0, 2)], None);
+        let err = |cut: usize| filtered(&bytes[..cut], &PointFilter::classes([2]), 100).err().unwrap().to_string();
+        assert!(err(227).contains("cut-off file") && !err(227).contains("filter"), "{}", err(227));
+        let late = err(227 + usize::from(RECORD_LEN[1]));
+        assert!(late.contains("among the 1 points read") && late.contains("2 more couldn't be read"), "{late}");
+    }
+
+    /// The count is of the points the filter kept, with those that couldn't be read.
+    #[test]
+    fn a_filtered_count_is_the_filters() {
+        let pts: Vec<_> = (0..100).map(|i| (f64::from(i), 0.0, 1.0, if i % 4 == 0 { 2 } else { 1 })).collect();
+        let bytes = las(2, 1, &pts, None);
+        let ground = PointFilter::classes([2]);
+        for file in [bytes.clone(), laz(&bytes, 9)] {
+            assert_eq!(filtered(&file, &ground, 1000).unwrap().count, 25);
+            assert_eq!(filtered(&file, &ground, 10).unwrap().count, 25, "a sample of them stands for them all");
+        }
+        // Forty of the hundred are cut off: ten of ground read, and the forty no one can ask.
+        let cut = bytes.len() - 40 * usize::from(RECORD_LEN[1]);
+        assert_eq!(filtered(&bytes[..cut], &ground, 1000).unwrap().count, 15 + 40);
+    }
+
+    /// The source a filtered read opens says the filtered layer's size, as its count and as what a
+    /// view of it all matches, and is whole when all of that is held.
+    #[test]
+    fn a_filtered_source_says_the_size_of_what_the_filter_kept() {
+        use crate::source::{FeatureSource, Request, lidar::LidarSource};
+        let pts: Vec<_> = (0..100).map(|i| (f64::from(i), 0.0, 1.0, if i % 4 == 0 { 2 } else { 1 })).collect();
+        let bytes = las(2, 1, &pts, None);
+        let source = LidarSource::open_bytes_filtered(&bytes, "t", None, &PointFilter::classes([2])).unwrap();
+        assert_eq!(source.info().count, Some(25));
+        let all = source.read(&Request { extent: None, limit: 1000, own: None }).unwrap();
+        assert_eq!((all.matched, all.features.len(), all.complete), (25, 25, true));
+        // Cut off: not whole, though every point held is shown.
+        let cut = &bytes[..bytes.len() - 40 * usize::from(RECORD_LEN[1])];
+        let source = LidarSource::open_bytes_filtered(cut, "t", None, &PointFilter::classes([2])).unwrap();
+        assert!(!source.read(&Request { extent: None, limit: 1000, own: None }).unwrap().complete);
+    }
+
+    /// A list's tiles have no filter yet: one asked for is refused, not left out unsaid.
+    #[test]
+    fn a_filter_on_a_lists_tile_is_refused() {
+        let bytes = las(2, 1, &[(0.0, 0.0, 1.0, 2)], None);
+        let plan = Plan::Tile(Share { points: 1, decompress: 1 });
+        let read = |f: &PointFilter| points_of(std::io::Cursor::new(&bytes), "t", Given::default(), plan, f);
+        assert!(read(&PointFilter::keep_all()).is_ok());
+        assert!(read(&PointFilter::classes([2])).err().unwrap().to_string().contains("can't be filtered"));
+    }
+
+    /// Whether a file's colours are 8-bit or 16-bit is told from every point looked at, so dim
+    /// points kept beside bright ones left out show as they do without the filter.
+    #[test]
+    fn a_filter_doesnt_change_how_colours_are_read() {
+        let mut b = las(2, 2, &[(0.0, 0.0, 1.0, 2), (1.0, 0.0, 1.0, 1)], None);
+        for (k, value) in [200u16, 0xFF00].into_iter().enumerate() {
+            let at = 227 + k * usize::from(RECORD_LEN[2]) + 20;
+            for c in 0..3 {
+                b[at + c * 2..at + c * 2 + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        for file in [b.clone(), laz(&b, 5)] {
+            let all = filtered(&file, &PointFilter::keep_all(), 10).unwrap();
+            let kept = filtered(&file, &PointFilter::classes([2]), 10).unwrap();
+            assert_eq!(kept.ds.features.len(), 1);
+            assert_eq!(kept.ds.features[0].attrs, all.ds.features[0].attrs);
+            assert_eq!(kept.ds.features[0].attrs[4], Value::Int(0), "200 of 65,535 is dark");
+        }
+    }
+
+    /// Past the cap an unfiltered read tells the colours from its sample alone: a bright point
+    /// between two of its picks goes unseen there, and is seen by a filtered read, which looks at
+    /// every point.
+    #[test]
+    fn past_the_cap_only_a_filtered_read_sees_every_colour() {
+        let pts: Vec<_> = (0..4).map(|i| (f64::from(i), 0.0, 1.0, if i == 1 { 1 } else { 2 })).collect();
+        let mut b = las(2, 2, &pts, None);
+        for (k, value) in [200u16, 0xFF00, 200, 200].into_iter().enumerate() {
+            let at = 227 + k * usize::from(RECORD_LEN[2]) + 20;
+            for c in 0..3 {
+                b[at + c * 2..at + c * 2 + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        // Points 0 and 2 are the sample.
+        let all = filtered(&b, &PointFilter::keep_all(), 2).unwrap();
+        assert_eq!(all.ds.features[0].attrs[4], Value::Int(200));
+        let kept = filtered(&b, &PointFilter::classes([2]), 2).unwrap();
+        assert_eq!(kept.ds.features[0].attrs[4], Value::Int(0));
+    }
+
+    /// The points said to be shown are those in the layer, without the ones left out because their
+    /// place isn't a number.
+    #[test]
+    fn a_sample_counts_only_the_points_it_shows() {
+        let pts: Vec<_> = (0..8).map(|i| (f64::from(i), 0.0, 1.0, 2)).collect();
+        let mut b = las(2, 1, &pts, None);
+        // Stored as 100 for each unit: from the second unit on, x is past the largest number.
+        b[131..139].copy_from_slice(&1e306f64.to_le_bytes());
+        for (filter, said) in [(PointFilter::classes([2]), "1 of the 8 points"), (PointFilter::keep_all(), "1 of its 8 points")] {
+            let read = filtered(&b, &filter, 4).unwrap();
+            assert_eq!(read.ds.features.len(), 1);
+            assert!(read.report.messages.iter().any(|m| m.contains(said)), "{:?}", read.report.messages);
+        }
+    }
+
+    /// A filtered read counts its progress against every record it goes through.
+    #[test]
+    fn a_filtered_reads_progress_stays_within_its_total() {
+        use std::sync::{Arc, Mutex};
+        /// Each step's total, and how far it came.
+        #[derive(Default)]
+        struct Steps(Mutex<Vec<(u64, u64)>>);
+        impl crate::progress::Probe for Steps {
+            fn cancelled(&self) -> bool {
+                false
+            }
+            fn begin(&self, total: u64) {
+                self.0.lock().unwrap().push((total, 0));
+            }
+            fn advance(&self, n: u64) {
+                if let Some(step) = self.0.lock().unwrap().last_mut() {
+                    step.1 += n;
+                }
+            }
+        }
+        let pts: Vec<_> = (0..10_000).map(|i| (f64::from(i), 0.0, 1.0, 2)).collect();
+        let bytes = las(2, 1, &pts, None);
+        for file in [bytes.clone(), laz(&bytes, 5000)] {
+            let steps = Arc::new(Steps::default());
+            let installed = crate::progress::install(Some(steps.clone()));
+            filtered(&file, &PointFilter::classes([2]), 20).unwrap();
+            drop(installed);
+            let steps = steps.0.lock().unwrap();
+            assert_eq!(steps[0], (10_000, 8192), "{steps:?}");
+            assert!(steps.iter().all(|(total, done)| done <= total), "{steps:?}");
+        }
     }
 
     #[test]

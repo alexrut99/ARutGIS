@@ -125,10 +125,11 @@ pub fn chrome(app: &mut RustGisApp, ui: &mut Ui) {
     // The Assistant's provider, loaded the first time, says whether it is set up.
     assistant::prepare(app, &ctx);
     // What the system's text field sent back goes in the field it was opened for: the
-    // Assistant's, or the Capture form's.
+    // Assistant's, an Exclude's reason in Needs attention, or the Capture form's.
     if !app.typed.is_empty() {
         let typed = std::mem::take(&mut app.typed);
         let typed = assistant::take_typed(app, &ctx, typed);
+        let typed = app.take_typed_reason(typed);
         let mut state = form(&ctx);
         if capture_waiting(&state) {
             app.typed.extend(typed);
@@ -708,7 +709,7 @@ fn views(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         ui.horizontal(|ui| {
             ui.set_min_height(TARGET);
             for (name, view, on) in views {
-                let text = RichText::new(&name).size(15.0).color(if on { t.accent_text } else { t.text });
+                let text = RichText::new(i18n::shaped(&name)).size(15.0).color(if on { t.accent_text } else { t.text });
                 let chip = egui::Button::new(text).fill(if on { t.checked } else { t.input }).min_size(Vec2::new(TARGET, TARGET - 8.0));
                 if !ui.add(chip).clicked() || on {
                     continue;
@@ -2431,6 +2432,43 @@ mod tests {
         assert_eq!(app.session.run("project.needsAttention", &Value::Null).unwrap().as_array().map(Vec::len), Some(2));
     }
 
+    /// The phone's view chips shape a map's and a layout's name in a right-to-left interface, as
+    /// the desktop's view tabs do (#5183).
+    #[test]
+    fn view_chips_shape_names_in_a_right_to_left_interface() {
+        let mut app = RustGisApp::with_sample();
+        let (map, layout) = ("نقشه GeoPackage", "چیدمان PDF");
+        app.session.map_mut().name = map.into();
+        app.run("layout.new", json!({"name": layout})).unwrap();
+        let fa = || i18n::Lang::from_code("fa").unwrap();
+        let before = i18n::current();
+        let mut h = egui_kittest::Harness::builder().allow_missing_glyphs().with_size(Vec2::new(360.0, 120.0)).build_ui_state(
+            move |ui, app: &mut RustGisApp| {
+                i18n::set_current(fa());
+                let t = Tokens::get(ui.ctx());
+                views(app, ui, &t);
+            },
+            app,
+        );
+        h.run();
+        let painted: Vec<String> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        i18n::set_current(fa());
+        let shown = [i18n::shaped(map), i18n::shaped(layout)];
+        i18n::set_current(before);
+        assert_ne!(shown[0], map);
+        for name in &shown {
+            assert!(painted.contains(name), "{painted:?}");
+        }
+    }
+
     /// The map's badge says how many rows need attention, only while some do, and raises their
     /// sheet, whose actions run as the desktop pane's do, less Repair Geometry's pane.
     #[test]
@@ -2459,8 +2497,195 @@ mod tests {
         assert_eq!(sheet(&held.ctx), Sheet::None);
     }
 
-    /// Excluding asks for a reason typed in, which the sheet leaves for later: it offers no
-    /// Exclude, but lists what is excluded with Include, which takes it back.
+    /// Exclude asks for its reason in the system's text field, opened from the form's box; what is
+    /// typed there fills it, and Exclude these runs the pane's command, one Undo step.
+    #[test]
+    fn the_sheet_excludes_with_a_reason_typed_in_the_systems_field() {
+        use std::sync::{Arc, Mutex};
+        let mut held = Held::new();
+        held.screen = Vec2::new(411.0, 1600.0);
+        let opened: Arc<Mutex<Vec<TextEntry>>> = Arc::default();
+        let log = opened.clone();
+        held.app.services.enter_text = Some(Box::new(move |entry| {
+            log.lock().unwrap().push(entry.clone());
+            Ok(())
+        }));
+        needing_attention(&mut held.app);
+        let badge = held.find("2 need attention").expect("the badge");
+        held.touch(&[badge.center()]);
+        held.app.map.toasts.clear();
+        let exclude = held.find("Exclude…").expect("the row's Exclude…");
+        held.touch(&[exclude.center()]);
+        // The form is brought into view as it opens, below the row: let the scroll end.
+        for _ in 0..5 {
+            held.frame(Vec::new());
+        }
+        // Nothing to exclude with until a reason is given.
+        let go = held.find("Exclude these 2").expect("Exclude these 2");
+        held.touch(&[go.center()]);
+        assert!(held.app.session.map().layer_by_name("Parcels").unwrap().exclusions.is_empty());
+        let field = held.find("Reason, such as: checked on site, drawn this way on purpose").expect("the reason's box");
+        held.touch(&[field.center()]);
+        let entry = opened.lock().unwrap().last().cloned().expect("the system's field opened");
+        assert_eq!((entry.kind, entry.value.as_str()), (TextKind::Plain, ""));
+        held.app.typed.push(Typed::Text { id: entry.id.clone(), text: "Checked on site".into() });
+        held.app.typed.push(Typed::Closed { id: entry.id.clone(), failed: None });
+        held.frame(Vec::new());
+        assert!(held.find("Checked on site").is_some(), "the box shows the reason");
+        let depth = held.app.session.undo_depth();
+        let go = held.find("Exclude these 2").expect("Exclude these 2");
+        held.touch(&[go.center()]);
+        let groups = held.app.session.run("attention.exclusions", &Value::Null).unwrap();
+        assert_eq!(groups[0]["reason"], "Checked on site");
+        assert_eq!(held.app.session.undo_depth(), depth + 1, "one Undo step");
+        assert!(held.find("Exclude these 2").is_none(), "the form closed");
+        // The field sending what was saved again loses nothing; a later change isn't kept, said once.
+        let mark = held.app.session.notice_mark();
+        held.app.typed.push(Typed::Text { id: entry.id.clone(), text: "Checked on site".into() });
+        held.frame(Vec::new());
+        assert!(held.app.session.notices_since(mark).is_empty());
+        held.app.typed.push(Typed::Text { id: entry.id.clone(), text: "Checked on site!".into() });
+        held.app.typed.push(Typed::Text { id: entry.id, text: "Checked on site!!".into() });
+        held.frame(Vec::new());
+        let said: Vec<String> = held.app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("The reason's last change wasn't kept"), "{said:?}");
+    }
+
+    /// The box tapped again while its field is open: the field replaced can still send its last
+    /// text, which is kept until the new one sends some. A reason too long is cut, which is said
+    /// once, and what the field sends after Cancel goes unsaid.
+    #[test]
+    fn a_reason_field_opened_again_loses_nothing_typed() {
+        use std::sync::{Arc, Mutex};
+        let mut held = Held::new();
+        held.screen = Vec2::new(411.0, 1600.0);
+        let opened: Arc<Mutex<Vec<TextEntry>>> = Arc::default();
+        let log = opened.clone();
+        held.app.services.enter_text = Some(Box::new(move |entry| {
+            log.lock().unwrap().push(entry.clone());
+            Ok(())
+        }));
+        needing_attention(&mut held.app);
+        let badge = held.find("2 need attention").expect("the badge");
+        held.touch(&[badge.center()]);
+        held.app.map.toasts.clear();
+        held.app.open_exclude_form("Parcels");
+        for _ in 0..5 {
+            held.frame(Vec::new());
+        }
+        let hint = "Reason, such as: checked on site, drawn this way on purpose";
+        for _ in 0..2 {
+            let field = held.find(hint).expect("the reason's box");
+            held.touch(&[field.center()]);
+        }
+        let ids: Vec<String> = opened.lock().unwrap().iter().map(|entry| entry.id.clone()).collect();
+        assert_eq!(ids.len(), 2);
+        let mark = held.app.session.notice_mark();
+        let send = |held: &mut Held, id: &str, text: &str| {
+            held.app.typed.push(Typed::Text { id: id.into(), text: text.into() });
+            held.frame(Vec::new());
+        };
+        send(&mut held, &ids[0], "On site");
+        assert!(held.find("On site").is_some(), "the replaced field's last text is kept");
+        assert!(held.app.session.notices_since(mark).is_empty());
+        send(&mut held, &ids[1], "Surveyed");
+        send(&mut held, &ids[0], "Old");
+        assert!(held.find("Surveyed").is_some(), "newer text isn't replaced by older");
+        send(&mut held, &ids[1], &"é".repeat(501));
+        send(&mut held, &ids[1], &"é".repeat(502));
+        assert!(held.find(&"é".repeat(500)).is_some(), "cut to 500 characters, not bytes");
+        let said: Vec<String> = held.app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("What an earlier text field sent"), "{said:?}");
+        assert!(said[1].contains("cut to its first 500 characters"), "{said:?}");
+        held.app.map.toasts.clear();
+        let cancel = held.find("Cancel").expect("Cancel");
+        held.touch(&[cancel.center()]);
+        let mark = held.app.session.notice_mark();
+        send(&mut held, &ids[1], "After Cancel");
+        assert!(held.app.session.notices_since(mark).is_empty());
+    }
+
+    /// Text the system's field sends for an opening the form no longer holds (what it was for
+    /// changed, or another Exclude was opened) isn't kept, and says so once.
+    #[test]
+    fn a_reason_typed_for_a_form_gone_is_said_once() {
+        let mut held = Held::new();
+        held.app.services.enter_text = Some(Box::new(|_| Ok(())));
+        needing_attention(&mut held.app);
+        held.app.open_exclude_form("Parcels");
+        let mark = held.app.session.notice_mark();
+        held.app.typed.push(Typed::Text { id: "attention:reason:7".into(), text: "Lo".into() });
+        held.app.typed.push(Typed::Text { id: "attention:reason:7".into(), text: "Lost".into() });
+        held.frame(Vec::new());
+        let said: Vec<String> = held.app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("The reason typed wasn't kept"), "{said:?}");
+    }
+
+    /// A check that ends as the reason is typed closes the form, whose features may have changed:
+    /// the reason typed isn't kept, which is said once, even when its field's last text comes in
+    /// the same frame.
+    #[test]
+    fn a_reason_dropped_by_a_new_check_is_said_once() {
+        use std::sync::{Arc, Mutex};
+        let mut held = Held::new();
+        held.screen = Vec2::new(411.0, 1600.0);
+        let opened: Arc<Mutex<Vec<TextEntry>>> = Arc::default();
+        let log = opened.clone();
+        held.app.services.enter_text = Some(Box::new(move |entry| {
+            log.lock().unwrap().push(entry.clone());
+            Ok(())
+        }));
+        needing_attention(&mut held.app);
+        let badge = held.find("2 need attention").expect("the badge");
+        held.touch(&[badge.center()]);
+        held.app.map.toasts.clear();
+        let exclude = held.find("Exclude…").expect("the row's Exclude…");
+        held.touch(&[exclude.center()]);
+        for _ in 0..5 {
+            held.frame(Vec::new());
+        }
+        let field = held.find("Reason, such as: checked on site, drawn this way on purpose").expect("the reason's box");
+        held.touch(&[field.center()]);
+        held.touch(&[field.center()]);
+        let ids: Vec<String> = opened.lock().unwrap().iter().map(|entry| entry.id.clone()).collect();
+        assert_eq!(ids.len(), 2, "the system's field opened twice");
+        let id = ids[1].clone();
+        held.app.session.run("gp.run", &json!({"tool": "checkGeometry", "params": {"input": "Parcels"}})).unwrap();
+        let mark = held.app.session.notice_mark();
+        held.app.typed.push(Typed::Text { id: id.clone(), text: "On site".into() });
+        held.app.typed.push(Typed::Closed { id: id.clone(), failed: None });
+        held.frame(Vec::new());
+        assert!(!held.app.exclude_form_open());
+        held.app.typed.push(Typed::Text { id, text: "On site.".into() });
+        held.app.typed.push(Typed::Text { id: ids[0].clone(), text: "On".into() });
+        held.frame(Vec::new());
+        let said = |held: &Held| held.app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect::<Vec<String>>();
+        assert_eq!(said(&held).len(), 1, "{:?}", said(&held));
+        assert!(said(&held)[0].starts_with("The reason typed wasn't kept"), "{:?}", said(&held));
+        // Another project opened in its place drops a reason typed too.
+        held.app.map.toasts.clear();
+        held.frame(Vec::new());
+        let exclude = held.find("Exclude…").expect("the row's Exclude…");
+        held.touch(&[exclude.center()]);
+        for _ in 0..5 {
+            held.frame(Vec::new());
+        }
+        let field = held.find("Reason, such as: checked on site, drawn this way on purpose").expect("the reason's box");
+        held.touch(&[field.center()]);
+        let id = opened.lock().unwrap().last().cloned().unwrap().id;
+        held.app.typed.push(Typed::Text { id, text: "Surveyed".into() });
+        held.frame(Vec::new());
+        let mark = held.app.session.notice_mark();
+        needing_attention(&mut held.app);
+        held.frame(Vec::new());
+        let said: Vec<String> = held.app.session.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(said.iter().filter(|text| text.starts_with("The reason typed wasn't kept")).count(), 1, "{said:?}");
+    }
+
+    /// What is excluded is listed with Include, which takes it back.
     #[test]
     fn the_sheet_lists_exclusions_and_takes_them_back() {
         let mut held = Held::new();
@@ -2472,8 +2697,6 @@ mod tests {
         held.app.session.run("attention.exclude", &p).unwrap();
         let badge = held.find("2 need attention").expect("the badge: one feature is still flagged");
         held.touch(&[badge.center()]);
-        let words: Vec<String> = held.frame(Vec::new()).into_iter().map(|(text, _)| text).collect();
-        assert!(!words.iter().any(|w| w == "Exclude…"), "{words:?}");
         // The check's and the open's toasts lie over the sheet's foot, where this is.
         held.app.map.toasts.clear();
         // It is at the sheet's foot: a finger scrolls it up first.
@@ -4290,7 +4513,7 @@ mod tests {
         let layer = app.session.map_mut().layer_mut(cities.id).unwrap();
         layer.dataset.hold_in(Crs::from_epsg(8857).unwrap()).unwrap();
         let id = layer.dataset.features[0].id;
-        layer.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(1e9, 0.0))));
+        layer.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(1e9, 0.0))), &mut rustgis_data::ZmDrops::default());
         assert!(edit::shape_ref(&app, cities.id, 0).is_none());
         let why = edit::unplaced(&app, cities.id, 0).unwrap();
         assert!(why.contains(&format!("feature {id} has a place")) && why.contains("can't be edited there"), "{why}");

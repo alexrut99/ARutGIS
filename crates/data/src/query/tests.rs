@@ -709,8 +709,9 @@ fn ambiguous_polar_area_is_a_counted_expression_error() {
     assert!(value(&expression, &clean, 0, &Env::default()).as_f64().is_some_and(|area| area > 5e14));
 }
 
-/// Dates, date-times and yes/no kept typed (a layer read whole) select the rows they select kept
-/// as values (rows added one at a time).
+/// Dates, date-times and yes/no kept typed (a layer read whole, or rows added one at a time, whose
+/// full parts are typed as they fill) select the rows they select kept as values (those rows with
+/// a row removed before them, which decodes the parts it moves rows in).
 #[test]
 fn typed_dates_and_yes_no_select_what_values_do() {
     let fields = vec![Field::new("issued", FieldType::Date), Field::new("ts", FieldType::DateTime), Field::new("open", FieldType::Boolean)];
@@ -724,14 +725,22 @@ fn typed_dates_and_yes_no_select_what_values_do() {
         let ts = if i.is_multiple_of(2) { crate::DateTime::local(micros) } else { crate::DateTime::with_offset(micros, 120) };
         vec![Value::Date(issued.unwrap()), Value::DateTime(ts.unwrap()), Value::Bool(i.is_multiple_of(3))]
     };
+    let mut pushed = Dataset::new("t", GeometryType::None, fields.clone());
+    for i in 0..n {
+        pushed.push(None, row(i));
+    }
     let mut values = Dataset::new("t", GeometryType::None, fields.clone());
+    values.push(None, row(0));
     for i in 0..n {
         values.push(None, row(i));
     }
+    values.features.remove_row(0);
     let mut typed = Dataset::new("t", GeometryType::None, fields);
     typed.features = crate::Features::from((0..n).map(|i| crate::Feature::new(i as u64 + 1, None, row(i))).collect::<Vec<_>>());
     let parts = |d: &Dataset| d.features.table.parts().iter().map(|p| p.cols.iter().all(|c| c.is_typed())).collect::<Vec<_>>();
     assert_eq!(parts(&typed), [true, true]);
+    // The pushed layer's full part is typed; its last, still filling, is not.
+    assert_eq!(parts(&pushed), [true, false]);
     assert!(values.features.table.parts().iter().all(|p| p.cols.iter().all(|c| !c.is_encoded())));
     for clause in [
         "issued >= '2026-01-01'",
@@ -744,6 +753,7 @@ fn typed_dates_and_yes_no_select_what_values_do() {
         let selected = select(clause, &typed).unwrap();
         assert!(!selected.is_empty() && selected.len() < n, "{clause} selects some rows");
         assert_eq!(selected, select(clause, &values).unwrap(), "{clause}");
+        assert_eq!(selected, select(clause, &pushed).unwrap(), "{clause}: pushed");
     }
 }
 
@@ -949,7 +959,9 @@ fn every_keyword_is_listed_once_and_read() {
 /// give the guide CRLF line endings (`core.autocrlf`), so they are read as LF.
 fn guide_section(heading: &str) -> String {
     let guide = include_str!("../../../../docs/user-guide/expressions.md").replace("\r\n", "\n");
-    let start = guide.find(&format!("\n## {heading}\n")).unwrap_or_else(|| panic!("no {heading} section"));
+    let start = guide
+        .find(&format!("\n## {heading}\n"))
+        .unwrap_or_else(|| panic!("restore the {heading} section in docs/user-guide/expressions.md"));
     let rest = guide.get(start + 1..).unwrap_or_default();
     rest.get(3..).and_then(|r| r.find("\n## ")).map_or(rest, |end| rest.get(..end + 3).unwrap_or(rest)).to_string()
 }
@@ -965,22 +977,25 @@ fn the_user_guide_lists_what_the_catalogs_hold() {
         let first = row.split('|').nth(1).unwrap_or_default();
         for call in first.split('`').skip(1).step_by(2) {
             let name = call.split('(').next().unwrap_or_default();
-            assert!(super::functions().any(|s| s.name == name), "the guide lists `{call}`, which isn't a function");
+            assert!(
+                super::functions().any(|s| s.name == name),
+                "docs/user-guide/expressions.md: remove or correct the unknown function `{call}` in Functions"
+            );
         }
     }
     // The units the measures take.
     for m in [Measure::Area, Measure::Perimeter, Measure::Length] {
         for (unit, _) in m.units() {
-            assert!(listed.contains(&format!("'{unit}'")), "Functions should name the unit '{unit}'");
+            assert!(listed.contains(&format!("'{unit}'")), "docs/user-guide/expressions.md: Functions should name the unit '{unit}'");
         }
     }
     let values = guide_section("Values");
     for name in VARS.iter().flat_map(|s| s.names) {
-        assert!(values.contains(&format!("`{name}`")), "Values should list `{name}`");
+        assert!(values.contains(&format!("`{name}`")), "docs/user-guide/expressions.md: Values should list `{name}`");
     }
     let grammar = guide_section("Grammar");
     for k in Kw::ALL {
-        assert!(grammar.contains(&format!("\"{}\"", k.word())), "the grammar should use \"{}\"", k.word());
+        assert!(grammar.contains(&format!("\"{}\"", k.word())), "docs/user-guide/expressions.md: Grammar should use \"{}\"", k.word());
     }
 }
 
@@ -1213,4 +1228,132 @@ fn whole_digit_rounding_with_long_literals() {
     assert!(whole_digits_round("1000000000000000.99"));
     assert!(!whole_digits_round("1e307"));
     assert!(whole_digits_round("1.2345678901234567891e19"));
+}
+
+/// A field's time zone says which moment its clock times are, wherever they meet a value with
+/// a zone or a clock time of another field; without one they are UTC, as before.
+#[test]
+fn a_fields_time_zone_is_read_where_moments_are_compared() {
+    let dt = |s: &str| Value::parse(s, FieldType::DateTime);
+    let zone = |z: &str| Some(crate::Zone::find(z).unwrap());
+    let fields = [("seen", zone("America/Chicago")), ("utc", None), ("tokyo", zone("Asia/Tokyo")), ("two", zone("America/Chicago"))];
+    let fields = fields.map(|(n, zone)| Field { zone, ..Field::new(n, FieldType::DateTime) });
+    let mut ds = Dataset::new("t", GeometryType::None, fields.to_vec());
+    ds.fields.push(Field::new("day", FieldType::Date));
+    // 14:30 in Chicago in winter is 20:30 UTC, and the next day 05:30 in Tokyo.
+    ds.push(
+        None,
+        vec![
+            dt("2026-03-05T14:30:00"),
+            dt("2026-03-05T20:30:00"),
+            dt("2026-03-06T05:30:00"),
+            dt("2026-03-05T14:30:00"),
+            Value::parse("2026-03-05", FieldType::Date),
+        ],
+    );
+    for (text, want) in [
+        ("seen = '2026-03-05T20:30Z'", true),
+        ("seen < '2026-03-05T20:31Z'", true),
+        ("seen < '2026-03-05T14:31Z'", false),
+        ("'2026-03-05T20:30Z' = seen", true),
+        // A literal without a zone is the field's own clock.
+        ("seen = '2026-03-05T14:30'", true),
+        ("seen >= '2026-03-05' and seen < '2026-03-06'", true),
+        ("seen between '2026-03-05T20:30Z' and '2026-03-05T21:00Z'", true),
+        ("seen between '2026-03-05T14:00Z' and '2026-03-05T15:00Z'", false),
+        ("seen in ('2026-03-05T20:30Z')", true),
+        ("seen not in ('2026-03-05T14:30Z')", true),
+        ("seen in ('2026-03-05T14:30')", true),
+        // Fields against each other, one of them without a zone set.
+        ("seen = utc", true),
+        ("seen = tokyo", true),
+        ("seen = two", true),
+        ("utc = tokyo", true),
+        ("seen > day", true),
+        // Through what passes a value on.
+        ("coalesce(null, seen) = '2026-03-05T20:30Z'", true),
+        ("if(1 = 1, seen, utc) = '2026-03-05T20:30Z'", true),
+        ("if(1 = 2, seen, utc) = '2026-03-05T20:30Z'", true),
+        ("nullif(seen, utc) is null", true),
+        ("nullif(seen, '2026-03-05T14:30Z') = '2026-03-05T20:30Z'", true),
+        ("case seen when '2026-03-05T20:30Z' then 1 else 0 end = 1", true),
+        ("(case when 1 = 1 then seen end) = '2026-03-05T20:30Z'", true),
+        // No zone set: UTC, as always.
+        ("utc = '2026-03-05T20:30Z'", true),
+        ("utc = '2026-03-05T14:30-06:00'", true),
+    ] {
+        let q = parse(text, &ds).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(matches(&q, &ds, 0, &Env::default()), want, "{text}");
+    }
+    // The value itself is the clock time as written.
+    assert_eq!(ds.value(0, 0).to_string(), "2026-03-05T14:30:00");
+}
+
+/// Two clock times of one zone compare as they read, though clocks there skip one of them or
+/// show it twice; beside a moment, a skipped one is the later and a repeated one the earlier.
+#[test]
+fn clock_times_skipped_or_repeated_compare() {
+    let field = |n: &str| Field { zone: crate::Zone::find("America/Chicago"), ..Field::new(n, FieldType::DateTime) };
+    let mut ds = Dataset::new("t", GeometryType::None, vec![field("a"), field("b")]);
+    let dt = |s: &str| Value::parse(s, FieldType::DateTime);
+    ds.push(None, vec![dt("2026-03-08T02:30:00"), dt("2026-03-08T03:30:00")]);
+    ds.push(None, vec![dt("2026-11-01T01:30:00"), dt("2026-11-01T01:30:00")]);
+    let ask = |row: usize, text: &str| matches(&parse(text, &ds).unwrap(), &ds, row, &Env::default());
+    assert!(ask(0, "a < b"));
+    assert!(ask(0, "a = '2026-03-08T08:30Z'"));
+    assert!(ask(1, "a = '2026-11-01T06:30Z'"));
+    assert!(!ask(1, "a = '2026-11-01T07:30Z'"));
+}
+
+#[test]
+fn select_with_diagnostics_checked_matches_and_stops_on_cancel() {
+    use crate::{Geometry, progress};
+    use rustgis_geom::Coord;
+    use std::sync::Arc;
+    let mut d = Dataset::new("rows", GeometryType::None, vec![Field::new("n", FieldType::Integer)]);
+    for i in 0..600 {
+        d.push(None, vec![Value::Int(i)]);
+    }
+    assert_eq!(select_with_diagnostics_checked("n % 3 = 0", &d), select_with_diagnostics("n % 3 = 0", &d));
+    assert_eq!(select_with_diagnostics_checked("missing > 1", &d), select_with_diagnostics("missing > 1", &d));
+
+    // Cancelled before the first row and mid-loop past CHECK_ROWS.
+    for after_checks in [0, 1] {
+        let probe = Arc::new(progress::tests::Counted { after_checks: Some(after_checks), ..Default::default() });
+        let _guard = progress::install(Some(probe.clone()));
+        let err = select_with_diagnostics_checked("n % 3 = 0", &d).unwrap_err();
+        assert_eq!(err, crate::DataError::Cancelled.to_string());
+        assert_eq!(probe.checks.load(std::sync::atomic::Ordering::Relaxed), after_checks + 1);
+    }
+
+    // `$area` validates ambiguous rings with cancellation checks, and still returns the
+    // ambiguous-area diagnostic when uncancelled.
+    let mut polys = Dataset::new("polys", GeometryType::Polygon, vec![Field::new("n", FieldType::Integer)]);
+    let square = |x: f64| {
+        Geometry::Polygon(vec![vec![vec![
+            Coord::new(x, 0.0),
+            Coord::new(x + 0.1, 0.0),
+            Coord::new(x + 0.1, 0.1),
+            Coord::new(x, 0.1),
+            Coord::new(x, 0.0),
+        ]]])
+    };
+    for i in 0..600 {
+        polys.push(Some(square((i % 50) as f64)), vec![Value::Int(i)]);
+    }
+    // Cancel during the `$area` ambiguity scan (check 0 is entry, check 1 is scan start, check 2 is row 256).
+    let probe = Arc::new(progress::tests::Counted { after_checks: Some(2), ..Default::default() });
+    {
+        let _guard = progress::install(Some(probe.clone()));
+        let err = select_with_diagnostics_checked("$area > 0", &polys).unwrap_err();
+        assert_eq!(err, crate::DataError::Cancelled.to_string());
+    }
+    assert_eq!(probe.checks.load(std::sync::atomic::Ordering::Relaxed), 3);
+
+    // An ambiguous equatorial ring still reports the same diagnostic when uncancelled.
+    let eq =
+        Geometry::Polygon(vec![vec![vec![Coord::new(-180.0, 0.0), Coord::new(-60.0, 0.0), Coord::new(60.0, 0.0), Coord::new(180.0, 0.0)]]]);
+    polys.push(Some(eq), vec![Value::Int(600)]);
+    assert_eq!(select_with_diagnostics_checked("$area > 0", &polys), select_with_diagnostics("$area > 0", &polys));
+    assert!(select_with_diagnostics_checked("$area > 0", &polys).unwrap_err().contains("ambiguous"));
 }

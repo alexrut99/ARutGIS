@@ -698,7 +698,7 @@ fn raster_reload_refreshes_pixels_preserves_style_and_rejects_missing_bands() {
     std::fs::write(&path, geotiff::write(&changed, 0).unwrap()).unwrap();
     s.run("layer.reloadData", &json!({"layer": id})).unwrap();
     let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
-    assert_eq!(raster.data.as_ref().unwrap().value(2, 0, 0), Some(99.0));
+    assert_eq!(raster.preview_ok("test fixture").unwrap().value(2, 0, 0), Some(99.0));
     assert_eq!(serde_json::to_value(&raster.style).unwrap(), style);
     assert!(!raster.same_opening(&opening), "a successful reload owns a fresh runtime read");
     assert_eq!(serde_json::to_value(s.map().camera).unwrap(), camera);
@@ -706,12 +706,12 @@ fn raster_reload_refreshes_pixels_preserves_style_and_rejects_missing_bands() {
     assert!(!saved.contains("read_generation"), "read identities are never saved");
     let reopened: RasterLayer = serde_json::from_str(&saved).unwrap();
     assert!(!raster.same_opening(&reopened), "deserialization cannot reuse a prior opening");
-    let data = Arc::clone(raster.data.as_ref().unwrap());
+    let data = Arc::clone(raster.preview_ok("test fixture").unwrap());
     raster_file(&path, 1);
     reject_reload(&mut s, id, "band");
-    assert!(Arc::ptr_eq(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap(), &data));
+    assert!(Arc::ptr_eq(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap(), &data));
     s.run("edit.undo", &json!({})).unwrap();
-    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().value(2, 0, 0), Some(40.0));
+    assert_eq!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().value(2, 0, 0), Some(40.0));
 }
 
 #[test]
@@ -726,13 +726,13 @@ fn raster_reload_requires_the_palette_used_by_a_saved_colormap() {
     let id = s.active_layer.unwrap();
     let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
     assert!(matches!(raster.style.renderer, RasterRenderer::Colormap { .. }));
-    let data = Arc::clone(raster.data.as_ref().unwrap());
+    let data = Arc::clone(raster.preview_ok("test fixture").unwrap());
     std::fs::write(&path, example_with(&Example { size: 300, tile: 128, classes: true, no_table: true, ..Example::default() })).unwrap();
     reject_reload(&mut s, id, "palette");
-    assert!(Arc::ptr_eq(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap(), &data));
+    assert!(Arc::ptr_eq(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap(), &data));
     std::fs::write(&path, palette).unwrap();
     s.run("layer.reloadData", &json!({"layer": id})).unwrap();
-    assert!(matches!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().color, ColorHint::Palette(_)));
+    assert!(matches!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().color, ColorHint::Palette(_)));
 }
 
 #[test]
@@ -751,7 +751,7 @@ fn raster_reload_and_repair_disclose_fresh_losses_once_without_repeating_them_on
     for (command, params) in [("layer.reloadData", json!({"layer": id})), ("layer.repairSource", json!({"layer": id, "path": moved}))] {
         let mark = s.notice_mark();
         s.run(command, &params).unwrap();
-        let losses = s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().lost.clone();
+        let losses = s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().lost.clone();
         assert!(!losses.is_empty(), "the real TIFF fixture lacks its required colour table");
         s.notice_landed_rasters();
         s.notice_landed_rasters();
@@ -763,7 +763,7 @@ fn raster_reload_and_repair_disclose_fresh_losses_once_without_repeating_them_on
     let mark = s.notice_mark();
     s.run("layer.reloadData", &json!({"layer": id})).unwrap();
     s.notice_landed_rasters();
-    assert!(s.map().layer(id).unwrap().raster.as_ref().unwrap().data.as_ref().unwrap().lost.is_empty());
+    assert!(s.map().layer(id).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().lost.is_empty());
     assert!(s.notices_since(mark).iter().all(|n| n.text.contains("data reloaded")), "a clean replacement reports no losses");
 }
 
@@ -781,7 +781,7 @@ fn raster_reload_excludes_remote_cogs_and_does_not_convert_them_to_local_sources
     reject_reload(&mut s, id, "local");
     let raster = s.map().layer(id).unwrap().raster.as_ref().unwrap();
     assert!(raster.in_place && raster.same_opening(&opening));
-    assert!(Arc::ptr_eq(raster.data.as_ref().unwrap(), opening.data.as_ref().unwrap()));
+    assert!(Arc::ptr_eq(raster.preview_ok("test fixture").unwrap(), opening.preview_ok("test fixture").unwrap()));
 }
 
 #[test]
@@ -928,7 +928,7 @@ fn reload_reconverts_original_gdal_folder_and_accepts_its_declared_empty_table()
         let mark = s.notice_mark();
         s.run("share.exportLayer", &json!({"layer": id, "path": output})).unwrap();
         assert_eq!(
-            s.notices_since(mark).iter().filter(|n| n.text.contains("its geometry has no Z or M values")).count(),
+            s.notices_since(mark).iter().filter(|n| n.text.contains("its geometry lacks the Z or M values")).count(),
             usize::from(z),
             "{:?}",
             s.notices_since(mark)
@@ -1566,7 +1566,7 @@ fn layer_files_and_imported_maps_say_when_a_saved_conversion_stands_in() {
 }
 
 #[test]
-fn project_open_does_not_repeat_ordinary_source_conversion_notes() {
+fn project_open_says_saved_source_opening_notes_and_clean_sources_say_nothing() {
     use rustgis_engine::map::source::SourceLayer;
 
     let f = Fixture::new("restore-source-notes");
@@ -1582,10 +1582,26 @@ fn project_open_does_not_repeat_ordinary_source_conversion_notes() {
     let handle = rustgis_engine::data::source::open_path(&path, None).unwrap();
     let source = SourceLayer::from_path(path.to_str().unwrap(), None, handle);
     assert!(source.info().unwrap().notes.iter().any(|note| note.contains("1 features had unreadable geometry")));
+    let clean_path = f.file("clean.geojson");
+    std::fs::write(
+        &clean_path,
+        r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[9,49]}}
+        ]}"#,
+    )
+    .unwrap();
+    let clean_handle = rustgis_engine::data::source::open_path(&clean_path, None).unwrap();
+    let clean_source = SourceLayer::from_path(clean_path.to_str().unwrap(), None, clean_handle);
+    assert!(clean_source.info().unwrap().notes.is_empty());
     let mut s = session();
     let id = s.map_mut().add_streamed("Survey", source);
+    let clean_id = s.map_mut().add_streamed("Clean", clean_source);
     let project = f.file("survey.rgis");
     s.run("project.saveAs", &json!({"path": project})).unwrap();
+    let map_file = f.file("survey.rgismap");
+    s.run("map.save", &json!({"path": map_file})).unwrap();
+    let layer_file = f.file("survey.rgislyr");
+    s.run("layer.save", &json!({"layer": id, "path": layer_file})).unwrap();
     drop(s);
 
     let mut reopened = session();
@@ -1594,9 +1610,105 @@ fn project_open_does_not_repeat_ordinary_source_conversion_notes() {
     let notes = &reopened.map().layer(id).unwrap().source.as_ref().unwrap().info().unwrap().notes;
     assert!(notes.iter().any(|note| note.contains("1 features had unreadable geometry")));
     let notices = reopened.notices_since(mark);
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert!(notices[0].text.starts_with("Opened "), "{notices:?}");
+    assert_eq!(
+        notices.iter().filter(|notice| notice.text.contains("Survey: 1 features had unreadable geometry")).count(),
+        1,
+        "{notices:?}"
+    );
+    assert!(!notices.iter().any(|notice| notice.text.contains("Clean:")), "{notices:?}");
     assert_eq!(first_point(&loaded(&reopened, id)), Coord::new(8.0, 48.0));
+    assert_eq!(first_point(&loaded(&reopened, clean_id)), Coord::new(9.0, 49.0));
+
+    // Reloading the linked source still reports its opening note once, not on both channels.
+    let reload_mark = reopened.notice_mark();
+    reopened.run("layer.reloadData", &json!({"layer": id})).unwrap();
+    let reload_notices = reopened.notices_since(reload_mark);
+    assert_eq!(
+        reload_notices.iter().filter(|notice| notice.text.contains("Survey: 1 features had unreadable geometry")).count(),
+        1,
+        "reload: {reload_notices:?}"
+    );
+
+    for (cmd, file) in [("layer.addLayerFile", &layer_file), ("map.import", &map_file)] {
+        let mut imported = session();
+        let mark = imported.notice_mark();
+        imported.run(cmd, &json!({"path": file})).unwrap();
+        let notices = imported.notices_since(mark);
+        assert_eq!(
+            notices.iter().filter(|notice| notice.text.contains("Survey: 1 features had unreadable geometry")).count(),
+            1,
+            "{cmd}: {notices:?}"
+        );
+        assert!(!notices.iter().any(|notice| notice.text.contains("Clean:")), "{cmd}: {notices:?}");
+    }
+}
+
+/// A headless session waits for a local FlatGeobuf date scan during `project.open` so its opening
+/// notes land with the command instead of being lost if no later command runs.
+#[test]
+fn project_open_waits_for_date_scanning_fgb_and_says_its_opening_note_in_place() {
+    use rustgis_engine::{data::source::FeatureSource, map::source::SourceLayer};
+
+    let f = Fixture::new("restore-dated-fgb-notes");
+    let path = f.file("dated.fgb");
+    let mut ds = Dataset::new("Dated", GeometryType::Point, vec![Field::new("issued", FieldType::Date)]);
+    ds.push(Some(Geometry::Point(Coord::new(8.0, 48.0))), vec![Value::parse("2026-03-05", FieldType::Date)]);
+    let mut bytes = rustgis_engine::data::source::fgb::write(&ds).unwrap();
+    // Replace EPSG and GEOGCS in place (same byte lengths) so header_reproject emits AssumedCrs
+    // while the DateTime column still requires a background date scan on native opens.
+    for (from, to) in [(&b"EPSG"[..], &b"XXXX"[..]), (&b"GEOGCS"[..], &b"XXXXXX"[..])] {
+        let mut i = 0;
+        while i + from.len() <= bytes.len() {
+            if &bytes[i..i + from.len()] == from {
+                bytes[i..i + from.len()].copy_from_slice(to);
+                i += from.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    let prepared = rustgis_engine::data::source::fgb::FgbSource::prepare_path(&path, "dated").unwrap();
+    assert!(prepared.needs_scan(), "fixture must exercise the off-frame FlatGeobuf date scan");
+    let handle = Box::new(prepared.finish().unwrap());
+    assert!(
+        handle.info().notes.iter().any(|note| note.loss == Some(rustgis_engine::data::loss::LossCode::AssumedCrs)),
+        "{:?}",
+        handle.info().notes
+    );
+
+    let mut s = session();
+    let id = s.map_mut().add_streamed("Dated", SourceLayer::from_path(path.to_str().unwrap(), None, handle));
+    let project = f.file("dated.rgis");
+    s.run("project.saveAs", &json!({"path": project})).unwrap();
+    drop(s);
+
+    let mut reopened = session();
+    let mark = reopened.notice_mark();
+    reopened.run("project.open", &json!({"path": project})).unwrap();
+    let source = reopened.map().layer(id).unwrap().source.as_ref().unwrap();
+    assert!(source.is_open() && !source.is_pending());
+    let notices = reopened.notices_since(mark);
+    assert_eq!(
+        notices.iter().filter(|notice| notice.loss() == Some(rustgis_engine::data::loss::LossCode::AssumedCrs)).count(),
+        1,
+        "{notices:?}"
+    );
+
+    // Revoking authority during the in-place FlatGeobuf wait fails `project.open` instead of
+    // silently leaving the source pending without its opening notes.
+    let mut revoked = session();
+    let before = revoked.project.name.clone();
+    let checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let still = {
+        let checks = checks.clone();
+        std::sync::Arc::new(move || checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0)
+            as rustgis_engine::data::source::remote::Still
+    };
+    let err =
+        rustgis_engine::data::source::remote::with_still(still, || revoked.run("project.open", &json!({"path": project}))).unwrap_err();
+    assert!(!err.is_empty());
+    assert_eq!(revoked.project.name, before);
 }
 
 #[test]
@@ -2018,4 +2130,430 @@ fn reload_generic_gdal_layer_reports_selected_zm_loss_but_not_xy_or_other_famili
         xs.sort_by(f64::total_cmp);
         assert_eq!(xs, [2.0, 8.0]);
     }
+}
+
+/// A project of one layer, `Survey`, shown converted by GDAL or from a DuckDB file's table, whose
+/// original is gone and whose saved conversion is there but not kept (outside its program's cache).
+/// A `dated` one is hidden, its saved FlatGeobuf with a date field (opened with a scan off the frame).
+fn not_kept_project(f: &Fixture, duckdb: bool, dated: bool) -> std::path::PathBuf {
+    use rustgis_engine::{
+        data::source::Family,
+        map::source::{DuckdbOrigin, GdalOrigin, SourceLayer},
+    };
+    let original = f.file(if duckdb { "removed.duckdb" } else { "removed.gdb" });
+    let converted = f.file(if duckdb { "converted.parquet" } else { "converted.fgb" });
+    if dated {
+        let mut ds = Dataset::new("Points", GeometryType::Point, vec![Field::new("issued", FieldType::Date)]);
+        ds.push(Some(Geometry::Point(Coord::new(8.0, 48.0))), vec![Value::parse("2026-03-05", FieldType::Date)]);
+        std::fs::write(&converted, rustgis_engine::data::source::fgb::write(&ds).unwrap()).unwrap();
+    } else {
+        io::write_path(&points(&["rank"], Some(8.0)), &converted).unwrap();
+    }
+    let handle = rustgis_engine::data::source::open_path(&converted, None).unwrap();
+    let mut source = SourceLayer::from_path(converted.to_str().unwrap(), None, handle);
+    if duckdb {
+        source.duckdb = Some(DuckdbOrigin {
+            sql: None,
+            database: Some(original.to_str().unwrap().into()),
+            table: Some("survey".into()),
+            crs: None,
+            family: Family::Points,
+        });
+    } else {
+        source.gdal =
+            Some(GdalOrigin { path: original.to_str().unwrap().into(), layer: "survey".into(), family: Some(Family::Points), crs: None });
+    }
+    let mut s = session();
+    let id = s.map_mut().add_streamed("Survey", source);
+    s.map_mut().layer_mut(id).unwrap().visible = !dated;
+    let project = f.file("survey.rgis");
+    s.run("project.saveAs", &json!({"path": project})).unwrap();
+    project
+}
+
+/// The saved-conversion notices said since `mark`.
+fn saved_conversion_notices(s: &Session, mark: u64) -> Vec<String> {
+    s.notices_since(mark).iter().filter(|n| n.text.contains("saved conversion")).map(|n| n.text.clone()).collect()
+}
+
+/// A window shows a project at once when a GDAL layer's or a DuckDB table's saved conversion is
+/// there but not kept, making it again off the frame (#5113): the layer waits, and what lands is
+/// what the command line meets as the project opens, here the saved conversion (the original is
+/// gone), said once in the same words.
+#[test]
+fn a_window_makes_conversions_not_kept_again_off_the_frame_and_shows_the_saved_ones() {
+    for duckdb in [false, true] {
+        let f = Fixture::new(if duckdb { "not-kept-duckdb" } else { "not-kept-gdal" });
+        let project = not_kept_project(&f, duckdb, false);
+        let mut cli = session();
+        let cli_mark = cli.notice_mark();
+        cli.run("project.open", &json!({"path": project})).unwrap();
+        let said = saved_conversion_notices(&cli, cli_mark);
+        assert_eq!(said.len(), 1, "{:?}", cli.notices_since(cli_mark));
+
+        let mut w = window();
+        let mark = w.notice_mark();
+        w.run("project.open", &json!({"path": project})).unwrap();
+        let source = w.map().layers[0].source.as_ref().unwrap();
+        assert!(source.reconverting() && source.error.is_none(), "made again before the window showed the project: {:?}", source.error);
+        assert!(saved_conversion_notices(&w, mark).is_empty());
+        let source = w.map_mut().layers[0].source.as_mut().unwrap();
+        source.wait_open(std::time::Duration::from_secs(60)).unwrap();
+        assert!(source.is_open() && !source.reconverting());
+        w.notice_landed_rasters();
+        w.notice_landed_rasters();
+        assert_eq!(saved_conversion_notices(&w, mark), said);
+        assert_eq!(first_point(&w.map().layers[0].load_all().unwrap()), Coord::new(8.0, 48.0));
+    }
+}
+
+/// Cancel on a GDAL layer whose conversion a window is making again keeps the layer as its
+/// project saved it (its saved conversion and GDAL settings), failing as cancelled, with no
+/// saved-conversion notice (#5113).
+#[test]
+fn cancelling_a_gdal_conversion_made_again_keeps_the_layer_as_saved() {
+    let f = Fixture::new("not-kept-cancel");
+    let project = not_kept_project(&f, false, false);
+    let mut w = window();
+    let mark = w.notice_mark();
+    w.run("project.open", &json!({"path": project})).unwrap();
+    let source = w.map_mut().layers[0].source.as_mut().unwrap();
+    let (path, gdal) = (source.path.clone(), source.gdal.clone());
+    assert!(source.reconverting() && gdal.is_some());
+    source.cancel_opening();
+    assert_eq!(source.wait_open(std::time::Duration::from_secs(60)), Err("opening the layer was cancelled".into()));
+    assert_eq!((&source.path, &source.gdal), (&path, &gdal));
+    w.notice_landed_rasters();
+    assert!(saved_conversion_notices(&w, mark).is_empty());
+}
+
+/// A layer no window draws (hidden here) whose conversion made again fails takes its saved
+/// conversion as the window's frames go by, even when that one opens with a date scan off the
+/// frame: the layer opens, and the saved-conversion note is said once, in the command line's words
+/// (#5113).
+#[test]
+fn a_hidden_layer_opens_its_saved_conversion_when_its_conversion_made_again_fails() {
+    let f = Fixture::new("not-kept-hidden-dated");
+    let project = not_kept_project(&f, false, true);
+    let mut cli = session();
+    let cli_mark = cli.notice_mark();
+    cli.run("project.open", &json!({"path": project})).unwrap();
+    let said = saved_conversion_notices(&cli, cli_mark);
+    assert_eq!(said.len(), 1, "{:?}", cli.notices_since(cli_mark));
+
+    let mut w = window();
+    let mark = w.notice_mark();
+    w.run("project.open", &json!({"path": project})).unwrap();
+    assert!(!w.map().layers[0].visible);
+    // A copy sharing the layer's opening waits for it, so the next frame finds it landed.
+    let landed = |w: &Session| {
+        let mut copy = w.map().layers[0].source.clone().unwrap();
+        let _ = copy.wait_open(std::time::Duration::from_secs(60));
+    };
+    landed(&w);
+    // Takes the failed conversion: the saved one starts its date scan.
+    w.notice_landed_rasters();
+    landed(&w);
+    w.notice_landed_rasters();
+    w.notice_landed_rasters();
+    let source = w.map().layers[0].source.as_ref().unwrap();
+    assert!(source.is_open() && !source.is_pending(), "the hidden layer never opened its saved conversion: {:?}", source.error);
+    assert_eq!(saved_conversion_notices(&w, mark), said);
+}
+
+/// A saved conversion that opens but whose date scan fails says that failure once where the session
+/// waits in place, and not that it is shown: with a local original and with one at an address
+/// (#5113).
+#[test]
+fn a_saved_conversion_that_fails_to_open_in_place_says_so_once() {
+    for address in [false, true] {
+        let f = Fixture::new(if address { "not-kept-damaged-address" } else { "not-kept-damaged" });
+        let project = not_kept_project(&f, false, true);
+        if address {
+            // No GDAL driver reads it, so nothing is asked of a server.
+            let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+            let original = value.pointer_mut("/maps/0/layers/0/source/gdal/path").unwrap();
+            *original = json!("nothing://removed.gdb");
+            std::fs::write(&project, serde_json::to_vec(&value).unwrap()).unwrap();
+        }
+        let converted = f.file("converted.fgb");
+        let bytes = std::fs::read(&converted).unwrap();
+        std::fs::write(&converted, &bytes[..bytes.len() - 8]).unwrap();
+
+        let mut cli = session();
+        let mark = cli.notice_mark();
+        cli.run("project.open", &json!({"path": project})).unwrap();
+        let source = cli.map().layers[0].source.as_ref().unwrap();
+        assert!(!source.is_open() && !source.is_pending() && source.error.is_some(), "{:?}", source.error);
+        assert!(saved_conversion_notices(&cli, mark).is_empty(), "{:?}", cli.notices_since(mark));
+        // With the code `--strict` stops on, whichever way it is said.
+        let notices = cli.notices_since(mark);
+        let said: Vec<_> = notices.iter().filter(|n| n.text.contains("Survey")).map(|n| n.loss()).collect();
+        assert_eq!(said, [Some(rustgis_engine::data::loss::LossCode::DroppedUnreadableLayer)], "{notices:?}");
+        // The next pass has nothing more to say of it.
+        cli.notice_landed_rasters();
+        assert_eq!(cli.notices_since(mark).iter().filter(|n| n.text.contains("Survey:")).count(), 1, "{:?}", cli.notices_since(mark));
+
+        // A window, its frames taking what lands off them, says it too, once.
+        let mut w = window();
+        let mark = w.notice_mark();
+        w.run("project.open", &json!({"path": project})).unwrap();
+        for _ in 0..3 {
+            let mut copy = w.map().layers[0].source.clone().unwrap();
+            let _ = copy.wait_open(std::time::Duration::from_secs(60));
+            w.notice_landed_rasters();
+        }
+        let source = w.map().layers[0].source.as_ref().unwrap();
+        assert!(!source.is_open() && !source.is_pending() && source.error.is_some(), "{:?}", source.error);
+        let notices = w.notices_since(mark);
+        let said: Vec<_> = notices.iter().filter(|n| n.text.contains("Survey")).map(|n| n.loss()).collect();
+        assert_eq!(said, [Some(rustgis_engine::data::loss::LossCode::DroppedUnreadableLayer)], "{notices:?}");
+    }
+}
+
+/// A layer converted from an address, its saved conversion gone, says once that it can't be read,
+/// in place and in a window alike (#5113).
+#[test]
+fn a_conversion_of_an_address_that_cannot_be_made_again_is_said_once() {
+    let f = Fixture::new("gone-conversion-of-address");
+    let project = not_kept_project(&f, false, false);
+    // No GDAL driver reads it, so nothing is asked of a server.
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+    *value.pointer_mut("/maps/0/layers/0/source/gdal/path").unwrap() = json!("nothing://removed.gdb");
+    std::fs::write(&project, serde_json::to_vec(&value).unwrap()).unwrap();
+    std::fs::remove_file(f.file("converted.fgb")).unwrap();
+
+    for mut s in [session(), window()] {
+        let mark = s.notice_mark();
+        s.run("project.open", &json!({"path": project})).unwrap();
+        for _ in 0..3 {
+            let mut copy = s.map().layers[0].source.clone().unwrap();
+            let _ = copy.wait_open(std::time::Duration::from_secs(60));
+            s.notice_landed_rasters();
+        }
+        let source = s.map().layers[0].source.as_ref().unwrap();
+        assert!(!source.is_open() && !source.is_pending() && source.error.is_some(), "{:?}", source.error);
+        let notices = s.notices_since(mark);
+        let said: Vec<_> = notices.iter().filter(|n| n.text.contains("Survey")).map(|n| n.loss()).collect();
+        assert_eq!(said, [Some(rustgis_engine::data::loss::LossCode::DroppedUnreadableLayer)], "{notices:?}");
+    }
+}
+
+/// When a linked file has fewer features than when the project was saved (on reopen) or before
+/// reloading (`layer.reloadData`), RustGIS emits a plain informational notice (`loss: None`, so
+/// `--strict` passes). Equal counts, growth, and older projects without `saved_count` stay silent
+/// (#5509).
+#[test]
+fn linked_file_with_fewer_features_notifies_on_reopen_and_reload() {
+    let f = Fixture::new("linked-fewer-features");
+    let geojson = f.file("pts.geojson");
+    let project = f.file("p.rgis");
+    let write_geojson_at = |path: &std::path::Path, n: usize| {
+        let features: Vec<serde_json::Value> = (0..n)
+            .map(|i| {
+                json!({
+                    "type": "Feature",
+                    "properties": {"id": i as i64},
+                    "geometry": {"type": "Point", "coordinates": [i as f64, 1.0]}
+                })
+            })
+            .collect();
+        std::fs::write(path, json!({"type": "FeatureCollection", "features": features}).to_string()).unwrap();
+    };
+    let write_geojson = |n: usize| write_geojson_at(&geojson, n);
+    fn count_notices(s: &Session, mark: u64) -> Vec<&rustgis_engine::Notice> {
+        s.notices_since(mark).iter().filter(|n| n.text.contains("feature,") || n.text.contains("features,")).collect()
+    }
+    fn assert_no_extra_notices(s: &Session, mark: u64) {
+        let extra: Vec<_> =
+            s.notices_since(mark).iter().filter(|n| !n.text.starts_with("Opened ") && !n.text.contains(": data reloaded from ")).collect();
+        assert!(extra.is_empty(), "unexpected notices: {extra:?}");
+    }
+
+    // 1. GeoJSON linked reopen drop (5 -> 4).
+    write_geojson(5);
+    let mut s = session();
+    let id = add_stream(&mut s, &geojson, None);
+    assert_eq!(s.map().layer(id).unwrap().feature_count(), Some(5));
+    s.run("project.saveAs", &json!({"path": project})).unwrap();
+    drop(s);
+
+    write_geojson(4);
+    let mut s = session();
+    let mark = s.notice_mark();
+    s.run("project.open", &json!({"path": project})).unwrap();
+    assert_eq!(s.map().layer(id).unwrap().feature_count(), Some(4));
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("pts: 4 features, 5 when the project was saved"), "{}", said[0].text);
+
+    // Syncing the view must not repeat the notice.
+    let view = rustgis_engine::geom::Extent::new(-1.0, 0.0, 10.0, 2.0);
+    s.map_mut().layer_mut(id).unwrap().sync_source(&view, true);
+    assert!(s.map_mut().layer_mut(id).unwrap().source.as_mut().unwrap().take_read_notes().is_empty());
+
+    // Reloading unchanged count (4 -> 4) stays silent.
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": id})).unwrap();
+    assert_no_extra_notices(&s, mark);
+
+    // 2. Live reloadData drop singular (4 -> 1) and growth (1 -> 6).
+    write_geojson(1);
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": id})).unwrap();
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("pts: 1 feature, 4 before reloading"), "{}", said[0].text);
+
+    write_geojson(6);
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": id})).unwrap();
+    assert_no_extra_notices(&s, mark);
+
+    // 2b. Repair Data Source drop (6 -> 2) reports "before".
+    let repaired_geojson = f.file("pts_repaired.geojson");
+    write_geojson_at(&repaired_geojson, 2);
+    let mark = s.notice_mark();
+    s.run("layer.repairSource", &json!({"layer": id, "path": repaired_geojson})).unwrap();
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("pts: 2 features, 6 before"), "{}", said[0].text);
+    assert!(!said[0].text.contains("before reloading"), "{}", said[0].text);
+
+    // Restore original path (6 features) before testing resave baseline.
+    let mark = s.notice_mark();
+    s.run("layer.repairSource", &json!({"layer": id, "path": geojson})).unwrap();
+    assert_no_extra_notices(&s, mark);
+
+    // 3. Resave updates baseline; older project without saved_count stays silent.
+    let updated = f.file("updated.rgis");
+    s.run("project.saveAs", &json!({"path": updated})).unwrap();
+    drop(s);
+
+    let mut s = session();
+    let mark = s.notice_mark();
+    s.run("project.open", &json!({"path": updated})).unwrap();
+    assert_no_extra_notices(&s, mark);
+    drop(s);
+
+    let mut legacy: serde_json::Value = serde_json::from_slice(&std::fs::read(&updated).unwrap()).unwrap();
+    if let Some(obj) = legacy.pointer_mut("/maps/0/layers/0/source").and_then(serde_json::Value::as_object_mut) {
+        obj.remove("saved_count");
+    }
+    let legacy_path = f.file("legacy.rgis");
+    std::fs::write(&legacy_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    write_geojson(4);
+    let mut s = session();
+    let mark = s.notice_mark();
+    s.run("project.open", &json!({"path": legacy_path})).unwrap();
+    assert_no_extra_notices(&s, mark);
+    drop(s);
+
+    // 4. Missing file on reopen -> reloadData falls back to saved_count (5).
+    std::fs::remove_file(&geojson).unwrap();
+    let mut s = session();
+    s.run("project.open", &json!({"path": project})).unwrap();
+    write_geojson(3);
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": id})).unwrap();
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("pts: 3 features, 5 when the project was saved"), "{}", said[0].text);
+    drop(s);
+
+    // 4b. Schema-refused GeoJSON on reopen keeps saved_count (5) for a subsequent repair.
+    let bad_features: Vec<serde_json::Value> = (0..10)
+        .map(|i| {
+            json!({
+                "type": "Feature",
+                "properties": {"id": format!("bad-{i}")},
+                "geometry": {"type": "Point", "coordinates": [i as f64, 1.0]}
+            })
+        })
+        .collect();
+    std::fs::write(&geojson, json!({"type": "FeatureCollection", "features": bad_features}).to_string()).unwrap();
+
+    // Growing replacement (6 >= 5) must stay silent rather than comparing against refused 10.
+    let mut s = session();
+    let mark = s.notice_mark();
+    s.run("project.open", &json!({"path": project})).unwrap();
+    assert!(s.map().layer(id).unwrap().source.as_ref().unwrap().is_schema_refused());
+    assert!(count_notices(&s, mark).is_empty());
+    let compat_six = f.file("pts_six.geojson");
+    write_geojson_at(&compat_six, 6);
+    let mark = s.notice_mark();
+    s.run("layer.repairSource", &json!({"layer": id, "path": compat_six})).unwrap();
+    assert_no_extra_notices(&s, mark);
+    drop(s);
+
+    // Shrinking replacement (3 < 5) must report against saved_count (5), not refused 10.
+    let mut s = session();
+    s.run("project.open", &json!({"path": project})).unwrap();
+    assert!(s.map().layer(id).unwrap().source.as_ref().unwrap().is_schema_refused());
+    let compat_three = f.file("pts_three.geojson");
+    write_geojson_at(&compat_three, 3);
+    let mark = s.notice_mark();
+    s.run("layer.repairSource", &json!({"layer": id, "path": compat_three})).unwrap();
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("pts: 3 features, 5 when the project was saved"), "{}", said[0].text);
+    drop(s);
+
+    // 5a. Linked GeoPackage twin (5 -> 3 on reopen).
+    let gpkg = f.file("linked.gpkg");
+    let gpkg_proj = f.file("linked_gpkg.rgis");
+    let make_pts = |n: usize| {
+        let mut ds = Dataset::new("Pts", GeometryType::Point, vec![Field::new("id", FieldType::Integer)]);
+        for i in 0..n {
+            ds.push(Some(Geometry::Point(Coord::new(i as f64, 1.0))), vec![Value::Int(i as i64)]);
+        }
+        ds
+    };
+    io::write_path(&make_pts(5), &gpkg).unwrap();
+    let mut s = session();
+    let gid = add_stream(&mut s, &gpkg, Some("Pts"));
+    assert_eq!(s.map().layer(gid).unwrap().feature_count(), Some(5));
+    s.run("project.saveAs", &json!({"path": gpkg_proj})).unwrap();
+    drop(s);
+
+    replace_points(&gpkg, &make_pts(3));
+    let mut s = session();
+    let mark = s.notice_mark();
+    s.run("project.open", &json!({"path": gpkg_proj})).unwrap();
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("3 features, 5 when the project was saved"), "{}", said[0].text);
+    drop(s);
+
+    // 5b. Editable local GeoPackage twin (5 -> 3 on reloadData, plus pending insert/delete checks).
+    let egpkg = f.file("editable.gpkg");
+    io::write_path(&make_pts(5), &egpkg).unwrap();
+    let mut s = session();
+    let eid = s.run("gpkg.addLayer", &json!({"path": egpkg, "table": "Pts"})).unwrap()["layer"].as_u64().unwrap() as u32;
+
+    // Pending inserts against an unchanged 5-row file must not report a false drop.
+    s.run("edit.addFeature", &json!({"layer": eid, "geometry": {"type": "Point", "coordinates": [10.0, 1.0]}, "attributes": {"id": 10}}))
+        .unwrap();
+    s.run("edit.addFeature", &json!({"layer": eid, "geometry": {"type": "Point", "coordinates": [11.0, 1.0]}, "attributes": {"id": 11}}))
+        .unwrap();
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": eid, "discardEdits": true})).unwrap();
+    assert_no_extra_notices(&s, mark);
+
+    // Pending deletes must not hide an external file drop (5 -> 3).
+    s.run("select.rows", &json!({"layer": eid, "rows": [0, 1, 2]})).unwrap();
+    s.run("edit.delete", &json!({})).unwrap();
+    replace_points(&egpkg, &make_pts(3));
+    let mark = s.notice_mark();
+    s.run("layer.reloadData", &json!({"layer": eid, "discardEdits": true})).unwrap();
+    let said = count_notices(&s, mark);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].error && said[0].loss().is_none(), "{said:?}");
+    assert!(said[0].text.contains("3 features, 5 before reloading"), "{}", said[0].text);
 }

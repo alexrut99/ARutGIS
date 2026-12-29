@@ -46,7 +46,10 @@ pub(crate) mod label_report;
 pub mod labels;
 pub mod layer;
 pub mod layer_copy;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod layer_picks;
 pub mod layout;
+mod missing_codes;
 pub mod navigate;
 pub mod nldi;
 pub mod notebook;
@@ -82,6 +85,7 @@ pub mod stac_area;
 pub mod stac_bands;
 pub mod stac_download;
 pub mod stac_mosaic;
+pub mod stac_script;
 pub mod surface;
 pub mod symbology_copy;
 pub mod table_stats;
@@ -167,6 +171,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(stac_area::commands());
     v.extend(stac_bands::commands());
     v.extend(stac_download::commands());
+    v.extend(stac_script::commands());
     v.extend(stac_mosaic::commands());
     v.extend(portals::commands());
     v.extend(catalogs::commands());
@@ -222,6 +227,22 @@ pub(crate) fn parse_crs(s: &mut Session, text: &str) -> Result<rustgis_data::ras
     Ok(crs)
 }
 
+/// Counts a coordinate system a command is given against those typed in commands, before a reader
+/// that takes it as a file's: limit and length errors are returned, and any other is left to the
+/// reader to report.
+pub(crate) fn count_typed_crs(text: &str) -> Result<(), String> {
+    let text = text.trim();
+    let read = if text.contains('[') {
+        rustgis_data::raster::wkt::read_wkt_noted_as(text, true).map(drop)
+    } else {
+        rustgis_data::raster::Crs::parse_typed(text).map(drop)
+    };
+    match read {
+        Err(e) if e.starts_with("too many") || e.starts_with("coordinate system definition is too long") => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// `text`, given as a command's `key`, when it has at most `limit` characters; else an error
 /// saying how long it is and what `of` takes. A name or a text a command is given is refused rather
 /// than cut without a word (#1888), as `layer.rename` refuses a long name (#1817). Characters are
@@ -251,7 +272,7 @@ pub(crate) fn at_most<T>(key: &str, of: &str, items: &[T], limit: usize) -> Resu
 
 /// Report a CRS already validated by a pure options parser, after its options were applied.
 pub(crate) fn say_crs_note(s: &mut Session, text: &str) {
-    if let Ok(crs) = rustgis_data::raster::Crs::parse(text)
+    if let Ok(crs) = rustgis_data::raster::Crs::parse_typed(text)
         && let Some(note) = rustgis_data::raster::wkt::typed_crs_note(text, crs)
     {
         s.say_warning(note.prefixed("crs"));
@@ -263,6 +284,24 @@ pub(crate) fn say_crs_note(s: &mut Session, text: &str) {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn saved_target(layer: &str, table: &str) -> String {
     if layer == table { layer.to_string() } else { format!("{layer}: {table}") }
+}
+
+/// What a save to `target`'s table says of the `n` features whose heights or measures it left out,
+/// as the table holds none, or only its `z` or its `m`, or (both true) one of the two in each row.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn saved_zm_note(n: usize, (z, m): (bool, bool), target: &str) -> Option<rustgis_data::loss::Note> {
+    let (what, holds) = match (z, m) {
+        (true, true) => ("Z or M values (heights or measures)", "one of the two in each row"),
+        (true, false) => ("M values (measures)", "x, y and heights only"),
+        (false, true) => ("Z values (heights)", "x, y and measures only"),
+        (false, false) => ("Z or M values (heights or measures)", "x and y only"),
+    };
+    (n > 0).then(|| {
+        rustgis_data::loss::Note::loss(
+            rustgis_data::loss::LossCode::DroppedZm,
+            format!("{target}: {n} feature(s) had {what}, which weren't saved and stay in the project's layer: the table holds {holds}"),
+        )
+    })
 }
 
 /// An opaque colour under `k`: absent `None`, null `Some(None)`, `"#RRGGBB"` `Some(Some(colour))`;
@@ -285,6 +324,15 @@ pub(crate) fn opaque_color(p: &Value, k: &str) -> Result<Option<Option<rustgis_m
 
 pub(crate) fn ps<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str)
+}
+
+/// An optional field name: absent or null is none, text is its name, and another type is refused.
+pub(crate) fn field_param<'a>(p: &'a Value, k: &str) -> Result<Option<&'a str>, String> {
+    match p.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) => Ok(Some(name)),
+        Some(other) => Err(ErrorCode::InvalidParameter.message(format!("{k} must be text, not {other}"))),
+    }
 }
 
 pub(crate) fn f(p: &Value, k: &str) -> Option<f64> {
@@ -480,6 +528,15 @@ pub fn asks_anonymous(p: &Value) -> bool {
     read_flag(p, "anonymous")
 }
 
+/// How [`b`] reads a true/false parameter without recording an unread-value notice: `None` for
+/// null, [`bool_value`] first, then any other text as `false`, and any other value as `None`.
+pub(crate) fn bool_param_value(v: &Value) -> Option<bool> {
+    if v.is_null() {
+        return None;
+    }
+    bool_value(v).or_else(|| v.is_string().then_some(false))
+}
+
 /// A true/false parameter, as [`bool_value`] reads it. Other text (such as `"auto"`) is read as
 /// false, as before; another number, a list or an object is `None` (left as it was), as before;
 /// either way the command's notice names it (#1600). A missing or null parameter is `None`.
@@ -513,7 +570,7 @@ pub(crate) fn b(p: &Value, k: &str) -> Option<bool> {
             }
         });
     }
-    read.or_else(|| v.is_string().then_some(false))
+    bool_param_value(v)
 }
 
 /// Reads the true/false parameter `k` of `p` now, on the command's thread (where an unreadable
@@ -910,6 +967,19 @@ impl Inputs {
         let mut inputs = Self::layers(std::iter::empty());
         inputs.unresolved = true;
         inputs
+    }
+    /// Lists the files an export of `maps` to `p`'s `path` reads and writes, when they can all be
+    /// listed ([`whole::drawn_file_places`]), or keeps why not.
+    pub fn list_export<'a>(&mut self, maps: impl IntoIterator<Item = &'a rustgis_map::Map>, p: &serde_json::Value) {
+        match whole::drawn_file_places(maps) {
+            Ok(places) => {
+                self.file_places = places.zip(ps(p, "path")).map(|(mut places, path)| {
+                    places.push(path.into());
+                    places
+                });
+            }
+            Err(unlisted) => self.unlisted = unlisted,
+        }
     }
     /// Combines operation-owned dependency selections without widening to unrelated namespaces.
     pub fn extend(&mut self, other: Self) {

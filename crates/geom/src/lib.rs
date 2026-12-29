@@ -553,6 +553,16 @@ pub fn extent_reaches_both_poles(e: &Extent) -> bool {
     !e.is_empty() && at_pole(e.max_y) && e.max_y > 0.0 && at_pole(e.min_y) && e.min_y < 0.0
 }
 
+/// Whether a box in longitude/latitude may hold a ring whose area has no side to read: one
+/// through both poles ([`extent_reaches_both_poles`]), or one that loops around a pole and is
+/// refused ([`ring_loop_is_refused`]), whose longitudes span more than 180° as every loop's do
+/// ([`ring_pole_turns`] of a ring within 180° sums steps that cancel). A layer whose box doesn't
+/// has no such ring, so its rings needn't be read for one. A layer spanning the world (most world
+/// polygon layers) is read for one.
+pub fn extent_may_hold_ambiguous_area(e: &Extent) -> bool {
+    extent_reaches_both_poles(e) || (!e.is_empty() && e.width() > 180.0)
+}
+
 /// Whether a ring through both poles winds beyond one complete surface.
 ///
 /// Such a ring has no single enclosed region: closing its winding at either pole gives areas a
@@ -670,6 +680,14 @@ pub fn pole_loop(ring: &[Coord], side: LoopSide) -> PoleLoop {
     let q_pole = authalic_q(90.0);
     let rq2 = WGS84_A * WGS84_A * q_pole / 2.0;
     pole_loop_on(ring, side, rq2, |steps| authalic_integral(ring, steps.iter().copied()))
+}
+
+/// Whether `ring` loops around a pole and encloses another side where its source says the polygon
+/// lies on the left of its rings (a `hole` is then on its own right) than where nothing says which
+/// ([`LoopSide::Smaller`]): what losing or gaining that statement changes.
+pub fn loop_changes_side(ring: &[Coord], hole: bool) -> bool {
+    let left = pole_loop(ring, if hole { LoopSide::Right } else { LoopSide::Left });
+    left != PoleLoop::NotALoop && left != pole_loop(ring, LoopSide::Smaller)
 }
 
 /// [`pole_loop`] on a surface of `r2` times 4π, its integral ∮ sin(latitude) dλ given by

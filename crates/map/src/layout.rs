@@ -16,6 +16,7 @@ use crate::report::StatKind;
 use crate::symbology::Dash;
 use crate::{Camera, Layer, Map, Rgba};
 
+mod bivariate;
 mod chart;
 mod colorbar;
 mod elements;
@@ -23,6 +24,7 @@ mod frame;
 mod grid;
 mod legend;
 mod lines;
+mod markup;
 mod north;
 mod picture;
 mod profile;
@@ -31,6 +33,7 @@ mod section;
 mod stats;
 mod text;
 
+pub use bivariate::*;
 pub use chart::*;
 pub use colorbar::*;
 pub use elements::*;
@@ -38,6 +41,7 @@ pub use frame::*;
 pub use grid::*;
 pub use legend::*;
 pub use lines::*;
+pub use markup::*;
 pub use north::*;
 pub use picture::*;
 pub use profile::*;
@@ -544,6 +548,37 @@ impl Element {
         let (y0, y1) = k.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
         (x0, y0, x1 - x0, y1 - y0)
     }
+
+    /// The axis-aligned box (x, y, w, h in mm) covering what [`Element::contains`] hits:
+    /// its background box turned about its centre as it is drawn.
+    fn hit_bounds(&self) -> (f64, f64, f64, f64) {
+        let (bx, by, bw, bh) = self.background_box();
+        if self.rotation() == 0.0 {
+            return (bx, by, bw, bh);
+        }
+        let (sin, cos) = self.rotation().to_radians().sin_cos();
+        let (w, h) = (bw * cos.abs() + bh * sin.abs(), bw * sin.abs() + bh * cos.abs());
+        (bx + (bw - w) / 2.0, by + (bh - h) / 2.0, w, h)
+    }
+}
+
+/// Whether `e` is an unrotated rectangle with no fill of its own or on its background:
+/// a border such as a page neatline or frame.
+fn is_hollow_border(e: &Element) -> bool {
+    matches!(e.kind, ElementKind::Rectangle { fill, .. } if fill.a() == 0)
+        && e.background.is_none_or(|b| b.fill.a() == 0)
+        && e.rotation() == 0.0
+}
+
+/// Whether `outer` (an unrotated hollow border) encloses `inner`'s hit box with strictly more
+/// room on at least one side, so clicks inside `inner` pick `inner` while `outer` stays
+/// selectable along its own border.
+fn encloses(outer: &Element, inner: &Element) -> bool {
+    let (ox, oy, ow, oh) = outer.background_box();
+    let (ix, iy, iw, ih) = inner.hit_bounds();
+    let (ox1, oy1) = (ox + ow, oy + oh);
+    let (ix1, iy1) = (ix + iw, iy + ih);
+    ox <= ix && oy <= iy && ix1 <= ox1 && iy1 <= oy1 && (ox < ix || oy < iy || ix1 < ox1 || iy1 < oy1)
 }
 
 /// `base`, or `base 2`, `base 3`… while `taken`, kept to `max` characters.
@@ -703,6 +738,85 @@ pub fn series_extent(e: &rustgis_geom::Extent, margin: f64) -> rustgis_geom::Ext
     e.padded(margin, if point { 0.01 } else { 0.0 })
 }
 
+/// What a map series' frame shows of page `row` of its index `layer`, in the map coordinates of
+/// `flat`, for [`fit_scale_plane_exact`] (#4496): the box round the feature as the map draws it
+/// ([`crate::projection::Flat::held`]), with `margin` of its width and height on each side, so a
+/// margin of 0 fits the feature edge to edge. Of a feature partly past what the map's projection
+/// shows (beyond an orthographic map's horizon), the part it shows; of one with places that
+/// can't be given in longitude/latitude, the box round the places that can, drawn on the map. A
+/// lone point, which has no size to take a margin of, gets 0.01° round it ([`series_extent`]).
+/// Empty for a feature without geometry, or one none of whose places the map shows, so the frame
+/// stays.
+///
+/// A page step runs on the UI thread (`layout.seriesPage`), so what converts places here is
+/// bounded. It reads the feature's places in the layer's own system without converting them, to
+/// take their box and count them, as drawing the page reads them. On a map in another system it
+/// converts them only up to [`SERIES_DRAWN_MAX_VERTICES`]. A larger feature is fitted by the box
+/// round it in its own system, converted as a box to longitude/latitude and drawn on the map: more
+/// room round it than its places need, the more so for a diagonal or curved feature, said by
+/// [`SeriesPlane::boxed`] so the caller can report it.
+pub fn series_plane(layer: &Layer, flat: &crate::projection::Flat, row: usize, margin: f64) -> SeriesPlane {
+    let exact = |extent| SeriesPlane { extent, boxed: false };
+    let Some(g) = layer.dataset.features.geometry(row) else { return exact(rustgis_geom::Extent::EMPTY) };
+    // The box round it in the layer's own system: no place converted.
+    let own = g.extent();
+    if own.is_empty() {
+        return exact(rustgis_geom::Extent::EMPTY);
+    }
+    let finite = |e: &rustgis_geom::Extent| !e.is_empty() && [e.min_x, e.min_y, e.max_x, e.max_y].iter().all(|v| v.is_finite());
+    let held = flat.held(layer.dataset.coord_crs()).ok();
+    // On a map in the layer's own system the feature is drawn as it is: its box.
+    if held.as_ref().is_some_and(|h| h.is_identity()) && finite(&own) {
+        return exact(if own.width() <= 0.0 && own.height() <= 0.0 {
+            flat.extent(&series_extent(&layer.dataset.extent_to_lonlat(&own), margin))
+        } else {
+            own.padded(margin, 0.0)
+        });
+    }
+    let few = g.coord_count() <= SERIES_DRAWN_MAX_VERTICES;
+    // Its places in longitude/latitude, converted one by one while there are few; past that, the
+    // box round them in its own system converted as a box.
+    let lonlat = || {
+        if few { layer.dataset.lonlat_extent_of(std::iter::once(g)) } else { layer.dataset.extent_to_lonlat(&own) }
+    };
+    // A lone place (all of a feature's places at one point) converts exactly as a box, where the
+    // map shows the place itself: its pad alone, past the map's edge, isn't it.
+    if own.width() <= 0.0 && own.height() <= 0.0 {
+        let at = lonlat();
+        let shown = !at.is_empty() && flat.forward_checked(Coord::new(at.min_x, at.min_y)).is_some();
+        return exact(if shown { flat.extent(&series_extent(&at, margin)) } else { rustgis_geom::Extent::EMPTY });
+    }
+    // As the map draws it, every place converted: the places it shows. None shown is nothing to
+    // fit (the frame stays, said by the caller), not the box round places it doesn't show.
+    if let Some(held) = held.filter(|_| few) {
+        let (drawn, lost) = held.geometry(g);
+        if !lost {
+            let e = drawn.extent();
+            return exact(if finite(&e) { e.padded(margin, 0.0) } else { rustgis_geom::Extent::EMPTY });
+        }
+    }
+    // Past the bound, a place that couldn't be converted, or a system the map can't hold: the box
+    // round its places, converted as a box.
+    let extent = flat.extent(&lonlat()).padded(margin, 0.0);
+    // Fitted by a box, not by the places drawn: said by the caller (`approximated.series-fit`).
+    SeriesPlane { boxed: !extent.is_empty(), extent }
+}
+
+/// What [`series_plane`] gives: the extent a series frame fits, and whether the feature was fitted
+/// by the box round it, converted as a box (`approximated.series-fit`): past
+/// [`SERIES_DRAWN_MAX_VERTICES`], or with a place the map couldn't convert.
+#[derive(Clone, Copy, Debug)]
+pub struct SeriesPlane {
+    /// In the map's coordinates, with the margin; empty when the map can't place the feature.
+    pub extent: rustgis_geom::Extent,
+    /// Fitted by the converted box round the feature, not by its places as the map draws them.
+    pub boxed: bool,
+}
+
+/// The most places of a page's feature [`series_plane`] converts onto a map in another system to
+/// fit it as drawn, on the UI thread. Past it, the box round the feature, converted as a box.
+pub const SERIES_DRAWN_MAX_VERTICES: usize = 20_000;
+
 /// The index layer currently cannot resolve map series rows.
 #[derive(Clone, Debug)]
 pub struct IncompleteSeriesIndex<'a> {
@@ -779,7 +893,9 @@ pub struct Layout {
     pub guides: Guides,
     /// Numbers its surrounds print (graticule, scale bar and colorbar labels, `{scale}`) take a
     /// decimal comma and a point between thousands (`0,05`, `1:6.300.000`), as maps in Portuguese,
-    /// Spanish, French or German do; off, the other way round.
+    /// Spanish, French or German do; off, the other way round. A legend's Graduated Colors,
+    /// Proportional Symbols and size-by numbers, written without thousands separators, take the
+    /// decimal comma only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decimal_comma: bool,
     /// Its texts' `{date}` reads day first, `04/12/2026`, as Portuguese and Spanish sheets write it
@@ -1042,9 +1158,21 @@ impl Layout {
         self.elements.iter().find(|e| matches!(e.kind, ElementKind::MapFrame { .. })).map(|e| e.id)
     }
 
-    /// The topmost element at a page point (mm).
+    /// The topmost element at a page point (mm). An unrotated, unfilled rectangle that encloses
+    /// what lies beneath it (such as a page frame or neatline) lets clicks through to that
+    /// enclosed element while remaining selectable along its own border (#5858).
     pub fn hit(&self, x: f64, y: f64) -> Option<u32> {
-        self.elements.iter().rev().find(|e| e.visible && e.contains(x, y)).map(|e| e.id)
+        let mut best: Option<&Element> = None;
+        for e in &self.elements {
+            if !e.visible || !e.contains(x, y) {
+                continue;
+            }
+            if is_hollow_border(e) && best.is_some_and(|under| encloses(e, under)) {
+                continue;
+            }
+            best = Some(e);
+        }
+        best.map(|e| e.id)
     }
 
     /// Where element `id` is drawn among the others, and how many there are: 0 is drawn first,
@@ -1377,6 +1505,8 @@ impl Layout {
             let mut cut = e.name.chars().nth(200).is_some();
             e.name = e.name.chars().take(200).collect();
             e.rotation = if e.kind.turns() { normalize_rotation(e.rotation) } else { 0.0 };
+            // As it is drawn: a range with nothing to draw a row between is drawn as bars (#5314).
+            let range = e.kind.chart_form() == Some(ChartForm::Range);
             match &mut e.kind {
                 ElementKind::MapFrame {
                     center,
@@ -1567,9 +1697,19 @@ impl Layout {
                 }
                 // A maximum the chart can't draw to (only a hand-edited file has one) gives it its
                 // bars' own scale back, counted with the values out of range (#2487 part 4); a bar
-                // outline's width past 5 points is held to them, and one below 0 let go (part 4b).
-                ElementKind::Chart { max, bar_outline, .. } => {
-                    *max = chart_max(*max);
+                // outline's width past 5 points is held to them, and one below 0 let go (part 4b). A
+                // range's scale (#5314) ends at any number, kept too for bars with a second field,
+                // which may be a range again; the names of its ends are cut at the most characters a
+                // command gives them.
+                ElementKind::Chart { max, bar_outline, field2, end_names, .. } => {
+                    if !range && field2.is_none() {
+                        *max = chart_max(*max);
+                    }
+                    for name in end_names.iter_mut().flatten() {
+                        let end = name.char_indices().nth(MAX_END_NAME_CHARS).map_or(name.len(), |(i, _)| i);
+                        cut |= end < name.len();
+                        name.truncate(end);
+                    }
                     *bar_outline = chart_outline(*bar_outline);
                 }
                 ElementKind::ScaleBar { divisions, subdivisions, division, unit_text, bar_height, text, text_size, .. } => {
@@ -1588,12 +1728,16 @@ impl Layout {
                 ElementKind::Rectangle { width, .. } | ElementKind::Ellipse { width, .. } => {
                     *width = finite_or(*width, 1.0).clamp(0.0, 50.0)
                 }
-                ElementKind::Line { width, .. } => *width = finite_or(*width, 1.0).clamp(0.1, 50.0),
+                ElementKind::Line { width, points, .. } => {
+                    *width = finite_or(*width, 1.0).clamp(0.1, 50.0);
+                    cut |= clamp_line_points(points);
+                }
                 ElementKind::Swatch { symbol, .. } => symbol.clamp_sizes(),
                 // A picture's file `picture_source_kept` doesn't keep (only a hand-edited one) is
                 // dropped.
                 ElementKind::Picture { source, .. } if source.as_deref().is_some_and(|s| !picture_source_kept(s)) => *source = None,
                 ElementKind::Profile(p) => cut |= p.clamp(),
+                ElementKind::Bivariate(key) => cut |= key.clamp(),
                 _ => {}
             }
             // A map frame draws its map and its paper itself: a background on one (a hand-edited
@@ -1713,8 +1857,8 @@ pub struct LayoutRepairs {
     /// Elements kept with a value brought into range, a new id, a reference cleared, or a unit
     /// label's line breaks replaced.
     pub elements_adjusted: usize,
-    /// Elements with a name, text, polygon points, section lines, extent indicators, legend
-    /// exclusions, scale bar unit labels or legend labels cut to their limits, or map frame grids
+    /// Elements with a name, text, polygon or curve points, section lines, extent indicators,
+    /// legend exclusions, scale bar unit labels or legend labels cut to their limits, or map frame grids
     /// past the fourth left undrawn (the same element may count as adjusted too).
     pub elements_cut: usize,
     /// Elements removed: beyond the 500 a layout holds, or tied to a map frame it doesn't have.

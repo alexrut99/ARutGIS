@@ -822,6 +822,9 @@ their credits are shown in the corner of the map and drawn on exports. A layer's
 (`attribution`) stands in place of its tiles' (a TileJSON's or an archive's), which show when it
 names none; a MapLibre style keeps its sources' credits beside it.
 
+**Tone** in a tile layer's menu greys, lightens or changes the contrast of that layer alone
+(`layer.tone`, see [Layer effects](cartography.md#layer-effects)).
+
 Use Explore to click features in vector PMTiles, MBTiles or MVT layers added as data and see
 their source-layer names and attributes in a pop-up. This works with **Topmost Layer** or
 **Visible Layers** pop-up mode, not with catalog basemaps or MapLibre styles; with **Selected in
@@ -972,6 +975,14 @@ borders, which are built in, or the borders as one of 31 countries sees them: Na
 Argentina to Vietnam. Choose one in **Settings › Language › Worldview**, set `RUSTGIS_WORLDVIEW`
 to its code (such as `chn`, `ind` or `usa`), or pass `--worldview` to `rustgis-cli`.
 
+With the built-in borders, the sample's *Disputed areas* layer hatches the largest areas that
+Natural Earth lists as administered by one country and claimed by another: parts of a country, never
+a whole one, of at least 20,000 km² counting touching areas together. These are Kashmir (three
+features: Jammu and Kashmir, Gilgit-Baltistan and Azad Kashmir, and Aksai Chin and Shaksam Valley),
+Western Sahara west of the berm, Essequibo, Arunachal Pradesh and Crimea. The hatching takes no
+side and moves no border. Its stripes are the layer's shapes, so measure an area from another source. The
+other points of view and the detailed borders don't have the layer.
+
 A point of view isn't part of the app: it is downloaded from
 [source.coop](https://source.coop/opengeos/data/rustgis/worldviews) when you choose it, and the
 desktop app and the command line keep it in the cache folder, so it is downloaded once; the web
@@ -989,7 +1000,8 @@ download arrives, and says so if it fails. Until
 you choose one, RustGIS shows China's view when the system's time zone is mainland China's
 (such as `Asia/Shanghai`) or its first locale is `zh-CN`, downloading it the same way, and the
 default borders everywhere else. Your choice is kept for the next start. An untouched sample
-project switches its countries when the new borders arrive; others keep the layer they have.
+project switches its countries when the new borders arrive, and drops or regains *Disputed areas*
+to match; others keep the layers they have.
 
 ## Projections
 
@@ -1335,3 +1347,11 @@ in the status bar tries the GPU again, as does the next start (the setting stays
 that follow from running out in the same moment aren't said on their own. Any other error the
 graphics card reports is said once, as the map (or, with the map on the CPU, the window) may
 then be drawn wrongly; so is running out of memory with the map already on the CPU.
+
+A tilted map's 3D layers use the graphics card in the desktop and phone apps whether GPU
+Rendering is on or off, so that a tilted city of extruded buildings moves smoothly. To keep
+them off the graphics card, turn GPU Rendering on and then off again: off by your choice, it
+keeps them on the CPU, and that is remembered too. Running out of memory while sending them to
+the card also leaves them on the CPU, with a notice, until GPU Rendering is next turned on (if it
+is already on, turn it off and on again); on the phone, which has no such switch, until the app
+is restarted.

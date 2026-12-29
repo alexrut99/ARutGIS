@@ -4,14 +4,14 @@
 //! A feature layer's symbology is its renderer, labels, transparency, blend, drop shadow and glow,
 //! its stacked strokes and fills (No Fill as the layer has it), symbol levels, marker rotation,
 //! chart, symbol-by expressions, size field and reference scale; a raster's is its style, its
-//! transparency and blend. Everything else stays on the layer it is pasted on: name, visibility,
+//! transparency, blend and tone. Everything else stays on the layer it is pasted on: name, visibility,
 //! scale range, definition query, display filters, mask, time, aggregation, extrusion and data.
 //! The clipboard holds the symbology only (never rows or pixels) and is the session's, as the
 //! layer clipboard is: it isn't saved with the project.
 
 use rustgis_data::raster::ColorHint;
 use rustgis_data::{FieldType, GeometryType};
-use rustgis_map::effects::{Blend, DropShadow, OuterGlow};
+use rustgis_map::effects::{Blend, DropShadow, OuterGlow, Tone};
 use rustgis_map::fills::FillLayer;
 use rustgis_map::symbol_by::{SizeBy, SymbolBy};
 use rustgis_map::symbology::{Labeling, LineStroke, MarkerRotation};
@@ -76,6 +76,7 @@ struct RasterLook {
     style: RasterStyle,
     transparency: f32,
     blend: Blend,
+    tone: Option<Tone>,
 }
 
 impl Look {
@@ -83,7 +84,12 @@ impl Look {
         let label_expressions = label_reads(l);
         let fields = named_fields(l, &label_expressions);
         match &l.raster {
-            Some(r) => Look::Raster(Box::new(RasterLook { style: r.style.clone(), transparency: l.transparency, blend: l.blend })),
+            Some(r) => Look::Raster(Box::new(RasterLook {
+                style: r.style.clone(),
+                transparency: l.transparency,
+                blend: l.blend,
+                tone: l.tone.clone(),
+            })),
             None => Look::Features(Box::new(FeatureLook {
                 geometry: l.geometry_type(),
                 fields,
@@ -179,6 +185,7 @@ pub fn commands() -> Vec<C> {
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_copied)
+            .scoped_read(crate::ScopedRead::AmbiguousAreas)
             .read_ahead("Paste Symbology", true, |s, p, _| Ok(super::design::areas_ahead(s, "layer.pasteSymbology", p).into()))
             .params(
             r#"{"layer"?: name|id | [name|id, …] (default: the layer selection; feature layers of the copied layer's geometry, or rasters if a raster was copied: a layer that can't draw it, as one without a field it classes by or with too few bands, is left as it is and named)}"#,
@@ -271,7 +278,9 @@ fn refusal(l: &Layer, clip: &SymbologyClip) -> Option<String> {
             let Some(rl) = &l.raster else {
                 return Some(format!("{name} is a feature layer; the symbology copied from {source} is for rasters"));
             };
-            let Some(data) = &rl.data else { return Some(format!("{name}'s pixels aren't read yet")) };
+            let Some(data) = rl.preview_ok("checking renderer compatibility with held bands") else {
+                return Some(format!("{name}'s pixels aren't read yet"));
+            };
             let n = data.band_count();
             if let Some(top) = look.style.renderer.bands().into_iter().max().filter(|b| *b >= n) {
                 return Some(format!("{name} has {n} band(s); the symbology copied from {source} draws band {}", top.saturating_add(1)));
@@ -331,6 +340,9 @@ fn paste(s: &mut Session, p: &Value) -> CmdResult {
         Look::Raster(look) => units_of(&look.style),
         Look::Features(_) => Vec::new(),
     };
+    // A tone's mask (#5200) goes where the map has its polygon layer.
+    let mut tone = if let Look::Raster(look) = &clip.look { look.tone.clone() } else { None };
+    super::effects::unmask_tone(s, "Paste Symbology", &mut tone);
     for id in &pasting {
         let Some(l) = s.map_mut().layer_mut(*id) else { continue };
         names.push(l.name.clone());
@@ -358,6 +370,7 @@ fn paste(s: &mut Session, p: &Value) -> CmdResult {
                 }
                 l.transparency = look.transparency;
                 l.blend = look.blend;
+                l.tone.clone_from(&tone);
             }
         }
     }

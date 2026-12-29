@@ -79,10 +79,19 @@ pub struct LockedPlace {
     pub lines: u8,
 }
 
+use rustgis_data::crs_block::CrsBlock;
 use rustgis_data::raster::Crs;
 use rustgis_data::{Dataset, Geometry, GeometryType};
 use rustgis_geom::{Coord, Extent};
 use serde::{Deserialize, Serialize};
+
+/// What a layer read in place says when its labels, symbols or display filters read `@row_number`
+/// and the `features` drawn can't be placed in the whole layer.
+fn unnumbered(features: usize) -> String {
+    format!(
+        "{features} feature(s) in this view have no @row_number, as their positions in the whole layer aren't known: labels and symbols using it leave it empty, and a display filter or label class using it may leave them out. Use Load All Features"
+    )
+}
 
 const RENUMBERED_SELECTION_CLEARED: &str = "the selection was cleared: the layer's source has no key, so its features are numbered as read, and the new definition query numbers them anew";
 
@@ -177,6 +186,13 @@ pub struct ExtentPieces {
     req: rustgis_data::source::Request,
 }
 
+/// A streamed layer to read whole a piece at a time ([`Layer::whole_pieces`]): its opened source.
+#[derive(Clone)]
+pub struct WholePieces {
+    copy: source::SourceLayer,
+    src: std::sync::Arc<dyn rustgis_data::source::FeatureSource>,
+}
+
 /// What a whole read of a layer's source ([`Layer::load_all_counted`]) couldn't read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Unreadable {
@@ -198,6 +214,9 @@ pub struct Unreadable {
 
 /// How many rows [`Layer::drawn_rows_on`] looks at between its looks at Cancel.
 pub const GROUND_CHECK_ROWS: usize = 4096;
+
+/// How many rows [`Layer::drawn_rows_checked`] looks at between its looks at Cancel.
+pub const DRAWN_CHECK_ROWS: usize = rustgis_data::query::CHECK_ROWS;
 
 /// What a legend counts of a layer's features (#3237), added to as they are read
 /// ([`Layer::count_for_legend`]).
@@ -272,6 +291,9 @@ pub struct Layer {
     /// A soft glow drawn round the layer (#3734); vector layers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glow: Option<effects::OuterGlow>,
+    /// Its colours greyed, lightened or changed in contrast (#5200); raster layers only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<effects::Tone>,
     /// Scale-dependent feature filters.
     #[serde(default)]
     pub display_filters: Vec<effects::DisplayFilter>,
@@ -369,7 +391,7 @@ pub struct Layer {
     /// The GeoPackage table this layer's edits save to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpkg: Option<source::GpkgEdit>,
-    /// Set for a layer read whole from a Shapefile or GeoJSON file (its `dataset.source`): the
+    /// Set for a layer read whole from a Shapefile, GeoJSON file or GeoParquet (its `dataset.source`): the
     /// file and the layer as they were when last in step, to tell edits the file lacks and
     /// changes made to the file since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -614,6 +636,7 @@ impl Layer {
             raster_mask: _,
             shadow: _,
             glow: _,
+            tone: _,
             display_filters: _,
             aggregation: _,
             extrusion: _,
@@ -693,10 +716,11 @@ impl Layer {
         self.replacement_rev = next_layer_instance();
     }
 
-    /// Starts a distinct live instance after copying a layer or its owning map.
-    /// Undo and render snapshots must retain the original identity instead.
+    /// Starts a distinct live instance after copying a layer or its owning map, with a merge of
+    /// its own ([`Layer::merged_shapes`]). Undo and render snapshots must retain both instead.
     pub fn renew_instance_id(&mut self) {
         self.instance_id = next_layer_instance();
+        self.merged_shapes = Default::default();
     }
 
     /// Baseline rows for a layer loaded for source editing.
@@ -801,6 +825,7 @@ impl Layer {
             self.dataset.crs = info.coordinate_system();
             // The new source's Z and M, which reading it drops (see `Dataset::zm_dropped`).
             self.dataset.zm_dropped = info.zm_dropped;
+            self.dataset.crs_block = CrsBlock::read_again(self.dataset.crs_block.as_ref(), info.crs_block.clone());
         }
         self.dataset.source = src.linked_file().map(String::from);
         self.source = Some(src);
@@ -815,11 +840,16 @@ impl Layer {
         Self::removed_fields_note(&self.dataset.fields, fresh)
     }
 
-    /// Gives `fresh` fields, read anew, the aliases the layer's own fields of those names have.
-    pub fn keep_aliases(&self, fresh: &mut [rustgis_data::Field]) {
+    /// Gives `fresh` fields, read anew, what the project holds of the layer's own fields of those
+    /// names: their aliases and, for a date-time field, their time zones.
+    pub fn keep_field_settings(&self, fresh: &mut [rustgis_data::Field]) {
         for field in fresh {
-            if let Some(alias) = self.dataset.fields.iter().find(|saved| saved.name == field.name).and_then(|saved| saved.alias.clone()) {
-                field.alias = Some(alias);
+            let Some(saved) = self.dataset.fields.iter().find(|saved| saved.name == field.name) else { continue };
+            if let Some(alias) = &saved.alias {
+                field.alias = Some(alias.clone());
+            }
+            if field.ty == saved.ty {
+                field.zone = saved.zone;
             }
         }
     }
@@ -856,6 +886,7 @@ impl Layer {
         let moved: usize = std::iter::once(&self.labels.default).chain(&self.labels.classes).map(|class| class.moved.len()).sum();
         self.labels.default.moved.clear();
         self.labels.classes.iter_mut().for_each(|class| class.moved.clear());
+        source.saved_count_checked = true;
         let reopened = source.reopen(&self.dataset.fields);
         if moved > 0 {
             source.saw_read_notes(&[format!("{moved} saved label move(s) reset: replacement data may reuse feature ids").into()]);
@@ -865,6 +896,7 @@ impl Layer {
             self.install(Vec::new());
             return Err(error);
         }
+        let fresh_count = source.info().and_then(|i| i.count);
         if let Some(info) = source.info() {
             let removed = Self::removed_fields_note(&self.dataset.fields, &info.fields);
             let fields = Self::replacement_fields(&self.dataset.fields, &info.fields);
@@ -872,6 +904,7 @@ impl Layer {
             self.dataset.geometry_type = info.geometry_type;
             self.dataset.crs = info.coordinate_system();
             self.dataset.zm_dropped = info.zm_dropped;
+            self.dataset.crs_block = CrsBlock::read_again(self.dataset.crs_block.as_ref(), info.crs_block.clone());
             if let Some(removed) = removed {
                 source.saw_read_notes(&[removed.into()]);
             }
@@ -881,6 +914,9 @@ impl Layer {
                 let turned = self.labels.priorities_now_text_note(&was, &self.dataset);
                 self.labels.unread_notes(&self.dataset).chain(turned).for_each(|note| source.saw_read_notes(&[note]));
             }
+        }
+        if let Some(count) = fresh_count {
+            source.saved_count = Some(count);
         }
         self.touch_replacement();
         self.install(Vec::new());
@@ -927,6 +963,7 @@ impl Layer {
             raster_mask: None,
             shadow: None,
             glow: None,
+            tone: None,
             display_filters: Vec::new(),
             aggregation: None,
             extrusion: None,
@@ -1009,7 +1046,7 @@ impl Layer {
 
     /// The credit the layer's file gives: a raster's Copyright tag.
     pub fn file_credit(&self) -> Option<&str> {
-        let data = self.raster.as_ref().and_then(|r| r.data.as_ref())?;
+        let data = self.raster.as_ref().and_then(|r| r.preview_ok("reading the file's copyright metadata"))?;
         data.copyright.as_deref().map(str::trim).filter(|c| !c.is_empty())
     }
 
@@ -1057,17 +1094,22 @@ impl Layer {
         }
     }
 
-    /// Opens a saved project's source. A linked GeoJSON has already scanned its properties
-    /// by the time it opens, so adopt compatible additions before any window or export reads.
-    /// A refusal also closes the direct chunk paths until the schema is reconciled.
-    pub fn open_saved_source(&mut self) -> Result<Option<rustgis_data::loss::Note>, String> {
+    /// Opens a saved project's source. When `defer_point_clouds` is `true`, native local point
+    /// clouds (LAS, LAZ and `.vpc`) reopen off the UI frame even without a saved CRS override;
+    /// headless sessions pass `false` so no-CRS clouds open directly. A linked GeoJSON has already
+    /// scanned its properties by the time it opens, so adopt compatible additions before any window
+    /// or export reads. A refusal also closes the direct chunk paths until the schema is reconciled.
+    pub fn open_saved_source(&mut self, defer_point_clouds: bool) -> Result<Option<rustgis_data::loss::Note>, String> {
         let Some(source) = &mut self.source else { return Ok(None) };
-        source.open_saved(&self.dataset.fields)?;
+        source.open_saved_for_layer(&self.dataset.fields, defer_point_clouds)?;
         let Some(info) = self.source.as_ref().and_then(source::SourceLayer::info).filter(|info| info.format == "GeoJSON") else {
             return Ok(None);
         };
         match self.fields_from_source(&info.fields, info.format) {
             Ok(fields) => {
+                if let Some(source) = &mut self.source {
+                    source.record_saved_count_drop();
+                }
                 // Project repair checks any saved rows against the schema they were saved with.
                 // A normal linked project has no rows to check and can adopt the fields now.
                 if !self.dataset.features.is_empty() {
@@ -1091,14 +1133,25 @@ impl Layer {
     /// read, and starts one when the view has moved beyond what was read. With `block`, reads in
     /// place and waits (for exports). Returns whether a read is still running.
     pub fn sync_source(&mut self, view: &Extent, block: bool) -> bool {
-        self.sync_source_with(view, None, block, &rustgis_data::query::Env::default())
+        self.sync_source_with(view, None, None, None, true, block, &rustgis_data::query::Env::default())
     }
 
     /// Updates the source window, using the page when its definition query depends on it. `own`
     /// is the view in map units with the map's system: taken when the source, once open, is in
     /// that system and tests its features against a box there
-    /// (`FeatureSource::reads_own_box`).
-    fn sync_source_with(&mut self, view: &Extent, own: Option<&MapView<'_>>, block: bool, env: &rustgis_data::query::Env) -> bool {
+    /// (`FeatureSource::reads_own_box`). `scale` is the one it is drawn at, when known, `distance`
+    /// the viewing distance in metres its label classes' `closest`/`farthest` are read against,
+    /// and `labels` whether labels are drawn (not paused).
+    fn sync_source_with(
+        &mut self,
+        view: &Extent,
+        own: Option<&MapView<'_>>,
+        scale: Option<f64>,
+        distance: Option<f64>,
+        labels: bool,
+        block: bool,
+        env: &rustgis_data::query::Env,
+    ) -> bool {
         let Some(src) = &mut self.source else { return false };
         if !src.is_open() {
             // Opened once after a project loads; a failure is kept, not retried every frame.
@@ -1213,6 +1266,7 @@ impl Layer {
                 source::Polled::Idle | source::Polled::Waiting => {}
             }
         }
+        self.say_unnumbered(scale, distance, labels);
         self.source.as_ref().is_some_and(|s| s.is_pending())
     }
 
@@ -1251,6 +1305,9 @@ impl Layer {
         self.dataset.features = features.into();
         self.dataset.features.fit_values(fields);
         self.dataset.windowed = true;
+        if let Some(cache) = self.source.as_ref().and_then(|s| s.ready_cache.as_ref()) {
+            self.dataset.features.number_rows(cache.numbers);
+        }
         // Held as the source gives them, in its own system.
         if let Some(src) = &self.source {
             self.dataset.held_in = src.coord_crs();
@@ -1466,6 +1523,23 @@ impl Layer {
         self.read_source_kept(&copy, Some(keep), read).map(|r| Some(Self::counted_report(r)))
     }
 
+    /// [`Layer::load_fields_counted`] of every field the source currently has, and no geometry.
+    /// Sized from the source header rather than the saved layer so columns appended since the
+    /// layer was saved are read along with the rest.
+    pub fn load_all_fields_counted(&self) -> Result<Option<(Dataset, Unreadable)>, String> {
+        if self.source.as_ref().is_none_or(|s| s.is_open() && !s.reads_fields(&[])) {
+            return Ok(None);
+        }
+        let Some(copy) = self.open_source()?.filter(|copy| copy.reads_fields(&[])) else { return Ok(None) };
+        let Some(count) = copy.info().map(|info| info.fields.len()) else { return Ok(None) };
+        let keep: Vec<usize> = (0..count).collect();
+        if !copy.reads_fields(&keep) {
+            return Ok(None);
+        }
+        let read = || copy.read_fields(&keep).unwrap_or_else(|| Err("the layer's source can't read some fields alone".into()));
+        self.read_source_kept(&copy, None, read).map(|r| Some(Self::counted_report(r)))
+    }
+
     /// Reads a complete subset when the source can provide it and the caller can bound the
     /// request in the source's coordinates. Returns `None` when a whole read is needed.
     pub fn load_extent_counted(
@@ -1521,6 +1595,52 @@ impl Layer {
                 .map_err(rustgis_data::DataError::Format)?;
             visit(piece).map_err(|e| {
                 // Kept as it is, not taken for the reader's.
+                failed = Some(e);
+                rustgis_data::DataError::Cancelled
+            })
+        });
+        let report = match (read, failed) {
+            (Err(_), Some(e)) => return Err(e),
+            (read, _) => read.map_err(|e| e.with_context(&src.info().name))?,
+        };
+        let empty = rustgis_data::source::extent_dataset(src.as_ref(), Vec::new()).map_err(|e| e.with_context(&src.info().name))?;
+        let read = self.read_source_kept(copy, None, || Ok((empty, report)))?;
+        Ok(Self::counted_report(read).1)
+    }
+
+    /// Opens a streamed layer to read its whole source a piece at a time
+    /// ([`Layer::visit_whole_pieces`]), returning the handle and an empty schema dataset named
+    /// and typed as the layer is. Returns `None` when the layer is not streamed, is remote,
+    /// declares no geometry type, or cannot stream chunks.
+    pub fn whole_pieces(&self) -> Result<Option<(WholePieces, Dataset)>, String> {
+        let Some(copy) = self.open_source()? else { return Ok(None) };
+        let Some(src) = copy.source_handle() else { return Ok(None) };
+        if src.info().geometry_type == GeometryType::None || src.remote().is_some() || (!src.visits_chunks() && !src.visits_extent_chunks())
+        {
+            return Ok(None);
+        }
+        let empty = rustgis_data::source::extent_dataset(src.as_ref(), Vec::new()).map_err(|e| e.with_context(&src.info().name))?;
+        let (schema, _) = self.read_source_kept(&copy, None, || Ok((empty, rustgis_data::ReadReport::default())))?;
+        Ok(Some((WholePieces { copy, src }, schema)))
+    }
+
+    /// Reads `pieces` ([`Layer::whole_pieces`]) a piece at a time, each given to `visit` as
+    /// [`Layer::load_all_counted`] would have held its rows ([`rustgis_data::source::visit_whole`]),
+    /// none kept, pieces of about `bytes`. Returns what the read couldn't read, as
+    /// `load_all_counted` says it. An error of `visit`'s is returned as it is.
+    pub fn visit_whole_pieces(
+        &self,
+        pieces: &WholePieces,
+        bytes: usize,
+        visit: &mut dyn FnMut(Dataset) -> Result<(), String>,
+    ) -> Result<Unreadable, String> {
+        let WholePieces { copy, src } = pieces;
+        let mut failed = None;
+        let read = rustgis_data::source::visit_whole(src, bytes, &mut |piece| {
+            let (piece, _) = self
+                .read_source_kept(copy, None, || Ok((piece, rustgis_data::ReadReport::default())))
+                .map_err(rustgis_data::DataError::Format)?;
+            visit(piece).map_err(|e| {
                 failed = Some(e);
                 rustgis_data::DataError::Cancelled
             })
@@ -1607,7 +1727,7 @@ impl Layer {
             };
         }
         ds.source = self.dataset.source.clone();
-        ds.crs_block = self.dataset.crs_block.clone();
+        ds.crs_block = CrsBlock::read_again(self.dataset.crs_block.as_ref(), ds.crs_block.take());
         Ok((ds, report))
     }
 
@@ -1653,7 +1773,7 @@ impl Layer {
         // (A source declaring no geometry type takes its first geometry's when exported, as a
         // whole read does.)
         ds.source = self.dataset.source.clone();
-        ds.crs_block = self.dataset.crs_block.clone();
+        ds.crs_block = CrsBlock::read_again(self.dataset.crs_block.as_ref(), info.crs_block.clone());
         Ok(Some((src, ds)))
     }
 
@@ -1800,11 +1920,8 @@ impl Layer {
             self.dataset
                 .features
                 .rows()
-                .filter_map(|f| match f.geometry()? {
-                    Geometry::Polygon(p) => Some(p.iter().flatten().map(Vec::len).sum::<usize>()),
-                    Geometry::Line(p) => Some(p.iter().map(Vec::len).sum::<usize>()),
-                    _ => None,
-                })
+                .filter(|f| matches!(f.kind(), Some(rustgis_data::GeometryType::Polygon | rustgis_data::GeometryType::Polyline)))
+                .map(rustgis_data::RowRef::coord_count)
                 .fold(0usize, usize::saturating_add)
         });
         vertices <= merge::room(merge::BYTES_PER_THIN_VERTEX)
@@ -1856,6 +1973,54 @@ impl Layer {
             Some(level) => kept.thinned(level),
             // The thinned copies stay: a tilted view's bands draw some levels thinned and some not.
             None => Some(full),
+        }
+    }
+
+    /// The expressions the layer is drawn by, but for its definition query: its symbols', classes'
+    /// and heat map's, its display filters, and its labels' when they are on and `labels` are drawn. Those of filters and
+    /// label classes that don't apply at `scale` (and `distance`, the viewing distance in metres,
+    /// for a class's `closest`/`farthest`) are left out, when one is given.
+    pub fn drawing_expressions(&self, scale: Option<f64>, distance: Option<f64>, labels: bool) -> Vec<&str> {
+        let by = &self.symbol_by;
+        let mut texts = vec![self.renderer.expression()];
+        texts.push(self.aggregation.as_ref().and_then(|a| a.heat.as_ref()).and_then(|h| h.weight.as_deref()));
+        texts.extend(self.display_filters.iter().filter(|f| scale.is_none_or(|s| f.applies(s))).map(|f| Some(f.where_.as_str())));
+        texts.extend([by.size.as_deref(), by.fill.as_deref(), by.stroke.as_deref(), by.stroke_width.as_deref(), by.angle.as_deref()]);
+        let drawn = |class: &LabelClass| {
+            let at = |s: f64| class.min_scale.is_none_or(|m| s <= m) && class.max_scale.is_none_or(|m| s >= m);
+            let away = |d: f64| class.closest.is_none_or(|c| d >= c) && class.farthest.is_none_or(|f| d <= f);
+            labels && self.labels.enabled && class.visible && scale.is_none_or(at) && distance.is_none_or(away)
+        };
+        for class in self.labels.in_order().filter(|class| drawn(class)) {
+            texts.extend([
+                class.where_.as_deref(),
+                class.by.text.as_deref(),
+                class.by.size.as_deref(),
+                class.by.color.as_deref(),
+                class.by.angle.as_deref(),
+                class.priority.as_deref(),
+            ]);
+        }
+        texts.into_iter().flatten().collect()
+    }
+
+    /// Says, once for the source's opening, that the window's rows can't be numbered for the
+    /// expressions the layer is drawn by, whose `@row_number` is then null. Not for a source the
+    /// map draws a chunk at a time from its first row ([`source::SourceLayer::chunk_source`]),
+    /// which numbers them. A label class that draws nothing at `scale` and `distance` (the
+    /// viewing distance in metres its `closest`/`farthest` are read against) says nothing, as a
+    /// hidden or paused one doesn't (#5507).
+    fn say_unnumbered(&mut self, scale: Option<f64>, distance: Option<f64>, labels: bool) {
+        let count = self.dataset.features.len();
+        if self.dataset.features.row_numbers() == rustgis_data::RowNumbers::Unknown
+            && count > 0
+            && self.drawing_expressions(scale, distance, labels).into_iter().any(rustgis_data::query::reads_row_number)
+            && let Some(source) = self.source.as_mut().filter(|source| source.chunk_source().is_none())
+        {
+            source.saw_read_notes(&[rustgis_data::loss::Note::loss(
+                rustgis_data::loss::LossCode::DroppedCalculationResult,
+                unnumbered(count),
+            )]);
         }
     }
 
@@ -1997,6 +2162,13 @@ impl Layer {
         self.raster.is_some()
     }
 
+    /// The polygon layers, by name, whose shapes say where it is drawn, or where its tone (#5200)
+    /// applies.
+    pub fn mask_names(&self) -> impl Iterator<Item = &str> {
+        let tone = self.tone.as_ref().filter(|_| self.is_raster());
+        self.mask.as_deref().into_iter().chain(tone.and_then(effects::Tone::mask_layer))
+    }
+
     pub fn geometry_type(&self) -> GeometryType {
         self.dataset.geometry_type
     }
@@ -2013,6 +2185,12 @@ impl Layer {
     /// draw a point with no other near it.
     pub fn bins_points(&self) -> bool {
         self.aggregation.as_ref().is_some_and(effects::Aggregation::hides_points) && self.geometry_type() == GeometryType::Point
+    }
+
+    /// The layer's heat map, if its points are drawn as one: only a point layer's.
+    pub fn heat_map(&self) -> Option<&effects::HeatMap> {
+        let heat = self.aggregation.as_ref().and_then(|a| a.heat.as_ref());
+        heat.filter(|_| self.geometry_type() == GeometryType::Point)
     }
 
     /// The layer's clusters, if its points are drawn as clusters (#882 piece 8c): only a point
@@ -2245,8 +2423,8 @@ impl Layer {
         };
         self.projected = std::sync::Arc::new(projected);
         let drawn = self.projected_cache();
-        let extents = std::sync::Arc::new(drawn.iter().map(|g| g.map_or(Extent::EMPTY, Geometry::extent)).collect());
-        let vertices = drawn.iter().flatten().map(lod::thinnable).sum();
+        let extents = std::sync::Arc::new((0..drawn.len()).map(|row| drawn.extent(row)).collect());
+        let vertices = drawn.thinnable();
         (self.projected_extents, self.projected_vertices) = (extents, vertices);
         if !self.projected_own {
             let copy =
@@ -2472,7 +2650,7 @@ impl Layer {
                     lod::thin_budgeted(shapes, t, budget)
                 };
                 // The saving counts against every vertex the copy holds, points included.
-                let all: usize = shapes.iter().flatten().map(lod::vertices).sum();
+                let all: usize = shapes.vertices();
                 let copy = copy.filter(|c| {
                     let kept: usize = c.iter().flatten().map(lod::vertices).sum();
                     (kept as f64) <= all as f64 * (1.0 - lod::MIN_SAVING)
@@ -2722,7 +2900,8 @@ impl Layer {
     /// selected and no failed read on either side. A layer with a selection is read again, as before Undo kept rows:
     /// what it selects after Undo is left to the read. `live` is left emptied
     /// ([`Layer::empty_read_rows`]), as an Undo step holds it. Returns whether the rows were taken;
-    /// otherwise the view is read again. A different definition query, projection or datum grid
+    /// otherwise the view is read again, and a source of the same opening takes `live`'s count, which
+    /// Save Edits may have changed since. A different definition query, projection or datum grid
     /// is taken from here as when it is changed, by reading again where that needs it.
     pub fn take_read_rows(&mut self, live: &mut Layer) -> bool {
         let reads_as = match (&self.source, &live.source) {
@@ -2748,6 +2927,13 @@ impl Layer {
             || failed(self)
             || failed(live)
         {
+            // The rows aren't taken, but the file has the rows it had just before.
+            if self.replacement_rev == live.replacement_rev
+                && let (Some(restored), Some(read)) = (&mut self.source, &live.source)
+                && restored.same_opening(read)
+            {
+                restored.take_counts(read);
+            }
             return false;
         }
         std::mem::swap(&mut self.source, &mut live.source);
@@ -2830,11 +3016,42 @@ impl Layer {
         self.min_scale.is_none_or(|m| scale <= m) && self.max_scale.is_none_or(|m| scale >= m)
     }
 
+    /// Whether this layer has any row-level filter at 1:`scale`: a non-blank definition query, an
+    /// active time window, or a display filter that applies at `scale`.
+    pub fn has_drawn_filter(&self, scale: f64) -> bool {
+        self.definition_query.as_deref().is_some_and(|q| !q.trim().is_empty())
+            || self.time.as_ref().is_some_and(|t| t.window.is_some())
+            || self.display_filters.iter().any(|f| f.applies(scale))
+    }
+
+    /// Whether `self` and `other` have the same streamed-source state that [`Self::drawn_rows`]
+    /// consults: chunk-source presence, exact query pushdown, active window and row order.
+    pub fn same_drawn_source(&self, other: &Self) -> bool {
+        let state = |l: &Layer| {
+            let query = l.definition_query.as_deref().filter(|q| !q.trim().is_empty());
+            l.source.as_ref().map(|s| {
+                (
+                    s.chunk_source().is_some(),
+                    query.is_some_and(|text| s.read_exactly(&l.dataset.features, text, &l.dataset.fields)),
+                    s.window().is_some(),
+                    s.row_order.is_some(),
+                )
+            })
+        };
+        state(self) == state(other)
+    }
+
     /// Rows drawn at a scale denominator: those passing the definition query, the time slider's
     /// window and every display filter that applies at that scale (a filter that no longer reads
     /// is skipped).
     pub fn drawn_rows(&self, scale: f64) -> Vec<bool> {
         self.drawn_rows_with(scale, &rustgis_data::query::Env::default())
+    }
+
+    /// Like [`Self::drawn_rows`], stopping on Cancel ([`rustgis_data::progress::check`]) before
+    /// each pass and every [`DRAWN_CHECK_ROWS`] rows.
+    pub fn drawn_rows_checked(&self, scale: f64) -> rustgis_data::Result<Vec<bool>> {
+        self.drawn_rows_with_checked(scale, &rustgis_data::query::Env::default())
     }
 
     /// Filters drawn rows with the layout page available to both kinds of query.
@@ -2846,14 +3063,53 @@ impl Layer {
                 *r = *r && *k;
             }
         }
+        // The rows of a layer drawn a chunk at a time are numbered as it is drawn, not in this window:
+        // only a filter's conditions without the number apply, or a click would miss features that
+        // are drawn.
+        let unnumbered = self.dataset.features.row_numbers() == rustgis_data::RowNumbers::Unknown
+            && self.source.as_ref().is_some_and(|source| source.chunk_source().is_some());
         for f in self.display_filters.iter().filter(|f| f.applies(scale)) {
-            if let Ok(e) = rustgis_data::query::parse_fields(&f.where_, &self.dataset) {
+            let parsed = rustgis_data::query::parse_fields(&f.where_, &self.dataset).ok();
+            if let Some(e) = parsed.and_then(|e| if unnumbered { rustgis_data::query::without_row_number(&e) } else { Some(e) }) {
                 for (r, keep) in rows.iter_mut().enumerate() {
                     *keep = *keep && rustgis_data::query::matches(&e, &self.dataset, r, env);
                 }
             }
         }
         rows
+    }
+
+    /// Like [`Self::drawn_rows_with`], stopping on Cancel ([`rustgis_data::progress::check`])
+    /// before each pass and every [`DRAWN_CHECK_ROWS`] rows.
+    pub fn drawn_rows_with_checked(&self, scale: f64, env: &rustgis_data::query::Env) -> rustgis_data::Result<Vec<bool>> {
+        rustgis_data::progress::check()?;
+        let mut rows = self
+            .query_rows_with_checked(&self.dataset, env)?
+            .map(|k| k.to_vec())
+            .unwrap_or_else(|| vec![true; self.dataset.features.len()]);
+        if let Some(keep) = self.time.as_ref().map(|t| t.keeps_checked(&self.dataset)).transpose()?.flatten() {
+            for (r, (row, k)) in rows.iter_mut().zip(keep.iter()).enumerate() {
+                if r > 0 && r.is_multiple_of(DRAWN_CHECK_ROWS) {
+                    rustgis_data::progress::check()?;
+                }
+                *row = *row && *k;
+            }
+        }
+        let unnumbered = self.dataset.features.row_numbers() == rustgis_data::RowNumbers::Unknown
+            && self.source.as_ref().is_some_and(|source| source.chunk_source().is_some());
+        for f in self.display_filters.iter().filter(|f| f.applies(scale)) {
+            rustgis_data::progress::check()?;
+            let parsed = rustgis_data::query::parse_fields(&f.where_, &self.dataset).ok();
+            if let Some(e) = parsed.and_then(|e| if unnumbered { rustgis_data::query::without_row_number(&e) } else { Some(e) }) {
+                for (r, keep) in rows.iter_mut().enumerate() {
+                    if r > 0 && r.is_multiple_of(DRAWN_CHECK_ROWS) {
+                        rustgis_data::progress::check()?;
+                    }
+                    *keep = *keep && rustgis_data::query::matches(&e, &self.dataset, r, env);
+                }
+            }
+        }
+        Ok(rows)
     }
 
     /// The legend rows for what this layer draws at a scale denominator (#207): the classes of the
@@ -3001,9 +3257,15 @@ impl Layer {
         }
     }
 
+    /// The features drawn in each class of `count`, Unique Values' in the order of its classes and
+    /// the fallback's last; `None` when they were too many to class.
+    pub fn class_counts<'a>(&self, count: &'a LegendCount) -> Option<&'a [u64]> {
+        (!self.renderer.too_many_to_class(count.features)).then_some(count.classes.as_slice())
+    }
+
     /// The legend rows and number of drawn features ([`Layer::counted_legend`]) of `count`.
     pub fn legend_of_count(&self, count: &LegendCount, all: bool, no_data: bool) -> (Vec<symbology::LegendEntry>, u64) {
-        let classes = (!self.renderer.too_many_to_class(count.features)).then_some(count.classes.as_slice());
+        let classes = self.class_counts(count);
         let mut entries = self.with_size_legend(self.renderer.counted_entries(&self.dataset, classes, all));
         if no_data
             && (all || count.missing > 0)
@@ -3048,7 +3310,12 @@ impl Layer {
             let strokes = entries.first().map(|e| e.strokes.as_slice()).filter(|s| !s.is_empty()).unwrap_or(&self.line_strokes);
             entries.extend(s.legend(like, strokes));
         }
-        // Proportional Symbols' rows draw the layer's marks at each size, as the map does.
+        self.with_row_marks(entries)
+    }
+
+    /// Proportional Symbols' own rows with the layer's marks at each row's size, as the map draws
+    /// them; other `entries` as they are.
+    pub fn with_row_marks(&self, mut entries: Vec<symbology::LegendEntry>) -> Vec<symbology::LegendEntry> {
         if let Renderer::Proportional { base, .. } = &self.renderer
             && !self.graphics
             && !self.line_strokes.is_empty()
@@ -3077,12 +3344,35 @@ impl Layer {
 
     /// Applies the definition query in the supplied drawing context.
     pub fn query_rows_with(&self, dataset: &Dataset, env: &rustgis_data::query::Env) -> Option<std::sync::Arc<[bool]>> {
+        match self.query_rows_looking(dataset, env, || Ok::<_, std::convert::Infallible>(())) {
+            Ok(kept) => kept,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Like [`Self::query_rows_with`], stopping on Cancel ([`rustgis_data::progress::check`])
+    /// before scanning and every [`DRAWN_CHECK_ROWS`] rows.
+    pub fn query_rows_with_checked(
+        &self,
+        dataset: &Dataset,
+        env: &rustgis_data::query::Env,
+    ) -> rustgis_data::Result<Option<std::sync::Arc<[bool]>>> {
+        self.query_rows_looking(dataset, env, rustgis_data::progress::check)
+    }
+
+    fn query_rows_looking<E>(
+        &self,
+        dataset: &Dataset,
+        env: &rustgis_data::query::Env,
+        look: impl Fn() -> Result<(), E>,
+    ) -> Result<Option<std::sync::Arc<[bool]>>, E> {
+        look()?;
         let own = std::ptr::eq(dataset, &self.dataset);
         let Some(text) = self.definition_query.as_deref().filter(|q| !q.trim().is_empty()) else {
             if own {
                 self.query_mask.clear();
             }
-            return None;
+            return Ok(None);
         };
         // The view of a source that applied the whole query exactly holds only its matches: not
         // evaluated again on each row, nor compiled again on each frame (a series page's query is,
@@ -3093,40 +3383,43 @@ impl Layer {
             && source.read_exactly(&dataset.features, text, &dataset.fields)
         {
             self.query_mask.clear();
-            return None;
+            return Ok(None);
         }
-        // A different dataset passed in by a whole-layer consumer has its own dense order.
+        // Hide the window's rows while a query by row number is pending or refused: they are
+        // numbered for the layer ([`rustgis_data::RowNumbers`]) once it is read. A different
+        // dataset passed in by a whole-layer consumer has its own dense order.
         if own
             && dataset.windowed
             && let Some(source) = self.source.as_ref()
             && rustgis_data::query::reads_row_number(text)
-            && !matches!(source.window().and(source.row_order), Some(rustgis_data::source::WindowRowOrder::WholeLayer))
+            && source.window().and(source.row_order).is_none()
         {
-            let query = rustgis_data::rows::Query::compile(Some(text), dataset).ok()?;
-            // Hide unnumbered rows while the new query is pending or refused.
-            let Some(order) = source.window().and(source.row_order) else {
-                return Some(std::sync::Arc::from(vec![false; dataset.features.len()]));
-            };
-            if let rustgis_data::source::WindowRowOrder::IdsStartingAt(origin) = order {
-                let matches = dataset.features.rows().enumerate().map(|(row, feature)| {
-                    let index = feature.id().checked_sub(origin).and_then(|id| usize::try_from(id).ok());
-                    index.and_then(|index| index.checked_sub(row)).is_some_and(|offset| query.matches_at(dataset, row, env, offset))
-                });
-                return Some(matches.collect());
+            // A query that doesn't compile hides nothing, as below.
+            if rustgis_data::rows::Query::compile(Some(text), dataset).is_err() {
+                return Ok(None);
             }
+            return Ok(Some(std::sync::Arc::from(vec![false; dataset.features.len()])));
         }
-        let run = || {
-            let query = rustgis_data::rows::Query::compile(Some(text), dataset).ok()?;
+        let run = || -> Result<Option<std::sync::Arc<[bool]>>, E> {
+            let Ok(query) = rustgis_data::rows::Query::compile(Some(text), dataset) else { return Ok(None) };
             if !query.is_filtered() {
-                return None;
+                return Ok(None);
             }
-            Some((0..dataset.features.len()).map(|row| query.matches(dataset, row, env)).collect::<Vec<_>>().into())
+            let n = dataset.features.len();
+            let mut out = Vec::with_capacity(n);
+            for row in 0..n {
+                if row > 0 && row.is_multiple_of(DRAWN_CHECK_ROWS) {
+                    look()?;
+                }
+                out.push(query.matches(dataset, row, env));
+            }
+            Ok(Some(out.into()))
         };
         // Its own rows: compile and run once after each change to what the query reads, not each
         // time asked (each frame of the Layers pane, each hit test, each drawing). Another dataset
         // passed in (a whole source) is run as given, so it neither stays nor replaces what the
         // layer kept.
-        if own { self.query_mask.keeps(text, dataset, env, run) } else { run() }
+        if own { self.query_mask.try_keeps(text, dataset, env, run) } else { run() }
     }
 
     /// The rows whose shape's box, in the layer's own coordinates ([`Dataset::coord_crs`]), may
@@ -3150,8 +3443,13 @@ impl Layer {
 
     /// Its polygon rings whose area is ambiguous ([`source::AmbiguousAreas::from_features_in`]),
     /// kept until its rows, revision or system change. A ring is ambiguous only through both
-    /// poles, so a layer whose box in longitude/latitude ([`Layer::extent`], kept for a layer in
-    /// another system) doesn't reach both has none, found without reading its rings. Its own rows:
+    /// poles, or as a loop around a pole with no side to read, which spans more than 180° of
+    /// longitude, so a layer whose box in longitude/latitude ([`Layer::extent`], kept for a layer
+    /// in another system) does neither has none, found without reading its rings
+    /// ([`rustgis_geom::extent_may_hold_ambiguous_area`]). Asked here, on whatever thread asks,
+    /// only a layer whose box reaches both poles is read: one only wider than 180°, as most world
+    /// layers are, is read by the background measure ([`Layer::ambiguous_areas_measure`]), and
+    /// until that lands it counts none here, and nothing is kept (#5280). Its own rows:
     /// a streamed layer's counts come from its source. Any layer's: one of mixed shapes can hold
     /// polygons whatever kind it is declared.
     pub fn ambiguous_areas(&self) -> source::AmbiguousAreas {
@@ -3171,6 +3469,9 @@ impl Layer {
         };
         let areas = if rustgis_geom::extent_reaches_both_poles(&extent) {
             source::AmbiguousAreas::from_features_in(&self.dataset.features, crs)
+        } else if rustgis_geom::extent_may_hold_ambiguous_area(&extent) {
+            // Not kept, so the background measure is offered.
+            return source::AmbiguousAreas::default();
         } else {
             source::AmbiguousAreas::default()
         };
@@ -3179,8 +3480,9 @@ impl Layer {
     }
 
     /// Pending ambiguous-area scan for this layer if its cache is cold, its source does not
-    /// already report counts for these features, and no cached non-polar extent already rules out
-    /// polar rings (#4381). Runs in O(1) without scanning rows on the window thread: a layer whose
+    /// already report counts for these features, and no cached extent rules out an ambiguous ring:
+    /// one that neither reaches both poles nor spans more than 180° of longitude
+    /// ([`rustgis_geom::extent_may_hold_ambiguous_area`], #4381, #5280). Runs in O(1) without scanning rows on the window thread: a layer whose
     /// extent cache is cold is measured on the background worker rather than boxing its rows here.
     /// Returns `None` when [`Layer::ambiguous_areas`] can answer immediately without scanning.
     pub fn ambiguous_areas_measure(&self) -> Option<AreasMeasure> {
@@ -3203,7 +3505,7 @@ impl Layer {
             None => self.extent_cache.peek(&self.dataset, rev).or_else(|| self.dataset.kept_lonlat_extent()),
         };
         if let Some(extent) = cached_extent
-            && !rustgis_geom::extent_reaches_both_poles(&extent)
+            && !rustgis_geom::extent_may_hold_ambiguous_area(&extent)
         {
             return None;
         }
@@ -3315,7 +3617,7 @@ impl Layer {
     pub fn extent_on(&self, flat: &projection::Flat, of: ExtentOf) -> Extent {
         if self.in_map_units(flat) {
             let boxed = |rows: &mut dyn Iterator<Item = usize>| {
-                rows.filter_map(|r| self.dataset.features.geometry(r)).fold(Extent::EMPTY, |e, g| e.union(&g.extent()))
+                rows.filter_map(|r| self.dataset.features.row(r)).fold(Extent::EMPTY, |e, f| e.union(&f.extent()))
             };
             return match of {
                 ExtentOf::All => self.dataset.extent(),
@@ -3727,6 +4029,10 @@ pub struct Map {
     /// Process-local identity, kept by undo snapshots but never stored in a project.
     #[serde(skip, default = "next_layer_instance")]
     instance_id: u64,
+    /// The live identity of each group and service group added, by id: Undo gives a removed one's
+    /// id to the next one made. Kept and stored as `instance_id` is.
+    #[serde(skip)]
+    group_instances: std::collections::BTreeMap<u32, u64>,
     /// This copy draws what its layers hold: the map it was copied from reads for it
     /// ([`Map::leave_reads`]).
     #[serde(skip)]
@@ -3835,6 +4141,7 @@ impl Map {
             next_layer_id: _,
             instance_id: _,
             scene: _,
+            group_instances: _,
             reads_left: _,
         } = self;
         layers.iter().any(|l| l.any_saved_crs(pred))
@@ -3886,16 +4193,30 @@ impl Map {
             body: earth(),
             next_layer_id: 1,
             instance_id: next_layer_instance(),
+            group_instances: Default::default(),
             reads_left: false,
         }
     }
 
-    /// A copy to draw elsewhere (an export on a thread of its own): its layers keep this map's
-    /// identities, and its streamed layers read for themselves (see [`source::SourceLayer::detach_read`]).
+    /// A copy to draw elsewhere (exports, label placement, reports and other outputs on their own
+    /// copy): its layers keep this map's identities, and [`Map::detach_output`] leaves reads under
+    /// way to this map, forgets read notes already said, and
+    /// reads its sources anew when it is first synced for an output (`block`).
     pub fn detached(&self) -> Map {
         let mut copy = self.clone();
-        copy.detach_reads();
+        copy.detach_output();
         copy
+    }
+
+    /// [`Map::detach_reads`] for a copy an output is drawn on: its layers say again what their reads
+    /// lose, whatever the map's own have said, as each output reports its own losses. A window an
+    /// earlier output left on the map isn't drawn from: its losses were that output's.
+    pub fn detach_output(&mut self) {
+        self.detach_reads();
+        for source in self.layers.iter_mut().filter_map(|l| l.source.as_mut()) {
+            source.forget_read_notes();
+            source.full_read = false;
+        }
     }
 
     /// [`Map::detached`] for a map that is already a copy: its streamed layers leave a read under
@@ -3926,6 +4247,11 @@ impl Map {
     /// Starts a distinct live map after copying one. Undo snapshots keep the original identity.
     pub fn renew_instance_id(&mut self) {
         self.instance_id = next_layer_instance();
+    }
+
+    /// The live identity of each group and service group added to this map, by id.
+    pub fn group_instances(&self) -> &std::collections::BTreeMap<u32, u64> {
+        &self.group_instances
     }
 
     /// Every address the map keeps to read its data again (service groups and their layers'
@@ -4002,6 +4328,7 @@ impl Map {
     pub fn add_service_group(&mut self, mut group: ServiceGroup) -> u32 {
         group.id = self.next_id();
         let id = group.id;
+        self.group_instances.insert(id, next_layer_instance());
         self.service_groups.push(group);
         id
     }
@@ -4014,6 +4341,7 @@ impl Map {
         let snap = has_children.then(|| self.snapshot_group_outlines());
         group.id = self.next_id();
         let id = group.id;
+        self.group_instances.insert(id, next_layer_instance());
         if group.parent.is_some_and(|p| self.group(p).is_none() || self.group_depth(p) >= MAX_GROUP_DEPTH) {
             group.parent = None;
         }
@@ -4769,7 +5097,7 @@ impl Map {
 
     /// Whether `group` can go in `parent` (`None`: the top level): not in itself or one of its
     /// subgroups, and no deeper than [`MAX_GROUP_DEPTH`] levels.
-    fn can_nest(&self, group: u32, parent: Option<u32>) -> Result<(), String> {
+    pub fn can_nest(&self, group: u32, parent: Option<u32>) -> Result<(), String> {
         self.group(group).ok_or("no such group")?;
         let Some(p) = parent else { return Ok(()) };
         self.group(p).ok_or("no such group to go in")?;
@@ -5070,6 +5398,17 @@ impl Map {
         GroupTidy { parents, anchors }
     }
 
+    /// Takes `other`'s next layer id where it is higher: `other` is this map in another state
+    /// (undo, redo), so no id it handed out is handed out again.
+    pub fn keep_layer_ids(&mut self, other: &Map) {
+        self.next_layer_id = self.next_layer_id.max(other.next_layer_id);
+    }
+
+    /// Never hands out layer id `id`, or one below it, again.
+    pub fn keep_layer_id(&mut self, id: u32) {
+        self.next_layer_id = self.next_layer_id.max(id.saturating_add(1));
+    }
+
     /// The map's layers as they stand (their ids in order, and the next id), cheap to take before
     /// adding several layers that must all go in or none: see [`Map::restore_layers`].
     pub fn layer_mark(&self) -> LayerMark {
@@ -5336,6 +5675,24 @@ impl Map {
         self.groups_of(above).iter().any(|g| !inside.contains(&g.id) && below.iter().any(|b| b.id == g.id))
     }
 
+    /// The first and last index the layer at `at` can move to: its innermost group's run, or the
+    /// whole list outside a group.
+    fn layer_run(&self, at: usize) -> (usize, usize) {
+        let all = (0, self.layers.len().saturating_sub(1));
+        let Some(group) = self.layers.get(at).and_then(|l| self.group_of(l.id)) else { return all };
+        let members = self.group_layers(group.id);
+        let lo = self.layers.iter().position(|l| members.contains(&l.id)).unwrap_or(at);
+        let hi = self.layers.iter().rposition(|l| members.contains(&l.id)).unwrap_or(at);
+        (lo, hi)
+    }
+
+    /// Whether [`Map::move_layer`] can move a layer one place up, and one place down.
+    pub fn layer_moves(&self, id: u32) -> [bool; 2] {
+        let Some(at) = self.layer_index(id) else { return [false; 2] };
+        let (lo, hi) = self.layer_run(at);
+        [at > lo, at < hi]
+    }
+
     /// Moves the layer at index `from` to index `to` in the drawing order, keeping groups
     /// together: a group's layer moves only among its group's (its subgroups' included), and a
     /// layer moving into the run of a group it isn't in goes past it (above moving up, below
@@ -5344,13 +5701,9 @@ impl Map {
         let id = self.layers.get(from).map(|l| l.id).ok_or("no such layer")?;
         let to = to.min(self.layers.len().saturating_sub(1));
         let inside: Vec<u32> = self.groups_of(id).iter().map(|g| g.id).collect();
-        if let Some(g) = inside.first() {
-            let members = self.group_layers(*g);
-            let lo = self.layers.iter().position(|l| members.contains(&l.id)).unwrap_or(from);
-            let hi = self.layers.iter().rposition(|l| members.contains(&l.id)).unwrap_or(from);
-            if to < lo || to > hi {
-                return Err("the layer can't move out of its group (take it out of the group first)".into());
-            }
+        let (lo, hi) = self.layer_run(from);
+        if to < lo || to > hi {
+            return Err("the layer can't move out of its group (take it out of the group first)".into());
         }
         if to == from {
             return Err("the layer can't move further".into());
@@ -5402,30 +5755,32 @@ impl Map {
     }
 
     /// Keeps streamed layers up with a view (longitude/latitude; see [`Layer::sync_source`]) at a
-    /// scale denominator. Only layers drawn there read: visible and in their zoom range. Returns
-    /// whether a read is still running.
+    /// scale denominator. Only layers drawn there read, visible and in their zoom range, and those
+    /// that mask them. Returns whether a read is still running.
     pub fn sync_sources(&mut self, view: &Extent, scale: f64, block: bool) -> bool {
         self.sync_sources_with(view, scale, block, &rustgis_data::query::Env::default())
     }
 
     /// Syncs drawing windows with the current page for source-side definition queries.
     pub fn sync_sources_with(&mut self, view: &Extent, scale: f64, block: bool, env: &rustgis_data::query::Env) -> bool {
-        self.sync_sources_in(view, None, scale, block, env)
+        self.sync_sources_in(view, None, scale, None, block, env)
     }
 
     /// [`Map::sync_sources_with`], given the view in map units too (`own`, for an upright flat
     /// view): a layer whose source is in the map's own system ([`Map::own_system`]) reads its
     /// window in map units, which the source tests its features' own boxes against
-    /// ([`rustgis_data::source::Request::own`]), converting none.
+    /// ([`rustgis_data::source::Request::own`]), converting none. `distance` is the viewing
+    /// distance in metres the draw reads label classes' `closest`/`farthest` against, when known.
     pub fn sync_sources_in(
         &mut self,
         view: &Extent,
         own: Option<&Extent>,
         scale: f64,
+        distance: Option<f64>,
         block: bool,
         env: &rustgis_data::query::Env,
     ) -> bool {
-        self.sync_sources_reaching(view, own, scale, block, env, |_| None)
+        self.sync_sources_reaching(view, own, scale, distance, block, env, |_| None)
     }
 
     /// [`Map::sync_sources_in`] for a view whose layers draw past it (drop shadows and outer
@@ -5436,6 +5791,7 @@ impl Map {
         view: &Extent,
         own: Option<&Extent>,
         scale: f64,
+        distance: Option<f64>,
         block: bool,
         env: &rustgis_data::query::Env,
         mut reach_view: impl FnMut(&Layer) -> Option<(Extent, Option<Extent>)>,
@@ -5494,12 +5850,19 @@ impl Map {
         // The view in map units with the map's system, for each layer to take once its source is
         // open and says its own system ([`Layer::sync_source_with`]).
         let own_sys = Self::own_system_of(&flat, &self.projection);
-        for l in self.layers.iter_mut().filter(|l| l.is_streamed() && l.visible && l.in_scale_range(scale) && !held.contains(&l.id)) {
+        let labels = !self.label_display.paused;
+        // A layer that masks one drawn, or its tone, is read as if drawn: hidden, it still masks.
+        let drawn = |l: &Layer| l.visible && l.in_scale_range(scale) && !held.contains(&l.id);
+        let tiles = self.tiles.iter().filter(|t| t.draws() && t.opacity > 0.0);
+        let masks = self.masks_named(
+            self.layers.iter().filter(|l| drawn(l)).flat_map(Layer::mask_names).chain(tiles.flat_map(tiles::TileLayer::mask_names)),
+        );
+        for l in self.layers.iter_mut().filter(|l| l.is_streamed() && (drawn(l) || masks.contains(&l.id))) {
             let grown = reach_view(l);
             let l_view = grown.as_ref().map_or(view, |(v, _)| v);
             let l_own_ext = grown.as_ref().map_or(own.copied(), |(_, o)| *o);
             let l_own = l_own_ext.and_then(|o| own_sys.map(|system| MapView { flat: &flat, system, view: o }));
-            pending |= l.sync_source_with(l_view, l_own.as_ref(), block, env);
+            pending |= l.sync_source_with(l_view, l_own.as_ref(), Some(scale), distance, labels, block, env);
         }
         // A view kept for its frames fits in what its share leaves beside the rows it holds now,
         // hidden or not: a share shrunk by another streamed layer, or a larger view installed,
@@ -5853,6 +6216,11 @@ impl Map {
         self.layers.iter().position(|l| l.name.eq_ignore_ascii_case(name) && l.geometry_type() == GeometryType::Polygon)
     }
 
+    /// The ids of the layers the masks `names` ([`Layer::mask_names`]) name, hidden or not.
+    pub fn masks_named<'a>(&self, names: impl Iterator<Item = &'a str>) -> std::collections::HashSet<u32> {
+        names.filter_map(|n| self.layers.get(self.mask_polygon_layer(n)?)).map(|l| l.id).collect()
+    }
+
     /// Whether the mask `by` names ([`Map::mask_polygon_layer`]) leaves out a point in the camera's
     /// coordinates, as a frame fills it: outside its polygons, which are filled even-odd, all
     /// rings together, so where two of them overlap is outside too. Every feature counts, as for
@@ -6073,7 +6441,7 @@ pub fn within_view_distance(rows: &mut [bool], dataset: &rustgis_data::Dataset, 
         let local = rustgis_geom::lonlat_to_merc_unclamped(centre);
         for (r, keep) in rows.iter_mut().enumerate() {
             if *keep {
-                let e = dataset.features.geometry(r).map(rustgis_data::Geometry::extent).filter(|e| !e.is_empty());
+                let e = dataset.features.row(r).map(rustgis_data::RowRef::extent).filter(|e| !e.is_empty());
                 *keep = local.is_finite()
                     && e.is_some_and(|e| {
                         let near = Coord::new(local.x.clamp(e.min_x, e.max_x), local.y.clamp(e.min_y, e.max_y));
@@ -6088,7 +6456,12 @@ pub fn within_view_distance(rows: &mut [bool], dataset: &rustgis_data::Dataset, 
     let to = dataset.drawn_conversion().ok();
     for (r, keep) in rows.iter_mut().enumerate() {
         if *keep {
-            let e = dataset.features.geometry(r).and_then(|g| to.as_ref().map(|t| t.feature_extent(&g.extent()))).filter(|e| !e.is_empty());
+            let e = dataset
+                .features
+                .row(r)
+                .filter(|f| f.has_geometry())
+                .and_then(|f| to.as_ref().map(|t| t.feature_extent(&f.extent())))
+                .filter(|e| !e.is_empty());
             *keep = e.is_some_and(|e| {
                 let near = Coord::new(centre.x.clamp(e.min_x, e.max_x), centre.y.clamp(e.min_y, e.max_y));
                 rustgis_geom::haversine_m(centre, near) <= d
@@ -6392,6 +6765,7 @@ impl Map {
             body: _,
             next_layer_id: _,
             instance_id: _,
+            group_instances: _,
             reads_left: _,
         } = self;
         let mut out = Vec::new();
@@ -6484,6 +6858,7 @@ impl Layer {
             raster_mask: _,
             shadow: _,
             glow: _,
+            tone: _,
             display_filters: _,
             aggregation: _,
             extrusion: _,
@@ -7973,7 +8348,7 @@ mod tests {
         let Geometry::Line(parts) = &thinned else { panic!("a line") };
         assert_eq!((parts[0][0], *parts[0].last().unwrap()), (run[0], *run.last().unwrap()));
         // An edit: the cache is made again, still its rows.
-        l.dataset.features.set_geometry(0, Some(Geometry::Line(vec![run[..2].to_vec()])));
+        l.dataset.features.set_geometry(0, Some(Geometry::Line(vec![run[..2].to_vec()])), &mut rustgis_data::ZmDrops::default());
         l.touch_geometry();
         assert!(!l.is_cached("utm"));
         assert!(l.projected_cache().is_empty(), "the rows aren't paired with extents made before the edit");
@@ -8087,7 +8462,7 @@ mod tests {
         assert_eq!(copy.projected().len(), 1);
         assert!(copy.display_cache().is_none());
         assert_eq!(lod::vertices(copy.projected_cache().get(0).unwrap()), lod::THIN_ABOVE + 1000);
-        l.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(11.5, 48.7))));
+        l.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(11.5, 48.7))), &mut rustgis_data::ZmDrops::default());
         assert!(l.display_cache().is_none());
         assert!(!l.prepare_display(&flat, 24_000.0, false));
         l.dataset.features = original.clone();
@@ -8116,7 +8491,7 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&live.projected, &worker.projected));
         assert_eq!(live.dataset.features.value(0, 0), &rustgis_data::Value::Int(2));
 
-        live.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(12.0, 48.7))));
+        live.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(12.0, 48.7))), &mut rustgis_data::ZmDrops::default());
         assert!(!live.is_cached("mercator"));
         assert!(!live.adopt_cache(&worker));
     }
@@ -8154,7 +8529,11 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&target.projected, &other.projected));
         assert_eq!(other.projected_cache().get(0), target.projected_cache().get(0));
         // A changed geometry is drawn as it is now, from a copy of its own.
-        joined.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(3_514_768.5, 5_406_965.4))));
+        joined.dataset.features.set_geometry(
+            0,
+            Some(Geometry::Point(Coord::new(3_514_768.5, 5_406_965.4))),
+            &mut rustgis_data::ZmDrops::default(),
+        );
         joined.projected();
         assert!(!std::sync::Arc::ptr_eq(&target.projected, &joined.projected));
         assert_ne!(joined.projected_cache().get(0), target.projected_cache().get(0));
@@ -8381,6 +8760,9 @@ mod tests {
             let mut src = source::SourceLayer::from_bytes("weeks.fgb", bytes.clone(), None, Box::new(Applies(handle, applies)));
             src.limit = 50;
             assert_eq!(src.query_sample("week = 1", &ds.fields), Some((Some(400), 50, applies)), "{applies:?}");
+            // Rows RustGIS wrote are counted here too, not only by the layer (#5796).
+            src.count_written(0, 1);
+            assert_eq!(src.query_sample("week = 1", &ds.fields), Some((Some(399), 50, applies)), "{applies:?}");
         }
     }
 
@@ -8500,7 +8882,7 @@ mod tests {
                 page: Some(std::sync::Arc::new(rustgis_data::query::SeriesPage { feature_id: 1, name: number.to_string(), number })),
                 ..Default::default()
             };
-            l.sync_source_with(&view, None, true, &env);
+            l.sync_source_with(&view, None, None, None, true, true, &env);
             assert_eq!(l.dataset.features.len(), 1);
             assert_eq!(l.dataset.value(0, 0), &Value::Int(number as i64 - 1));
             assert_eq!(l.drawn_rows_with(1e6, &env), [true]);
@@ -8594,6 +8976,8 @@ mod tests {
         let view = Extent::new(19.0, -1.0, 21.0, 1.0);
         layer.sync_source(&view, true);
         assert_eq!(layer.dataset.features.len(), 1);
+        let number = rustgis_data::query::parse_fields("@row_number", &layer.dataset).unwrap();
+        assert_eq!(rustgis_data::query::value(&number, &layer.dataset, 0, &Default::default()), Value::Int(2));
 
         layer.definition_query = Some("@ROW_NUMBER = 2".into());
         layer.sync_source(&view, true);
@@ -8601,6 +8985,189 @@ mod tests {
         assert_eq!(layer.query_rows(&layer.load_all().unwrap()).as_deref(), Some(&[false, true][..]));
         assert!(layer.source.as_ref().unwrap().read_error().is_none());
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A label's and a symbol's `@row_number` is the feature's place in the whole layer, not in the
+    /// window; where the window can't tell, it is empty and the layer says so once (#1998).
+    #[test]
+    fn a_windows_row_number_expressions_count_the_whole_layer() {
+        let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+        for x in [-20.0, 0.0, 20.0] {
+            ds.push(Some(Geometry::Point(Coord::new(x, 0.0))), Vec::new());
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let handle = rustgis_data::source::open_shared("sites.fgb", bytes.clone(), None).unwrap();
+        let mut layer = Layer::new_streamed(1, source::SourceLayer::from_bytes("sites.fgb", bytes, None, handle));
+        let whole = layer.load_all().unwrap();
+        let around = |row: usize| whole.features[row].geometry.as_ref().unwrap().extent().padded(0.0, 0.1);
+        let numbers = |layer: &Layer| {
+            let e = rustgis_data::query::parse_fields("@row_number", &layer.dataset).unwrap();
+            let value = |row| rustgis_data::query::value(&e, &layer.dataset, row, &Default::default());
+            (0..layer.dataset.features.len()).map(value).collect::<Vec<_>>()
+        };
+        let said = |layer: &mut Layer| layer.source.as_mut().unwrap().take_read_notes();
+
+        // Nothing drawn by a row number: nothing said, whatever the window.
+        layer.sync_source(&around(2), true);
+        assert_eq!(numbers(&layer), [Value::Null]);
+        assert!(said(&mut layer).is_empty());
+        // Nor by a label class that is hidden.
+        layer.labels.enabled = true;
+        layer.labels.classes.push(LabelClass { visible: false, ..layer.labels.default.clone() });
+        layer.labels.classes[0].by.text = Some("@row_number".into());
+        layer.labels.classes[0].where_ = Some("@row_number = 3".into());
+        layer.sync_source(&around(2), true);
+        assert!(said(&mut layer).is_empty());
+        layer.labels.classes[0].visible = true;
+        assert!(["@row_number", "@row_number = 3"].iter().all(|text| layer.drawing_expressions(None, None, true).contains(text)));
+        layer.labels.classes.clear();
+        layer.labels.enabled = false;
+
+        // Said when the expression is given, without another read, and once.
+        layer.symbol_by.size = Some("@row_number * 2".into());
+        layer.sync_source(&around(2), true);
+        let notes = said(&mut layer);
+        assert_eq!(notes.texts().collect::<Vec<_>>(), [unnumbered(1)]);
+        assert_eq!(notes[0].loss, Some(rustgis_data::loss::LossCode::DroppedCalculationResult));
+        layer.sync_source(&around(1), true);
+        assert_eq!(numbers(&layer), [Value::Null], "the window's first row isn't the layer's");
+        assert!(said(&mut layer).is_empty());
+
+        // A display filter reading `@row_number` hides unnumbered rows and says so once, while
+        // keeping matching rows on a numbered window.
+        layer.symbol_by.size = None;
+        layer.source.as_mut().unwrap().forget_read_notes();
+        layer.display_filters =
+            vec![effects::DisplayFilter { name: "f".into(), min_scale: Some(1e5), max_scale: None, where_: "@row_number >= 1".into() }];
+        // Not at a scale the filter doesn't apply at.
+        layer.sync_source_with(&around(1), None, Some(1e6), None, true, true, &rustgis_data::query::Env::default());
+        assert!(said(&mut layer).is_empty());
+        layer.display_filters[0].min_scale = None;
+        layer.sync_source_with(&around(1), None, Some(1e6), None, true, true, &rustgis_data::query::Env::default());
+        assert_eq!(layer.drawn_rows_with(1e6, &rustgis_data::query::Env::default()), [false]);
+        let notes = said(&mut layer);
+        assert_eq!(notes.texts().collect::<Vec<_>>(), [unnumbered(1)]);
+        assert_eq!(notes[0].loss, Some(rustgis_data::loss::LossCode::DroppedCalculationResult));
+
+        // The file's first features, and all of them, are numbered.
+        layer.sync_source(&around(0), true);
+        assert_eq!(numbers(&layer), [Value::Int(1)]);
+        assert_eq!(layer.drawn_rows_with(1e6, &rustgis_data::query::Env::default()), [true]);
+        layer.sync_source(&Extent::WORLD_LONLAT, true);
+        assert_eq!(numbers(&layer), [1, 2, 3].map(Value::Int));
+        assert_eq!(layer.drawn_rows_with(1e6, &rustgis_data::query::Env::default()), [true, true, true]);
+
+        // Paused labels aren't drawn, so they lose nothing until they are.
+        layer.display_filters.clear();
+        layer.source.as_mut().unwrap().forget_read_notes();
+        layer.labels.enabled = true;
+        layer.labels.default.by.text = Some("@row_number".into());
+        layer.labels.classes = vec![layer.labels.default.clone()];
+        let mut map = Map::new("Map");
+        let id = map.add_layer(layer);
+        map.label_display.paused = true;
+        map.sync_sources(&around(2), 1e6, true);
+        assert!(said(map.layer_mut(id).unwrap()).is_empty());
+        map.label_display.paused = false;
+        map.sync_sources(&around(2), 1e6, true);
+        assert_eq!(said(map.layer_mut(id).unwrap()).texts().collect::<Vec<_>>(), [unnumbered(1)]);
+    }
+
+    /// A label class left out only by its viewing distance draws no labels, so its `@row_number`
+    /// loses nothing and says nothing (#5507): the notice waits for a `closest`/`farthest` the
+    /// distance is within, as it does for a class out of its scale range.
+    #[test]
+    fn a_label_class_out_of_its_viewing_distance_says_no_row_number() {
+        let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+        for x in [-20.0, 0.0, 20.0] {
+            ds.push(Some(Geometry::Point(Coord::new(x, 0.0))), Vec::new());
+        }
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let handle = rustgis_data::source::open_shared("sites.fgb", bytes.clone(), None).unwrap();
+        let mut layer = Layer::new_streamed(1, source::SourceLayer::from_bytes("sites.fgb", bytes, None, handle));
+        // One feature's window: its rows can't be numbered for the whole layer.
+        let whole = layer.load_all().unwrap();
+        let around = whole.features[2].geometry.as_ref().unwrap().extent().padded(0.0, 0.1);
+        let said = |layer: &mut Layer| layer.source.as_mut().unwrap().take_read_notes();
+        let env = rustgis_data::query::Env::default();
+        layer.labels.enabled = true;
+        let mut class = layer.labels.default.clone();
+        class.by.text = Some("@row_number".into());
+        layer.labels.classes = vec![class];
+
+        // Too near for `closest`, too far for `farthest`: nothing said at either distance.
+        layer.labels.classes[0].closest = Some(1e6);
+        layer.sync_source_with(&around, None, Some(1e3), Some(1e3), true, true, &env);
+        assert!(said(&mut layer).is_empty());
+        layer.labels.classes[0].closest = None;
+        layer.labels.classes[0].farthest = Some(10.0);
+        layer.sync_source_with(&around, None, Some(1e3), Some(1e3), true, true, &env);
+        assert!(said(&mut layer).is_empty());
+        // Within both, the class draws and the notice is said once.
+        layer.labels.classes[0].farthest = Some(1e6);
+        layer.sync_source_with(&around, None, Some(1e3), Some(1e3), true, true, &env);
+        assert_eq!(said(&mut layer).texts().collect::<Vec<_>>(), [unnumbered(1)]);
+        layer.sync_source_with(&around, None, Some(1e3), Some(1e3), true, true, &env);
+        assert!(said(&mut layer).is_empty());
+        // No distance known keeps the class counted, as before.
+        layer.source.as_mut().unwrap().forget_read_notes();
+        layer.labels.classes[0].closest = Some(1e12);
+        layer.sync_source_with(&around, None, Some(1e3), None, true, true, &env);
+        assert_eq!(said(&mut layer).texts().collect::<Vec<_>>(), [unnumbered(1)]);
+    }
+
+    /// An output drawn on a copy reads its layers itself, though an earlier one left the map a window
+    /// that would serve: what that read lost is this output's to say too (#1998).
+    #[test]
+    fn an_outputs_copy_reads_its_layers_again() {
+        let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+        ds.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), Vec::new());
+        let bytes = std::sync::Arc::new(rustgis_data::source::fgb::write(&ds).unwrap());
+        let handle = rustgis_data::source::open_shared("sites.fgb", bytes.clone(), None).unwrap();
+        let mut map = Map::new("Map");
+        map.layers.push(Layer::new_streamed(1, source::SourceLayer::from_bytes("sites.fgb", bytes, None, handle)));
+        let reads = |map: &mut Map| {
+            map.sync_sources(&Extent::new(-1.0, -1.0, 1.0, 1.0), 1e6, true);
+            map.layers[0].source.as_ref().unwrap().reads
+        };
+        let drawn = reads(&mut map);
+        assert_eq!(reads(&mut map), drawn, "the same output's next page keeps its window");
+        assert_eq!(reads(&mut map.detached()), drawn + 1);
+    }
+
+    /// A Shapefile is drawn a chunk at a time from its first record, which numbers its features, so
+    /// nothing is said of a window that can't (#1998).
+    #[test]
+    fn a_layer_drawn_in_chunks_says_nothing_of_its_windows_row_numbers() {
+        let path = std::env::temp_dir().join(format!("rustgis-chunk-row-numbers-{}.shp", std::process::id()));
+        let mut ds = Dataset::new("sites", GeometryType::Point, Vec::new());
+        for x in [-20.0, 0.0, 20.0] {
+            ds.push(Some(Geometry::Point(Coord::new(x, 0.0))), Vec::new());
+        }
+        rustgis_data::io::write_path(&ds, &path).unwrap();
+        let handle = rustgis_data::source::open_path(&path, None).unwrap();
+        let mut layer = Layer::new_streamed(1, source::SourceLayer::from_path(path.to_str().unwrap(), None, handle));
+        layer.symbol_by.size = Some("@row_number * 2".into());
+        layer.sync_source(&Extent::new(19.0, -1.0, 21.0, 1.0), true);
+        assert_eq!(layer.dataset.features.row_numbers(), rustgis_data::RowNumbers::Unknown);
+        assert!(layer.source.as_mut().unwrap().take_read_notes().is_empty());
+        // A click still finds what a filter by number may have drawn.
+        // But not what its other conditions leave out, false or null.
+        for (where_, kept) in [
+            ("@row_number >= 1", true),
+            ("@row_number IS NOT NULL", true),
+            ("@row_number >= 1 AND $id > 0", true),
+            ("@row_number >= 1 AND $id < 0", false),
+            ("@row_number >= 1 AND nullif($id, $id) = 1", false),
+        ] {
+            layer.display_filters =
+                vec![effects::DisplayFilter { name: "f".into(), min_scale: None, max_scale: None, where_: where_.into() }];
+            assert_eq!(layer.drawn_rows_with(1e6, &rustgis_data::query::Env::default()), [kept], "{where_}");
+        }
+        drop(layer);
+        for extension in ["shp", "shx", "dbf", "prj", "cpg"] {
+            let _ = std::fs::remove_file(path.with_extension(extension));
+        }
     }
 
     #[test]
@@ -9219,9 +9786,13 @@ mod tests {
             // Shapes moved, added and removed: their boxes are those of the new ones.
             let l = m.layer_mut(id).unwrap();
             let far = Coord::new(-40.0, -10.0);
-            l.dataset.features.set_geometry(0, Some(Geometry::Point(far)));
-            l.dataset.features.set_geometry(4, None);
-            l.dataset.features.set_geometry(8, Some(Geometry::Line(vec![vec![far, Coord::new(-39.0, -10.0)]])));
+            l.dataset.features.set_geometry(0, Some(Geometry::Point(far)), &mut rustgis_data::ZmDrops::default());
+            l.dataset.features.set_geometry(4, None, &mut rustgis_data::ZmDrops::default());
+            l.dataset.features.set_geometry(
+                8,
+                Some(Geometry::Line(vec![vec![far, Coord::new(-39.0, -10.0)]])),
+                &mut rustgis_data::ZmDrops::default(),
+            );
             l.touch_geometry();
             let at = m.flat().forward(far).unwrap();
             assert_eq!(m.hits_at(at, 1.0, 1e6, |_| true, false, 10), vec![(id, 8), (id, 0)], "{code}");
@@ -9251,9 +9822,13 @@ mod tests {
             // An edit makes the boxes anew, and the index with them.
             let l = m.layer_mut(id).unwrap();
             let far = Coord::new(-40.0, -10.0);
-            l.dataset.features.set_geometry(0, Some(Geometry::Point(far)));
-            l.dataset.features.set_geometry(4, None);
-            l.dataset.features.set_geometry(8, Some(Geometry::Line(vec![vec![far, Coord::new(-39.0, -10.0)]])));
+            l.dataset.features.set_geometry(0, Some(Geometry::Point(far)), &mut rustgis_data::ZmDrops::default());
+            l.dataset.features.set_geometry(4, None, &mut rustgis_data::ZmDrops::default());
+            l.dataset.features.set_geometry(
+                8,
+                Some(Geometry::Line(vec![vec![far, Coord::new(-39.0, -10.0)]])),
+                &mut rustgis_data::ZmDrops::default(),
+            );
             l.touch_geometry();
             let at = m.flat().forward(far).unwrap();
             assert_eq!(m.hits_at(at, 1.0, 1e6, |_| true, false, 10), vec![(id, 8), (id, 0)], "{code}");
@@ -9293,7 +9868,7 @@ mod tests {
         // Boxes made again while one is packed: that one goes, and one is packed for the new ones.
         let edit = |m: &mut Map, k: f64| {
             let l = m.layer_mut(id).unwrap();
-            l.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(-50.0 + k, -20.0))));
+            l.dataset.features.set_geometry(0, Some(Geometry::Point(Coord::new(-50.0 + k, -20.0))), &mut rustgis_data::ZmDrops::default());
             l.touch_geometry();
             l.projected_in(&flat, &key);
         };
@@ -9930,6 +10505,39 @@ mod tests {
         assert_eq!(Layer::new(0, ds).ambiguous_areas(), one);
     }
 
+    /// A loop around a pole with no side to read (#1354), a ring along 0.3° N all the way round,
+    /// is counted though its box reaches neither pole; an ordinary layer as wide, and a loop with a
+    /// side to read, have none.
+    #[test]
+    fn a_refused_loop_is_counted_though_its_box_reaches_no_pole() {
+        let parallel = |lat: f64| {
+            let ring: Vec<Coord> = (0..12).map(|i| Coord::new(-30.0 * f64::from(i), lat)).chain([Coord::new(0.0, lat)]).collect();
+            Geometry::Polygon(vec![vec![ring]])
+        };
+        let layer = |g: Geometry| {
+            let mut ds = Dataset::new("Band", GeometryType::Polygon, vec![]);
+            ds.push(Some(g), vec![]);
+            Layer::new(0, ds)
+        };
+        // Counted by the background measure, and kept: asked on the spot, nothing is read or kept.
+        let counted = |l: &Layer| {
+            assert_eq!(l.ambiguous_areas(), source::AmbiguousAreas::default());
+            let measure = l.ambiguous_areas_measure().unwrap();
+            assert!(l.keep_ambiguous_areas(&measure, measure.run().unwrap()));
+            assert!(l.ambiguous_areas_measure().is_none());
+            l.ambiguous_areas()
+        };
+        assert_eq!(counted(&layer(parallel(0.3))), source::AmbiguousAreas { rings: 1, features: 1 });
+        assert_eq!(counted(&layer(parallel(80.0))), source::AmbiguousAreas::default());
+        let wide = Geometry::Polygon(vec![vec![
+            [(-170.0, 0.0), (170.0, 0.0), (170.0, 10.0), (-170.0, 10.0), (-170.0, 0.0)].iter().map(|&(x, y)| Coord::new(x, y)).collect(),
+        ]]);
+        assert_eq!(counted(&layer(wide)), source::AmbiguousAreas::default());
+        // Only a box wider than 180° of longitude, or reaching both poles, is read for one.
+        assert!(rustgis_geom::extent_may_hold_ambiguous_area(&Extent::new(-330.0, 0.3, 0.0, 0.3)));
+        assert!(!rustgis_geom::extent_may_hold_ambiguous_area(&Extent::new(0.0, -80.0, 180.0, 80.0)));
+    }
+
     /// A remote source with complete-extent bounds stays on the existing whole-area path rather
     /// than entering piecewise Clip preparation.
     #[test]
@@ -9962,6 +10570,7 @@ mod tests {
             indexed: true,
             notes: Default::default(),
             zm_dropped: false,
+            crs_block: None,
         };
         let src: Box<dyn FeatureSource> = Box::new(RemoteExtent(info, remote::file(url)));
         let layer = Layer::new_streamed(1, source::SourceLayer::from_path(url, None, src));
@@ -10168,5 +10777,67 @@ mod tests {
         assert_eq!(m2.group(g2).unwrap().before, None);
         assert_eq!(m2.group(b2).unwrap().before, Some(t2));
         assert_eq!(m2.outline(None), vec![Outline::Group(a2), Outline::Group(g2), Outline::Group(b2), Outline::Layer(t2)]);
+    }
+
+    #[test]
+    fn drawn_rows_checked_matches_drawn_rows_and_stops_on_cancel() {
+        use rustgis_data::{DataError, Field, FieldType, Value, progress};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CancelAt(AtomicUsize);
+        impl progress::Probe for CancelAt {
+            fn cancelled(&self) -> bool {
+                self.0.fetch_sub(1, Ordering::Relaxed) <= 1
+            }
+            fn begin(&self, _: u64) {}
+            fn advance(&self, _: u64) {}
+        }
+
+        let mut ds =
+            Dataset::new("Items", GeometryType::Point, vec![Field::new("n", FieldType::Integer), Field::new("date", FieldType::Text)]);
+        for i in 0..600 {
+            let day = (i % 5) + 1;
+            ds.push(
+                Some(Geometry::Point(Coord::new(i as f64 * 0.001, 0.0))),
+                vec![Value::Int(i), Value::Text(format!("2025-01-0{day}T00:00:00Z"))],
+            );
+        }
+        let mut l = Layer::new(1, ds);
+        let scale = 10_000.0;
+        assert!(!l.has_drawn_filter(scale));
+        l.definition_query = Some("n % 7 <> 0".into());
+        let start = time::instants(&l.dataset, "date")[0].unwrap();
+        let end = time::instants(&l.dataset, "date")[3].unwrap();
+        let mut binding = time::TimeBinding::new("date");
+        binding.window = Some((start, end));
+        l.time = Some(binding);
+        l.display_filters = vec![effects::DisplayFilter {
+            name: "Even".into(),
+            min_scale: Some(scale * 2.0),
+            max_scale: Some(scale * 0.5),
+            where_: "n % 2 = 0".into(),
+        }];
+        assert!(l.has_drawn_filter(scale));
+
+        // Cancel during definition query (check 3 = row 256), during time window, and during display filter:
+        // none of them poison caches, and an uncancelled call afterwards matches `drawn_rows`.
+        let expected = l.drawn_rows(scale);
+        for check_n in [1, 3, 6, 10, 13] {
+            let fresh = {
+                let mut f = Layer::new(1, l.dataset.clone());
+                f.definition_query = l.definition_query.clone();
+                let mut b = time::TimeBinding::new("date");
+                b.window = Some((start, end));
+                f.time = Some(b);
+                f.display_filters = l.display_filters.clone();
+                f
+            };
+            {
+                let _guard = progress::install(Some(Arc::new(CancelAt(AtomicUsize::new(check_n)))));
+                assert!(matches!(fresh.drawn_rows_checked(scale), Err(DataError::Cancelled)), "check {check_n}");
+            }
+            assert_eq!(fresh.drawn_rows_checked(scale).unwrap(), expected, "after cancel at check {check_n}");
+        }
     }
 }

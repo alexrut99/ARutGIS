@@ -165,6 +165,9 @@ pub struct State {
     /// A search whose area is being made (merged and widened) on a thread of its own, with the
     /// search to send once it lands; Clear drops it.
     preparing: Option<Preparing>,
+    /// The kind of script (`stac.exportScript`'s `as`) the search being made is exported as, in
+    /// place of being sent: set while its area is made, taken when it lands.
+    exporting: Option<&'static str>,
     pub max_cloud: String,
     /// Whether the dates and the cloud limit are used in the search: off, the typed values stay
     /// in their boxes but are not sent (a collection without `eo:cloud_cover` finds nothing
@@ -211,7 +214,7 @@ pub struct State {
     /// Items' preview pictures, by address.
     thumbs: std::collections::HashMap<String, Thumb>,
     /// The footprints layer of the last search.
-    footprints: Option<u32>,
+    footprints: Option<Footprints>,
     waiting: Option<(Asked, Answer)>,
     /// The project generation (`Session::opened`) that started `waiting`, so a listing asked
     /// before `project.new`/`project.open` never lands into the new project (#2643).
@@ -268,6 +271,7 @@ impl Default for State {
             area_epoch: 0,
             loading: None,
             preparing: None,
+            exporting: None,
             max_cloud: "20".into(),
             use_dates: false,
             use_cloud: true,
@@ -1162,24 +1166,47 @@ fn landed_link(app: &mut RustGisApp, requested_url: &str, r: Result<cache::Fetch
     }
 }
 
+/// The footprints layer a search drew, by its live identity (`Layer::instance_id`): another map's
+/// layer can have the same id, and so can one added after an undo.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Footprints(u64);
+
+impl Footprints {
+    /// The layer that `stac.addFootprints` answered with.
+    pub(crate) fn drawn(app: &RustGisApp, answer: &serde_json::Value) -> Option<Self> {
+        let id = answer["layer"].as_u64().and_then(|id| u32::try_from(id).ok())?;
+        app.session.map().layer(id).map(|l| Self(l.instance_id()))
+    }
+
+    /// Its id in the map in view, while it is there.
+    fn layer(self, app: &RustGisApp) -> Option<u32> {
+        app.session.map().layers.iter().find(|l| l.instance_id() == self.0).map(|l| l.id)
+    }
+
+    /// Takes it off the map in view; does nothing when it isn't in it.
+    pub(crate) fn remove(self, app: &mut RustGisApp) -> Result<(), String> {
+        match self.layer(app) {
+            Some(id) => app.run("layer.remove", json!({"layer": id})).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Replaces the last search's footprints with this one's, and frames them.
 fn show_footprints(app: &mut RustGisApp) {
-    if let Some(old) = app.ui.stac.footprints.take()
-        && app.session.map().layer(old).is_some()
-    {
-        let _ = app.run("layer.remove", json!({"layer": old}));
+    if let Some(old) = app.ui.stac.footprints.take() {
+        let _ = old.remove(app);
     }
     let fc = rustgis_engine::render::rustgis_tiles::stac::footprints_geojson(&app.ui.stac.items);
     let added = if fc["features"].as_array().is_none_or(Vec::is_empty) {
         Ok(None)
     } else {
-        app.run("stac.addFootprints", json!({"footprints": fc, "name": "STAC footprints"}))
-            .map(|r| r["layer"].as_u64().and_then(|i| u32::try_from(i).ok()))
+        app.run("stac.addFootprints", json!({"footprints": fc, "name": "STAC footprints"})).map(|r| Footprints::drawn(app, &r))
     };
     match added {
-        Ok(Some(id)) => {
-            app.ui.stac.footprints = Some(id);
-            if let Some(e) = app.session.map().layer(id).map(|l| l.extent()) {
+        Ok(Some(drawn)) => {
+            app.ui.stac.footprints = Some(drawn);
+            if let Some(e) = drawn.layer(app).and_then(|id| app.session.map().layer(id)).map(|l| l.extent()) {
                 app.session.zoom_to(&e);
             }
         }
@@ -1589,9 +1616,22 @@ pub fn dialog(app: &mut RustGisApp, ui: &mut egui::Ui) {
         && st.listed == st.api.trim()
         && crate::connectionui::picked(&connections, st.connection.as_deref(), &st.listed).is_none();
     let mut keep = false;
+    let mut script: Option<&'static str> = None;
     ui.horizontal(|ui| {
         let area_loading = app.ui.stac.loading.is_some();
         search = ui.add_enabled(!busy && !area_loading, egui::Button::new(tl!("Find Items"))).clicked();
+        ui.add_enabled_ui(!busy && !area_loading, |ui| {
+            ui.menu_button(tl!("Export script"), |ui| {
+                for (kind, _) in SCRIPT_KINDS {
+                    if ui.button(script_label(kind)).clicked() {
+                        script = Some(*kind);
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(tl!("Save this search as a script that makes the same request without RustGIS"));
+        });
         if busy {
             ui.spinner();
         }
@@ -1619,6 +1659,9 @@ pub fn dialog(app: &mut RustGisApp, ui: &mut egui::Ui) {
             }
             Err(e) => app.ui.stac.error = Some(e),
         }
+    }
+    if let Some(kind) = script {
+        begin(app, Some(kind));
     }
     if search {
         find_items(app);
@@ -1873,6 +1916,7 @@ fn clear_area(app: &mut RustGisApp) {
     app.ui.stac.parts.clear();
     app.ui.stac.loading = None;
     app.ui.stac.preparing = None;
+    app.ui.stac.exporting = None;
     app.ui.stac.area_epoch = app.ui.stac.area_epoch.wrapping_add(1);
 }
 
@@ -2157,6 +2201,12 @@ fn search_params(st: &State, is_static: bool) -> Result<serde_json::Value, Strin
 
 /// Finds items: an API's search, or a walk of a static catalog from the node picked.
 fn find_items(app: &mut RustGisApp) {
+    begin(app, None);
+}
+
+/// Starts the search the pane describes: sent as a search, or (`export`, a kind of script) written
+/// as a script that makes it, with the same area.
+fn begin(app: &mut RustGisApp, export: Option<&'static str>) {
     keep_preset_sort_for_its_api(&mut app.ui.stac);
     let st = &app.ui.stac;
     // A catalog's children still coming don't hold a search up.
@@ -2169,6 +2219,15 @@ fn find_items(app: &mut RustGisApp) {
         return;
     }
     let is_static = catalog::is_static(&st.api);
+    if export.is_some() && is_static {
+        app.ui.stac.error = Some(tl!("This catalog has no search to export: Find Items walks it, so a script can't search it").to_string());
+        return;
+    }
+    if export.is_some() && selected_connection(app).is_some() {
+        app.ui.stac.error = Some(tl!("A script holds no login: pick no saved connection to export the search").to_string());
+        return;
+    }
+    let st = &app.ui.stac;
     let mut p = match search_params(st, is_static) {
         Ok(p) => p,
         Err(e) => {
@@ -2192,7 +2251,10 @@ fn find_items(app: &mut RustGisApp) {
         };
         let geometries = st.parts.clone();
         match metres {
-            Ok(metres) => start_preparing(app, geometries, metres, p, is_static),
+            Ok(metres) => {
+                app.ui.stac.exporting = export;
+                start_preparing(app, geometries, metres, p, is_static);
+            }
             Err(e) => app.ui.stac.error = Some(e),
         }
         return;
@@ -2200,7 +2262,68 @@ fn find_items(app: &mut RustGisApp) {
     if st.use_view {
         p["bbox"] = json!("view");
     }
-    send_search(app, p, is_static);
+    match export {
+        Some(kind) => export_script(app, p, kind),
+        None => send_search(app, p, is_static),
+    }
+}
+
+/// The kinds of script the pane exports a search as: `stac.exportScript`'s `as`, and the extension
+/// of the file.
+const SCRIPT_KINDS: &[(&str, &str)] =
+    &[("python", "py"), ("notebook", "ipynb"), ("bash", "sh"), ("cmd", "cmd"), ("r", "R"), ("rust", "rs")];
+
+/// What a menu row says of a kind of script.
+fn script_label(kind: &str) -> String {
+    match kind {
+        "python" => tl!("Python (.py)"),
+        "notebook" => tl!("Jupyter notebook (.ipynb)"),
+        "bash" => tl!("Bash with curl (.sh)"),
+        "cmd" => tl!("Windows cmd with curl (.cmd)"),
+        "r" => tl!("R (.R)"),
+        _ => tl!("Rust (.rs)"),
+    }
+    .to_string()
+}
+
+/// Writes the search `p` describes as a script of `kind` (the area, if any, is in `p` already):
+/// downloaded in the browser, else saved where the user picks.
+fn export_script(app: &mut RustGisApp, mut p: serde_json::Value, kind: &'static str) {
+    p["as"] = json!(kind);
+    p["url"] = json!(app.ui.stac.api.trim());
+    app.ui.stac.error = None;
+    match app.run("stac.exportScript", p) {
+        Ok(v) => {
+            let ext = SCRIPT_KINDS.iter().find(|(k, _)| *k == kind).map_or("txt", |(_, e)| e);
+            let name = v["fileName"].as_str().unwrap_or("stac_search.txt").to_string();
+            let Some(text) = v["text"].as_str() else {
+                app.ui.stac.error = Some(tl!("The script came back without its text: nothing was saved").to_string());
+                return;
+            };
+            let bytes = text.as_bytes().to_vec();
+            if app.services.download.is_some() {
+                app.download_bytes(&name, bytes);
+            } else {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Err(e) = app.ask_save(&name, &[ext], tl!("Script"), move |app, picked| {
+                    let Some(path) = picked else { return Ok(serde_json::Value::Null) };
+                    match rustgis_engine::data::io::write_atomic(std::path::Path::new(&path), &bytes) {
+                        Ok(()) => app.session.notify(i18n::fmt("Saved {path}", &[("path", &path)]), false),
+                        Err(e) => app.session.notify(e.to_string(), true),
+                    }
+                    Ok(serde_json::Value::Null)
+                }) {
+                    app.ui.stac.error = Some(crate::connectionui::translated(&e));
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    app.ui.stac.error = Some(tl!("This browser can't save the script: nothing was saved").to_string());
+                    let _ = (ext, name, bytes);
+                }
+            }
+        }
+        Err(e) => app.ui.stac.error = Some(crate::connectionui::translated(&e)),
+    }
 }
 
 /// An area being made for a search, and the search to send with it, built for `api` (the one
@@ -2245,6 +2368,9 @@ fn poll_preparing(app: &mut RustGisApp, ctx: &egui::Context) {
     let Some(preparing) = &app.ui.stac.preparing else { return };
     if preparing.opened != app.session.opened {
         app.ui.stac.preparing = None;
+        if app.ui.stac.exporting.take().is_some() {
+            app.ui.stac.error = Some(tl!("The project changed before the script was made: nothing was saved").to_string());
+        }
         app.ui.stac.info = None;
         return;
     }
@@ -2267,6 +2393,11 @@ fn land_prepared(
     api: &str,
     opened: u64,
 ) {
+    let exporting = app.ui.stac.exporting.take();
+    if exporting.is_some() {
+        // The area is made (or not): the export no longer waits on it.
+        app.ui.stac.info = None;
+    }
     if opened != app.session.opened {
         app.ui.stac.info = None;
         return;
@@ -2282,7 +2413,10 @@ fn land_prepared(
                 app.session.warn(n);
             }
             params["intersects"] = stac::area::to_geojson(&prepared.area.geometry);
-            send_search(app, params, is_static);
+            match exporting {
+                Some(kind) => export_script(app, params, kind),
+                None => send_search(app, params, is_static),
+            }
         }
         Ok(None) => app.ui.stac.error = Some(tl!("The search area has no point, line or polygon to search with").to_string()),
         Err(e) => app.ui.stac.error = Some(e),
@@ -2476,7 +2610,7 @@ fn results(app: &mut RustGisApp, ui: &mut egui::Ui) {
                                 }
                                 // The user's saved formulas this item's bands can make, then Custom formula….
                                 if public && !all.is_empty() {
-                                    ui.menu_button(tl!("Index"), |ui| {
+                                    crate::widgets::menu_button(ui, tl!("Index"), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                                         for (id, name) in &indices {
                                             if ui.button(menu_name(name)).clicked() {
                                                 index = Some((i, *id));
@@ -2512,7 +2646,6 @@ fn results(app: &mut RustGisApp, ui: &mut egui::Ui) {
                                             ui.close();
                                         }
                                     })
-                                    .response
                                     .on_hover_text(tl!("Add a spectral index of the item's bands, for the part of the map in view"));
                                 }
                                 // The item's bands were cut (too many to keep): a combination or index whose
@@ -2689,7 +2822,8 @@ fn download_row(app: &mut RustGisApp, ui: &mut egui::Ui) {
 
 /// `stac.download`'s parameters for the ticked items, each with the asset chosen on its card. An
 /// item from a local or private network goes by its address, to be read again: given whole, its
-/// files would have to be public. The saved connection picked for the API, if any, goes too: its
+/// files would have to be public. Its id and collection go with the address, so that another item
+/// found there isn't saved for it. The saved connection picked for the API, if any, goes too: its
 /// login is sent for the items and files at its own address.
 #[cfg(not(target_arch = "wasm32"))]
 fn download_params(
@@ -2707,7 +2841,7 @@ fn download_params(
         .filter(|(_, i)| downloadable(i) && ticked.contains(&(i.collection.clone(), i.id.clone())) && seen.insert((&i.collection, &i.id)))
         .map(|(n, i)| {
             let mut given = match &i.url {
-                Some(url) if i.origin_reach != Reach::Public => json!({"url": url}),
+                Some(url) if i.origin_reach != Reach::Public => json!({"url": url, "id": i.id, "collection": i.collection}),
                 _ => stac::item_json(i),
             };
             // A point cloud's count, which the list it is saved in shares its points by: the
@@ -3291,9 +3425,128 @@ fn links_unusable(n: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::RustGisApp;
+
+    /// The Export script menu writes the search the pane describes (its collection, dates, cloud
+    /// limit and the map's view as the area) as a script, which the browser downloads.
+    #[test]
+    fn export_script_writes_the_search_the_pane_describes() {
+        let mut app = RustGisApp::with_sample();
+        app.ui.stac.api = "https://example.test/stac/v1".into();
+        app.ui.stac.collection = "sentinel-2-l2a".into();
+        app.ui.stac.use_view = true;
+        let view = rustgis_engine::cmd::stac::view(&app.session).unwrap();
+        let downloads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let output = downloads.clone();
+        app.services.download = Some(Box::new(move |name, bytes| {
+            output.lock().unwrap().push((name.to_string(), bytes));
+            Ok(())
+        }));
+        for (kind, ext) in SCRIPT_KINDS {
+            begin(&mut app, Some(kind));
+            assert!(app.ui.stac.error.is_none(), "{kind}: {:?}", app.ui.stac.error);
+            let got = downloads.lock().unwrap().pop().unwrap_or_else(|| panic!("{kind}: nothing was downloaded"));
+            assert!(got.0.ends_with(&format!(".{ext}")), "{kind}: {}", got.0);
+            let text = String::from_utf8(got.1.to_vec()).unwrap();
+            assert!(text.contains("sentinel-2-l2a") && text.contains("https://example.test/stac/v1"), "{kind}: {text}");
+            // The area is the map's view: its west and north edges, as the body writes numbers.
+            let [west, _, _, north] = view;
+            for edge in [west, north] {
+                assert!(text.contains(&serde_json::json!(edge).to_string()), "{kind}: the view's edge {edge} is in the script: {text}");
+            }
+        }
+    }
+
+    /// A catalog that is walked has no search to make a script of, and a saved connection's login
+    /// can't go in one: each says so and writes nothing.
+    #[test]
+    fn export_script_says_when_it_cant() {
+        let mut app = RustGisApp::with_sample();
+        let downloads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let output = downloads.clone();
+        app.services.download = Some(Box::new(move |name, bytes| {
+            output.lock().unwrap().push((name.to_string(), bytes));
+            Ok(())
+        }));
+        app.ui.stac.api = "https://example.test/catalog.json".into();
+        begin(&mut app, Some("python"));
+        assert!(app.ui.stac.error.as_deref().is_some_and(|e| e.contains("no search to export")), "{:?}", app.ui.stac.error);
+        assert!(downloads.lock().unwrap().is_empty());
+    }
+
+    /// Checks that `draw`, a pane's drawing of its footprints named `name`, takes off its last
+    /// ones and nothing else: not a layer that has their id in another map or project, nor one
+    /// added after an undo of them (#5696).
+    pub(crate) fn draws_over_its_own_footprints_only(name: &str, draw: impl Fn(&mut RustGisApp)) {
+        let names = |app: &RustGisApp| app.session.map().layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+        let drawn = |app: &RustGisApp| app.session.map().layers.iter().find(|l| l.name == name).unwrap().id;
+        let add_mine = |app: &mut RustGisApp, id: u32| {
+            let fc = json!({"type": "FeatureCollection", "features": [
+                {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [1, 2]}}]});
+            let added = app.run("stac.addFootprints", json!({"footprints": fc, "name": "Mine"})).unwrap();
+            assert_eq!(added["layer"], id, "the id the footprints had");
+        };
+        let sorted = |app: &RustGisApp| {
+            let mut names = names(app);
+            names.sort();
+            names
+        };
+        let both = {
+            let mut both = vec!["Mine".to_string(), name.to_string()];
+            both.sort();
+            both
+        };
+        let empty = || rustgis_engine::Session::new(rustgis_engine::Project::default());
+
+        let mut app = RustGisApp::new(empty());
+        draw(&mut app);
+        draw(&mut app);
+        assert_eq!(names(&app), [name], "the last search's are replaced");
+
+        // Undone to the first search's, which are then removed: the next layer gets the second's id.
+        let id = drawn(&app);
+        app.run("edit.undo", json!({})).unwrap();
+        app.run("edit.undo", json!({})).unwrap();
+        let first = drawn(&app);
+        assert_ne!(first, id);
+        app.run("layer.remove", json!({"layer": first})).unwrap();
+        assert!(names(&app).is_empty());
+        add_mine(&mut app, id);
+        draw(&mut app);
+        assert_eq!(sorted(&app), both, "after an undo");
+
+        let mut app = RustGisApp::new(empty());
+        draw(&mut app);
+        let (first, id) = (app.session.map().name.clone(), drawn(&app));
+        app.run("map.new", json!({"name": "Other"})).unwrap();
+        add_mine(&mut app, id);
+        draw(&mut app);
+        assert_eq!(sorted(&app), both, "in another map");
+        app.run("map.activate", json!({"name": first})).unwrap();
+        assert_eq!(names(&app), [name], "the first map keeps its own");
+
+        let mut app = RustGisApp::new(empty());
+        draw(&mut app);
+        let id = drawn(&app);
+        app.run("project.new", json!({"name": "Fresh"})).unwrap();
+        add_mine(&mut app, id);
+        draw(&mut app);
+        assert_eq!(sorted(&app), both, "in another project");
+    }
+
+    #[test]
+    fn a_search_draws_over_its_own_footprints_only() {
+        draws_over_its_own_footprints_only("STAC footprints", |app| {
+            let item = json!({"type": "Feature", "stac_version": "1.0.0", "id": "a", "bbox": [0, 0, 1, 1], "links": [], "assets": {},
+                "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]},
+                "properties": {"datetime": "2025-01-01T00:00:00Z"}});
+            let found = json!({"type": "FeatureCollection", "features": [item]}).to_string();
+            app.ui.stac.items = rustgis_engine::render::rustgis_tiles::stac::parse_items(found.as_bytes(), "https://x.org").unwrap().0;
+            show_footprints(app);
+        });
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn started_mosaic_download() -> (RustGisApp, tempfile::TempDir) {
@@ -3642,7 +3895,7 @@ mod tests {
         let items = p["items"].as_array().unwrap();
         assert_eq!(items.len(), 2, "{p}");
         assert_eq!((items[0]["id"].as_str(), items[0]["asset"].as_str()), (Some(public.id.as_str()), Some("visual")), "{p}");
-        assert_eq!(items[1], serde_json::json!({"url": "http://10.0.0.5/local.json"}));
+        assert_eq!(items[1], serde_json::json!({"url": "http://10.0.0.5/local.json", "id": "local", "collection": local.collection}));
         // A repeated item is included once, and `set_items` displays one card per `(collection, id)`
         // even when duplicates differ in assets, reporting how many repeats it hid.
         let p_dup = download_params(&[public.clone(), public.clone(), local.clone(), unticked], &chosen, &ticked, "tiles", None, None);
@@ -3819,7 +4072,8 @@ mod tests {
             assert!(std::time::Instant::now() < end, "the mosaic never landed");
             std::thread::sleep(std::time::Duration::from_millis(5)); // test-wait: the raster worker publishes completion to the frame's polled slot
         }
-        let layer = app.session.map().layer_by_name("mosaic").and_then(|l| l.raster.as_ref()).and_then(|r| r.data.clone());
+        let layer =
+            app.session.map().layer_by_name("mosaic").and_then(|l| l.raster.as_ref()).and_then(|r| r.preview_ok("test fixture").cloned());
         let _ = std::fs::remove_dir_all(&folder);
         let layer =
             layer.unwrap_or_else(|| panic!("no mosaic layer: {:?}", app.session.notices.iter().map(|n| &n.text).collect::<Vec<_>>()));
@@ -5302,7 +5556,7 @@ mod tests {
             let Some(JsonView { raw: Raw::Shown { text, note, .. }, .. }) = &app.ui.stac.json else { panic!("landed") };
             assert!(text.contains("scene-1") && !text.contains("alternate"));
             let note = note.as_deref().unwrap_or("");
-            assert!(note.contains("was not read") && note.contains("what RustGIS read"), "{note}");
+            assert!(note.contains("was not read") && note.contains("what ARutGIS read"), "{note}");
         }
     }
 

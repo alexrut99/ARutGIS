@@ -1135,6 +1135,13 @@ fn save_fields(app: &mut RustGisApp, keys: Vec<format::DraftKey>) {
             (Field::Own("title"), ElementKind::Legend { title, .. } | ElementKind::Colorbar { title, .. }) => Some(title.clone()),
             (Field::Own("subtitle"), ElementKind::Legend { subtitle, .. }) => Some(subtitle.clone()),
             (Field::Own("title"), ElementKind::Chart { title, .. }) => title.clone(),
+            (Field::Own("xTitle"), ElementKind::Bivariate(key)) => Some(key.x_title.clone()),
+            (Field::Own("yTitle"), ElementKind::Bivariate(key)) => Some(key.y_title.clone()),
+            (Field::Own(axis @ ("xClasses" | "yClasses")), ElementKind::Bivariate(key)) => {
+                let layout = app.session.project.layouts.get(*l);
+                let [x, y] = layout.map(|layout| format::class_orders(&app.session.project.maps, layout, key)).unwrap_or_default();
+                Some(if *axis == "xClasses" { x } else { y })
+            }
             (Field::Own("unitText"), ElementKind::ScaleBar { unit_text, .. }) => Some(unit_text.clone()),
             (Field::Label { layer, class }, kind @ ElementKind::Legend { .. }) => Some(format::legend_text(kind, layer, class.as_deref())),
             (Field::Grid(_), _) => grid_crs.clone(),
@@ -1160,6 +1167,7 @@ fn save_fields(app: &mut RustGisApp, keys: Vec<format::DraftKey>) {
             _ => None,
         };
         if let Some(text) = format::send(app, &key, &current, text) {
+            let settles = format::order_settles(field, &current, &text);
             let mut p = match shape_layer {
                 Some((layer, buffer)) => json!({"shape": {"layer": layer, "where": text, "buffer": buffer}}),
                 None => format::field_change(&key.2, &current, text, place),
@@ -1167,6 +1175,9 @@ fn save_fields(app: &mut RustGisApp, keys: Vec<format::DraftKey>) {
             p["layout"] = json!(key.0);
             p["element"] = json!(key.1);
             let _ = app.run("layout.update", p);
+            if settles {
+                app.layout.sent.remove(&key);
+            }
         }
     }
 }
@@ -1291,7 +1302,7 @@ fn type_form(
     reset: &'static str,
 ) -> Option<serde_json::Map<String, Value>> {
     let mut none = String::new();
-    let (mut sz, mut c, mut bb, mut it) = (text.size, crate::theme::c32(text.color.unwrap_or(own)), text.bold, text.italic);
+    let (mut sz, mut c, mut bb, mut it) = (text.size, text.color.unwrap_or(own), text.bold, text.italic);
     let (mut fam, mut named) = (text.font, text.font_name.clone());
     let fields = crate::textform::Fields {
         text: &mut none,
@@ -1302,6 +1313,7 @@ fn type_form(
         align: None,
         justify: None,
         wrap: None,
+        markup: None,
         warning: None,
         letter_spacing: None,
         font: Some(&mut fam),
@@ -1320,7 +1332,7 @@ fn type_form(
     }
     if let Some(resp) = &settled.color {
         crate::widgets::one_step_per_press(app, resp);
-        out.insert("color".into(), json!(crate::theme::rgba(c).hex()));
+        out.insert("color".into(), json!(c.hex()));
     }
     if reset {
         out.insert("color".into(), json!(""));

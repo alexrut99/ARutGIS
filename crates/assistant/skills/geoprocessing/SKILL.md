@@ -18,6 +18,7 @@ Based on the RustGIS user guide, Analysis › Geoprocessing tools
      `update` (one layer's polygons laid over the other's), `split` (one clipped layer per split polygon, or per
      value of its `field`)
    - generalization: `dissolve`, `simplify`
+   - cartography: `bendLines` (turns straight origin-destination lines into arcs to the left of travel)
    - geometry: `convexHull`, `featureToPoint`, `featureVerticesToPoints`, `pointsAlongLines`,
      `xyTableToPoint`, `calculateGeometry`, `polygonToLine`, `splitLineAtVertices`,
      `featureEnvelopeToPolygon`, `unsplitLine`, `checkGeometry`, `repairGeometry`, `compareRepairs`
@@ -25,9 +26,12 @@ Based on the RustGIS user guide, Analysis › Geoprocessing tools
      suggest a rule and say what it changes before repairing)
    - selection: `selectByLocation`, `selectByAttributes`
    - statistics: `countPoints` (Summarize Within), `summaryStatistics`, `pivotTable`,
-     `tabulateIntersection`
+     `tabulateIntersection`, `getisOrdGiStar` (Hot Spot Analysis: where high or low values of a
+     numeric field cluster among the points of a point layer; adds a z-score, a p-value and a hot or cold bin to each point; each point is compared with its nearest `neighbors`, or with `neighborhood` `Distance band` every point within `distance` in `units`)
    - joins: `spatialJoin` (by location), `joinField` (by a key field)
    - conversion: `exportFeatures`
+   - missing-value codes: `setValuesToNull` (a copy of a layer or table with numbers such as -99997 made
+     null in its numeric fields, so statistics and class breaks leave them out)
    - density: `kernelDensity`
    - terrain: `contour` (contour lines, with `outputType` `Polygons` the bands between levels, or with `Shells` everything at or above each level, of a raster band such as a DEM; by `interval` or a list of `levels`; optionally clipped to a polygon `mask` layer)
 2. **Run it:** use `run_tool` with layers named in `params`. The output is usually one new layer,

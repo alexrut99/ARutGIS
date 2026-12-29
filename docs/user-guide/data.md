@@ -29,7 +29,7 @@ Formats](data-formats.md).
 | GRIB editions 1 and 2, simple packing, GRIB2's complex packing and its CCSDS packing on latitude/longitude grids (`.grb`, `.grib`, `.grb2`, `.grib2`) | Yes | No |
 | SRTM height tiles (`.hgt`) and DTED (`.dt0`–`.dt2`) | Yes | No |
 | Arc/Info binary grids (a folder with `hdr.adf`; integer cells, by path) | Yes (desktop, command line and Python) | No |
-| GrADS gridded binary (a `.ctl` descriptor and the data file it names) | Yes (by path on the desktop, command line and Python; by address) | By address (the same download path; not yet tried in a browser) |
+| GrADS gridded binary (a `.ctl` descriptor and the data file it names) | Yes (by path on the desktop, command line and Python; by address, where `layer.addUrl` with `"bbox"` fetches only the data file's rows that hold the box, by range) | By address (the same download path; not yet tried in a browser) |
 | Unreferenced TIFF and PNG scans; JPEG with `"as": "scan"` | Yes | GeoTIFF after georeferencing |
 | PDF pages: GeoPDFs placed by their coordinates, other pages as scans; a page with PDF layers as a group of them | Yes (desktop, command line and Python) | GeoTIFF after georeferencing |
 | Through GDAL: JPEG 2000, ERDAS Imagine, NetCDF, HDF, ENVI, SAGA… | Yes (desktop, when GDAL is installed) | No |
@@ -47,8 +47,11 @@ On the desktop, a file that holds several layers (a File Geodatabase, a GeoPacka
 database or a file read through GDAL) asks which to add when it is picked, dropped or
 double-clicked in the Browser: **Choose Layers** lists them, all ticked, with **Select All**,
 **Select None** and a filter for a long list. Turn **Ask Which Layers to Add** off in the Add Data
-menu to add every layer, as before. Scripts pick one with `layer.addData`'s `"layer"`;
-`info.fileLayers` lists them.
+menu to add every layer, as before. The layers ticked are added together, so one Undo takes them
+away; one that can't be added is said, and the others are added. Scripts pick one with
+`layer.addData`'s `"layer"`, or several with `"layers"`; `info.fileLayers` lists them. A File
+Geodatabase added whole (everything ticked) puts the layers of each feature dataset in a group
+named after it.
 A DXF drawing opens **Import DXF** when it is picked, dropped or double-clicked: it asks for the
 coordinate system the drawing's coordinates are in (the map's, to start with; blank keeps them as
 they are) and whether its blocks (图块) are drawn. Drawings dropped together ask one after the
@@ -60,9 +63,10 @@ You can also put each set in a separate folder.
 
 A KML, KMZ, GPX, OpenStreetMap, DXF, LandXML or GeoRSS file, a zip of Shapefiles or a File
 Geodatabase that RustGIS reads itself, with layers of several geometry types, adds its polygons
-first and its points last, so its points are drawn on top, and a KML's ground overlays go under
-them. A name given goes to the first map layer added, the bottom one (a standalone table only gets
-it when the file has no map layer). A GeoPackage adds its tables in name order, and a file read
+first and its points last, so its points are drawn on top (in a geodatabase with feature
+datasets, within each dataset), and a KML's ground overlays go under them. A name given goes to the
+first map layer added, the bottom one (a standalone table only gets it when the file has no map
+layer). A GeoPackage adds its tables in name order, and a file read
 through GDAL keeps its layers in the file's order and orders only the types within each layer.
 GeoPackage attribute-only tables are not supported. Adding a whole file reports their count in one
 notice. Tile and other unsupported GeoPackage contents are also counted by type. The omission counts
@@ -74,6 +78,10 @@ generated `table_name` or `data_type` catalog columns cannot be evaluated and ar
 explanation; materialize these columns or select a feature table explicitly. A file containing only
 attribute or tile tables is refused with the count. Selecting a feature table explicitly adds only
 that table.
+
+One layer of a GPX, KML, KMZ or GeoRSS file picked with `"layer"` brings the notices of what that
+layer lost, and of what no layer holds, such as a feed's items with no place. What the other layers
+lost isn't said.
 
 On the desktop, **Home › Add › Add Data › Add Folder…** connects a folder to the Browser; the web
 app does not offer folder connections.
@@ -143,6 +151,15 @@ its path in the package (`p30/stations.txt`). A CityGML model named `.xml` is to
 by its path (`p30/city.xml`). The browser has no folder to unpack to,
 and can't open a `.gdb` folder either: open the package in the desktop app, or convert its data
 to a format the browser reads (such as a GeoPackage) and add that.
+
+To choose the folder instead, turn **Ask Where to Unpack Packages** on in the Add Data menu of the
+desktop app. It then asks for a folder each time you open a package with Add Data, Open Project, the
+Browser pane, a saved data source or a drop, and unpacks it to a folder of its own inside the one
+chosen. The folder is for that one add. Choose a folder only you can change: a package already
+unpacked there is used as it is. It doesn't ask while `RUSTGIS_PACKAGES_DIR` is set, or for a file
+named on the command line, a script, a model or the Assistant: those use the packages folder.
+Listing its datasets with **List Datasets** in Repair Data Source doesn't ask either, and unpacks it
+to the packages folder.
 
 **Home › Add › Add Data › Delimited Text…** asks for a CSV or a spreadsheet first, then lists its columns to pick the x and y (or WKT)
 ones from, with the coordinate system (such as `EPSG:2263`) and the separator (changing it reads
@@ -423,6 +440,14 @@ See [Editing](editing.md) for field
 calculations and data-design rules. Streamed layers must first be loaded with **Load All
 Features**.
 
+**Codes for missing values.** Some published tables write a missing value as a number, such as
+-99997, which then counts in means, sums and class breaks. When a layer or table added from a file
+has a numeric field with -999, or a number of four digits or more that is all nines but the last,
+which isn't 0 (-9999, -99997, -999999), in three or more rows, and every other value not itself
+written this way is above a tenth of that number, a notice names the number, the field and the
+count. No value is changed, since a file doesn't say which numbers are codes: [Set Values To Null](analysis.md#geoprocessing-tools)
+makes them null. A layer read in place isn't checked.
+
 ## Formats through GDAL
 
 When [GDAL](https://gdal.org) is installed (its `ogr2ogr` and `ogrinfo` programs on the `PATH`,
@@ -478,6 +503,10 @@ SELECT id, names.primary AS name, geometry
 FROM read_parquet('s3://overturemaps-us-west-2/release/2026-09-23.1/theme=places/type=place/*', hive_partitioning = 1)
 WHERE bbox.xmin BETWEEN -83.95 AND -83.89 AND bbox.ymin BETWEEN 35.94 AND 35.98
 ```
+
+A KML read with `ST_Read`, including one inside a KMZ (`/vsizip/places.kmz/doc.kml`), may give only
+each placemark's name and description, without its ExtendedData fields; `layer.addSql` says so.
+**Add Data** reads those fields, up to its size limit.
 
 The first geometry column becomes the layer's geometry; other columns become its attributes (types
 RustGIS doesn't read, such as lists, as text). `DATE` columns become dates, `TIMESTAMP` columns
@@ -552,10 +581,12 @@ uses TLS but doesn't check the server's certificate. On networks you don't trust
 web's roots. `disable` turns TLS off. The connection is a libpq connection string
 (`host=localhost port=5432 dbname=gis user=postgres`) or a `postgresql://user@host/dbname`
 address; what it leaves out comes from `PGHOST`, `PGPORT`, `PGUSER` and `PGDATABASE`, as with
-libpq. **List Tables** (`info.databaseTables`) shows the tables and views with a geometry or
-geography column, and every one of them becomes a layer unless one is chosen (`table`,
-`schema.table`, or `table:column` for one of several geometry columns). The connection is read
-only.
+libpq. Multiple hosts can be listed and optionally ordered with `load_balance_hosts=random`, and
+an explicit `password` in the connection string takes precedence over `PGPASSWORD` and the
+password file (matched per host), as in libpq. **List Tables** (`info.databaseTables`) shows the
+tables and views with a geometry or geography column, and every one of them becomes a layer unless
+one is chosen (`table`, `schema.table`, or `table:column` for one of several geometry columns).
+The connection is read only.
 
 A table of more than 100,000 rows (or any, with `"stream": true`) is read in place a view at a
 time, like a large GeoParquet: the view's box is matched against the column's spatial index, and
@@ -659,9 +690,11 @@ the rows stay saved. Saving that layer again is refused, since it would write th
 twice (its new rows as more new rows); Redo, or Discard PostGIS Edits, brings the layer back in step.
 
 Only what you changed is written: the columns whose values differ, and the geometry when it moved
-(converted back to the table's coordinate system and single or multi type). RustGIS keeps x and y
-only, so where the table holds heights or measures (Z or M), in a column declared with them or in
-the row's own geometry, an edited or new geometry would lose them or be given made-up ones: the
+(converted back to the table's coordinate system and single or multi type) or its heights or
+measures (Z or M) changed. A column with a place for only one of the two, or for neither, gets
+what it has a place for, and the save says how many features had some left out. A feature whose heights
+and measures were taken away, but not moved, keeps those the table has, and the save counts it. Where the column needs them, or the row's own geometry has them, an
+edited or new geometry without any would lose them or be given made-up ones: the
 save is refused and nothing is written. So is an edited geometry of a row loaded with only some of
 its parts, such as a collection of a point and a polygon, which the save would reduce to the parts
 loaded. Undo the shape edits to save the rest, or export the layer to a new table (`pg.exportLayer`) or file. A new row
@@ -671,7 +704,10 @@ column's default, NULL when it has none. Fields the table has no column for
 aren't saved, and the message names them. A date-time with an offset (`+02:00`) saved to a
 `timestamptz` column keeps its moment, held in UTC; saved to a `timestamp` column, it keeps the
 clock time it shows. Either way its offset isn't kept. A date-time without a zone saved to a
-`timestamptz` column is taken as UTC. The message counts each of these by field. The layer says
+`timestamptz` column is taken in its field's [time zone](analysis.md#time-zones), or as UTC when
+none is set; **Set Time Zone…** on that notice opens the setting, for the values you enter next.
+Either way the layer then shows the moment saved, in UTC. The message counts each of these
+by field. The layer says
 when the database's user can't insert, update or delete the table's rows; saving is then refused.
 
 ```sh
@@ -707,8 +743,10 @@ rustgis-cli run --data permits.geojson \
   with progress and Cancel; building the index is one step that doesn't look at Cancel, followed
   by a check before commit.
 - The layer's coordinates are written as the layer holds them, so its system needs an EPSG code
-  (it is refused otherwise: reproject the layer first). RustGIS keeps x and y only, so a layer
-  that had heights or measures says they weren't written. The layer's definition query applies,
+  (it is refused otherwise: reproject the layer first). Heights and measures are
+  written too: the column is declared with them (`MultiLineStringZ`) when every shape has them, and is
+  a generic `geometry` column when only some do. A vertex without a height is NaN there, never 0;
+  PostGIS can't convert such a shape to another system until it has one. The layer's definition query applies,
   and the notice says how many features it left out. A layer read in place is read whole first,
   and refused when that wouldn't fit the memory planned for it: filter or clip it first.
 - A table name already taken is refused. With `"replace": true`, a table of that name that holds
@@ -751,7 +789,9 @@ is rounded to the nearest millisecond, and a notice says each. A stored date tha
 unless that value is edited. If a DELETE trigger recreates
 a target row, that stored row reappears in the layer and is not counted as deleted. If triggers
 change or remove other rows already loaded in the layer, those rows are refreshed or removed
-before the next edits; rows outside the load are not added.
+before the next edits; rows outside the load are not added. The layer takes the geometry a trigger
+gave a row with the heights and measures it has in the table, and a notice counts the features that
+lost some to a trigger ([`dropped.zm`](loss-codes.md#dropped.zm)).
 
 New-feature saves also check the table's persisted `last_change` revision. If it changed since
 the layer was loaded, the save is refused rather than risking duplicate inserts from an older
@@ -1041,10 +1081,13 @@ are looked up, each distinct address once. The result is a new point layer holdi
 plus `geocoded`, what the geocoder called the place, and a text field `match_status`:
 
 - `matched`: the geocoder returned a usable point for the row's address.
-- `unmatched`: the row has no usable point, including an empty address or a failed lookup.
+- `unmatched`: the geocoder returned no place, or the row's address is empty.
+- `failed`: the lookup failed (a timeout, a refusal, or no place with a usable position), or the address
+  was not sent: it is too long, or the run stopped after repeated errors.
 
-Rows that weren't found stay in its table without a point, and a notice counts them; filter
-`match_status = 'unmatched'` to review them. A field of the same name in the input is kept, and
+Rows without a point stay in its table. One notice counts the `unmatched` rows, another the distinct
+addresses that failed; filter
+`match_status = 'unmatched'` or `match_status = 'failed'` to review them. A field of the same name in the input is kept, and
 the generated field gets underscores appended until its name is unique (`match_status_`,
 `match_status__`, and so on); filter the generated field. `matched` means the geocoder returned a point, not that
 it is the exact address: it may be placed along the street or at a broader place. The geocoders
@@ -1102,7 +1145,7 @@ it geocodes, and plugins need the network permission.
 ## Read an area from a web file
 
 In **Home › Add › Add Data › From URL…**, enter the address of an indexed FlatGeobuf or a
-GeoParquet with a bbox covering. To load an ordinary vector layer for analysis or editing,
+GeoParquet with a bbox covering or row-group statistics that give each group's box (GeoParquet 2.0). To load an ordinary vector layer for analysis or editing,
 fill in **Area** with four comma-separated coordinates in the file's coordinate system.
 RustGIS fetches byte ranges from the server and keeps whole features whose bounds touch the box.
 Use a smaller box if the read exceeds its feature or memory limit. If the server cannot serve
@@ -1312,12 +1355,30 @@ background on both desktop and web; database tests run synchronously on desktop.
 doesn't offer database kinds for new connections; saved database rows remain visible but cannot
 be opened or tested there. Earth Search and Planetary Computer remain available under **Library**.
 
-For a new web-service connection, enter its Basic password or header/query API key to test it before
-saving. The test uses only the entered login, not a saved service login or an S3 session login
-at the same address.
+Many OGC API servers show their landing page to anyone, so **Test** also asks for the list of
+collections that page links to, with the same login. A server that answers 401 or 403 there has
+refused the login, and the test says so. Any other failure is told beside the service's name, as is
+an answer that isn't such a list, for example a sign-in page. The login isn't sent to a list at
+another origin. A list over 8 MiB is said to be too long to check. For the request of that list, the
+desktop app waits at most 60 seconds and stops reading when you edit or close the form; in the
+browser there is no overall time limit, and the answer is dropped without stopping the request. If
+the address you typed redirects and the page's links work only from where it leads, the test names
+that address: use it for the connection.
+
+Enter a web-service connection's Basic password, header/query API key or token to test it before
+saving. The test then uses only the entered login, not a saved service login or an S3 session login
+at the same address. With nothing entered, a saved connection is tested with the login it has.
+Testing a typed password, key or pasted token never changes a saved connection's login.
 For an `http://` address, tick the confirmation before sending the login unencrypted. After a test
-starts, RustGIS clears the password or key and the confirmation from the form; enter them again
-if you want to save a session login. The test does not save the connection or retain its login.
+starts, RustGIS clears the password, key or token and the confirmation from the form, and leaves
+**Remember on this computer** as you set it. For a new connection the empty box says so, and **Save**
+asks you to type the login again instead of saving the connection without it.
+For a saved connection, **Save** right after a test that passed uses the login you tested, for this
+session only. If the test failed, the answer came from another origin (which never gets the login),
+you changed the form since, the connection was logged in or out since (by a script, for example), or
+**Remember on this computer** is ticked, **Save** asks for the new login again and leaves the
+connection's own as it was.
+The test itself does not save the connection.
 Test status masks echoed login credentials, and the command log keeps response sizes rather than
 response bodies.
 For an existing service connection, save changes to its address or login definition before testing.
@@ -1687,14 +1748,15 @@ project** or **Link to the file**. The size rule above picks the answer already 
 **Add** (or Enter) takes the file as before; a `.geojson` file is taken as the answer shows (one
 past 32 MiB starts at Link, and stays linked even when it holds few features). A linked layer is read in place, and the project keeps
 the file's path (relative to the project's folder when it can, so a folder moved whole keeps it),
-not its features: to edit it or define its projection, choose **Load All Features** first. A file
-too large to read whole can only be linked. A GeoPackage of several tables asks once, at the foot
+not its features: to edit it or define its projection, choose **Load All Features** first. A
+Shapefile or GeoJSON FeatureCollection past the size read into memory whole (`fileBytes` in
+[Environments](analysis.md)) can still be copied: it is read from its file within the whole-read
+budget. A GeoPackage of several tables asks once, at the foot
 of **Choose Layers**, starting at **Link to the file** if any table would be linked. While that
 answer is untouched, a note says each table follows its own size (a large one is linked, a small
 one copied); clicking either answer sends it for every table. A GeoPackage table's size is the
 feature count GDAL keeps in `gpkg_ogr_contents`, when the file has one along with the triggers GDAL
-keeps it up to date by, so a large table isn't scanned to count it; otherwise its rows are counted
-(a table with Z or M on every geometry is always counted, as that also counts its geometries). A
+keeps it up to date by, so a large table isn't scanned to count it; otherwise its rows are counted. A
 linked layer shows "(linked)" after its name in Layers, and Package Project
 names the layers it leaves linked to files outside the package. LiDAR is always linked, and a `.json`
 file (which may be a city model) isn't asked about: it is linked or copied by the size rule above,
@@ -1724,6 +1786,20 @@ indexes and bytes it freed. A notice names what it kept: the indexes of open lay
 another RustGIS window, and files it couldn't remove, without a readable lease or refused by the
 system; and a folder it couldn't empty, without stopping at it. With RustGIS closed, the folder
 can also be deleted by hand.
+
+On the desktop, a zip past 8 MiB holding a Shapefile that would be read in place unzipped and
+unpacks to 32 MiB or more is unpacked once into a private folder, `zip-shp` in the index folder,
+and read there in place, with the zip's size and checksum checks; Add Data's `"stream": false`
+reads it whole instead. Its saved path, inputs and reload stay the zip's. The copy goes when the
+layer and its Undo steps do, and one an ended RustGIS left behind goes at the next start; it is
+never reused, so a changed zip is unpacked again. Without room on the disk, past 8 GiB of
+unpacked copies or more of them than it counts, with the index folder in the system's temporary
+folder, or for a local engineering drawing, RustGIS tries to read the layer whole instead, as
+before, and a notice says why; a layer too large for the whole-read memory limit is then skipped,
+with a message. A saved layer of such a zip that can't be unpacked when its
+project opens or it is reloaded stays in the project with its link and settings, says why and
+where, and is saved again unchanged; make room, or add the zip again with `"stream": false`. A
+cache folder you choose yourself should be one only you can read, since unpacked copies go there.
 
 Idle indexes are evicted in least-recently-used order. Open readers and builders hold
 operating-system leases, so another instance cannot evict their indexes; active files can
@@ -1771,7 +1847,9 @@ three-quarters of the computer's memory, less what RustGIS already holds, and no
 free less a margin, so the last quarter stays for drawing and the window. A cap of 256 MiB or
 less is always given in full, and a larger one never gets less than 256 MiB. When the cap is
 more than RustGIS can give, it says so when you set it, and a read it refuses names the smaller
-budget. When it can't determine total memory, the cap is given up to 4 GiB. The web app allows
+budget. A read refused for the budget also says what reading it whole needs: at least what its
+feature count takes, when that alone is too much, or about what the part it read took, scaled to
+the whole file. When it can't determine total memory, the cap is given up to 4 GiB. The web app allows
 caps up to 1,024 MiB to leave space for the rest of the app. The preference is kept with the
 app's settings.
 For a command-line invocation, use `--read-budget-mib N`. In Python use
@@ -1784,7 +1862,11 @@ are read at once, up to 2 million features (500,000 in the web app; a source tha
 that, since a read that reaches the limit is refused). A source past its limit, memory or
 count, is refused rather than processed as a sample, and these limits also apply to a file added
 without streaming (`layer.addData` with `"stream": false`) or given to a geoprocessing tool as a
-file path (a Shapefile so added goes through the Shapefile reader and its file-size limit). An
+file path. A Shapefile, added with `"stream": false` or given to a tool, goes through the
+whole-file Shapefile reader up to its file-size limit, `fileBytes`. One whose `.shp` or `.dbf` is
+past that limit is read through its in-place reader instead, a part at a time within the budget and
+without the feature count limit, so a file that fits the budget needn't be split; a `.shx` alone
+past the limit still gets the file-size error. An
 incomplete read is an error, not a successful sample. In the web app, a GeoParquet or FlatGeobuf
 file read in place by its web address isn't read whole: download it to load it. A tool given a
 streamed layer with a selection uses the selected features read for the view.
@@ -1878,6 +1960,16 @@ spectral profiles and the tools that read its file all give the values in physic
 window of one (`"bbox"`) is scaled as well. A raster from a web service (Add Service Layer: a
 GeoTIFF answer or a WCS coverage) and a raster a geoprocessing tool, a GeoLibre tool or a plugin
 makes are scaled in the same way; `"scaled": false` on `service.add` keeps a service's stored values.
+On a raster layer already added, **Show Stored Values** and **Show Physical Units** (its menu, the
+Source tab of its properties, or the `raster.scaled` command) read it again the other way, and Undo
+switches back. The style's ranges, classes, mask and Z factor are not converted. Switching is refused
+when the source, read again, gives no scale or offset or, for a file kept in the project, a different
+one: an upload or zip member whose scale came from its sidecar, or a scaled window of a cloud-optimised GeoTIFF added with a `"bbox"`,
+which the project keeps already scaled. It is refused too when the file no longer has the bands the
+style draws, or the map can no longer show it (a local engineering drawing and a place on the globe
+never share a map), and in the web app for a raster read from its address as the map draws (a tiled
+file read in place, or one behind a sign-in or on S3), which can't be checked before it is replaced.
+A GeoPackage coverage's scale and offset are always applied.
 A dated series and a data cube's file, drawn as tile layers, keep their stored values and say so,
 unless `"scaled": true` on Add Data or `layer.addUrl` asks for physical units: the map then draws
 their values scaled, and their stretch and a `range` given with it are in those units. Tile layers
@@ -1946,7 +2038,7 @@ rustgis-cli run --data Reflectance.tif --cmd 'share.exportRaster={"layer":"Refle
 
 GeoTIFFs may be regular or cloud-optimised: grey, RGB(A), palette (coloured by the file's colour
 table, as land cover such as the NLCD is) or multiband, of any pixel type, tiled or striped, and
-compressed with Deflate, LZW, PackBits, JPEG, Zstandard or LERC (alone, or wrapped in Deflate or
+compressed with Deflate, LZW, PackBits, JPEG, WebP, Zstandard or LERC (alone, or wrapped in Deflate or
 Zstandard, as GDAL writes it; samples LERC marks invalid are no-data, and an alpha GDAL kept as
 LERC's mask is put back). JPEG-compressed YCbCr images are shown
 as RGB; other YCbCr and CMYK images aren't read. A rotated or skewed image is resampled (nearest pixel)
@@ -2432,8 +2524,8 @@ itself, and so does another Symbology type. To put tones back on a relief with a
 color left out or `null` is its default, and a new object replaces the whole. Left out, the layer's tones
 are kept. A relief preset keeps them, and applied to a layer with a color ramp, which a preset leaves as
 it is, the tones are left out and that is said (`dropped.relief-color`). A file that sets tones beside a ramp or a light color is
-repaired as it opens (the tones are taken off, said as `changed.repaired`). A color ramp or a light color given with `"tones": null` to a toned relief takes the tones off, `layer.ramp` and another Symbology type do so without it, and tones given to a relief with a ramp take the ramp off; each is said as `dropped.relief-color`. A project that sets tones needs
-`shaded-relief-tones`. The Shaded Relief panel has no buttons for them yet.
+repaired as it opens (the tones are taken off, said as `changed.repaired`). A color ramp or a light color given with `"tones": null` to a toned relief takes the tones off, `layer.ramp` and another Symbology type do so without it, and tones given to a relief with a ramp or colored light take them off; each is said as `dropped.relief-color`. A project that sets tones needs
+`shaded-relief-tones`. In the Shaded Relief panel, **Tones** turns them on, with a color for the shadow, the flat ground and the highlight, and takes a color ramp or a colored light off when it does; unchecked, it takes the tones off.
 
 With **Resampling** set to bilinear, a Shaded Relief layer's light (its hillshade, cast shadows,
 sky visibility and fill light) and its rock tint are blended between the cells' centres, as its
@@ -2635,10 +2727,15 @@ the styles without what they use. Other style files are written as before.
 Packages are zip files. Project and map packages can newly embed a combined 512 MiB of linked
 raster files on the desktop (128 MiB in the web app); a raster that doesn't fit stays linked.
 Already embedded uploads are retained. Local streamed vector files, databases and web layers
-stay linked to their sources. A mobile map package keeps only the visible layers and simplifies their
-geometry, for phones and tablets; what simplifying changes or leaves alone (a latitude past a pole
-taken as the pole, a one-vertex line part left out, a feature left as it was or too intricate to
-simplify whole) is said, as Simplify says it. Styles can also be imported from the layers of a
+stay linked to their sources. A mobile map package keeps visible layers and the hidden layers
+that terrain, block diagrams, labels and masks depend on. Those layers stay hidden, but their
+data may be included in the package. Where a block needs a unique layer name, the package keeps matching
+layers together so a duplicate name stays ambiguous.
+
+For phones and tablets the package simplifies geometry. It reports what simplifying changes
+or leaves alone (a latitude past a pole taken as the pole, a one-vertex line part left out,
+a feature left as it was or too intricate to
+simplify whole), as Simplify does. Styles can also be imported from the layers of a
 layer file, map file or project. Data › Layer Templates adds empty layers with ready-made schemas
 (places, routes, areas, observations…) to draw into. Add Folder connects a folder to the Browser,
 which also lists the project's layouts, styles and tasks. A task's steps each run a command; New Task

@@ -239,6 +239,7 @@ pub fn commands() -> Vec<C> {
             let i = required_map_at(s,p)?;
             let named = super::layout::maps_layouts_name(&s.project);
             let gone = s.project.maps.remove(i).name;
+            detach_published(s, &gone);
             // Deleting another map keeps the one in view (a map tab's close button).
             let active = s.project.active_map;
             if i < active {
@@ -327,9 +328,33 @@ fn duplicate_map(s: &mut Session, p: &Value) -> CmdResult {
     Ok(json!({"name": name}))
 }
 
-/// Points layout map frames, presentation map pages and offline areas at a renamed map (#287),
-/// so they keep finding it.
+/// Clears map `old`, renamed or removed, in the GeoLens items recorded for it and its layers: a
+/// duplicate has the same layer ids and may take its name. The layer ids stay, so a detached item
+/// still needs Analyze with the item named, even when the names match.
+pub(super) fn detach_published(s: &mut Session, old: &str) {
+    for r in s.project.shared.iter_mut().filter_map(|i| i.remote.as_mut()) {
+        if r.map == old {
+            r.map.clear();
+        }
+    }
+}
+
+/// Keeps references to a renamed map pointing to it, its published item and its layers' among them.
 pub(crate) fn follow_renamed_map(s: &mut Session, old: &str, new: &str) {
+    if old != new {
+        // With another map of the old name, an item could be either's.
+        if !s.project.maps.iter().any(|m| m.name == old) {
+            for i in &mut s.project.shared {
+                match i.remote.as_mut().filter(|r| r.map == old) {
+                    Some(_) if i.kind == super::geolens::MAP_KIND => i.bind_map(new),
+                    // A layer's item is named for its layer.
+                    Some(r) => r.map = new.to_string(),
+                    None => {}
+                }
+            }
+        }
+        detach_published(s, old);
+    }
     let renamed = |m: &mut String| {
         if m.eq_ignore_ascii_case(old) {
             *m = new.to_string();
@@ -550,7 +575,7 @@ fn axes_refused(crs: rustgis_data::raster::Crs) -> Option<String> {
 /// [`super::project::layer_system`], which leaves assumed systems out as the project's own.
 pub fn layer_coordinates_system(l: &rustgis_map::Layer) -> Option<rustgis_data::raster::Crs> {
     match &l.raster {
-        Some(r) => r.data.as_ref().map(|d| d.crs),
+        Some(r) => r.preview_ok("reading the coordinate system from metadata").map(|d| d.crs),
         None => l.dataset.crs,
     }
 }
@@ -658,7 +683,10 @@ fn named_system(name: &str) -> Option<Result<(System, Option<f64>), String>> {
     }
     // A code a map projection takes is read as the map draws it, but counted as data names it:
     // its axes and its body are the system's.
-    let crs = rustgis_data::raster::Crs::parse(name).ok();
+    let crs = match rustgis_data::raster::Crs::parse_typed(name) {
+        Err(e) if e.starts_with("too many") => return Some(Err(e)),
+        crs => crs.ok(),
+    };
     match Projection::from_code(name) {
         Ok(Projection::Globe) => None,
         Ok(Projection::Engineering) => Some(Err("ENGINEERING is a local engineering drawing's system, with no place on the globe".into())),
@@ -1418,12 +1446,15 @@ fn basemap(s: &mut Session, p: &Value) -> CmdResult {
     // Omit paper colour to keep it. Null restores the theme's canvas on screen and white in exports.
     let paper = super::opaque_color(p, "color")?;
     s.basemap_choices = s.basemap_choices.wrapping_add(1);
+    let before = super::tiles::names(s);
     let m = s.map_mut();
     m.basemap = basemap;
     // A built-in basemap takes the place of the web basemaps (tile overlays stay).
     if !super::b(p, "keepTiles").unwrap_or(false) {
         m.tiles.retain(|t| t.overlay);
+        super::tiles::legends_drop_gone(s, &before);
     }
+    let m = s.map_mut();
     if basemap != Basemap::Blank {
         // Another basemap draws its own colours: the paper goes, not to be saved unseen.
         m.paper = None;
@@ -1761,7 +1792,7 @@ pub(crate) fn placed_system(l: &rustgis_map::Layer) -> Option<rustgis_data::rast
 /// having a place on the globe.
 pub(crate) fn raster_system(r: &rustgis_map::RasterLayer) -> Option<rustgis_data::raster::Crs> {
     use rustgis_data::raster::Crs;
-    match &r.data {
+    match r.preview_ok("reading georeferencing and coordinate system metadata") {
         Some(d) => d.georeferenced.then_some(d.crs),
         // One that isn't shown as its file is the other kind than its map's
         // (`Session::notice_landed_rasters`), or a scan (`placement`, read unplaced whatever its
@@ -1801,7 +1832,8 @@ fn tiff_names_engineering(r: &rustgis_map::RasterLayer) -> bool {
 /// local engineering drawing's (#1971): its file holds the other kind, as a file read again may (a
 /// GeoTIFF or GeoPackage raster written since, or one an older version read as longitude/latitude).
 pub(crate) fn raster_kind_refused(drawing: bool, name: &str, r: &rustgis_map::RasterLayer) -> Option<String> {
-    let engineering = r.data.as_ref().filter(|d| d.georeferenced)?.crs == rustgis_data::raster::Crs::Engineering;
+    let engineering = r.preview_ok("reading the coordinate system from metadata").filter(|d| d.georeferenced)?.crs
+        == rustgis_data::raster::Crs::Engineering;
     (engineering != drawing).then(|| {
         if engineering {
             format!(

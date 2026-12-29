@@ -30,7 +30,8 @@ pub(in crate::cmd::layout) fn overflows((w, h): (f64, f64), (room_w, room_h): (f
 /// What a legend drawn in `columns` columns loses in its box when its rows are `too_wide` or
 /// `too_tall` for it, each said once. A manual legend says it as it always has; a fit that still
 /// leaves them out says what it tried: the smallest text, the most columns its box takes across,
-/// or both.
+/// or both. One column that is only too narrow leaves nothing out: a long label is drawn past the
+/// box, and that is said.
 pub(in crate::cmd::layout) fn legend_fit_warnings(fit: LegendFit, columns: usize, (too_wide, too_tall): (bool, bool)) -> Vec<String> {
     let smallest = LAYOUT_TEXT_SIZE.start();
     let across = if columns == 1 { "one column".to_string() } else { format!("{columns} columns") };
@@ -51,8 +52,10 @@ pub(in crate::cmd::layout) fn legend_fit_warnings(fit: LegendFit, columns: usize
         if too_tall {
             said.push(format!("the legend lists more than fits its box{even}: its last rows are left out"));
         }
-    } else if too_wide || too_tall {
+    } else if too_tall {
         said.push(format!("the legend lists more than fits its box{even}: its last rows or the ends of long labels are left out"));
+    } else if too_wide {
+        said.push(format!("the legend lists more than fits its box's width{even}: the ends of long labels run past it"));
     }
     said
 }
@@ -114,33 +117,57 @@ pub(in crate::cmd::layout) fn say_raster_keys(s: &mut Session, li: usize, id: u3
     }
 }
 
-/// Whether a legend `kind`, after a command with `p`, says what it loses in its box (#2581): the
-/// one rule `layout.addElement` and `layout.update` both take. Told when it is given what sets
-/// what it needs of its box (its columns, its missing-value row, its fit, its layer names, or its
-/// text size, `null` included, which gives the default back) or labels (text chosen for the box),
-/// and, in columns, at a text size of its own or under a fit, which can stop fitting, when its box
-/// or what it lists changes. A move changes neither.
-pub(in crate::cmd::layout) fn tells_legend_fit(kind: &ElementKind, p: &Value) -> bool {
-    let ElementKind::Legend { columns, column_breaks, text_size, fit, .. } = kind else { return false };
+/// Whether the legend `id` of the layout `li`, `added` or updated with `p`, says what it loses in its
+/// box (#2581): the one rule `layout.addElement` and `layout.update` both take. Told when it is given
+/// what sets what it needs of its box (its columns, its missing-value row, its fit, its layer names,
+/// its title or subtitle, its look, or its text size, `null` included, which gives the default back)
+/// or labels (text chosen for the box), and when it is added or its box or what it lists changes. A
+/// move changes neither. For a legend of one column, set by hand at the usual text size, those last
+/// don't tell it when its frame shows a layer read in place, which telling reads whole: its export
+/// says it.
+pub(in crate::cmd::layout) fn tells_legend_fit(s: &Session, li: usize, id: u32, p: &Value, added: bool) -> bool {
+    let Some(l) = s.project.layouts.get(li) else { return false };
+    let Some(ElementKind::Legend { frame, columns, column_breaks, text_size, fit, .. }) = l.element(id).map(|e| &e.kind) else {
+        return false;
+    };
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
-    let watched =
-        *columns > 1 || !column_breaks.is_empty() || *text_size != rustgis_map::layout::LEGEND_TEXT_PT || fit.kept() != LegendFit::Manual;
-    let refitted = ["w", "h", "title", "allClasses", "hideOther", "exclude", "layerOrder", "labels", "classLabels", "hiddenClasses"]
-        .iter()
-        .any(|k| given(k));
-    ["columns", "showNoData", "labels", "classLabels", "hiddenClasses", "fit", "showLayerNames", "showCounts", "subtitle", "sizes"]
+    ["columns", "showNoData", "labels", "classLabels", "hiddenClasses", "fit", "showLayerNames", "showCounts", "title", "subtitle", "sizes"]
         .iter()
         .any(|k| given(k))
         || p.get("textSize").is_some()
-        || (watched && refitted)
         || given("columnBreaks")
+        || (added || ["w", "h", "allClasses", "hideOther", "exclude", "layerOrder"].iter().any(|k| given(k)))
+            && (*columns > 1
+                || !column_breaks.is_empty()
+                || *text_size != rustgis_map::layout::LEGEND_TEXT_PT
+                || fit.kept() != LegendFit::Manual
+                || !shows_layer_in_place(s, l, *frame))
+}
+
+/// Whether the frame `frame` of `l` shows a map with a layer read in place in chunks, which a
+/// legend's rows are found by reading whole.
+fn shows_layer_in_place(s: &Session, l: &rustgis_map::layout::Layout, frame: u32) -> bool {
+    let Some(ElementKind::MapFrame { map, .. }) = l.element(frame).map(|f| &f.kind) else { return false };
+    s.project
+        .maps
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(map))
+        .is_some_and(|m| m.layers.iter().any(|layer| layer.source.as_ref().and_then(|src| src.chunk_source()).is_some()))
 }
 
 /// Says what a legend loses in its box, as `layout.publication` does for its own, or that it can't
 /// tell. A manual legend is measured in its own columns at its own size; a fitted one by the
 /// drawing's own fit ([`crate::render::layout::legend_fitted_mm`]), in the room its title leaves,
 /// so it says nothing when the page draws it whole and what it tried when it can't.
+///
+/// It runs on the UI thread, within the `layout.addElement` or `layout.update` that changed the
+/// legend: a notice belongs to that command's run. It fetches no legend picture, as the commands that
+/// say it don't declare the network: one not held yet isn't measured.
 pub(in crate::cmd::layout) fn say_legend_fit(s: &mut Session, li: usize, id: u32) {
+    crate::render::layout::held_pictures(|| say_legend_held(s, li, id));
+}
+
+fn say_legend_held(s: &mut Session, li: usize, id: u32) {
     let Some(l) = s.project.layouts.get(li) else { return };
     let Some(e) = l.element(id) else { return };
     let ElementKind::Legend {
@@ -221,12 +248,18 @@ pub(in crate::cmd::layout) fn say_legend_fit(s: &mut Session, li: usize, id: u32
     }
 }
 
-/// Says what the legends under a fit that an export drew still lose in their boxes
-/// ([`rustgis_render::layout::unfitted_legends`]), in the words setting the fit gave
-/// ([`legend_fit_warnings`]): a fit can stop succeeding after it is set, as when a layer is added to
-/// its map. One notice a reason, with how many legends it is true of and which, by name (shortened,
-/// as [`crate::project::short_name`] does) and id, the first ten, as a scale bar's notices count
-/// theirs. A manual legend is not listed, so its export says what it did.
+/// The legend names one unfitted-legends notice joins, in bytes: each name carries its rows-left-out
+/// detail, so ten long-named legends would pass the 8 KiB a notice shows before it is cut (and the
+/// 16 KiB past which it is omitted whole). The rest are counted, as a legend's own groups are.
+const NOTICE_NAMES_BYTES: usize = 4 * 1024;
+
+/// Says what the legends an export drew lose in their boxes
+/// ([`rustgis_render::layout::unfitted_legends`]), in the words setting them gave
+/// ([`legend_fit_warnings`]), as a loss where rows are left out: a legend can stop fitting after it
+/// is set, as when a layer is added to its map. One notice a reason, with how many legends it is
+/// true of and which, by name (shortened, as [`crate::project::short_name`] does) and id, the first
+/// ten that fit [`NOTICE_NAMES_BYTES`], as a scale bar's notices count theirs; a legend that left
+/// rows out also says how many, and of which layer ([`dropped_rows_said`], #5508).
 pub(in crate::cmd::layout) fn say_unfitted_legends(s: &mut Session, unfitted: &[rustgis_render::layout::UnfittedLegend]) {
     let listed: Vec<_> = unfitted.iter().map(|l| (None, l.clone())).collect();
     say_unfitted_legends_in(s, &listed);
@@ -235,37 +268,93 @@ pub(in crate::cmd::layout) fn say_unfitted_legends(s: &mut Session, unfitted: &[
 /// [`say_unfitted_legends`] of legends each in the layout it names (by its index and name), when
 /// one does: a report draws several layouts, whose legends' ids can be the same, and names each
 /// legend's layout (shortened as its name is), `"Legend" (3) in "Atlas"`. A legend is the same
-/// legend by its layout's index and its id: listed again (another page of a series, cut another
-/// way that a reason's words don't tell apart), it is named and counted once under that reason.
+/// legend by its layout's index and its id: listed again (another page of a series), it is named and
+/// counted once under each reason.
 pub(in crate::cmd) fn say_unfitted_legends_in(
     s: &mut Session,
     unfitted: &[(Option<(usize, String)>, rustgis_render::layout::UnfittedLegend)],
 ) {
-    // Each reason, in the order first met, with the legends it is true of, each once.
-    let mut said: Vec<(String, Vec<((Option<usize>, u32), String)>)> = Vec::new();
+    // Each reason, in the order first met, and whether it left rows out, with the legends it is
+    // true of, each once.
+    let mut said: Vec<(String, bool, Vec<((Option<usize>, u32), String)>)> = Vec::new();
     for (layout, l) in unfitted {
         let mut named = format!("\"{}\" ({})", crate::project::short_name(&l.name), l.id);
         if let Some((_, layout)) = layout {
             named.push_str(&format!(" in \"{}\"", crate::project::short_name(layout)));
         }
         let legend = (layout.as_ref().map(|(li, _)| *li), l.id);
+        // Rows left out are what a legend too tall says; one too wide draws them all.
+        let left_out = legend_fit_warnings(l.fit, l.columns, (false, l.too_tall));
         for reason in legend_fit_warnings(l.fit, l.columns, (l.too_wide, l.too_tall)) {
-            match said.iter_mut().find(|(r, _)| *r == reason) {
-                Some((_, legends)) if legends.iter().any(|(at, _)| *at == legend) => {}
-                Some((_, legends)) => legends.push((legend, named.clone())),
-                None => said.push((reason, vec![(legend, named.clone())])),
+            let cut = left_out.contains(&reason);
+            // The rows it left out, counted by layer, as its name says them (#5508).
+            let named = if cut {
+                let rows = dropped_rows_said(&l.left_out);
+                if rows.is_empty() { named.clone() } else { format!("{named} [{rows}]") }
+            } else {
+                named.clone()
+            };
+            match said.iter_mut().find(|(r, ..)| *r == reason) {
+                Some((.., legends)) if legends.iter().any(|(at, _)| *at == legend) => {}
+                Some((.., legends)) => legends.push((legend, named)),
+                None => said.push((reason, cut, vec![(legend, named)])),
             }
         }
     }
-    for (reason, legends) in said {
+    for (reason, cut, legends) in said {
         let n = legends.len();
-        let mut names = legends.into_iter().take(10).map(|(_, named)| named).collect::<Vec<_>>().join(", ");
-        if n > 10 {
-            names.push_str(&format!(" and {} more", n - 10));
+        // The names listed stay within what a notice can show: it is cut at 8 KiB and omitted
+        // whole past 16 KiB, so the join stops at a byte budget and counts the rest, as the
+        // rows' groups do.
+        let mut names = String::new();
+        let mut shown = 0;
+        for (_, named) in legends.iter().take(10) {
+            if shown > 0 && names.len() + named.len() + 2 > NOTICE_NAMES_BYTES {
+                break;
+            }
+            if shown > 0 {
+                names.push_str(", ");
+            }
+            names.push_str(named);
+            shown += 1;
+        }
+        if n > shown {
+            names.push_str(&format!(" and {} more", n - shown));
         }
         let notice = if n == 1 { format!("Legend {names}: {reason}") } else { format!("{n} legends ({names}): {reason}") };
-        s.warn(notice);
+        if cut {
+            s.notify_loss(rustgis_data::loss::LossCode::ChangedCut, notice.into());
+        } else {
+            s.warn(notice);
+        }
     }
+}
+
+/// What the rows a legend left out say of themselves (#5508): how many, and of which layer,
+/// in the order first met — `85 rows of "zones"` or `85 rows: 60 of "zones", 25 rows`.
+fn dropped_rows_said(left_out: &[(String, usize)]) -> String {
+    let total: usize = left_out.iter().map(|(_, n)| *n).sum();
+    if total == 0 {
+        return String::new();
+    }
+    let rows = |n: usize| if n == 1 { "1 row".to_string() } else { format!("{n} rows") };
+    // Nothing for a layer without a name.
+    let of = |name: &str| if name.is_empty() { String::new() } else { format!(" of \"{}\"", crate::project::short_name(name)) };
+    if let [(owner, n)] = left_out {
+        return format!("{}{}", rows(*n), of(owner));
+    }
+    let mut parts: Vec<String> = left_out
+        .iter()
+        .take(10)
+        .map(|(owner, n)| {
+            let of = of(owner);
+            if of.is_empty() { rows(*n) } else { format!("{n}{of}") }
+        })
+        .collect();
+    if left_out.len() > 10 {
+        parts.push(format!("and {} more layers", left_out.len() - 10));
+    }
+    format!("{}: {}", rows(total), parts.join(", "))
 }
 
 /// What a scale bar is given that changes its labels (#2581): its text size (`null` included, which
@@ -807,9 +896,9 @@ mod tests {
         s.notices.iter().map(|n| n.text.clone()).collect()
     }
 
-    /// A one-column legend listed twice, too wide on one page of a series and too tall on another,
-    /// is under one reason, whose words are the same for both: named and counted once there. Two
-    /// legends under one reason are still both, counted.
+    /// A one-column legend too wide on one page of a series and too tall on others is named once
+    /// under each reason: its labels run past the box, and its rows are left out, a loss. Two legends
+    /// under one reason are both counted.
     #[test]
     fn a_legend_is_named_once_under_each_reason() {
         let cut = |id: u32, name: &str, (too_wide, too_tall): (bool, bool)| UnfittedLegend {
@@ -819,12 +908,74 @@ mod tests {
             columns: 1,
             too_wide,
             too_tall,
+            left_out: Vec::new(),
         };
-        let reason = "the legend lists more than fits its box even with its text shrunk to 4 points: its last rows or the ends of long labels are left out";
-        assert_eq!(said(&[cut(7, "Roads", (true, false)), cut(7, "Roads", (false, true))]), [format!("Legend \"Roads\" (7): {reason}")]);
+        let shrunk = "even with its text shrunk to 4 points";
+        let past = format!("the legend lists more than fits its box's width {shrunk}: the ends of long labels run past it");
+        let left_out = format!("the legend lists more than fits its box {shrunk}: its last rows or the ends of long labels are left out");
         assert_eq!(
-            said(&[cut(7, "Roads", (true, false)), cut(8, "Rivers", (false, true)), cut(7, "Roads", (false, true))]),
-            [format!("2 legends (\"Roads\" (7), \"Rivers\" (8)): {reason}")]
+            said(&[
+                cut(7, "Roads", (true, false)),
+                cut(8, "Rivers", (false, true)),
+                cut(7, "Roads", (false, true)),
+                cut(7, "Roads", (true, true))
+            ]),
+            [format!("Legend \"Roads\" (7): {past}"), format!("2 legends (\"Rivers\" (8), \"Roads\" (7)): {left_out}")]
         );
+    }
+
+    /// A legend that leaves rows out says how many and of which layer they were
+    /// (#5508): all of one layer's as `N rows of "layer"`, of several with the unnamed counted
+    /// apart, in the order first met.
+    #[test]
+    fn a_cut_legend_says_the_rows_it_left_out_by_layer() {
+        let cut = |id: u32, name: &str, left_out: Vec<(String, usize)>| UnfittedLegend {
+            id,
+            name: name.into(),
+            fit: LegendFit::AdjustSize,
+            columns: 1,
+            too_wide: false,
+            too_tall: true,
+            left_out,
+        };
+        let layer = |name: &str| name.to_string();
+        let reason = "the legend lists more than fits its box even with its text shrunk to 4 points: its last rows or the ends of long labels are left out";
+        assert_eq!(
+            said(&[cut(3, "Overview", vec![(layer("zones"), 85)])]),
+            [format!("Legend \"Overview\" (3) [85 rows of \"zones\"]: {reason}")]
+        );
+        assert_eq!(
+            said(&[cut(4, "Atlas", vec![(layer("zones"), 60), (layer(""), 10), (layer("streams"), 15)])]),
+            [format!("Legend \"Atlas\" (4) [85 rows: 60 of \"zones\", 10 rows, 15 of \"streams\"]: {reason}")]
+        );
+        // Past ten groups the list is cut, as the legends' names are.
+        let many: Vec<(String, usize)> = (0..12).map(|i| (layer(&format!("l{i}")), 1)).collect();
+        let groups = (0..10).map(|i| format!("1 of \"l{i}\"")).collect::<Vec<_>>().join(", ");
+        assert_eq!(said(&[cut(5, "Many", many)]), [format!("Legend \"Many\" (5) [12 rows: {groups}, and 2 more layers]: {reason}")]);
+    }
+
+    /// Each legend's name carries its rows-left-out detail, so ten long-named legends would pass
+    /// what a notice shows: the names join stops at a byte budget and counts the rest (#5508).
+    #[test]
+    fn a_notice_lists_legends_only_within_a_byte_budget() {
+        let long = "x".repeat(100);
+        let left_out: Vec<(String, usize)> = (0..10).map(|i| (format!("{long}{i}"), 1)).collect();
+        let listed: Vec<UnfittedLegend> = (0..5)
+            .map(|i| UnfittedLegend {
+                id: i,
+                name: format!("Legend {i}"),
+                fit: LegendFit::AdjustSize,
+                columns: 1,
+                too_wide: false,
+                too_tall: true,
+                left_out: left_out.clone(),
+            })
+            .collect();
+        let out = said(&listed);
+        assert_eq!(out.len(), 1, "{out:?}");
+        // Three names fit the budget; the other two are counted, and the notice stays short of
+        // the 8 KiB a notice is cut at.
+        assert!(out[0].contains("and 2 more"), "{}", &out[0][..out[0].len().min(500)]);
+        assert!(out[0].len() < 8 * 1024, "{} bytes", out[0].len());
     }
 }

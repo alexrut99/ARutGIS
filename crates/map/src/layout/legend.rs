@@ -90,32 +90,50 @@ impl ClassLabels {
         // mark differs from the copy it took before.
         self.damaged = false;
         let mut cut = false;
-        let mut seen = std::collections::HashSet::new();
-        let mut room = MAX_LEGEND_LABELS;
-        self.by_layer.retain(|name, classes| {
-            // Cut first: a text can be blank only once cut.
-            classes.retain(|_, text| {
-                let end = text.char_indices().nth(MAX_LEGEND_LABEL_CHARS).map_or(text.len(), |(i, _)| i);
-                cut |= end < text.len();
-                text.truncate(end);
-                !text.trim().is_empty()
-            });
-            if classes.is_empty() {
-                return false;
-            }
-            if room == 0 || !seen.insert(name.to_ascii_lowercase()) {
-                cut = true;
-                return false;
-            }
-            while classes.len() > room {
-                classes.pop_last();
-                cut = true;
-            }
-            room -= classes.len();
-            true
+        // Cut first: a text can be blank only once cut.
+        let past = clamp_by_class(&mut self.by_layer, |text| {
+            cut |= cut_text(text, MAX_LEGEND_LABEL_CHARS);
+            !text.is_empty()
         });
-        cut
+        cut || past
     }
+}
+
+/// Cuts `text` to `most` characters, a blank one to nothing; whether it was longer.
+fn cut_text(text: &mut String, most: usize) -> bool {
+    let end = text.char_indices().nth(most).map_or(text.len(), |(i, _)| i);
+    let cut = end < text.len();
+    text.truncate(end);
+    if text.trim().is_empty() {
+        text.clear();
+    }
+    cut
+}
+
+/// What a legend gives its layers' classes, brought into range: the classes `keep` refuses and
+/// layers left with none go, one entry per layer in any case, at most [`MAX_LEGEND_LABELS`]
+/// classes in all. Whether a layer or class was cut.
+fn clamp_by_class<T>(by_layer: &mut BTreeMap<String, BTreeMap<String, T>>, mut keep: impl FnMut(&mut T) -> bool) -> bool {
+    let mut cut = false;
+    let mut seen = std::collections::HashSet::new();
+    let mut room = MAX_LEGEND_LABELS;
+    by_layer.retain(|name, classes| {
+        classes.retain(|_, given| keep(given));
+        if classes.is_empty() {
+            return false;
+        }
+        if room == 0 || !seen.insert(name.to_ascii_lowercase()) {
+            cut = true;
+            return false;
+        }
+        while classes.len() > room {
+            classes.pop_last();
+            cut = true;
+        }
+        room -= classes.len();
+        true
+    });
+    cut
 }
 
 impl Serialize for ClassLabels {

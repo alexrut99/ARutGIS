@@ -30,9 +30,11 @@ Set `"newLayer":true` to create a Points layer regardless of selection; do not c
 for a point, or click each vertex and double-click to finish a line or polygon (++esc++ cancels;
 ++backspace++ or ++ctrl+z++ removes the last vertex, a traced edge a point at a time, and Undo works
 as usual once none is left).
-**Delete** (++delete++) removes the selected features across the map's layers. Edit attributes in
+**Delete** (++delete++) removes the selected features across the map's layers; while the attribute
+table is in use, the key takes only that table's rows. Edit attributes in
 the attribute table (++ctrl+t++): double-click a cell to change it. **Data › Data Design** (and
-**Data › Fields**) adds and deletes fields and calculates a field from an expression; **Calculate
+**Data › Fields**) adds fields and calculates a field from an expression; to delete a field,
+right-click its column header in the attribute table and choose **Delete Field**. **Calculate
 Geometry** (in the attribute table's toolbar) fills a new or existing numeric field with each
 feature's area, perimeter, length or X/Y coordinate, in the units you choose, for all features or
 the selected ones. Length and perimeter include feet and miles; area includes square feet (`ft2`),
@@ -657,7 +659,7 @@ attribute edits, Calculate Field):
 - **Contingent values**: the combinations of values allowed across fields.
 - **Archiving**: keeps every edit with its time; restore the layer as it was minutes ago.
 - **Relationships**: link two layers by key fields; **Related Data** selects the rows related to
-  the selection.
+  the selection. Deleting a key field removes the relationships that used it, with a notice.
 
 ## Clipboard and pop-ups
 

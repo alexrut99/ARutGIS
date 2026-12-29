@@ -96,6 +96,7 @@ fn body(s: &mut Session, p: &Value) -> CmdResult {
     } else {
         basemap.or_else(|| if body.is_earth() { Some(&planets::EARTH_BASEMAP) } else { planets::basemaps_of(body.id).next() })
     };
+    let before = names(s);
     let m = s.map_mut();
     m.body = body.id.to_string();
     // Other bodies' basemaps always go (with `keep`, this body's and the Earth's web basemaps
@@ -106,12 +107,36 @@ fn body(s: &mut Session, p: &Value) -> CmdResult {
             "maxZoom": b.max_zoom, "tms": b.tms, "id": b.id, "replace": true});
         add(s, &tile)?;
     }
+    legends_drop_gone(s, &before);
     Ok(json!({"body": body.id, "name": body.name, "meanRadius": body.mean_radius_m(), "basemap": basemap.map(|b| b.id)}))
 }
 
 /// The map's tile layers (index 0 on top), as `map.tiles` and `info.project` list them; `redact`
 /// drops the credentials from their addresses.
 pub(crate) fn list(s: &Session, redact: bool) -> Value {
+    list_inner(s, redact, true)
+}
+
+/// The tile-layer inventory already held by the project, without opening an archive to discover
+/// its internal source-layer names, together with how many archive layers were listed without
+/// reading their metadata. Standalone agents use this when a listing would otherwise need
+/// interactive approval that their transport cannot ask for.
+pub(crate) fn list_without_archive_metadata(s: &Session, redact: bool) -> (Value, usize) {
+    let skipped = listing_indices(s.map()).count();
+    (list_inner(s, redact, false), skipped)
+}
+
+/// Fetch status wraps the reason in tile counts. Return only fixed recovery text,
+/// never the surrounding diagnostic, which can contain private image details.
+fn scoped_ee_error(message: &str) -> &'static str {
+    use rustgis_render::rustgis_tiles::ee_maps::{EXPIRED, MAP_GONE, NOT_SIGNED_IN, REFUSED, SIGN_IN_CHANGED, TILE_REFUSED};
+    [TILE_REFUSED, MAP_GONE, EXPIRED, NOT_SIGNED_IN, REFUSED, SIGN_IN_CHANGED]
+        .into_iter()
+        .find(|advice| message.contains(advice))
+        .unwrap_or("Earth Engine tile request failed")
+}
+
+fn list_inner(s: &Session, redact: bool, archive_metadata: bool) -> Value {
     let picked = s.selected_tile();
     let shown = |address: &str| {
         if redact { crate::sources::redact_output(address) } else { crate::sources::strip_capabilities(address) }
@@ -159,16 +184,35 @@ pub(crate) fn list(s: &Session, redact: bool) -> Value {
                     o["expanded"] = json!(t.expanded);
                 }
                 // A vector archive's source layers (once its header is in), and those switched off.
-                if let Some(names) = rustgis_render::tile_source_layers(t) {
+                if archive_metadata
+                    && let Some(names) = rustgis_render::tile_source_layers(t)
+                {
                     o["sourceLayers"] = json!(names);
                     o["expanded"] = json!(t.expanded);
                 }
                 if !t.hidden_layers.is_empty() {
                     o["hiddenLayers"] = json!(t.hidden_layers);
                 }
+                // What it shows of Earth Engine, which `ee.renew` asks for again (#5550).
+                if let Some(source) = &t.earth_engine {
+                    let whole = !redact && s.policy_user();
+                    o["earthEngine"] = super::ee::listed(source, whole);
+                    // Provider diagnostics can repeat asset IDs or coordinates from the recipe.
+                    if !whole {
+                        for key in ["error", "fetchError"] {
+                            if let Some(message) = o.get(key).and_then(Value::as_str) {
+                                o[key] = json!(scoped_ee_error(message));
+                            }
+                        }
+                    }
+                }
                 // The polygon layer it shows only inside of (#2530).
                 if let Some(mask) = &t.mask {
                     o["mask"] = json!(mask);
+                }
+                // Its colours changed (`layer.tone`, #5200).
+                if let Some(tone) = &t.tone {
+                    o["tone"] = super::effects::tone_json(tone);
                 }
                 // Picked in the Layers pane (`map.selectTiles`).
                 if picked == Some(i) {
@@ -419,6 +463,7 @@ pub(crate) fn add_with_metadata_wait(s: &mut Session, p: &Value, metadata_wait: 
     // (#1971): they go to a map of their own, said.
     let name = t.name.clone();
     super::navigate::map_for_system(s, rustgis_data::raster::Crs::LonLat, &name);
+    let before = names(s);
     let m = s.map_mut();
     if replace {
         m.tiles.retain(|o| o.overlay);
@@ -451,6 +496,7 @@ pub(crate) fn add_with_metadata_wait(s: &mut Session, p: &Value, metadata_wait: 
     let repaired_name = t.name.clone();
     let tms_notice = ignored_tms(&t);
     m.tiles.insert(at, t);
+    legends_drop_gone(s, &before);
     // A file's header is read now (natively), so a script's next command sees the map moved; a
     // file slower than a second to answer (a network mount) is framed when it does, as a web
     // address is, and one that can't be read says so when the layer draws.
@@ -556,9 +602,9 @@ fn extent_of(t: &TileLayer) -> Result<Option<rustgis_geom::Extent>, String> {
     use rustgis_render::rustgis_tiles::{mbtiles, pmtiles};
     let bounds = match (t.bounds, t.kind) {
         (Some(bounds), _) => Some(bounds),
-        (None, TileKind::PmTiles) => pmtiles::info(&t.url)?.map(|i| i.bounds),
+        (None, TileKind::PmTiles) => pmtiles::info(&crate::service_logins::fetch_url(t.anonymous, &t.url))?.map(|i| i.bounds),
         (None, TileKind::MbTiles) => mbtiles::info_ready(&t.url, web_time::Duration::ZERO)?.map(|i| i.bounds),
-        (None, TileKind::Cog) => cog::info(&t.url)?.map(|i| i.bounds),
+        (None, TileKind::Cog) => cog::info(&crate::service_logins::fetch_url(t.anonymous, &t.url))?.map(|i| i.bounds),
         // A raster TileJSON address (#3760): its document's `bounds`.
         (None, TileKind::Raster) if coverage_in_tilejson(t) => {
             // Read as the layer's own addresses are: an anonymous layer's document is an anonymous
@@ -630,27 +676,29 @@ fn dated_start(s: &mut Session, p: &Value) -> Result<f64, String> {
 /// The most passes made waiting for a style to load (each waits for the fetches under way).
 const STYLE_WAITS: usize = 8;
 
+/// The tile layer whose own view the map waits to move to ([`follow_style_view`]), when it still
+/// does: the map hasn't moved, and the layer is still there.
+///
+/// Framing depends on the source and advertised bounds, not its display settings or name.
+/// Same-URL layers with the same bounds have the same framing; a distinct overlay cannot
+/// replace the requested bounds, and opacity/visibility/order edits do not lose the request.
+pub(super) fn awaited_view(input: &impl super::InputSource) -> Option<&TileLayer> {
+    let context = input.input_context();
+    let (pending, camera, on) = context.session.style_view.as_ref()?;
+    let map = context.map();
+    if map.instance_id() != *on || map.camera != *camera {
+        return None;
+    }
+    map.tiles.iter().find(|t| t.kind == pending.kind && t.url == pending.url && t.bounds == pending.bounds && t.id == pending.id)
+}
+
 /// Moves the map to the view in the root properties of the style added with `"view": true`
 /// once it has loaded, and frames an archive on its bounds, unless the map has moved since,
 /// waiting up to `wait` for it (natively; the browser loads between frames). True when the map
 /// moved.
 pub(crate) fn follow_style_view(s: &mut Session, wait: web_time::Duration) -> bool {
-    let Some((pending, camera, map)) = s.style_view.as_ref() else { return false };
-    if s.map().instance_id() != *map || s.map().camera != *camera {
-        // Moved (panned, a bookmark) while the style loaded: the map stays where it was put.
-        s.style_view = None;
-        return false;
-    }
-    // Framing depends on the source and advertised bounds, not its display settings or name.
-    // Same-URL layers with the same bounds have the same framing; a distinct overlay cannot
-    // replace the requested bounds, and opacity/visibility/order edits do not lose the request.
-    let Some(t) = s
-        .map()
-        .tiles
-        .iter()
-        .find(|t| t.kind == pending.kind && t.url == pending.url && t.bounds == pending.bounds && t.id == pending.id)
-        .cloned()
-    else {
+    // Moved (panned, a bookmark) while the style loaded, the map stays where it was put.
+    let Some(t) = awaited_view(s).cloned() else {
         s.style_view = None;
         return false;
     };
@@ -922,6 +970,20 @@ fn select_tiles(s: &mut Session, p: &Value) -> CmdResult {
     Ok(json!({"index": i}))
 }
 
+/// The names of the active map's tile layers, for [`legends_drop_gone`].
+pub(crate) fn names(s: &Session) -> Vec<String> {
+    s.map().tiles.iter().map(|t| t.name.clone()).collect()
+}
+
+/// Legends follow the tile layers of the names `before` that the active map no longer has, replaced
+/// by another basemap, as they do one removed ([`super::layer::legends_follow_layer`], which leaves
+/// alone a name the map still has).
+pub(crate) fn legends_drop_gone(s: &mut Session, before: &[String]) {
+    for name in before {
+        super::layer::legends_follow_layer(s, name, None);
+    }
+}
+
 fn remove(s: &mut Session, p: &Value) -> CmdResult {
     match find(s, p)? {
         Some(i) => {
@@ -1012,6 +1074,8 @@ pub(crate) fn cog_tiles_to_rasters(m: &mut rustgis_map::Map, mut say: impl FnMut
             l.visible = t.visible;
             l.transparency = (1.0 - t.opacity.clamp(0.0, 1.0)) * 100.0;
             l.blend = t.blend;
+            // One that changes nothing isn't kept; one out of range is, and is said as a raster's is.
+            l.tone = t.tone.clone().filter(rustgis_map::effects::Tone::shows);
             // Read again through the saved connection it came from, as the tile layer was; one an
             // anonymous plugin command added takes no saved login, as before.
             l.connection = t.connection.clone();
@@ -1309,11 +1373,12 @@ fn set(s: &mut Session, p: &Value) -> CmdResult {
     };
     let new_url = match look {
         Some(look) => {
+            let fetch = crate::service_logins::fetch_url(t.anonymous, &t.url);
             let old = cog::split(&t.url).1;
             let dated = t.time_url.is_some() || t.time_urls.iter().any(|(_, u)| cog::split(u).0 != cog::split(&t.url).0);
-            let new = in_new_units(&t.url, dated, p, &old, look(old.clone()))?;
+            let new = in_new_units(&fetch, dated, p, &old, look(old.clone()))?;
             // Bands the file hasn't (when its header is in): said, not shown as its own look.
-            if let Ok(Some(info)) = cog::info(&t.url)
+            if let Ok(Some(info)) = cog::info(&fetch)
                 && let Some(b) = new.bands.iter().find(|b| **b >= info.layout.bands)
             {
                 return Err(format!("the GeoTIFF has {} bands, not {}", info.layout.bands, b.saturating_add(1)));

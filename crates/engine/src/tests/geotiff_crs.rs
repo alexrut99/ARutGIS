@@ -112,7 +112,7 @@ impl Drop for TiffFile {
 }
 
 fn shown(s: &Session) -> &rustgis_data::raster::Raster {
-    s.map().layers.last().unwrap().raster.as_ref().unwrap().data.as_ref().unwrap()
+    s.map().layers.last().unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap()
 }
 
 /// Without `"crs"` or `"as": "scan"`, each file is refused with what is wrong and both ways out.
@@ -152,6 +152,28 @@ fn an_engineering_tiff_is_shown_in_a_map_of_its_own() {
     let r = shown(&s);
     assert_eq!((r.crs, r.transform.origin_x, r.transform.origin_y, r.crs_assumed), (Crs::Engineering, 23_500.0, 269_500.0, false));
     assert!(!s.notices.iter().any(|n| n.loss().is_some()), "{:?}", s.notices);
+}
+
+/// A placed file written again as a local engineering drawing is not switched to the other units
+/// in a map that can't show it (#3954).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn switching_units_keeps_an_engineering_drawing_off_the_globe() {
+    let file = TiffFile::new("switch-engineering", System::Mgi);
+    std::fs::write(
+        file.0.with_extension("tif.aux.xml"),
+        r#"<PAMDataset><PAMRasterBand band="1"><Scale>0.1</Scale></PAMRasterBand></PAMDataset>"#,
+    )
+    .unwrap();
+    let mut s = Session::new(Project::default());
+    s.run("layer.addData", &json!({"path": file.0})).unwrap();
+    assert!(shown(&s).in_physical_units);
+    std::fs::write(&file.0, tiff(System::LocalMetres)).unwrap();
+    let depth = s.undo_depth();
+    let error = s.run("raster.scaled", &json!({"layer": "switch-engineering"})).unwrap_err();
+    assert!(error.contains("local engineering drawing"), "{error}");
+    assert!(shown(&s).in_physical_units && shown(&s).crs != Crs::Engineering);
+    assert_eq!(s.undo_depth(), depth);
 }
 
 /// The `"crs"` given places a file with no system, or a local one, says so once with no loss code,
@@ -241,6 +263,28 @@ fn an_uploaded_tiff_takes_the_crs_given_or_opens_as_a_scan() {
     assert!(!shown(&s).georeferenced);
 }
 
+/// An embedded TIFF that only the `"crs"` given places, or a drawing it places, keeps being read in
+/// it with a subdataset left on its layer (a repair of a NetCDF layer to it): it isn't taken for a
+/// Zarr slice (#5540).
+#[test]
+fn a_tiff_placed_by_the_crs_given_with_a_subdataset_is_no_zarr_slice() {
+    use base64::Engine;
+    for (tag, system) in [("feet", System::Local), ("metres", System::LocalMetres)] {
+        let file = TiffFile::new(&format!("subdataset-{tag}"), System::Local);
+        let data = base64::engine::general_purpose::STANDARD.encode(tiff(system));
+        let mut s = Session::new(Project::default());
+        s.run("layer.addDataBytes", &json!({"fileName": "local.tif", "data": data, "crs": "EPSG:31255"})).unwrap();
+        s.project.maps[0].layers.last_mut().unwrap().raster.as_mut().unwrap().subdataset = Some("temperature".into());
+        let project = file.0.with_file_name(format!("{tag}.rgis")).display().to_string();
+        s.run("project.saveAs", &json!({"path": project})).unwrap();
+        let mut s = Session::new(Project::default());
+        s.run("project.open", &json!({"path": project})).unwrap();
+        assert_eq!(shown(&s).crs, Crs::parse("EPSG:31255").unwrap(), "{tag}");
+        let layer = s.map().layers.last().unwrap().raster.as_ref().unwrap();
+        assert_eq!((layer.crs.as_deref(), &layer.error), (Some("EPSG:31255"), &None), "{tag}");
+    }
+}
+
 /// Original Image Grid of a file placed by the `"crs"` given is its grid in that system, from a
 /// local file and from an upload's copy alike (#4500).
 #[test]
@@ -316,7 +360,7 @@ fn an_engineering_cog_is_read_whole_whether_or_not_it_could_be_read_in_place() {
             s.run("layer.addData", &p).unwrap();
             let layer = s.map().layer_by_name("drawing").unwrap().raster.as_ref().unwrap();
             assert!(!layer.tiled, "in place: {in_place}, given: {given:?}");
-            let r = layer.data.as_ref().unwrap();
+            let r = layer.preview_ok("test fixture").unwrap();
             match given {
                 None => {
                     assert_eq!((s.project.maps.len(), s.map().projection.clone()), (maps + 1, rustgis_map::Projection::Engineering));
@@ -464,10 +508,10 @@ fn a_raster_drawing_known_once_read_never_lands_on_a_map_of_the_other_kind() {
     )
     .unwrap();
     let layer = s.project.maps[0].layers.last_mut().unwrap().raster.as_mut().unwrap();
-    assert_eq!(layer.data.as_ref().unwrap().crs, Crs::WebMercator);
+    assert_eq!(layer.preview_ok("test fixture").unwrap().crs, Crs::WebMercator);
     assert_eq!(layer.crs.as_deref(), Some("EPSG:3857"));
     layer.reload().unwrap();
-    assert_eq!(layer.data.as_ref().unwrap().crs, Crs::WebMercator);
+    assert_eq!(layer.preview_ok("test fixture").unwrap().crs, Crs::WebMercator);
 }
 
 /// A `"crs"` given for a TIFF with no GeoTIFF tags has nothing to place: it opens as a scan, and a
@@ -509,12 +553,12 @@ fn a_reload_of_a_file_that_now_names_its_system_drops_the_crs_given() {
     // A repair to the same file.
     let path = file.0.display().to_string();
     let repaired = s.map().layers.last().unwrap().raster.as_ref().unwrap().relinked(&path, None).unwrap();
-    assert_eq!((repaired.data.as_ref().unwrap().crs, repaired.crs.as_deref()), (mgi, None));
+    assert_eq!((repaired.preview_ok("test fixture").unwrap().crs, repaired.crs.as_deref()), (mgi, None));
     // Reload Data.
     let layer = s.project.maps[0].layers.last_mut().unwrap().raster.as_mut().unwrap();
     layer.reload().unwrap();
-    assert_eq!((layer.data.as_ref().unwrap().crs, layer.crs.as_deref()), (mgi, None));
-    assert!(layer.data.as_ref().unwrap().lost.iter().any(|n| n.text.contains("the \"crs\" given (EPSG:32633) is set aside")));
+    assert_eq!((layer.preview_ok("test fixture").unwrap().crs, layer.crs.as_deref()), (mgi, None));
+    assert!(layer.preview_ok("test fixture").unwrap().lost.iter().any(|n| n.text.contains("the \"crs\" given (EPSG:32633) is set aside")));
     let saved = serde_json::to_value(&s.project).unwrap();
     assert!(!saved["requires"].as_array().is_some_and(|r| r.contains(&json!("geotiff-crs"))), "{saved}");
     // The file named none again: still placed by it while kept.

@@ -6,7 +6,7 @@
 //! Row positions stay dense: removing a row moves the rows after it up.
 
 use crate::columns::{Part, Rows};
-use crate::{Feature, Features, Geometry, Table, Value, ValueRef};
+use crate::{CopyStop, Feature, Features, Geometry, Shape, Table, Value, ValueRef, Zm, ZmDrops};
 use std::sync::Arc;
 
 /// One row of a layer, read where it is stored: its id, geometry and values.
@@ -23,11 +23,95 @@ enum At<'a> {
     Part(&'a Part, usize),
 }
 
+/// Whether two geometries have the same vertices in the same order and parts, each within the
+/// rounding of a conversion into another system and back (under a centimetre).
+fn same_places(a: &Geometry, b: &Geometry) -> bool {
+    if a == b {
+        return true;
+    }
+    let parts = |g: &Geometry| -> Vec<Vec<usize>> {
+        match g {
+            Geometry::Point(_) => vec![vec![1]],
+            Geometry::MultiPoint(points) => vec![vec![points.len()]],
+            Geometry::Line(lines) => vec![lines.iter().map(Vec::len).collect()],
+            Geometry::Polygon(polygons) => polygons.iter().map(|rings| rings.iter().map(Vec::len).collect()).collect(),
+        }
+    };
+    if a.kind() != b.kind() || parts(a) != parts(b) {
+        return false;
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= 5e-8 + 1e-9 * a.abs();
+    let mut at = Vec::new();
+    a.for_each_coord(|c| at.push(c));
+    let (mut at, mut same) = (at.into_iter(), true);
+    b.for_each_coord(|b| same &= at.next().is_some_and(|a| near(a.x, b.x) && near(a.y, b.y)));
+    same && at.next().is_none()
+}
+
+/// What became of a layer row's heights and measures in a save ([`Feature::take_left_out_zm`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOutZm {
+    /// Some are gone from the row, or others are in their place.
+    pub lost: bool,
+    /// Some the table wasn't given stay in the layer's row.
+    pub stays: bool,
+}
+
 impl Feature {
     /// A standalone row of id `id`, `geometry` and the values `attrs` in field order: a row a
     /// tool builds for its output, before [`Features::push_row`] stores it.
     pub fn new(id: u64, geometry: Option<Geometry>, attrs: Vec<Value>) -> Feature {
-        Feature { id, geometry, attrs }
+        Feature { id, geometry, attrs, zm: None }
+    }
+
+    /// [`Feature::new`] of a geometry with the heights and measures of its vertices, when
+    /// `shape` has them.
+    pub fn with_shape(id: u64, shape: Option<Shape>, attrs: Vec<Value>) -> Feature {
+        let (geometry, zm) = Shape::into_feature(shape);
+        Feature { id, geometry, attrs, zm }
+    }
+
+    /// The heights and measures of the geometry's vertices, when the row has them.
+    pub fn zm(&self) -> Option<&Zm> {
+        Shape::kept(self.geometry.as_ref(), self.zm.as_deref())
+    }
+
+    /// Gives the feature another geometry with the heights and measures of its vertices, or
+    /// none. A standalone feature is no layer's row: nothing is counted here, and the write
+    /// that stores it in a row counts what that row loses ([`Features::set_shape`]).
+    pub fn set_shape(&mut self, shape: Option<Shape>) {
+        (self.geometry, self.zm) = Shape::into_feature(shape);
+    }
+
+    /// For a row read back from a table after a save of the layer's `row`: gives it the heights of
+    /// `row` where the first of `left_out` says the table was given none, and the measures where the
+    /// second does, as the table's lack of them doesn't change the layer's. Only when `as_saved`,
+    /// its stored geometry being the one the save wrote or left: any other is taken as the table has
+    /// it. Each vertex must still be where `row` has it, to the rounding of a conversion into the
+    /// table's system and back, as another program can have changed a row the save didn't write.
+    /// Returns what became of `row`'s values, found by comparing the two, whatever did it.
+    #[must_use]
+    pub fn take_left_out_zm(&mut self, row: RowRef<'_>, left_out: (bool, bool), as_saved: bool) -> LeftOutZm {
+        fn valued(list: &&[f64]) -> bool {
+            list.iter().any(|v| !v.is_nan())
+        }
+        let Some(had) = row.zm() else { return LeftOutZm::default() };
+        let same = as_saved && matches!((&self.geometry, row.geometry()), (Some(own), Some(before)) if same_places(own, before));
+        let own = self.zm();
+        let (own_z, own_m) = (own.and_then(Zm::z), own.and_then(Zm::m));
+        let z = had.z().filter(|z| same && left_out.0 && own_z.is_none() && valued(z));
+        let m = had.m().filter(|m| same && left_out.1 && own_m.is_none() && valued(m));
+        let mut stays = false;
+        if z.is_some() || m.is_some() {
+            let list = |own: Option<&[f64]>, taken: Option<&[f64]>| own.or(taken).map(<[f64]>::to_vec);
+            let zm = Zm::new(list(own_z, z), list(own_m, m)).ok();
+            let shape = self.geometry.clone().zip(zm).and_then(|(g, zm)| Shape::with_zm(g, zm).ok());
+            stays = shape.is_some();
+            if stays {
+                self.set_shape(shape);
+            }
+        }
+        LeftOutZm { lost: had.lost_in(self.zm()), stays }
     }
 
     /// Borrows a standalone feature as a row, for callers reading a source batch.
@@ -41,9 +125,16 @@ impl Feature {
     }
 
     /// The row's id, geometry and values, moved out rather than cloned: for code that hands a
-    /// batch's geometry or values on (a paste, an import, a streamed draw).
+    /// batch's geometry or values on (a paste, an import, a streamed draw). The geometry is in x
+    /// and y alone: [`Feature::into_shape_parts`] gives its heights and measures with it.
     pub fn into_parts(self) -> (u64, Option<Geometry>, Vec<Value>) {
         (self.id, self.geometry, self.attrs)
+    }
+
+    /// [`Feature::into_parts`], the geometry with the heights and measures of its vertices when
+    /// the row has them.
+    pub fn into_shape_parts(self) -> (u64, Option<Shape>, Vec<Value>) {
+        (self.id, Shape::of_feature(self.geometry, self.zm), self.attrs)
     }
 }
 
@@ -57,12 +148,93 @@ impl<'a> RowRef<'a> {
         }
     }
 
-    /// The row's geometry, if it has one.
+    /// The row's geometry, if it has one: its places in x and y.
     #[inline]
     pub fn geometry(self) -> Option<&'a Geometry> {
         match self.at {
             At::Row(f) => f.geometry.as_ref(),
-            At::Part(p, i) => p.geoms.get(i).and_then(Option::as_ref),
+            At::Part(p, i) => p.geoms.get(i).and_then(Option::as_ref).map(Shape::geometry),
+        }
+    }
+
+    /// The heights and measures of the geometry's vertices, when the row has them.
+    #[inline]
+    pub fn zm(self) -> Option<&'a Zm> {
+        match self.at {
+            At::Row(f) => f.zm(),
+            At::Part(p, i) => p.geoms.get(i).and_then(Option::as_ref).and_then(Shape::zm),
+        }
+    }
+
+    // What a whole-layer pass reads of a row's geometry without needing the geometry itself: a
+    // layer can keep its geometry in a form these read in place (#3903), where a `&Geometry`
+    // would have to be built for each row.
+
+    /// Whether the row has a geometry.
+    #[inline]
+    pub fn has_geometry(self) -> bool {
+        match self.at {
+            At::Row(f) => f.geometry.is_some(),
+            At::Part(p, i) => p.geoms.get(i).is_some_and(Option::is_some),
+        }
+    }
+
+    /// Whether the row's geometry has heights or measures.
+    #[inline]
+    pub fn has_zm(self) -> bool {
+        self.zm().is_some()
+    }
+
+    /// The kind of the row's geometry, `None` without one ([`Geometry::kind`]).
+    #[inline]
+    pub fn kind(self) -> Option<crate::GeometryType> {
+        self.geometry().map(Geometry::kind)
+    }
+
+    /// Whether the row's geometry is a multipoint, which a point layer's writers store apart.
+    #[inline]
+    pub fn is_multi_point(self) -> bool {
+        matches!(self.geometry(), Some(Geometry::MultiPoint(_)))
+    }
+
+    /// The box around the row's vertices, empty without a geometry ([`Geometry::extent`]).
+    #[inline]
+    pub fn extent(self) -> rustgis_geom::Extent {
+        self.geometry().map_or(rustgis_geom::Extent::EMPTY, Geometry::extent)
+    }
+
+    /// How many vertices the row's geometry has, 0 without one.
+    #[inline]
+    pub fn coord_count(self) -> usize {
+        self.geometry().map_or(0, Geometry::coord_count)
+    }
+
+    /// Calls `f` with each vertex of the row's geometry, in [`Geometry::for_each_coord`]'s order.
+    #[inline]
+    pub fn for_each_coord(self, f: impl FnMut(crate::Coord)) {
+        if let Some(g) = self.geometry() {
+            g.for_each_coord(f);
+        }
+    }
+
+    /// A copy of the row's geometry with the heights and measures of its vertices when it has
+    /// them.
+    pub fn shape(self) -> Option<Shape> {
+        match self.at {
+            At::Row(f) => Shape::of_feature(f.geometry.clone(), f.zm.clone()),
+            At::Part(p, i) => p.geoms.get(i).cloned().flatten(),
+        }
+    }
+
+    /// [`RowRef::shape`], its buffers reserved fallibly as [`Geometry::try_clone`] reserves a
+    /// geometry's: for a row copied with its heights and measures.
+    pub fn try_shape(self) -> Result<Option<Shape>, std::collections::TryReserveError> {
+        match self.at {
+            At::Row(f) => {
+                let Some(geometry) = &f.geometry else { return Ok(None) };
+                Shape::try_of(geometry.try_clone()?, f.zm().map(Zm::try_clone).transpose()?).map(Some)
+            }
+            At::Part(p, i) => p.geoms.get(i).and_then(Option::as_ref).map(Shape::try_clone).transpose(),
         }
     }
 
@@ -129,26 +301,142 @@ impl<'a> RowRef<'a> {
     pub fn to_feature(self) -> Feature {
         match self.at {
             At::Row(f) => f.clone(),
-            At::Part(p, i) => p.feature(i).unwrap_or(Feature { id: 0, geometry: None, attrs: Vec::new() }),
+            At::Part(p, i) => p.feature(i).unwrap_or(Feature { id: 0, geometry: None, attrs: Vec::new(), zm: None }),
         }
     }
 }
 
 impl PartialEq for RowRef<'_> {
     fn eq(&self, other: &RowRef<'_>) -> bool {
-        self.id() == other.id() && self.geometry() == other.geometry() && self.values().eq(other.values())
+        self.id() == other.id() && self.geometry() == other.geometry() && self.zm() == other.zm() && self.values().eq(other.values())
     }
 }
 
-/// Saved exactly as the [`Feature`] it is.
+/// Saved exactly as the [`Feature`] it is: its id, geometry and values, and when the geometry's
+/// vertices have heights or measures, `z` and `m`, a number for each vertex in vertex order and
+/// `null` for a vertex without one. A feature in x and y alone is saved without either, as
+/// before there were any (#726).
 impl serde::Serialize for RowRef<'_> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("Feature", 3)?;
+        let (z, m) = PerVertex::lists(self.zm());
+        let mut st = s.serialize_struct("Feature", 3 + usize::from(z.is_some()) + usize::from(m.is_some()))?;
         st.serialize_field("id", &self.id())?;
         st.serialize_field("geometry", &self.geometry())?;
         st.serialize_field("attrs", &self.saved_values())?;
+        if let Some(z) = z {
+            st.serialize_field("z", &z)?;
+        }
+        if let Some(m) = m {
+            st.serialize_field("m", &m)?;
+        }
         st.end()
+    }
+}
+
+impl serde::Serialize for Feature {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.as_row().serialize(s)
+    }
+}
+
+/// One row: an optional geometry and one value per field.
+// A `Feature` as it is saved: the schema's description is the line above.
+#[derive(serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename = "Feature")]
+struct Saved {
+    id: u64,
+    geometry: Option<Geometry>,
+    attrs: Vec<Value>,
+    /// The height (Z) of each vertex of the geometry, in the order the geometry lists them;
+    /// `null` for a vertex without one. Absent when the feature has no heights. A project that
+    /// has one requires `feature-heights`.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Vec<Option<f64>>>"))]
+    z: Option<PerVertex<'static>>,
+    /// The measure (M) of each vertex, as `z` gives the heights.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Vec<Option<f64>>>"))]
+    m: Option<PerVertex<'static>>,
+}
+
+/// The heights (`z`) or the measures (`m`) of a geometry's vertices as they are saved beside it: a
+/// number for each vertex in vertex order, `null` for one without. Counted with the document's
+/// geometry.
+#[derive(Clone, Debug)]
+pub struct PerVertex<'a>(std::borrow::Cow<'a, [f64]>);
+
+impl<'a> PerVertex<'a> {
+    /// The two lists `zm` is saved as, each only when it has it.
+    pub fn lists(zm: Option<&'a Zm>) -> (Option<Self>, Option<Self>) {
+        let list = |values: &'a [f64]| PerVertex(values.into());
+        zm.map_or((None, None), |zm| (zm.z().map(list), zm.m().map(list)))
+    }
+
+    /// The list on its own, for a saved item that outlives the row.
+    pub fn into_owned(self) -> PerVertex<'static> {
+        PerVertex(self.0.into_owned().into())
+    }
+
+    /// The shape saved as `geometry` with `z` and `m`. Lists that aren't one value for each
+    /// vertex of the geometry are refused, never fitted: there is no telling which vertices they
+    /// are of.
+    pub fn shape(geometry: Option<Geometry>, z: Option<Self>, m: Option<Self>) -> Result<Option<Shape>, String> {
+        if z.is_none() && m.is_none() {
+            return Ok(geometry.map(Shape::flat));
+        }
+        let refused = |why: &dyn std::fmt::Display| format!("its z or m values can't be read: {why}");
+        let geometry = geometry.ok_or_else(|| refused(&"it has no geometry"))?;
+        let (mut z, m) = (z.map(|z| z.0.into_owned()), m.map(|m| m.0));
+        // `Zm` keeps both in one list, the measures after the heights: room for them is asked
+        // for here, where running out is an error of the read and not the end of the program.
+        if let (Some(z), Some(m)) = (&mut z, &m) {
+            z.try_reserve_exact(m.len()).map_err(|_| "not enough memory to store the geometry")?;
+        }
+        let zm = Zm::new(z, m.map(std::borrow::Cow::into_owned)).map_err(|e| refused(&e))?;
+        Shape::with_zm(geometry, zm).map(Some).map_err(|e| refused(&e))
+    }
+}
+
+/// Equal when every value has the same bits, as two [`Zm`] are.
+impl PartialEq for PerVertex<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&*other.0).all(|(a, b)| a.to_bits() == b.to_bits())
+    }
+}
+
+impl serde::Serialize for PerVertex<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        crate::geometry_limit::write_values(&self.0, s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PerVertex<'static> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        crate::geometry_limit::values(d).map(|values| PerVertex(values.into()))
+    }
+}
+
+/// Read as saved. Heights or measures that aren't one for each vertex of the geometry are
+/// refused, never fitted: there is no telling which vertices they are of.
+impl<'de> serde::Deserialize<'de> for Feature {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Feature, D::Error> {
+        use serde::de::Error as _;
+        let Saved { id, geometry, attrs, z, m } = Saved::deserialize(d)?;
+        let shape = PerVertex::shape(geometry, z, m).map_err(|e| D::Error::custom(format!("feature {id}: {e}")))?;
+        Ok(Feature::with_shape(id, shape, attrs))
+    }
+}
+
+/// The schema of a feature as it is saved.
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Feature {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Feature".into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Saved::json_schema(generator)
     }
 }
 
@@ -265,6 +553,12 @@ impl Features {
         self.table.bytes()
     }
 
+    /// [`Features::held_bytes`] for rows a reader adds at the end, measuring each full part of
+    /// them once in `counted` rather than every part each time.
+    pub(crate) fn held_bytes_counted(&self, counted: &mut crate::columns::Counted) -> usize {
+        self.table.bytes_counted(counted)
+    }
+
     /// Heap storage these rows will hold after conversion to columns.
     pub fn held_bytes_for_rows(rows: &[Feature]) -> usize {
         crate::Table::held_bytes_for_rows(rows)
@@ -294,6 +588,12 @@ impl Features {
         self.row(row).and_then(RowRef::geometry)
     }
 
+    /// Whether row `row` exists and has a geometry, without reading the geometry.
+    #[inline]
+    pub fn has_geometry(&self, row: usize) -> bool {
+        self.row(row).is_some_and(RowRef::has_geometry)
+    }
+
     /// Field `field`'s value in every row, in order (Null where a row has none): what a whole-column
     /// read (a statistic, a renderer's classes) gets without visiting other fields.
     pub fn column(&self, field: usize) -> impl ExactSizeIterator<Item = ValueRef<'_>> + DoubleEndedIterator + Clone + '_ {
@@ -317,14 +617,57 @@ impl Features {
         t.set_value(row, field, value, &mut copy)
     }
 
-    /// Sets row `row`'s geometry, returning the one it replaced; `None`, and nothing changes, when
-    /// there is no row `row`.
-    pub fn set_geometry(&mut self, row: usize, geometry: Option<Geometry>) -> Option<Option<Geometry>> {
+    /// The heights and measures of the vertices of row `row`'s geometry, when it has them.
+    #[inline]
+    pub fn zm(&self, row: usize) -> Option<&Zm> {
+        self.row(row).and_then(RowRef::zm)
+    }
+
+    /// Whether any row's geometry has heights or measures.
+    pub fn any_zm(&self) -> bool {
+        self.rows().any(RowRef::has_zm)
+    }
+
+    /// Sets row `row`'s geometry in x and y, returning the one it replaced; `None`, and nothing
+    /// changes, when there is no row `row`. The row is left without heights or measures: when it
+    /// had some they are dropped, and `drops` counts the row, for the caller to say
+    /// ([`ZmDrops::note`]). A write that only moved the row's vertices keeps them instead
+    /// ([`Features::move_geometry`]), and an edit of its vertices gives the row a [`Shape`]
+    /// ([`Features::set_shape`]).
+    pub fn set_geometry(&mut self, row: usize, geometry: Option<Geometry>, drops: &mut ZmDrops) -> Option<Option<Geometry>> {
+        let old = self.set_shape(row, geometry.map(Shape::flat), drops)?;
+        Some(old.map(|shape| shape.into_parts().0))
+    }
+
+    /// Sets row `row`'s geometry to its own vertices moved to the places of `geometry`: the row
+    /// keeps the heights and measures it has ([`Shape::moved`]). When `geometry` isn't laid out
+    /// as the row's is, or the row has no geometry, it is set as [`Features::set_geometry`] sets
+    /// it. `None`, and nothing changes, when there is no row `row`.
+    pub fn move_geometry(&mut self, row: usize, geometry: Geometry, drops: &mut ZmDrops) -> Option<()> {
+        // The values are copied, not the geometry replaced; the write below counts a drop.
+        let shape = Shape::carrying(geometry, self.row(row)?.zm());
+        self.set_shape(row, Some(shape), drops).map(|_| ())
+    }
+
+    /// Sets row `row`'s geometry to `shape`, with the heights and measures of its vertices when
+    /// it has them, returning the one it replaced; `None`, and nothing changes, when there is no
+    /// row `row`. A shape without heights given to a row that has them, or without its measures,
+    /// drops them, and `drops` counts the row; taking a row's geometry away (`None`) counts nothing,
+    /// as they go with it.
+    pub fn set_shape(&mut self, row: usize, shape: Option<Shape>, drops: &mut ZmDrops) -> Option<Option<Shape>> {
         if row >= self.len() {
             return None;
         }
+        let has = |shape: &Shape| shape.zm().map_or((false, false), |zm| (zm.z().is_some(), zm.m().is_some()));
+        let given = shape.as_ref().map(has);
         let (t, mut copy) = self.table_mut(true);
-        t.set_geometry(row, geometry, &mut copy)
+        let old = t.set_shape(row, shape, &mut copy)?;
+        if let (Some((z, m)), Some((had_z, had_m))) = (given, old.as_ref().map(has))
+            && ((had_z && !z) || (had_m && !m))
+        {
+            drops.add_row();
+        }
+        Some(old)
     }
 
     /// Sets row `row`'s id, returning the one it replaced; `None`, and nothing changes, when there
@@ -339,17 +682,20 @@ impl Features {
     }
 
     /// Replaces row `row` (its id, geometry and values) with `feature`, returning the row it
-    /// replaced; gives `feature` back, and nothing changes, when there is no row `row`. Copies at
-    /// most the part of each column the row is in.
+    /// replaced; gives `feature` back, and nothing changes, when there is no row `row`. The row
+    /// has the heights and measures `feature` carries, and none when it carries none; the row
+    /// returned carries those it had, and nothing is counted: the caller has the row replaced,
+    /// and answers for what it had. Copies at most the part of each column the row is in.
     pub fn replace_row(&mut self, row: usize, feature: Feature) -> Result<Feature, Feature> {
         let Some(old) = self.row(row).map(RowRef::to_feature) else { return Err(feature) };
         let width = self.width();
         if feature.attrs.len() > width {
             self.add_columns(feature.attrs.len() - width, Value::Null);
         }
-        let Feature { id, geometry, attrs } = feature;
+        let Feature { id, geometry, attrs, zm } = feature;
         self.set_id(row, id);
-        self.set_geometry(row, geometry);
+        // The whole row is another's now: what it had is in the row returned.
+        self.set_shape(row, Shape::of_feature(geometry, zm), &mut ZmDrops::default());
         let mut values = attrs.into_iter();
         for k in 0..self.width() {
             self.set_value(row, k, values.next().unwrap_or(Value::Null));
@@ -457,8 +803,8 @@ impl Features {
 
     /// New rows holding these rows' values, their columns shared rather than copied, with
     /// `geometry` (one per row, in order) and ids numbered from 1: for a tool whose output keeps
-    /// every input row's values with a new shape (Feature To Point). Gives `geometry` back when
-    /// there isn't one per row.
+    /// every input row's values with a new shape (Feature To Point). The new rows are in x and y
+    /// alone. Gives `geometry` back when there isn't one per row.
     pub fn with_geometry(&self, geometry: Vec<Option<Geometry>>) -> Result<Features, Vec<Option<Geometry>>> {
         let n = geometry.len();
         let table = self.table.with_geometry(geometry)?;
@@ -468,6 +814,7 @@ impl Features {
             lonlat_extent: Default::default(),
             max_id: Some(n as u64),
             id_floor: 0,
+            numbers: Default::default(),
         })
     }
 
@@ -476,36 +823,53 @@ impl Features {
     /// ascending order, each part whose rows are all listed is shared with these rows rather than
     /// copied; any other listed row is copied, as compactly as a reader holds it. A row past the
     /// last is left out. `step` is told, a part at a time, how many listed rows were handled, and
-    /// stops the copy with its error (Cancel).
-    pub fn subset<E>(&self, rows: &[usize], mut step: impl FnMut(usize) -> Result<(), E>) -> Result<Features, E> {
-        if let Some(table) = self.table.subset(rows, &mut step) {
+    /// stops the copy with its error (Cancel); memory the computer refuses for the copy stops it
+    /// with [`CopyStop::Memory`].
+    pub fn subset<E>(&self, rows: &[usize], step: impl FnMut(usize) -> Result<(), E>) -> Result<Features, CopyStop<E>> {
+        self.subset_with(rows, false, step)
+    }
+
+    /// [`Features::subset`], each row keeping its id: a selection a tool works on as a layer of its
+    /// own (Join Field's selected rows, a selection sent to a plugin or GeoLibre).
+    pub fn subset_keeping_ids<E>(&self, rows: &[usize], step: impl FnMut(usize) -> Result<(), E>) -> Result<Features, CopyStop<E>> {
+        self.subset_with(rows, true, step)
+    }
+
+    fn subset_with<E>(
+        &self,
+        rows: &[usize],
+        keep_ids: bool,
+        mut step: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<Features, CopyStop<E>> {
+        if let Some(table) = self.table.subset(rows, keep_ids, &mut step) {
             let table = table?;
             let n = table.len() as u64;
             return Ok(Features {
                 table: Arc::new(table),
                 shapes: Default::default(),
                 lonlat_extent: Default::default(),
-                max_id: Some(n),
+                max_id: (!keep_ids).then_some(n),
                 id_floor: 0,
+                numbers: Default::default(),
             });
         }
-        // A part at a time, so no more than a part's rows are held as rows, and each full part is
-        // added whole (encoded) rather than row by row onto a short one.
+        // Row by row, each part packed as it fills ([`Features::try_push_row`]), so no more than a
+        // part's rows are held as values; every buffer grows fallibly.
         let mut out = Features::default();
         let mut id = 0u64;
-        let mut batch: Vec<Feature> = Vec::new();
         for chunk in rows.chunks(crate::columns::PART) {
-            step(chunk.len())?;
+            step(chunk.len()).map_err(CopyStop::Step)?;
             for row in chunk.iter().filter_map(|&r| self.row(r)) {
                 id = id.saturating_add(1);
-                batch.push(Feature::new(id, row.geometry().cloned(), row.values().map(ValueRef::to_value).collect()));
-                if batch.len() == crate::columns::PART {
-                    out.extend_rows(std::mem::take(&mut batch));
+                let mut values = Vec::new();
+                values.try_reserve_exact(self.width())?;
+                for v in row.values() {
+                    values.push(v.try_to_value()?);
                 }
+                out.try_push_shape(if keep_ids { row.id() } else { id }, row.try_shape()?, values)?;
             }
         }
-        out.extend_rows(batch);
-        out.max_id = Some(id);
+        out.max_id = (!keep_ids).then_some(id);
         Ok(out)
     }
 
@@ -576,6 +940,17 @@ impl Features {
         self.id_floor = self.id_floor.max(id);
     }
 
+    /// Numbers the rows for `@row_number` as `numbers` says: for a window of a layer read in place.
+    /// Rows put in their place start again at [`crate::RowNumbers::Rows`].
+    pub fn number_rows(&mut self, numbers: crate::RowNumbers) {
+        self.numbers = numbers;
+    }
+
+    /// How the rows are numbered for `@row_number` ([`Features::number_rows`]).
+    pub fn row_numbers(&self) -> crate::RowNumbers {
+        self.numbers
+    }
+
     /// The id new rows are kept above ([`Features::keep_ids_above`]), 0 for none.
     pub fn id_floor(&self) -> u64 {
         self.id_floor
@@ -603,15 +978,56 @@ impl Features {
     /// Appends `feature` as the last row, keeping its id.
     pub fn push_row(&mut self, feature: Feature) {
         let id = feature.id;
-        let (t, mut copy) = self.table_for_append();
+        let (t, mut copy) = self.table_for_change(false);
         t.push(feature, &mut copy);
-        self.max_id = self.max_id.map(|m| m.max(id));
+        self.appended(id);
+    }
+
+    /// Appends `feature` as the last row, keeping its id, propagating allocation failures when
+    /// growing the table's part or column buffers. On error the rows are unchanged.
+    pub fn try_push_row(&mut self, feature: Feature) -> Result<(), std::collections::TryReserveError> {
+        let id = feature.id;
+        let mut copy = crate::rows_copy::fire;
+        Table::try_push_row(&mut self.table, feature, &mut copy)?;
+        self.appended(id);
+        Ok(())
+    }
+
+    /// [`Features::try_push_row`] of a row given as its id, its geometry as stored and its values:
+    /// no allocation is made for the row but those it reserves.
+    pub fn try_push_shape(&mut self, id: u64, shape: Option<Shape>, attrs: Vec<Value>) -> Result<(), std::collections::TryReserveError> {
+        let mut copy = crate::rows_copy::fire;
+        Table::try_push_entry(&mut self.table, id, shape, attrs, &mut copy)?;
+        self.appended(id);
+        Ok(())
     }
 
     /// Appends a row of id `id`, `geometry` and the values `attrs`, in field order: a row made from
     /// its parts, such as one copied in from another layer's fields.
     pub fn push_parts(&mut self, id: u64, geometry: Option<Geometry>, attrs: Vec<Value>) {
-        self.push_row(Feature { id, geometry, attrs });
+        self.push_row(Feature::new(id, geometry, attrs));
+    }
+
+    /// Appends a row of id `id`, `geometry` and the values `attrs`, in field order, propagating
+    /// allocation failures when growing the table's part or column buffers.
+    pub fn try_push_parts(
+        &mut self,
+        id: u64,
+        geometry: Option<Geometry>,
+        attrs: Vec<Value>,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.try_push_row(Feature::new(id, geometry, attrs))
+    }
+
+    /// Unused row-slot bytes currently held by the unfinished last part of the table.
+    pub fn tail_spare_bytes(&self) -> usize {
+        self.table.tail_spare_bytes()
+    }
+
+    /// Unused row-slot bytes the unfinished last part would hold after [`Features::try_push_row`]
+    /// appends one row of `width` values, computed before any growth allocation occurs.
+    pub fn next_push_spare_bytes(&self, width: usize) -> usize {
+        Table::next_push_spare_bytes(&self.table, width)
     }
 
     /// Appends every row of `rows`, keeping their ids: whole parts at a time, so a reader's
@@ -626,10 +1042,10 @@ impl Features {
         t.extend(rows, &mut copy);
     }
 
-    /// What appending a read batch decodes while it is still held: the encoded columns of an
-    /// unfinished last part.
-    pub(crate) fn encoded_tail_bytes(&self) -> usize {
-        self.table.encoded_tail_bytes()
+    /// What appending a read batch allocates decoding the encoded columns of an unfinished last
+    /// part, while they are still held.
+    pub(crate) fn decoded_tail_bytes(&self) -> usize {
+        self.table.decoded_tail_bytes()
     }
 
     /// Appends rows to a fresh reader-owned table, propagating allocation failures, typing numbers
@@ -695,11 +1111,16 @@ impl Features {
 
     /// Runs `f` on every row's id and geometry, as features without values, for work that rewrites
     /// geometry in place (a change of coordinate system); the geometry and ids are put back by
-    /// position afterwards, the values untouched. Geometry is moved, not copied, except out of
-    /// parts a copy of the layer (an Undo snapshot) holds. The slice keeps row positions and count.
+    /// position afterwards, the values untouched. A row's heights and measures go out and back
+    /// with its feature: `f` moves a geometry's vertices where they are, keeping their number and
+    /// order, takes a row's geometry away, or gives it another with `Feature::set_shape`. A
+    /// geometry put back with another number of vertices is left without heights or measures,
+    /// which is a last check and not a way to replace one. Geometry is moved, not
+    /// copied, except out of parts a copy of the layer (an Undo snapshot) holds. The slice keeps
+    /// row positions and count.
     /// Changes made by `f` are put back even when it returns an error. Callers doing fallible work
     /// use a copy and discard it on error, since taking a geometry before failing can leave it empty.
-    pub fn with_geometry_rows<R>(&mut self, f: impl FnOnce(&mut [Feature]) -> R) -> R {
+    pub(crate) fn with_geometry_rows<R>(&mut self, f: impl FnOnce(&mut [Feature]) -> R) -> R {
         let (t, mut copy) = self.table_mut(true);
         let mut rows = t.take_geometry(&mut copy);
         let r = f(&mut rows);
@@ -814,6 +1235,31 @@ mod tests {
         out.features = ds.features.subset_all(&[2, 0]);
         out.push(None, vec![]);
         assert_eq!(out.features.row(2).map(RowRef::id), Some(3));
+
+        // Kept ids: a whole part listed in order shares the part, ids too; the rest are copied
+        // with theirs, in either order.
+        let ids = |f: &Features| f.rows().map(RowRef::id).collect::<Vec<_>>();
+        let fail = |_| Err::<(), ()>(());
+        let ok = |_| Ok::<(), ()>(());
+        let sparse: Vec<usize> = (0..n).filter(|i| *i == 0 || *i >= crate::columns::PART).collect();
+        let kept = many.subset_keeping_ids(&sparse, ok).unwrap();
+        assert_eq!(ids(&kept), sparse.iter().map(|&i| i as u64 + 1).collect::<Vec<_>>());
+        assert_eq!(
+            kept.rows().map(|r| r.to_feature()).collect::<Vec<_>>(),
+            sparse.iter().filter_map(|&i| many.row(i).map(|r| r.to_feature())).collect::<Vec<_>>()
+        );
+        let whole: Vec<usize> = (0..crate::columns::PART + 1).collect();
+        let shared = many.subset_keeping_ids(&whole, ok).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&shared.table.parts()[0].ids, &many.table.parts()[0].ids));
+        assert_eq!(ids(&shared), whole.iter().map(|&i| i as u64 + 1).collect::<Vec<_>>());
+        let back = many.subset_keeping_ids(&[5, 2, 9, n], ok).unwrap();
+        assert_eq!(ids(&back), [6, 3, 10]);
+        assert!(many.subset_keeping_ids(&whole, fail).is_err());
+        // A row added afterwards takes an id past the largest kept.
+        let mut out = Dataset::new("out", GeometryType::Point, ds.fields.clone());
+        out.features = ds.features.subset_keeping_ids(&[2, 0], ok).unwrap();
+        out.push(None, vec![]);
+        assert_eq!(out.features.row(2).map(RowRef::id), Some(4));
     }
 
     #[test]
@@ -939,7 +1385,7 @@ mod tests {
         assert_eq!((source.value(2, 0), other.value(2, 0)), (crate::ValueRef::Int(2), crate::ValueRef::Int(2)));
         let ((), fired) = crate::before_rows_copy(Box::new(|| {}), || {
             source.set_value(0, 0, Value::Int(-1));
-            source.set_geometry(1, None);
+            source.set_geometry(1, None, &mut crate::ZmDrops::default());
         });
         assert!(fired);
         assert_eq!((other.value(0, 0), other.geometry(1)), (crate::ValueRef::Int(0), point(1.0).as_ref()));
@@ -1084,12 +1530,54 @@ mod tests {
     }
 
     #[test]
+    fn shape_readers_match_the_geometry_in_both_kinds_of_row() {
+        let c = rustgis_geom::Coord::new;
+        let shapes = [
+            None,
+            Some(Geometry::Point(c(1.0, 2.0))),
+            Some(Geometry::MultiPoint(vec![c(0.0, 0.0), c(-3.0, 5.0)])),
+            Some(Geometry::Line(vec![vec![c(0.0, 0.0), c(2.0, 1.0)], vec![c(4.0, -1.0), c(5.0, 0.0), c(6.0, 6.0)]])),
+            Some(Geometry::Polygon(vec![vec![vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0)]]])),
+            Some(Geometry::Line(Vec::new())),
+        ];
+        let mut ds = Dataset::new("t", GeometryType::Polyline, Vec::new());
+        for g in &shapes {
+            ds.push(g.clone(), Vec::new());
+        }
+        // The polygon has heights, a row beside it hasn't: each reads as its own.
+        let tall = crate::Zm::new(Some(vec![1.0, 2.0, 3.0, 1.0]), None).unwrap();
+        let polygon = crate::Shape::with_zm(shapes[4].clone().unwrap(), tall).unwrap();
+        ds.features.set_shape(4, Some(polygon), &mut crate::ZmDrops::default()).unwrap();
+        let rows = ds.features.to_rows();
+        for (r, g) in shapes.iter().enumerate() {
+            let in_part = ds.features.row(r).unwrap();
+            let own = rows[r].as_row();
+            for row in [in_part, own] {
+                assert_eq!(row.has_geometry(), g.is_some(), "row {r}");
+                assert_eq!(ds.features.has_geometry(r), g.is_some(), "row {r}");
+                assert_eq!(row.kind(), g.as_ref().map(Geometry::kind), "row {r}");
+                assert_eq!(row.is_multi_point(), matches!(g, Some(Geometry::MultiPoint(_))), "row {r}");
+                assert_eq!(row.extent(), g.as_ref().map_or(rustgis_geom::Extent::EMPTY, Geometry::extent), "row {r}");
+                assert_eq!(row.coord_count(), g.as_ref().map_or(0, Geometry::coord_count), "row {r}");
+                let (mut walked, mut want) = (Vec::new(), Vec::new());
+                row.for_each_coord(|p| walked.push(p));
+                if let Some(g) = g {
+                    g.for_each_coord(|p| want.push(p));
+                }
+                assert_eq!(walked, want, "row {r}");
+                assert_eq!((row.has_zm(), row.zm().is_some()), (r == 4, r == 4), "row {r}");
+            }
+        }
+        assert!(!ds.features.has_geometry(shapes.len()), "past the end");
+    }
+
+    #[test]
     fn a_change_copies_the_rows_only_when_it_changes_something() {
         let ds = layer();
         let mut copy = ds.features.clone();
         assert_eq!(copy.set_value(0, 5, Value::Null), None);
         assert_eq!(copy.set_value(7, 0, Value::Null), None);
-        assert_eq!(copy.set_geometry(7, None), None);
+        assert_eq!(copy.set_geometry(7, None, &mut crate::ZmDrops::default()), None);
         assert_eq!(copy.replace_column(0, vec![Value::Null]), Err(vec![Value::Null]));
         copy.remove_column(5);
         copy.truncate_rows(3);
@@ -1100,7 +1588,7 @@ mod tests {
         assert_eq!(copy.set_value(0, 1, Value::Int(10)), Some(Value::Int(1)));
         assert!(!copy.shares(&ds.features));
         assert_eq!((ds.features.value(0, 1), copy.value(0, 1)), (crate::ValueRef::Int(1), crate::ValueRef::Int(10)));
-        assert_eq!(copy.set_geometry(1, ds.features.geometry(0).cloned()), Some(None));
+        assert_eq!(copy.set_geometry(1, ds.features.geometry(0).cloned(), &mut crate::ZmDrops::default()), Some(None));
         assert_eq!(copy.geometry(1), ds.features.geometry(0));
     }
 
@@ -1220,7 +1708,7 @@ mod tests {
         ds.push(None, vec![]);
         assert_eq!(ds.features.rows().map(|r| r.id()).collect::<Vec<_>>(), [1, 2]);
         ds.features.truncate_rows(1);
-        ds.features.push_row(Feature { id: 40, geometry: None, attrs: vec![Value::Null, Value::Null] });
+        ds.features.push_row(Feature::new(40, None, vec![Value::Null, Value::Null]));
         ds.push(None, vec![]);
         assert_eq!(ds.features.rows().map(|r| r.id()).collect::<Vec<_>>(), [1, 40, 41]);
     }
@@ -1229,7 +1717,7 @@ mod tests {
     fn copy_ids_from_updates_in_place_when_unshared_and_truncates_to_source() {
         let mut src = layer();
         src.features.truncate_rows(2);
-        src.features.push_row(Feature { id: 99, geometry: None, attrs: vec![Value::Text("z".into()), Value::Int(9)] });
+        src.features.push_row(Feature::new(99, None, vec![Value::Text("z".into()), Value::Int(9)]));
         // `dst` is exclusively owned, so copying ids updates in place without firing the copy hook.
         let mut dst = layer();
         let (_, fired) = crate::before_rows_copy(Box::new(|| {}), || dst.features.copy_ids_from(&src.features));

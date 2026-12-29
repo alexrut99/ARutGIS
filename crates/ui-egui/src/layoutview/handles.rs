@@ -45,7 +45,7 @@ pub(super) const ROTATE_GAP: f32 = 22.0;
 /// where the handle is and the element's centre, on screen. It sits above the middle of the
 /// element's top edge, turned with it.
 pub(super) fn rotate_handle(app: &RustGisApp, layout: &Layout, page: Rect, s: f32) -> Option<(u32, Pos2, Pos2)> {
-    let e = single(app, layout).filter(|e| !e.locked)?;
+    let e = single(app, layout).filter(|e| !e.locked && !e.kind.line_curves())?;
     if !e.kind.turns() {
         let r = Rect::from_min_max(to_screen(page, s, (e.x, e.y)), to_screen(page, s, (e.x + e.w, e.y + e.h)));
         return Some((e.id, pos2(r.center().x, r.top() - ROTATE_GAP), r.center()));

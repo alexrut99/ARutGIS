@@ -171,6 +171,9 @@ pub(super) fn draw(
         if let Some(path) = leader.finish() {
             pm.stroke_path(&path, &paint(ink, 1.0), &stroke, Transform::identity(), None);
         }
+        #[cfg(test)]
+        crate::layout::tests::LINES_DRAWN
+            .with_borrow_mut(|d| d.as_mut().map(|d| d.push((en.label.clone(), LEGEND_LABEL_PT * size * 1.33 * ppp))));
         text::text_at(pm, &en.label, text_x, middle, LEGEND_LABEL_PT * size * 1.33 * ppp, ink, false, text::Align::Left, false);
     }
 }

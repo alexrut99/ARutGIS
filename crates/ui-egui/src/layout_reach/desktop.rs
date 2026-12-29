@@ -43,12 +43,13 @@ fn pane_command(pane: RightPane) -> Option<&'static str> {
         RightPane::Format => "ui.pane.format",
         RightPane::Labeling => "ui.pane.labeling",
         RightPane::LayerProperties => "ui.pane.layerProperties",
+        RightPane::GeoLens => "ui.pane.geolens",
         // Opened by section, by service and by a plugin: the first two are surfaces of their own.
         RightPane::Workflows | RightPane::WebData | RightPane::Plugin => return None,
     })
 }
 
-const PANES: [RightPane; 25] = [
+const PANES: [RightPane; 26] = [
     RightPane::Geoprocessing,
     RightPane::Symbology,
     RightPane::History,
@@ -74,6 +75,7 @@ const PANES: [RightPane; 25] = [
     RightPane::Format,
     RightPane::Labeling,
     RightPane::LayerProperties,
+    RightPane::GeoLens,
 ];
 
 /// The dialogs that open on the sample project. Natural Earth isn't one: it downloads as it opens.
@@ -365,6 +367,33 @@ fn surfaces() -> Vec<Surface> {
     all.push(Surface::new("assistant connect", vec![("ui.pane.assistant", json!({"connect": true}))], |a, _| {
         a.ui.right == Some(RightPane::Assistant) && a.connect.view
     }));
+    for (name, detailed) in [("assistant connect, agents let in", false), ("assistant connect, detailed instructions", true)] {
+        all.push(
+            Surface::new(name, open_assistant(), move |a, _| {
+                a.ui.right == Some(RightPane::Assistant) && a.connect.view && a.connect.detailed == detailed && a.relay.is_some()
+            })
+            .then(move |app, _| crate::connectui::page_fixture(app, detailed)),
+        );
+    }
+    all.push(
+        Surface::new("assistant choices", open_assistant(), |a, _| {
+            a.ui.right == Some(RightPane::Assistant) && a.assistant.start.shown && !a.connect.view
+        })
+        .then(|app, _| crate::assistantstart::show_choices(app)),
+    );
+    // One signed in to, one with a key, and what is in use.
+    for (name, provider) in
+        [("assistant sign-in page", Some("chatgpt")), ("assistant key page", Some("anthropic")), ("assistant settings", None)]
+    {
+        all.push(
+            Surface::new(name, open_assistant(), move |a, _| {
+                a.ui.right == Some(RightPane::Assistant)
+                    && a.assistant.settings
+                    && crate::assistantstart::shows_provider(a) == provider.is_some()
+            })
+            .then(move |app, _| crate::assistantstart::page_fixture(app, provider)),
+        );
+    }
     // A box's coordinate systems window has no command: the globe beside the box opens it, which the
     // fixture does as that box would. The map's own is opened by `coordinateSystem` below.
     all.push(
@@ -435,12 +464,30 @@ fn surfaces() -> Vec<Surface> {
         app.ui.left = Some(LeftPane::Sources);
         app.ui.right = None;
     }));
+    all.push(Surface::new("confirm points file", vec![], |app, _| app.workflow.georef_asking()).then(|app, _| {
+        use rustgis_engine::data::raster::{ColorHint, Crs, GeoTransform, Raster};
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 1.0, pixel_width: 0.5, pixel_height: -0.5 };
+        let Ok(r) = Raster::new("scan A", 2, 2, vec![vec![0.0; 4]], gt, Crs::LonLat, None, ColorHint::Gray, "Float32") else { return };
+        let a = app.session.map_mut().add_raster("scan A", rustgis_engine::map::RasterLayer::from_path(r, "x.tif"));
+        let _ = app.run_ui("ui.georeference", &json!({"layer": a}));
+        let point = (true, ["1", "2", "3", "4"].map(String::from));
+        app.workflow.georef.push(point.clone());
+        crate::analysispane::ask_about_points_file(app, "control-points-of-a-long-file-name.points", vec![point]);
+        app.ui.left = Some(LeftPane::Sources);
+        app.ui.right = None;
+    }));
     all.push(Surface::new("assistant offer", vec![("ui.pane.assistant", Value::Null)], |a, _| {
         a.ui.right == Some(RightPane::Assistant) && a.connect.detected.as_ref().is_some_and(|names| !names.is_empty())
     }));
     all.push(Surface::new("left catalog", vec![("ui.pane.catalog", Value::Null)], |a, _| a.ui.left == Some(LeftPane::Catalog)));
     all.push(Surface::new("left sources", vec![("ui.pane.sources", Value::Null)], |a, _| a.ui.left == Some(LeftPane::Sources)));
     all.push(Surface::new("view table", vec![table.clone()], |a, _| a.session.table_layer.is_some()));
+    // Filtered to nothing: the count after the box, and the line under the column names (#5414).
+    all.push(Surface::new("view table, filtered", vec![table.clone()], |a, _| a.session.table_layer.is_some()).then(|app, _| {
+        let layer = app.session.table_layer.and_then(|id| app.session.map().layer(id)).expect("the table's layer");
+        app.table.seed_view_for_tests(app.session.opened, layer.instance_id());
+        app.table.seed_filter_for_tests("zzz");
+    }));
     all.push(Surface::new("view table, pane", vec![table, cities.clone(), symbology.clone()], move |a, _| {
         a.session.table_layer.is_some() && with_pane(a)
     }));
@@ -619,9 +666,12 @@ fn known_problems_name_surfaces() {
     let names: Vec<String> = surfaces().into_iter().map(|s| s.name).collect();
     assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
     for line in KNOWN {
-        assert!(names.iter().any(|n| SIZES.iter().any(|s| line.starts_with(&format!("{n} at {}: ", s.x)))), "{line}: no such surface");
+        assert!(
+            names.iter().any(|n| SIZES.iter().any(|s| line.starts_with(&format!("{n} at {}: ", s.x)))),
+            "{line}: no such surface. Remove the stale KNOWN entry"
+        );
     }
-    assert!(PANES.iter().all(|p| pane_command(*p).is_some()));
+    assert!(PANES.iter().all(|p| pane_command(*p).is_some()), "Give each pane in PANES an opening command in pane_command");
 }
 
 /// The test sees a problem of each kind, and a surface that doesn't open, so a test that stopped

@@ -2354,6 +2354,89 @@ fn a_table_takes_its_header_and_text_size_in_the_format_pane() {
     assert_eq!(h.state().session.undo_depth(), undo + 1, "one step");
 }
 
+/// A bivariate key's title, order and shares are set in the Format pane through layout.update,
+/// each one undo step, and text left in a box is saved by a click on the page (#5197).
+#[test]
+fn a_bivariate_key_is_set_in_the_format_pane() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    use rustgis_engine::map::layout::ElementKind;
+    let mut app = RustGisApp::with_sample();
+    let two = "case when pop_est < 5000000 then 'Low' else 'High' end || '|' || case when name < 'K' then '1' else '2' end";
+    app.run("layer.symbology", json!({"layer": "Countries", "type": "unique", "expression": two})).unwrap();
+    app.run("layout.new", json!({"name": "Keyed", "template": "map"})).unwrap();
+    let id = app.run("layout.addElement", json!({"kind": "bivariate"})).unwrap()["element"].as_u64().unwrap() as u32;
+    let li = app.session.active_layout.unwrap();
+    app.layout.selected = Some(id);
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 900.0)).build_ui_state(
+        move |ui, app: &mut RustGisApp| {
+            if !fonts {
+                crate::theme::install_fonts(ui.ctx(), &[], None);
+                fonts = true;
+                return;
+            }
+            with_format(app, ui);
+        },
+        app,
+    );
+    h.run_steps(3);
+    let key = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(id).unwrap().kind {
+        ElementKind::Bivariate(key) => key.clone(),
+        k => panic!("{k:?}"),
+    };
+    let undo = h.state().session.undo_depth();
+    h.get_by_role_and_label(Role::CheckBox, "Shares").click_accesskit();
+    h.run_steps(3);
+    assert!(key(&h).shares);
+    let mut type_in = |label: &str, text: &str, enter: bool| {
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        h.run_steps(2);
+        h.event(egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+        if enter {
+            h.key_press(egui::Key::Enter);
+        } else {
+            super::commit_drafts(h.state_mut());
+        }
+        h.run_steps(3);
+        key(&h)
+    };
+    assert_eq!(type_in("X title", "Population", true).x_title, "Population");
+    // The box shows the order drawn, "High, Low" as the layer lists them.
+    assert_eq!(type_in("X classes", "Low, High", true).x_classes, ["Low", "High"]);
+    assert_eq!(type_in("Y classes", "2, 1", false).y_classes, ["2", "1"]);
+    // Emptied, the usual order again.
+    assert!(type_in("X classes", " ", true).x_classes.is_empty());
+    assert_eq!(h.state().session.undo_depth(), undo + 5, "one step each");
+    // Emptied again, or typed as it is drawn, the box still shows the order drawn; also when the
+    // window, on losing the keys, sends what is being typed.
+    for (text, entered) in [(" ", true), ("High,Low", true), (" ", false), ("High,Low", false)] {
+        h.get_by_role_and_label(Role::TextInput, "X classes").focus();
+        h.run_steps(2);
+        let all =
+            egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        h.event(all);
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+        if entered {
+            h.key_press(egui::Key::Enter);
+        } else {
+            super::commit_drafts(h.state_mut());
+        }
+        h.run_steps(3);
+        let shown = h.get_by_role_and_label(Role::TextInput, "X classes").value();
+        assert_eq!(shown.as_deref(), Some("High, Low"), "after '{text}', entered: {entered}");
+    }
+}
+
 /// A colorbar's text size is typed and its decimals picked in the Format pane through
 /// layout.update, each one undo step (#3437).
 #[test]
@@ -2476,6 +2559,44 @@ fn a_north_arrows_undrawable_svg_keeps_its_rows_and_can_be_removed() {
     assert!(matches!(kind, ElementKind::NorthArrow { svg: None, .. }), "{kind:?}");
 }
 
+/// Raising an explicit transparent halo's opacity keeps the RGB stored behind its zero alpha
+/// (#5337), and the picker remains one undo step as other colour pickers are.
+#[test]
+fn a_zero_alpha_halo_picker_keeps_its_stored_rgb() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    use rustgis_engine::map::layout::TextHalo;
+    let mut app = RustGisApp::with_sample();
+    app.run("layout.new", json!({"name": "Transparent halo", "template": "map"})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    let text = app.session.project.layouts[li].elements.iter().find(|e| matches!(e.kind, ElementKind::Text { .. })).unwrap().id;
+    let before = Rgba::new(0x33, 0x66, 0x99, 0);
+    app.run("layout.update", json!({"layout": li, "element": text, "halo": true, "haloColor": before.hex()})).unwrap();
+    app.run("ui.pane.format", json!({})).unwrap();
+    app.layout.selected = Some(text);
+    let mut h = format_harness(app);
+    h.run_steps(3);
+    let halo = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(text).unwrap().kind {
+        ElementKind::Text { halo, .. } => *halo,
+        kind => panic!("{kind:?}"),
+    };
+    assert_eq!(halo(&h), TextHalo { on: true, color: Some(before), ..TextHalo::default() });
+    let undo = h.state().session.undo_depth();
+    h.query_all_by_role(Role::ColorWell).find(|well| well.value().as_deref() == Some("#33669900")).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(halo(&h).color, Some(before), "opening the picker changes nothing");
+    h.query_all_by_role(Role::SpinButton).find(|field| field.value().is_some_and(|value| value.starts_with("A "))).unwrap().focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("0.5".into()));
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(halo(&h).color, Some(Rgba::new(0x33, 0x66, 0x99, 128)));
+    assert_eq!(h.state().session.undo_depth(), undo + 1, "one undo step");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(halo(&h).color, Some(before));
+}
 /// A text's outline (#3459) is set in the Format pane: its colour, width and fill shown once on,
 /// and turned off, its letters filled again.
 #[test]
@@ -2668,6 +2789,39 @@ fn dragging_the_angle_in_the_format_pane_turns_the_arrow() {
     assert_eq!(h.state().session.undo_depth(), undo + 1, "one undo step");
 }
 
+/// A line curved through points has no angle to set: neither the row nor the rotation handle (#5199).
+#[test]
+fn a_curved_line_offers_no_angle() {
+    use egui_kittest::kittest::Queryable;
+    for curved in [false, true] {
+        let mut app = RustGisApp::with_sample();
+        app.run("layout.new", json!({"name": "Turn", "template": "blank"})).unwrap();
+        let li = app.session.active_layout.unwrap();
+        let mut line = json!({"kind": "arrow"});
+        if curved {
+            line["points"] = json!([[20, 60], [45, 30], [80, 40]]);
+        }
+        app.layout.selected = Some(app.run("layout.addElement", line).unwrap()["element"].as_u64().unwrap() as u32);
+        let page = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
+        let handle = super::handles::rotate_handle(&app, &app.session.project.layouts[li], page, 2.0);
+        assert_eq!(handle.is_none(), curved);
+        let mut fonts = false;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 900.0)).build_ui_state(
+            move |ui, app: &mut RustGisApp| {
+                if !fonts {
+                    crate::theme::install_fonts(ui.ctx(), &[], None);
+                    fonts = true;
+                    return;
+                }
+                with_format(app, ui);
+            },
+            app,
+        );
+        h.run_steps(3);
+        assert_eq!(h.query_all_by_label("Angle").count() == 0, curved);
+    }
+}
+
 /// A text size typed in the Format pane is set once, on Enter; Escape brings back the size
 /// from before, without a step (#1194).
 #[test]
@@ -2770,6 +2924,44 @@ fn a_colour_drag_in_the_format_pane_is_one_undo_step() {
     assert_eq!(h.state().session.undo_depth(), undo + 1);
     h.state_mut().run("edit.undo", json!(null)).unwrap();
     assert_eq!(color(h.state()), before);
+}
+
+/// Raising a transparent text fill's opacity through the shared text form keeps the RGB stored
+/// behind its zero alpha (#5337).
+#[test]
+fn a_zero_alpha_text_fill_picker_keeps_its_stored_rgb() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut app = RustGisApp::with_sample();
+    app.run("layout.new", json!({"name": "Transparent text"})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    let text = app.session.project.layouts[li].elements.iter().find(|e| matches!(e.kind, ElementKind::Text { .. })).unwrap().id;
+    let before = Rgba::new(0x33, 0x66, 0x99, 0);
+    app.run("layout.update", json!({"layout": li, "element": text, "color": before.hex()})).unwrap();
+    app.run("ui.pane.format", json!({})).unwrap();
+    app.layout.selected = Some(text);
+    let mut h = format_harness(app);
+    h.run_steps(3);
+    let color = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(text).unwrap().kind {
+        ElementKind::Text { color, .. } => *color,
+        kind => panic!("{kind:?}"),
+    };
+    assert_eq!(color(&h), before);
+    let undo = h.state().session.undo_depth();
+    h.query_all_by_role(Role::ColorWell).find(|well| well.value().as_deref() == Some("#33669900")).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(color(&h), before, "opening the picker changes nothing");
+    h.query_all_by_role(Role::SpinButton).find(|field| field.value().is_some_and(|value| value.starts_with("A "))).unwrap().focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("0.5".into()));
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(color(&h), Rgba::new(0x33, 0x66, 0x99, 128));
+    assert_eq!(h.state().session.undo_depth(), undo + 1, "one undo step");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(color(&h), before);
 }
 
 /// A layout's text has the shared text form (#516): the page's dynamic text as well as the
@@ -3332,7 +3524,7 @@ fn a_legend_listing_no_layer(params: &serde_json::Value, gone: Option<&str>) -> 
 /// open in the Format pane.
 fn legend_tree(extra: u32, params: serde_json::Value) -> (egui_kittest::Harness<'static, RustGisApp>, usize, u32) {
     use egui_kittest::kittest::Queryable;
-    let mut app = RustGisApp::with_sample();
+    let mut app = RustGisApp::with_four_layer_sample();
     app.run("layer.symbology", json!({"layer": "Countries", "type": "unique", "field": "continent"})).unwrap();
     for i in 0..extra {
         let mut copy = app.session.map().layers.iter().find(|l| l.name == "Cities").unwrap().clone();
@@ -4628,6 +4820,84 @@ fn color_by_class_colours_a_charts_bars() {
         h.run_steps(2);
         assert_eq!(classes(&h), on);
     }
+}
+
+/// A chart is made a range in the Format pane (#5314): grouped, of its groups' least and greatest
+/// value, with no statistic to pick; its second field, order by difference, ends' names and scale
+/// each have a row, which bars don't show.
+#[test]
+fn a_range_is_set_in_the_format_pane() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    use rustgis_engine::map::layout::{ChartForm, ChartOrder, ElementKind};
+    let mut app = RustGisApp::with_sample();
+    app.run("layout.new", json!({"name": "Charts"})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    let p = json!({"layout": li, "kind": "chart", "layer": "Countries", "field": "pop_est", "group": "continent"});
+    let id = app.run("layout.addElement", p).unwrap()["element"].as_u64().unwrap() as u32;
+    app.layout.selected = Some(id);
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(420.0, 1600.0)).build_ui_state(
+        move |ui, app: &mut RustGisApp| {
+            let layout = app.session.project.layouts[li].clone();
+            egui::ScrollArea::vertical().show(ui, |ui| super::properties(app, ui, &layout, li));
+        },
+        app,
+    );
+    let kind = |h: &egui_kittest::Harness<RustGisApp>| h.state().session.project.layouts[li].element(id).unwrap().kind.clone();
+    let pick = |h: &mut egui_kittest::Harness<RustGisApp>, row: &str, item: &str| {
+        h.get_by_role_and_label(Role::ComboBox, row).click();
+        h.run_steps(2);
+        // The open list's, under its row: a later row may show the same text.
+        h.get_all_by_role_and_label(Role::Button, item).next().unwrap().click();
+        h.run_steps(3);
+    };
+    h.run_steps(2);
+    for row in ["Second field", "First end", "Minimum", "Line color"] {
+        assert!(h.query_by_label(row).is_none(), "{row} on bars");
+    }
+    pick(&mut h, "Form", "Range");
+    assert_eq!(kind(&h).chart_form(), Some(ChartForm::Range));
+    assert!(kind(&h).chart_title().unwrap().starts_with("Minimum and maximum of pop_est"));
+    assert!(h.query_by_label("Statistic").is_none() && h.query_by_label("Line color").is_some());
+    pick(&mut h, "Order", "Largest difference first");
+    assert!(matches!(kind(&h), ElementKind::Chart { order: ChartOrder::Difference, .. }));
+    // Its scale's start is fixed where it is now, below every value.
+    let check = |h: &mut egui_kittest::Harness<RustGisApp>, row: &str| {
+        h.get_all_by_role_and_label(Role::CheckBox, row).next().unwrap().click();
+        h.run_steps(3);
+    };
+    check(&mut h, "Minimum");
+    let look = kind(&h).chart_look().unwrap();
+    assert!(look.min.is_some() && look.max.is_none(), "{look:?}");
+    // A second field from its list, and grouped, none again.
+    let other = kind_field(&h.state().session, "Countries", "pop_est");
+    h.state_mut().run("layout.update", json!({"layout": li, "element": id, "field2": other})).unwrap();
+    h.run_steps(2);
+    assert!(h.query_by_label("Statistic").is_some());
+    pick(&mut h, "Second field", "None");
+    assert!(matches!(kind(&h), ElementKind::Chart { field2: None, form: ChartForm::Range, .. }));
+    // Counting, its bars chart a text; its least and greatest value are of numbers alone.
+    for (form, offered) in [("range", false), ("bars", true)] {
+        h.state_mut().run("layout.update", json!({"layout": li, "element": id, "statistic": "count", "form": form})).unwrap();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::ComboBox, "Field").click();
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_role_and_label(Role::Button, "region_un").next().is_some(), offered, "{form}");
+        h.get_all_by_role_and_label(Role::Button, "pop_est").next().unwrap().click();
+        h.run_steps(3);
+    }
+    // A minimum kept from the range, past the maximum given to its bars since, doesn't refuse it.
+    h.state_mut().run("layout.update", json!({"layout": li, "element": id, "min": 10, "max": 5})).unwrap();
+    h.run_steps(2);
+    pick(&mut h, "Form", "Range");
+    let look = kind(&h).chart_look().unwrap();
+    assert_eq!((look.form, look.min, look.max), (ChartForm::Range, None, Some(5.0)));
+}
+
+/// The first number of `layer` but `field`.
+fn kind_field(s: &rustgis_engine::Session, layer: &str, field: &str) -> String {
+    let ds = &s.map().layer_by_name(layer).unwrap().dataset;
+    ds.fields.iter().find(|f| f.ty.is_numeric() && f.name != field).unwrap().name.clone()
 }
 
 /// The Stack by list stacks a grouped chart's bars by another field, and is shown only while
@@ -6101,4 +6371,183 @@ fn a_crs_typed_for_a_second_grid_stays_while_it_is_typed() {
     app.layout.typing.insert(key.clone(), "EPSG:4326".into());
     super::follow_project(&mut app);
     assert_eq!(app.layout.typing.get(&key).map(String::as_str), Some("EPSG:4326"));
+}
+
+/// The Format pane's grid colour button starts from the stored RGB even when the colour is fully
+/// transparent, and raising its opacity keeps that RGB in one undo step (#5297).
+#[test]
+fn a_transparent_grid_colour_keeps_its_rgb_when_its_alpha_is_raised() {
+    use egui::accesskit::{Action, ActionData, ActionRequest, Role};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use rustgis_engine::map::Rgba;
+    use rustgis_engine::map::layout::ElementKind;
+    let mut app = RustGisApp::with_sample();
+    app.run("layout.new", json!({"name": "Grid colour", "template": "blank"})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    let frame = app.run("layout.addFrame", json!({"layout": li, "x": 10, "y": 10, "w": 180, "h": 120})).unwrap()["element"]
+        .as_u64()
+        .unwrap() as u32;
+    app.run("layout.addElement", json!({"layout": li, "kind": "grid", "color": "#33669900"})).unwrap();
+    app.run("ui.pane.format", json!({})).unwrap();
+    app.layout.selected = Some(frame);
+    let before = Rgba::new(0x33, 0x66, 0x99, 0);
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 1400.0)).build_ui_state(
+        move |ui, app: &mut RustGisApp| {
+            if !fonts {
+                crate::theme::install_fonts(ui.ctx(), &[], None);
+                fonts = true;
+                return;
+            }
+            with_format(app, ui);
+        },
+        app,
+    );
+    h.run_steps(3);
+    let grid_color = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(frame).unwrap().kind {
+        ElementKind::MapFrame { grid: Some(g), .. } => g.color,
+        kind => panic!("{kind:?}"),
+    };
+    assert_eq!(grid_color(&h), before, "showing the control keeps the colour");
+    let undo = h.state().session.undo_depth();
+    let pane_numbers = h.query_all_by_role(Role::SpinButton).count();
+    let wells: Vec<_> = h.query_all_by_role(Role::ColorWell).collect();
+    assert_eq!(wells.len(), 1, "the grid's colour");
+    assert_eq!(wells[0].value().as_deref(), Some("#33669900"), "the swatch starts from the stored blue");
+    wells[0].click();
+    h.run_steps(3);
+    assert_eq!(grid_color(&h), before, "opening the picker picks nothing");
+    assert_eq!(h.state().session.undo_depth(), undo);
+    let spins: Vec<_> = h.query_all_by_role(Role::SpinButton).collect();
+    assert_eq!(spins.len(), pane_numbers + 4, "RGBA fields");
+    let alpha = spins.iter().find(|s| s.value().is_some_and(|v| v.starts_with("A "))).unwrap();
+    assert_eq!(alpha.value().as_deref(), Some("A 0.000"), "the stored opacity");
+    let (node, tree) = alpha.accesskit_node().locate();
+    h.event(egui::Event::AccessKitActionRequest(ActionRequest {
+        action: Action::SetValue,
+        target_tree: tree,
+        target_node: node,
+        data: Some(ActionData::NumericValue(1.0)),
+    }));
+    h.run_steps(3);
+    assert_eq!(grid_color(&h), before.with_alpha(255), "raising opacity reveals the stored blue");
+    assert_eq!(h.state().session.undo_depth(), undo + 1, "one undo step");
+    h.state_mut().run("edit.undo", json!(null)).unwrap();
+    assert_eq!(grid_color(&h), before);
+}
+
+/// Clicking and panning inside a map frame framed by a publication border or a neatline reaches
+/// the map frame instead of selecting or dragging the border, while the border stays pickable on
+/// its margin (#5858).
+#[test]
+fn layout_wizard_frame_and_neatline_do_not_block_map_click_or_pan() {
+    let click = |h: &mut egui_kittest::Harness<'_, RustGisApp>, pos: Pos2| {
+        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.event(Event::PointerMoved(pos));
+        h.step();
+        h.event(button(true));
+        h.step();
+        h.event(button(false));
+        h.run_steps(2);
+    };
+    let drag = |h: &mut egui_kittest::Harness<'_, RustGisApp>, from: Pos2, to: Pos2, modifiers: Modifiers| {
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers };
+        h.event(Event::PointerMoved(from));
+        h.step();
+        h.event(button(from, true));
+        h.step();
+        h.event(Event::PointerMoved(to));
+        h.step();
+        h.event(button(to, false));
+        h.run_steps(3);
+    };
+    let center_of = |h: &egui_kittest::Harness<'_, RustGisApp>, li: usize, id: u32| {
+        let ElementKind::MapFrame { center, .. } = h.state().session.project.layouts[li].element(id).unwrap().kind else {
+            panic!("not a map frame");
+        };
+        center
+    };
+    let harness_for = |app: RustGisApp| {
+        let area = Rc::new(Cell::new(Rect::NOTHING));
+        let shown = area.clone();
+        let mut fonts = false;
+        let h = egui_kittest::Harness::builder().with_size(vec2(1000.0, 760.0)).build_ui_state(
+            move |ui, app: &mut RustGisApp| {
+                if !fonts {
+                    crate::theme::install_fonts(ui.ctx(), &[], None);
+                    fonts = true;
+                    return;
+                }
+                shown.set(ui.available_rect_before_wrap());
+                super::show(app, ui);
+            },
+            app,
+        );
+        (h, area)
+    };
+
+    // 1. Publication layout (Layout Wizard defaults): "Frame" sits above "Map Frame".
+    let mut app = RustGisApp::with_sample();
+    app.run("layout.publication", json!({})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    let layout = app.session.project.layouts[li].clone();
+    let frame_id = layout.first_frame().unwrap();
+    let border = layout.elements.iter().find(|e| e.name == "Frame").unwrap().clone();
+    let frame = layout.element(frame_id).unwrap().clone();
+    assert!(
+        layout.draw_order(border.id).unwrap().0 > layout.draw_order(frame_id).unwrap().0,
+        "the publication border is drawn over the map frame"
+    );
+    let (mut h, area) = harness_for(app);
+    h.run_steps(3);
+    let (page, s) = page_rect(&h.state().layout, area.get(), &layout);
+    let map_mm = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
+    assert_eq!(layout.hit(map_mm.0, map_mm.1), Some(frame_id));
+    click(&mut h, to_screen(page, s, map_mm));
+    assert_eq!(h.state().layout.selected, Some(frame_id), "click inside map selects map frame");
+
+    let before_center = center_of(&h, li, frame_id);
+    let before_border = (border.x, border.y);
+    h.state_mut().layout.navigate = true;
+    let map_pos = to_screen(page, s, map_mm);
+    drag(&mut h, map_pos, map_pos + vec2(30.0, 20.0), Modifiers::NONE);
+    let after_center = center_of(&h, li, frame_id);
+    assert_ne!(after_center, before_center, "Pan/Zoom Map pans the map frame");
+    let border_now = h.state().session.project.layouts[li].element(border.id).unwrap();
+    assert_eq!((border_now.x, border_now.y), before_border, "the border stays put");
+
+    let margin_mm = (border.x + 1.0, border.y + 1.0);
+    assert_eq!(layout.hit(margin_mm.0, margin_mm.1), Some(border.id), "margin point hits only the border");
+    click(&mut h, to_screen(page, s, margin_mm));
+    assert_eq!(h.state().layout.selected, Some(border.id), "click on margin still selects the border");
+
+    // 2. Letter layout with a Neatline added on top.
+    let mut app = RustGisApp::with_sample();
+    app.run("layout.new", json!({"page": "letter"})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    app.run("layout.addElement", json!({"layout": li, "kind": "rectangle"})).unwrap();
+    let layout = app.session.project.layouts[li].clone();
+    let frame_id = layout.first_frame().unwrap();
+    let neat = layout.elements.iter().find(|e| e.name == "Neatline").unwrap().clone();
+    let frame = layout.element(frame_id).unwrap().clone();
+    let (mut h, area) = harness_for(app);
+    h.run_steps(3);
+    let (page, s) = page_rect(&h.state().layout, area.get(), &layout);
+    let map_mm = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
+    assert_eq!(layout.hit(map_mm.0, map_mm.1), Some(frame_id));
+    click(&mut h, to_screen(page, s, map_mm));
+    assert_eq!(h.state().layout.selected, Some(frame_id), "click inside neatline selects map frame");
+
+    let before_center = center_of(&h, li, frame_id);
+    h.state_mut().layout.navigate = true;
+    let map_pos = to_screen(page, s, map_mm);
+    drag(&mut h, map_pos, map_pos + vec2(30.0, 20.0), Modifiers::NONE);
+    assert_ne!(center_of(&h, li, frame_id), before_center, "Pan/Zoom Map pans the map frame under a neatline");
+    let neat_now = h.state().session.project.layouts[li].element(neat.id).unwrap();
+    assert_eq!((neat_now.x, neat_now.y), (neat.x, neat.y), "the neatline stays put");
+
+    let margin_mm = (neat.x + 1.0, neat.y + 1.0);
+    assert_eq!(layout.hit(margin_mm.0, margin_mm.1), Some(neat.id), "neatline margin hits the neatline");
+    click(&mut h, to_screen(page, s, margin_mm));
+    assert_eq!(h.state().layout.selected, Some(neat.id), "click on neatline margin selects the neatline");
 }
