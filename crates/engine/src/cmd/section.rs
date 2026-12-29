@@ -21,7 +21,74 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the units Section Drawing drew, changed by hand; default: the active layer, or the drawing its map holds)} (redraws the lines between the units, <layer>_Contacts, and makes or updates the section's panels for the 3D scene, <layer>_3D, on the map the section came from; both then follow each vertex moved)"#,
             ),
+        C::new("section.joinLogs", "Join Well Logs", "Data › Tables", join_logs)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_logs)
+            .params(
+                r#"{"tables"?: [names of well logs added from LAS files, two or more; default: every one the project has], "name"? (default Well_Logs)} (puts the logs of several wells in one table, for Log Curves and Units From Logs to draw and read all at once; readings a probe sends when it lost its signal are left empty)"#,
+            ),
     ]
+}
+
+/// The table Join Well Logs makes.
+const JOINED: &str = "Well_Logs";
+
+/// The project's well logs, as LAS files are added: not what Join Well Logs made of them.
+fn logs(s: &Session) -> Vec<&Dataset> {
+    let one = |t: &&Dataset| {
+        let first = t.features.len().checked_sub(1).map(|last| (t.value(0, 0).to_string(), t.value(last, 0).to_string()));
+        rustgis_data::welllog::is_log_table(t) && first.is_some_and(|(a, b)| a == b)
+    };
+    s.project.tables.iter().map(|t| &**t).filter(one).collect()
+}
+
+fn need_logs(s: &Session) -> Option<&'static str> {
+    if logs(s).is_empty() { Some("the project has no well logs: add LAS files with Add Data first") } else { None }
+}
+
+fn join_logs(s: &mut Session, p: &Value) -> CmdResult {
+    let name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(JOINED).to_string();
+    let picked = match p.get("tables") {
+        None | Some(Value::Null) => logs(s),
+        Some(Value::Array(names)) => {
+            let mut picked = Vec::new();
+            for n in names {
+                let n = n.as_str().ok_or("tables is a list of table names")?;
+                let t = s.project.tables.iter().map(|t| &**t).find(|t| t.name == n).ok_or_else(|| format!("no table '{n}'"))?;
+                if !rustgis_data::welllog::is_log_table(t) {
+                    return Err(format!("'{n}' isn't a well log: its first fields are not WELL and DEPTH_M"));
+                }
+                picked.push(t);
+            }
+            picked
+        }
+        Some(_) => return Err("tables is a list of table names".into()),
+    };
+    if picked.is_empty() {
+        return Err("there are no well logs to join".into());
+    }
+    if picked.iter().any(|t| t.name == name) {
+        return Err(format!("'{name}' is one of the logs to join: give the new table another name"));
+    }
+    if s.project.tables.iter().any(|t| t.name == name && !rustgis_data::welllog::is_log_table(t)) {
+        return Err(format!("the project has another table named '{name}': give a name"));
+    }
+    let wells: std::collections::BTreeSet<String> =
+        picked.iter().filter(|t| !t.features.is_empty()).map(|t| t.value(0, 0).to_string()).collect();
+    let count = picked.len();
+    let (joined, lost) = rustgis_data::welllog::join(&picked, &name);
+    let rows = joined.features.len();
+    s.project.put_table(joined);
+    let mut said = format!("{count} well log(s) of {} well(s) joined as '{name}', {rows} depth(s)", wells.len());
+    if wells.len() < count {
+        said += ": some logs name the same well";
+    }
+    s.notify(said, false);
+    if lost > 0 {
+        s.notify(format!("The probe had lost its signal at {lost} depth(s): their readings are left empty"), false);
+    }
+    Ok(json!({"table": name, "wells": wells.len(), "rows": rows, "lost": lost}))
 }
 
 /// Whether a layer is the units of a section drawing.

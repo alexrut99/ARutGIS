@@ -3285,6 +3285,16 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
             small(
                 ui,
                 app,
+                "table",
+                "Join Well Logs",
+                "Put the logs of several wells, added from LAS files, in one table.",
+                "section.joinLogs",
+                Value::Null,
+                false,
+            );
+            small(
+                ui,
+                app,
                 "relief",
                 "Redraw Section",
                 "Redraw the lines between a section drawing's units and its panels for the 3D scene, after the units were changed by hand.",

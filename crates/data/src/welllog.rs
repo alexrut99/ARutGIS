@@ -224,6 +224,71 @@ pub fn read_bytes(bytes: &[u8], name: &str) -> Result<(Dataset, ReadReport)> {
     Ok((out, ReadReport { skipped: unread, messages, ..ReadReport::default() }))
 }
 
+/// Whether a table is laid out as [`read_bytes`] lays out a log.
+pub fn is_log_table(t: &Dataset) -> bool {
+    t.geometry_type == GeometryType::None && ["WELL", "DEPTH_M"].iter().enumerate().all(|(i, n)| t.field_index(n) == Some(i))
+}
+
+/// The usual name of a curve that loggers name differently: the normal resistivities.
+fn usual(name: &str) -> &str {
+    match name.to_ascii_uppercase().as_str() {
+        "SN" | "SHN" => "SHN",
+        "LN" | "LONG" => "LONG",
+        _ => name,
+    }
+}
+
+/// Several wells' logs as one table named `name`, with a column for each curve any of them has.
+/// Where a probe lost its signal its readings are empty: a Robertson probe then sends a self
+/// potential of −1000 or a temperature of −9.919, and any may send 0 for every other curve.
+/// How many such depths there were.
+pub fn join(logs: &[&Dataset], name: &str) -> (Dataset, usize) {
+    let mut fields = vec![Field::new("WELL", FieldType::Text), Field::new("DEPTH_M", FieldType::Double)];
+    let mut places: Vec<Vec<usize>> = Vec::new();
+    for log in logs {
+        let mut to = Vec::new();
+        for f in log.fields.iter().skip(2) {
+            let n = usual(&f.name);
+            // A log with both names keeps both.
+            let n = if n != f.name && log.field_index(n).is_some() { f.name.as_str() } else { n };
+            let at = fields.iter().position(|x| x.name.eq_ignore_ascii_case(n)).unwrap_or_else(|| {
+                fields.push(Field::new(n, f.ty));
+                fields.len() - 1
+            });
+            to.push(at);
+        }
+        places.push(to);
+    }
+    let width = fields.len();
+    let mut out = Dataset::new(name.to_string(), GeometryType::None, fields);
+    let mut lost = 0;
+    for (log, to) in logs.iter().zip(&places) {
+        let named = |n: &str| log.fields.iter().position(|f| f.name.eq_ignore_ascii_case(n));
+        let (sp, temp) = (named("SP"), named("TEMP"));
+        let measured: Vec<usize> = (2..log.fields.len())
+            .filter(|i| Some(*i) != sp && Some(*i) != temp && !log.fields[*i].name.eq_ignore_ascii_case("TIME"))
+            .collect();
+        for row in 0..log.features.len() {
+            let n = |f: usize| log.value(row, f).as_f64();
+            let is = |f: Option<usize>, v: f64| f.and_then(n).is_some_and(|x| (x - v).abs() < 1e-6);
+            let none = measured.len() > 1 && measured.iter().all(|f| n(*f) == Some(0.0));
+            let mut attrs = vec![Value::Null; width];
+            for (i, slot) in attrs.iter_mut().enumerate().take(2) {
+                *slot = log.value(row, i).into();
+            }
+            if none || is(sp, -1000.0) || is(temp, -9.919) {
+                lost += 1;
+            } else {
+                for (i, at) in to.iter().enumerate() {
+                    attrs[*at] = log.value(row, i + 2).into();
+                }
+            }
+            out.push_next(None, attrs);
+        }
+    }
+    (out, lost)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +345,19 @@ mod tests {
         ] {
             assert!(report.messages.iter().any(|m| m.text.contains(said)), "{said}");
         }
+    }
+
+    #[test]
+    fn logs_of_several_wells_are_one_table() {
+        let one = "~W\nWELL. A:\n~C\nDEPTH.M:\nSHN.OHMM:\nNGAM.API:\nSP.mV:\nTEMP.DEGC:\n~A\n3 0 0 -1000 30\n2 0 0 12 30\n1 5 60 12 30\n";
+        let two = "~W\nWELL. B:\n~C\nDEPT.M:\nNGAM.CPS:\nSN.Ohm-M:\n~A\n1 70 0\n";
+        let logs = [one, two].map(|t| read_bytes(t.as_bytes(), "x").unwrap().0);
+        assert!(logs.iter().all(is_log_table));
+        let (ds, lost) = join(&logs.iter().collect::<Vec<_>>(), "Well logs");
+        assert_eq!(ds.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["WELL", "DEPTH_M", "SHN", "NGAM", "SP", "TEMP"]);
+        // Both lost depths stay as depths without readings; one curve at 0 alone is a reading.
+        assert_eq!((ds.features.len(), lost), (4, 2));
+        assert_eq!((n(&ds, 0, "DEPTH_M"), n(&ds, 0, "SP"), n(&ds, 1, "TEMP"), n(&ds, 2, "SHN")), (Some(3.0), None, None, Some(5.0)));
+        assert_eq!((ds.value(3, 0).to_string().as_str(), n(&ds, 3, "SHN"), n(&ds, 3, "NGAM")), ("B", Some(0.0), Some(70.0)));
     }
 }

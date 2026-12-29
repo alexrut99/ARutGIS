@@ -566,3 +566,29 @@ fn a_well_log_is_added_as_a_table_and_drawn_beside_its_well() {
     s.run("gp.run", &json!({"tool": "logCurves", "params": p})).unwrap();
     assert_eq!(s.map().layer_by_name("Gamma").unwrap().dataset.features.len(), 3);
 }
+
+#[test]
+fn logs_of_several_wells_are_joined_and_told_apart_into_units() {
+    let (mut s, _) = with_logs();
+    assert!(s.run("section.joinLogs", &json!({})).unwrap_err().contains("no well logs"));
+    use base64::Engine;
+    for well in ["A", "B"] {
+        let mut las = "~V\n~W\nWELL. N/A:\n~C\nDEPTH.M:\nNGAM.API:\nSHN.OHMM:\n~A\n".to_string();
+        for d in (0..60).rev() {
+            las += &if d > 57 { format!("{d} 0 0\n") } else { format!("{d} {} 5\n", if d < 30 { 90 } else { 20 }) };
+        }
+        let data = base64::engine::general_purpose::STANDARD.encode(las);
+        s.run("layer.addDataBytes", &json!({"fileName": format!("{well}.las"), "data": data})).unwrap();
+    }
+    let v = s.run("section.joinLogs", &json!({})).unwrap();
+    assert_eq!(v, json!({"table": "Well_Logs", "wells": 2, "rows": 120, "lost": 4}));
+    // Joined again, it is the same logs and the same table.
+    assert_eq!(s.run("section.joinLogs", &json!({})).unwrap(), v);
+    assert_eq!(s.project.tables.iter().filter(|t| t.name == "Well_Logs").count(), 1);
+    assert!(s.run("section.joinLogs", &json!({"tables": ["A"], "name": "A"})).unwrap_err().contains("another name"));
+    let p = json!({"logs": "Well_Logs", "logs_id": "WELL", "logs_depth": "DEPTH_M", "gamma": "NGAM", "output": "Units"});
+    s.run("gp.run", &json!({"tool": "logUnits", "params": p})).unwrap();
+    let units = s.project.tables.iter().find(|t| t.name == "Units").unwrap();
+    let found: Vec<String> = (0..units.features.len()).map(|r| format!("{} {}", units.value(r, 0), units.value(r, 3))).collect();
+    assert_eq!(found, ["A Clay", "A Sand", "B Clay", "B Sand"]);
+}

@@ -575,6 +575,7 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Bore Lines | `boreLines` | Analysis › Groundwater |
 | Geologic Section | `geologicSection` | Analysis › Groundwater |
 | Section Drawing | `sectionDrawing` | Analysis › Groundwater |
+| Units From Logs | `logUnits` | Analysis › Groundwater |
 | Log Curves | `logCurves` | Analysis › Groundwater |
 | Groundwater Flow | `groundwaterFlow` | Analysis › Groundwater |
 | Kernel Density | `kernelDensity` | Analysis › Density |
@@ -3315,7 +3316,8 @@ coloured by its units, as the layer's symbology colours them.
 **Geologic Section** (`geologicSection`) takes the wells within `distance` metres of a section line,
 in order along it, and makes a panel for each unit between each two neighbours, straight from well
 to well. The units both wells show in the same order are joined (as much of the logs' thickness as
-can be, a longest common subsequence). A unit only one shows, between two they share, thins to
+can be, a longest common subsequence). Where a well shows a unit more than once, as sand and clay take
+turns, the ones nearest each other in height are preferred. A unit only one shows, between two they share, thins to
 nothing at the other. The section goes no further than the logs do, and `STATUS` says how each panel
 was made:
 
@@ -3340,10 +3342,6 @@ joined first and a unit only to the same unit of the same group. `GROUP` holds
 each panel's. Intervals with no group are joined only to each other,
 and the tool says how many there are.
 
-The panels are drawn from the logs
-alone: a fault, a fold or a channel between two wells isn't in them, so a geologist should read a
-section before it is used. Add the layer to a 3D Scene as section panels.
-
 **Section Drawing** (`sectionDrawing`) lays a section's panels out flat, distance across and height
 up, on a map of its own in metres, with the wells and a grid whose labels give true heights and
 distances. Heights are drawn `exaggeration` times as tall. The `_Contacts` layer holds the lines
@@ -3367,7 +3365,16 @@ log has it, and when units overlap.
 beside each well of the drawing, by depth and with its scale over it, to check the units' tops and
 bases against. Run it once for each side of the wells to compare two curves; `log` gives a logarithmic
 scale. The logs are a table with a row for each depth. A
-[LAS well log](data-formats.md#well-logs) added with Add Data is one, for one well.
+[LAS well log](data-formats.md#well-logs) added with Add Data is one, for one well; **Join Well Logs** (Edit › Features, `section.joinLogs`)
+puts those of several wells in one table, `Well_Logs`, to draw all at once.
+
+**Units From Logs** (`logUnits`) tells sand from clay down each well by its gamma ray, for wells with
+no driller's log. Each well's own quiet and loud ends (the 5th and 95th percentile, once spikes are
+evened out over a metre) are taken as its sand and its clay, so it needs both; up to 40 % of the way
+from one to the other is sand, from 60 % clay, and units thinner than 2 m go to the unit next to them.
+The table it makes has `WELL`, `FROM_M`, `TO_M` and `UNIT`, as Bore Lines and Geologic Section read
+them, with the interval's mean gamma ray and resistivity. It is a first guess: sand rich in feldspar
+or mica reads as clay, and casing dims the gamma ray. Check it against cuttings.
 
 **Groundwater Flow** (`groundwaterFlow`) draws arrows down the slope of a raster of water levels
 (heights above sea level, as Ordinary Kriging makes from water levels in wells), with the hydraulic
@@ -3381,6 +3388,7 @@ recharge, pumping or time.
 {"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"UNIT","line":"Section line","distance":1000,"output":"Section"}}
 {"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"LITHOLOGY","logs_group":"AQUIFER","line":"Section line","distance":1000,"output":"Rock section"}}
 {"tool":"sectionDrawing","params":{"input":"Section"}}
+{"tool":"logUnits","params":{"logs":"Well_Logs","logs_id":"WELL","logs_depth":"DEPTH_M","gamma":"NGAM","resistivity":"SHN","output":"Units"}}
 {"tool":"logCurves","params":{"input":"Section_Drawing_Wells","logs":"BK-03","logs_id":"WELL","logs_depth":"DEPTH_M","curve":"GR"}}
 {"tool":"groundwaterFlow","params":{"input":"Water level","conductivity":20,"porosity":0.2}}
 ```

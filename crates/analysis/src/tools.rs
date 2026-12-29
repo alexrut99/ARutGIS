@@ -1969,6 +1969,88 @@ pub static TOOLS: &[ToolSpec] = &[
         run: groundwater::drawing,
     },
     ToolSpec {
+        id: "logUnits",
+        name: "Units From Logs",
+        toolbox: "Analysis › Groundwater",
+        summary: "Tells sand from clay down each well by its gamma ray log, as a table of intervals for Bore Lines and Geologic Section: a first guess for wells without a driller's log.",
+        params: &[
+            P {
+                name: "logs",
+                label: "Geophysical Logs",
+                kind: K::Layer,
+                required: true,
+                default: "",
+                help: "A table with a row for each depth, as a LAS well log is added.",
+            },
+            P {
+                name: "logs_id",
+                label: "Log Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field of the logs that names the well.",
+            },
+            P {
+                name: "logs_depth",
+                label: "Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth of each value, in metres below the wellhead.",
+            },
+            P {
+                name: "gamma",
+                label: "Gamma Ray Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "Low in clean sand and high in clay.",
+            },
+            P {
+                name: "resistivity",
+                label: "Resistivity Field",
+                kind: K::NumericField,
+                required: false,
+                default: "",
+                help: "Optional: its mean is given for each interval. It doesn't decide the unit, as salty water makes sand conduct like clay.",
+            },
+            P {
+                name: "sand",
+                label: "Sand up to (%)",
+                kind: K::Number,
+                required: false,
+                default: "40",
+                help: "How far from the well's lowest gamma ray to its highest a value still is sand.",
+            },
+            P {
+                name: "clay",
+                label: "Clay from (%)",
+                kind: K::Number,
+                required: false,
+                default: "60",
+                help: "How far from the well's lowest gamma ray to its highest a value is clay.",
+            },
+            P {
+                name: "thickness",
+                label: "Thinnest Unit (m)",
+                kind: K::Number,
+                required: false,
+                default: "2",
+                help: "Thinner ones are taken into the thicker unit next to them.",
+            },
+            P {
+                name: "names",
+                label: "Unit Names",
+                kind: K::Text,
+                required: false,
+                default: "\"Sand; Sandy clay; Clay\"",
+                help: "Three names separated by semicolons: sand, what lies between, and clay.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::units_from_logs,
+    },
+    ToolSpec {
         id: "logCurves",
         name: "Log Curves",
         toolbox: "Analysis › Groundwater",
@@ -17153,6 +17235,7 @@ mod tests {
                     | "geologicSection"
                     | "sectionDrawing"
                     | "logCurves"
+                    | "logUnits"
                     | "groundwaterFlow"
             ));
             let mut p = serde_json::Map::new();

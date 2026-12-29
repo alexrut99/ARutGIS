@@ -8415,3 +8415,19 @@ Top at end	ระดับบนที่ปลายเส้น
 Bottom at end	ระดับล่างที่ปลายเส้น
 As at the start	เท่ากับต้นเส้น
 Section panels need two fields of heights (their top and bottom): this layer has fewer	แผ่นภาพตัดต้องมีฟิลด์ระดับความสูงสองฟิลด์ (บนและล่าง) แต่ชั้นข้อมูลนี้มีไม่ครบ
+Units From Logs	แบ่งชั้นดินจาก log
+Tells sand from clay down each well by its gamma ray log, as a table of intervals for Bore Lines and Geologic Section: a first guess for wells without a driller's log.	แบ่งชั้นทรายกับดินเหนียวตามความลึกของแต่ละบ่อจาก log รังสีแกมมา ได้เป็นตารางชั้นดินสำหรับใช้ทำภาพตัด เป็นการแปลความเบื้องต้นสำหรับบ่อที่ไม่มีบันทึกชั้นดิน
+Gamma Ray Field	ฟิลด์รังสีแกมมา
+Low in clean sand and high in clay.	ค่าต่ำในทรายสะอาด และสูงในดินเหนียว
+Resistivity Field	ฟิลด์ความต้านทานไฟฟ้า
+Optional: its mean is given for each interval. It doesn't decide the unit, as salty water makes sand conduct like clay.	ไม่บังคับ จะให้ค่าเฉลี่ยของแต่ละชั้น แต่ไม่ใช้ตัดสินชนิดชั้น เพราะทรายที่มีน้ำเค็มนำไฟฟ้าได้เหมือนดินเหนียว
+Sand up to (%)	เป็นทรายไม่เกิน (%)
+How far from the well's lowest gamma ray to its highest a value still is sand.	ค่าที่อยู่ไม่เกินร้อยละนี้ ระหว่างแกมมาต่ำสุดถึงสูงสุดของบ่อ นับเป็นทราย
+Clay from (%)	เป็นดินเหนียวตั้งแต่ (%)
+How far from the well's lowest gamma ray to its highest a value is clay.	ค่าที่อยู่ตั้งแต่ร้อยละนี้ขึ้นไป ระหว่างแกมมาต่ำสุดถึงสูงสุดของบ่อ นับเป็นดินเหนียว
+Thinnest Unit (m)	ความหนาชั้นบางสุด (ม.)
+Thinner ones are taken into the thicker unit next to them.	ชั้นที่บางกว่านี้จะรวมเข้ากับชั้นข้างเคียงที่หนากว่า
+Unit Names	ชื่อชั้น
+Three names separated by semicolons: sand, what lies between, and clay.	ชื่อสามชื่อคั่นด้วยเครื่องหมาย ; เรียงเป็นทราย ชั้นกึ่งกลาง และดินเหนียว
+Join Well Logs	รวม log หลายบ่อ
+Put the logs of several wells, added from LAS files, in one table.	รวม log ของหลายบ่อที่เพิ่มจากไฟล์ LAS ไว้ในตารางเดียว

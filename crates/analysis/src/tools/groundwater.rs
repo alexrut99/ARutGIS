@@ -380,18 +380,39 @@ struct Span<'a> {
     b: &'a [Stretch],
     top: (f64, f64),
     base: (f64, f64),
+    /// The heights the beds' own are measured from to tell how far apart two of them lie.
+    level: (f64, f64),
     /// Whether each log goes on below, so that what it doesn't show above `base` isn't there.
     through: (bool, bool),
 }
 
 /// The stretches found in both wells, in the same order, matched so that as much of the logs'
-/// thickness as can be is (a longest common subsequence, weighted by thickness). A gap matches
-/// nothing.
-fn matches(a: &[Stretch], b: &[Stretch]) -> Vec<(usize, usize)> {
+/// thickness as can be is (a longest common subsequence, weighted by thickness). Where a well has a
+/// unit more than once, as sand and clay take turns, which of them is meant isn't told by its name:
+/// the further apart in height two lie, measured from `level`, the less their match counts. A gap
+/// matches nothing.
+fn matches(a: &[Stretch], b: &[Stretch], level: (f64, f64)) -> Vec<(usize, usize)> {
     let (n, m) = (a.len(), b.len());
+    let again = |s: &[Stretch]| {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        s.iter().filter_map(|x| x.unit.as_deref()).for_each(|u| *seen.entry(u).or_default() += 1);
+        seen.into_iter().filter(|(_, n)| *n > 1).map(|(u, _)| u.to_string()).collect::<HashSet<_>>()
+    };
+    let repeated: HashSet<String> = again(a).union(&again(b)).cloned().collect();
+    let spans = |s: &[Stretch]| s.first().zip(s.last()).map_or(0.0, |(x, y)| x.top - y.bottom);
+    // A tenth of the shorter log apart, a match counts half.
+    let near = (spans(a).min(spans(b)) / 10.0).max(1.0);
     let score = |x: &Stretch, y: &Stretch| {
+        let unit = x.unit.as_ref().filter(|u| Some(*u) == y.unit.as_ref())?;
         // A match is worth something of itself, so one of two thin beds isn't passed over.
-        (x.unit.is_some() && x.unit == y.unit).then(|| 1.0 + (x.top - x.bottom).min(y.top - y.bottom))
+        let thick = 1.0 + (x.top - x.bottom).min(y.top - y.bottom);
+        if !repeated.contains(unit) {
+            return Some(thick);
+        }
+        let apart = |x: f64, y: f64| ((x - level.0) - (y - level.1)).abs();
+        // Its top or its base, whichever agrees better: beds thicken, and logs end in them.
+        let off = apart(x.top, y.top).min(apart(x.bottom, y.bottom)) / near;
+        Some(thick / (1.0 + off * off))
     };
     // best[i][j]: the most that a's stretches from i and b's from j can match.
     let mut best = vec![0.0f64; (n + 1) * (m + 1)];
@@ -431,10 +452,10 @@ fn carried(z: f64, from: (f64, f64), to: (f64, f64)) -> f64 {
 /// and below the last match, where one log has ended or the two no longer agree, a stretch is
 /// drawn from its own well to midway only, and what lies beyond is left open. No two joins overlap.
 fn joins(span: &Span) -> Vec<Join> {
-    let Span { a, b, top, base, through } = *span;
+    let Span { a, b, top, base, level, through } = *span;
     let mut out = Vec::new();
     let (mut i, mut j, mut z) = (0, 0, top);
-    let found = matches(a, b);
+    let found = matches(a, b, level);
     for next in found.iter().map(|m| Some(*m)).chain([None]) {
         let (ie, je) = next.unwrap_or((a.len(), b.len()));
         let (ra, rb) = (a.get(i..ie).unwrap_or_default(), b.get(j..je).unwrap_or_default());
@@ -565,13 +586,16 @@ fn correlate(a: &[Stretch], b: &[Stretch]) -> Vec<Panel> {
             out.push(Panel { unit, group: s.group.clone().unwrap_or_default(), a, b, reach, status, lines });
         }
     };
-    for g in joins(&Span { a: &ga, b: &gb, top: (top(a), top(b)), base: (0.0, 0.0), through: (false, false) }) {
+    for g in joins(&Span { a: &ga, b: &gb, top: (top(a), top(b)), base: (0.0, 0.0), level: (0.0, 0.0), through: (false, false) }) {
         let ra = g.i.and_then(|i| runs_a.get(i)).copied().unwrap_or_default();
         let rb = g.j.and_then(|j| runs_b.get(j)).copied().unwrap_or_default();
         if g.i.is_some() && g.j.is_some() {
             let through = |i: Option<usize>, v: &[Stretch]| i.and_then(|i| v.get(i)).is_some_and(|s| !s.open);
             let through = (through(g.i, &ga), through(g.j, &gb));
-            for v in joins(&Span { a: ra, b: rb, top: (g.a.0, g.b.0), base: (g.a.1, g.b.1), through }) {
+            // Inside an aquifer beds follow its top as it dips; without one, height alone tells.
+            let within = ra.first().and_then(|s| s.group.as_deref()).is_some_and(|g| !g.is_empty());
+            let level = if within { (g.a.0, g.b.0) } else { (0.0, 0.0) };
+            for v in joins(&Span { a: ra, b: rb, top: (g.a.0, g.b.0), base: (g.a.1, g.b.1), level, through }) {
                 push(v.i.and_then(|i| ra.get(i)).or_else(|| v.j.and_then(|j| rb.get(j))), v.a, v.b, v.reach, v.status, v.lines);
             }
         } else {
@@ -1503,6 +1527,200 @@ pub(super) fn curves(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
     Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
 }
 
+/// A stretch of a gamma log told apart by Units From Logs: its depths, its kind (sand 0, between 1,
+/// clay 2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bed {
+    from: f64,
+    to: f64,
+    kind: usize,
+}
+
+/// The share `q` of the way up the sorted values.
+fn quantile(sorted: &[f64], q: f64) -> f64 {
+    let at = (q * sorted.len().saturating_sub(1) as f64).round() as usize;
+    sorted.get(at).copied().unwrap_or(0.0)
+}
+
+/// A log's beds by its gamma ray: `log` is depths and values, deepest last. A spike is evened out
+/// by the median of a metre around each value. The well's own quiet and loud ends (its 5th and
+/// 95th percentile) are its sand and its clay, so that logs of different probes compare; `cuts`
+/// are the shares between them up to which it is sand, and from which it is clay. Beds thinner
+/// than `thinnest` go to the thicker bed next to them; a gap in the log parts beds. `None` where
+/// the log hardly changes, with its two ends.
+fn beds(log: &[(f64, f64)], cuts: (f64, f64), thinnest: f64) -> Option<(Vec<Bed>, f64, f64)> {
+    let mut steps: Vec<f64> = log.windows(2).map(|w| w[1].0 - w[0].0).filter(|d| *d > 0.0).collect();
+    steps.sort_by(f64::total_cmp);
+    let step = quantile(&steps, 0.5).max(1e-3);
+    let half = ((0.5 / step).round() as usize).min(500);
+    let smooth: Vec<f64> = (0..log.len())
+        .map(|i| {
+            let around = log.get(i.saturating_sub(half)..(i + half + 1).min(log.len())).unwrap_or_default();
+            let mut v: Vec<f64> = around.iter().map(|x| x.1).collect();
+            v.sort_by(f64::total_cmp);
+            quantile(&v, 0.5)
+        })
+        .collect();
+    let mut sorted = smooth.clone();
+    sorted.sort_by(f64::total_cmp);
+    let (sand, clay) = (quantile(&sorted, 0.05), quantile(&sorted, 0.95));
+    if clay - sand <= 0.1 * clay.abs() {
+        return None;
+    }
+    // Further apart than this is a gap in the log.
+    let gap = (step * 5.0).max(1.0);
+    // Parts of the log without a gap, each its beds.
+    let mut parts: Vec<Vec<Bed>> = Vec::new();
+    let mut last = f64::NEG_INFINITY;
+    for ((d, _), v) in log.iter().zip(&smooth) {
+        let share = (v - sand) / (clay - sand);
+        let kind = if share <= cuts.0 {
+            0
+        } else if share < cuts.1 {
+            1
+        } else {
+            2
+        };
+        if d - last > gap {
+            parts.push(Vec::new());
+        }
+        last = *d;
+        let Some(part) = parts.last_mut() else { continue };
+        match part.last_mut() {
+            Some(b) if b.kind == kind => b.to = *d,
+            Some(b) => {
+                b.to = *d;
+                part.push(Bed { from: *d, to: *d, kind });
+            }
+            None => part.push(Bed { from: *d, to: *d, kind }),
+        }
+    }
+    for part in &mut parts {
+        // The thinnest first, so that what is left doesn't hang on the order.
+        while part.len() > 1 {
+            let thin = part.iter().enumerate().min_by(|a, b| (a.1.to - a.1.from).total_cmp(&(b.1.to - b.1.from)));
+            let Some((i, b)) = thin.map(|(i, b)| (i, *b)).filter(|(_, b)| b.to - b.from < thinnest) else { break };
+            let thick = |j: Option<usize>| j.and_then(|j| part.get(j)).map_or(-1.0, |b| b.to - b.from);
+            let to = if thick(i.checked_sub(1)) >= thick(Some(i + 1)) { i - 1 } else { i + 1 };
+            if let Some(n) = part.get_mut(to) {
+                (n.from, n.to) = (n.from.min(b.from), n.to.max(b.to));
+            }
+            part.remove(i);
+            part.dedup_by(|b, a| {
+                let same = a.kind == b.kind;
+                if same {
+                    a.to = b.to;
+                }
+                same
+            });
+        }
+        part.retain(|b| b.to > b.from);
+    }
+    Some((parts.concat(), sand, clay))
+}
+
+/// Units From Logs: a first guess at the units of wells with a gamma log and no driller's log, as
+/// the table of intervals Bore Lines and Geologic Section read.
+pub(super) fn units_from_logs(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
+    let logs = input(inp, p, "logs")?;
+    let field = |k: &str| find_field_case_insensitive(logs, s(p, k).trim());
+    let (id, depth, gamma) = (field("logs_id")?, field("logs_depth")?, field("gamma")?);
+    let resistivity = if s(p, "resistivity").trim().is_empty() { None } else { Some(field("resistivity")?) };
+    let cuts = (num(p, "sand").unwrap_or(40.0) / 100.0, num(p, "clay").unwrap_or(60.0) / 100.0);
+    if !(cuts.0 > 0.0 && cuts.0 <= cuts.1 && cuts.1 < 1.0) {
+        return Err("sand and clay are percentages between 0 and 100, sand no more than clay".into());
+    }
+    let thinnest = num(p, "thickness").unwrap_or(2.0);
+    if !(0.0..=1_000.0).contains(&thinnest) {
+        return Err("thickness is 0 to 1000 metres".into());
+    }
+    let named = s(p, "names").trim();
+    let names: Vec<&str> = if named.is_empty() { "Sand; Sandy clay; Clay" } else { named }.split(';').map(str::trim).collect();
+    if names.len() != 3 || names.iter().any(|n| n.is_empty()) {
+        return Err("names gives three units separated by semicolons: sand, what lies between, clay".into());
+    }
+    let picked = rows(inp, p, "logs", logs);
+    if picked.len() > MAX_CURVE_POINTS {
+        return Err(format!("'{}' has {} rows, more than the {MAX_CURVE_POINTS} read: select the ones to read", logs.name, picked.len()));
+    }
+    // Each well's depths with their gamma ray and resistivity.
+    let mut wells: BTreeMap<String, Vec<(f64, f64, Option<f64>)>> = BTreeMap::new();
+    let mut unread = 0usize;
+    for (i, row) in picked.into_iter().enumerate() {
+        if i % 1_024 == 0 {
+            crate::control::check()?;
+        }
+        let n = |f: usize| logs.value(row, f).as_f64().filter(|v| v.is_finite());
+        let (Some(id), Some(d)) = (key(logs.value(row, id)), n(depth).filter(|d| *d >= 0.0)) else {
+            unread += 1;
+            continue;
+        };
+        if let Some(v) = n(gamma).filter(|v| *v >= 0.0) {
+            wells.entry(id).or_default().push((d, v, resistivity.and_then(n).filter(|r| *r > 0.0)));
+        }
+    }
+    let mut out = Dataset::new(
+        out_name(p, format!("{}_Units", logs.name)),
+        GeometryType::None,
+        vec![
+            Field::new("WELL", FieldType::Text),
+            Field::new("FROM_M", FieldType::Double),
+            Field::new("TO_M", FieldType::Double),
+            Field::new("UNIT", FieldType::Text),
+            Field::new("GAMMA_MEAN", FieldType::Double),
+            Field::new("RES_MEAN", FieldType::Double),
+        ],
+    );
+    let (mut read, mut flat) = (0usize, Vec::new());
+    for (id, mut log) in wells {
+        crate::control::check()?;
+        log.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let gamma: Vec<(f64, f64)> = log.iter().map(|v| (v.0, v.1)).collect();
+        let Some((found, ..)) = beds(&gamma, cuts, thinnest) else {
+            flat.push(id);
+            continue;
+        };
+        read += 1;
+        let (mut at, mut rows) = (0usize, Vec::new());
+        for b in found {
+            let from = at + log.get(at..).unwrap_or_default().partition_point(|v| v.0 < b.from);
+            at = from + log.get(from..).unwrap_or_default().partition_point(|v| v.0 < b.to);
+            let inside = log.get(from..at).unwrap_or_default();
+            let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
+            rows.push((
+                b,
+                mean(inside.iter().map(|v| v.1).collect()),
+                mean(inside.iter().filter_map(|v| v.2).map(f64::ln).collect()).map(f64::exp),
+            ));
+        }
+        for (b, gamma, res) in rows {
+            let number = |v: Option<f64>| v.map_or(Value::Null, |v| Value::Float((v * 100.0).round() / 100.0));
+            let unit = names.get(b.kind).copied().unwrap_or_default();
+            let round = |d: f64| Value::Float((d * 100.0).round() / 100.0);
+            out.push_next(
+                None,
+                vec![Value::Text(id.clone()), round(b.from), round(b.to), Value::Text(unit.into()), number(gamma), number(res)],
+            );
+        }
+    }
+    if read == 0 {
+        return Err(format!("no well of '{}' has a gamma ray that changes with depth: check the fields", logs.name));
+    }
+    let mut messages = vec![
+        format!("Units From Logs: {} interval(s) at {read} well(s)", out.features.len()),
+        "The units are a first guess from the gamma ray alone: check them against cuttings, and against the other curves".to_string(),
+    ];
+    if !flat.is_empty() {
+        messages.push(format!("the gamma ray hardly changes with depth at {}: left out", flat.join(", ")));
+    }
+    let losses = if unread > 0 {
+        vec![loss(LossCode::DroppedFeature, format!("{unread} row(s) of '{}' have no well ID or no depth: left out", logs.name))]
+    } else {
+        Vec::new()
+    };
+    Ok(ToolResult { findings: None, output: Output::Table(out), messages, losses })
+}
+
 /// Groundwater Flow: arrows down the slope of a water level surface, with the slope (the hydraulic
 /// gradient), and from a conductivity and a porosity the water's speed by Darcy's law.
 pub(super) fn flow(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
@@ -1867,11 +2085,11 @@ mod tests {
     fn a_unit_is_joined_only_within_its_group() {
         // The shallow well ends in the upper aquifer's gravel; the deep one has gravel in both.
         let shallow = [("upper", "sand", 10.0), ("upper", "gravel", 20.0)];
-        let deep = [("upper", "sand", 10.0), ("upper", "gravel", 5.0), ("aquitard", "clay", 5.0), ("lower", "gravel", 20.0)];
+        let deep = [("upper", "sand", 10.0), ("upper", "gravel", 2.0), ("aquitard", "clay", 5.0), ("lower", "gravel", 20.0)];
         let plain = |v: &[(&str, &str, f64)]| column(&v.iter().map(|(_, u, t)| (*u, *t)).collect::<Vec<_>>());
-        // By name alone the thicker gravel, the wrong one, is the better match.
+        // By name alone the much thicker gravel a little deeper, the wrong one, is the better match.
         let p = correlate(&plain(&shallow), &plain(&deep));
-        assert!(p.iter().any(|p| p.reach == Reach::Across && p.unit == "gravel" && p.b == (-20.0, -40.0)), "{p:?}");
+        assert!(p.iter().any(|p| p.reach == Reach::Across && p.unit == "gravel" && p.b == (-17.0, -37.0)), "{p:?}");
         let p = correlate(&grouped(&shallow), &grouped(&deep));
         let read: Vec<(&str, &str, &str)> = p.iter().map(|p| (p.group.as_str(), p.unit.as_str(), p.status)).collect();
         assert_eq!(
@@ -1883,7 +2101,7 @@ mod tests {
                 ("lower", "gravel", NO_DATA)
             ]
         );
-        assert_eq!(p[1].b, (-10.0, -15.0));
+        assert_eq!(p[1].b, (-10.0, -12.0));
     }
 
     #[test]
@@ -1918,7 +2136,14 @@ mod tests {
         no_gaps(&p);
         // B's beds share no rock, so they pinch out, but none leaves B: D is joined below it.
         assert!(p.iter().filter(|p| p.group == "B").all(|p| p.status == PINCHES_OUT), "{p:?}");
-        for g in joins(&Span { a: &groups(&a).0, b: &groups(&b).0, top: (0.0, 0.0), base: (0.0, 0.0), through: (false, false) }) {
+        for g in joins(&Span {
+            a: &groups(&a).0,
+            b: &groups(&b).0,
+            top: (0.0, 0.0),
+            base: (0.0, 0.0),
+            level: (0.0, 0.0),
+            through: (false, false),
+        }) {
             let name = g.i.map_or("", |i| ["A", "B", "C", "D"][i]);
             let of: Vec<&Panel> = p.iter().filter(|p| p.group == name).collect();
             let (first, last) = (of[0], of[of.len() - 1]);
@@ -2074,6 +2299,71 @@ mod tests {
         assert!(said.iter().any(|m| m.contains("well(s) W3") && m.contains("2.0 m")), "{said:?}");
         assert!(said.iter().any(|m| m.contains("clay / gravel")), "{said:?}");
         assert!(redraw(&layers[1], "C".into(), "P".into()).err().unwrap().contains("Section Drawing"));
+    }
+
+    /// Sand and clay by turns, one well without the first clay: the clays at one height are joined,
+    /// though matching each to the next one up would join more of them.
+    #[test]
+    fn units_that_come_again_are_joined_at_their_height() {
+        let log = |clays: &[f64]| {
+            let (mut out, mut z) = (Vec::new(), 0.0);
+            let bed = |top: f64, bottom: f64, unit: &str| Stretch {
+                top,
+                bottom,
+                unit: Some(unit.into()),
+                group: None,
+                open: false,
+                capped: false,
+            };
+            for c in clays {
+                out.extend([bed(z, *c, "sand"), bed(*c, c - 10.0, "clay")]);
+                z = c - 10.0;
+            }
+            out.push(bed(z, -200.0, "sand"));
+            out
+        };
+        let (a, b) = (log(&[-80.0, -115.0, -140.0]), log(&[-40.0, -88.0, -120.0]));
+        let clays: Vec<_> = matches(&a, &b, (0.0, 0.0)).into_iter().filter(|(i, _)| i % 2 == 1).collect();
+        assert_eq!(clays, [(1, 3), (3, 5)]);
+        // Measured from tops 40 m apart, the same beds lie one up.
+        let clays: Vec<_> = matches(&a, &b, (-40.0, 0.0)).into_iter().filter(|(i, _)| i % 2 == 1).collect();
+        assert_eq!(clays.first(), Some(&(1, 1)));
+    }
+
+    #[test]
+    fn units_are_told_from_the_gamma_ray() {
+        // Clay to 10 m, sand to 20 m with a clay seam of half a metre and a spike, then clay.
+        let gamma = |d: f64| match d {
+            d if (14.0..14.5).contains(&d) => 100.0,
+            d if (17.0..17.05).contains(&d) => 9_000.0,
+            d if (10.0..20.0).contains(&d) => 20.0,
+            _ => 100.0,
+        };
+        let fields = ["w", "d", "GR", "R"].map(|n| Field::new(n, if n == "w" { FieldType::Text } else { FieldType::Double }));
+        let mut logs = Dataset::new("logs", GeometryType::None, fields.to_vec());
+        // Logged upwards, with a gap from 24 to 27 m.
+        for i in (0..300).rev().filter(|i| !(240..270).contains(i)) {
+            let d = f64::from(i) / 10.0;
+            let r = if gamma(d) < 50.0 { 40.0 } else { 4.0 };
+            logs.push(None, vec![Value::Text("A".into()), Value::Float(d), Value::Float(gamma(d)), Value::Float(r)]);
+            logs.push(None, vec![Value::Text("B".into()), Value::Float(d), Value::Float(50.0), Value::Null]);
+        }
+        let mut inp = ground(FULL);
+        inp.layers.insert("logs".into(), logs);
+        let mut p = json!({"logs": "logs", "logs_id": "w", "logs_depth": "d", "gamma": "gr", "resistivity": "R"});
+        let r = crate::run("logUnits", &inp, &p).unwrap();
+        assert!(r.messages.iter().any(|m| m.contains("hardly changes with depth at B")), "{:?}", r.messages);
+        let Output::Table(ds) = &r.output else { panic!("a table") };
+        let n = |row: usize, f: &str| ds.value(row, ds.field_index(f).unwrap()).as_f64().unwrap();
+        let found: Vec<_> = (0..ds.features.len()).map(|r| (n(r, "FROM_M"), n(r, "TO_M"), t(ds, r, "UNIT"))).collect();
+        let want = [(0.0, 10.0, "Clay"), (10.0, 20.0, "Sand"), (20.0, 23.9, "Clay"), (27.0, 29.9, "Clay")];
+        assert_eq!(found.len(), want.len(), "{found:?}");
+        for (f, w) in found.iter().zip(want) {
+            assert!((f.0 - w.0).abs() < 0.3 && (f.1 - w.1).abs() < 0.3 && f.2 == w.2, "{found:?}");
+        }
+        assert!(n(1, "RES_MEAN") > 30.0 && n(0, "RES_MEAN") < 5.0);
+        p["names"] = json!("one; two");
+        assert!(crate::run("logUnits", &inp, &p).err().unwrap().contains("three units"));
     }
 
     #[test]
