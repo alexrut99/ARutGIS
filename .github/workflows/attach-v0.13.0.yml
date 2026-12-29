@@ -1,0 +1,64 @@
+# One-off: attaches v0.13.0's packages to its release, which release.yml can't while GitHub has no
+# macOS runners. Windows, Linux and web come from the release's own run; macOS from the trial run
+# at 34223ea4f, whose tree differs from the tag's in one test file only. Never merged to main.
+name: Attach v0.13.0
+on:
+  push:
+    branches: [claude/attach-v0.13.0]
+permissions:
+  contents: read
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The macOS packages' code is the tag's
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only 34223ea4f v0.13.0)"
+          echo "$changed"
+          [ "$changed" = crates/data/src/source/shp/tests.rs ]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 52543449681
+          github-token: ${{ github.token }}
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 52240840080
+          github-token: ${{ github.token }}
+          pattern: rustgis*macos*
+          path: dist
+          merge-multiple: true
+      - name: Check the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -f dist/SHA256SUMS
+          find dist -type f -size -1k | grep . && exit 1
+          # The same packages as 0.12.0's, less the Python ones, which python.yml attaches.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.12.0" -q '.assets[].name' \
+            | grep -vE '\.whl$|^rustgis-0\.12\.0\.tar\.gz$|^SHA256SUMS$' | sed 's/0\.12\.0/0.13.0/' | sort > want
+          ls dist | sort > have
+          diff want have
+          for b in dist/*.mcpb; do
+            rest="$(basename "$b" .mcpb)"; rest="${rest#rustgis-mcp-0.13.0-}"
+            case "$rest" in linux-*) p=linux ;; macos-*) p=darwin ;; windows-*) p=win32 ;; *) exit 1 ;; esac
+            unzip -p "$b" manifest.json | jq -e --arg p "$p" '.version == "0.13.0" and .compatibility.platforms == [$p]'
+          done
+          for z in dist/*.zip; do unzip -tqq "$z"; done
+          for t in dist/*.tar.gz; do tar tzf "$t" > /dev/null; done
+          (cd dist && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS . && cat SHA256SUMS)
+      - name: Attach them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.13.0 dist/* --repo "$GITHUB_REPOSITORY"
