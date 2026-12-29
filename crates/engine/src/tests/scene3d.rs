@@ -656,3 +656,47 @@ fn a_section_sheet_holds_the_axes_the_legend_and_where_the_section_runs() {
     s.run("section.sheet", &p).unwrap();
     assert_eq!((count(&s), s.project.layouts.len()), (before, 2));
 }
+
+/// A page for each well, found by the usual names of the fields; what a well has no data for is said on it.
+#[test]
+fn a_well_sheet_is_made_for_each_well_with_something_logged() {
+    let (mut s, _) = with_logs();
+    let wells = "WELL_ID,lon,lat,GROUND_M,WATER_DEPTH\nW1,100.5,14,5,12\nW2,100.6,14,4,\nW3,100.7,14,4,\n";
+    let beds = "WELL_ID,FROM_M,TO_M,LITHOLOGY\nW1,0,20,clay\nW1,20,60,coarse sand\nW2,0,30,mystery\n";
+    let build = "WELL_ID,FROM_M,TO_M,PART\nW1,0,40,casing\nW1,40,55,screen\nW1,0,30,cement\nW1,30,60,gravel\nW1,1,2,pump\n";
+    for (name, text) in [("points.csv", wells), ("beds.csv", beds), ("build.csv", build)] {
+        s.run("layer.addDataText", &json!({"fileName": name, "text": text})).unwrap();
+    }
+    let here = s.project.active_map;
+    let p = json!({"wells": "points", "logs": "beds", "build": "build", "language": "en"});
+    for (key, bad) in
+        [("well", json!("W9")), ("logs", json!("none")), ("logsUnit", json!("none")), ("curves", json!("beds")), ("well", json!("W3"))]
+    {
+        let mut q = p.clone();
+        q[key] = bad;
+        assert!(s.run("section.wellSheet", &q).is_err(), "{q}");
+        assert!(s.project.layouts.is_empty(), "nothing made: {q}");
+    }
+    s.notices.clear();
+    let v = s.run("section.wellSheet", &p).unwrap();
+    let sheets: Vec<&str> = v["sheets"].as_array().unwrap().iter().filter_map(|x| x["well"].as_str()).collect();
+    assert_eq!(sheets, ["W1", "W2"]);
+    let said = s.notices.iter().map(|n| n.text.to_string()).collect::<Vec<_>>().join("\n");
+    for part in ["W3", "mystery", "pump"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert_eq!(s.project.active_map, here);
+    let cell = |s: &Session, sheet: usize, name: &str| {
+        s.project.layouts[sheet].elements.iter().find(|e| e.name == name).and_then(|e| match &e.kind {
+            rustgis_map::layout::ElementKind::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(cell(&s, 0, "Cell 5 Value").as_deref(), Some("-7.0 m"), "the water's height");
+    assert_eq!(cell(&s, 0, "Cell 6 Value").as_deref(), Some("40.0–55.0 m"));
+    assert_eq!(cell(&s, 1, "Cell 4 Value").as_deref(), Some("–"), "no water is said, not made up");
+    // Again, it is another sheet of the same drawing.
+    let maps = s.project.maps.len();
+    s.run("section.wellSheet", &json!({"wells": "points", "logs": "beds", "build": "build", "well": "W1"})).unwrap();
+    assert_eq!((s.project.maps.len(), s.project.layouts.len()), (maps, 3));
+}

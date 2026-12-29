@@ -8399,6 +8399,8 @@ Points to Drag	จำนวนจุดสำหรับลาก
 Points along each line between two wells, 1 to 21, to correct the lines by: with Shared Vertices and Edit Vertices on, dragging one moves the units on both sides. An even number is taken as the odd one after it.	จำนวนจุดบนเส้นรอยต่อระหว่างบ่อสองบ่อ 1 ถึง 21 จุด ใช้ลากแก้เส้น เมื่อเปิดจุดยอดร่วมและแก้ไขจุดยอด การลากหนึ่งจุดจะขยับชั้นดินทั้งสองด้านพร้อมกัน ถ้าใส่เลขคู่จะใช้เลขคี่ถัดไป
 Section Sheet	แผ่นภาพตัด
 Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.	ทำแผ่นภาพตัดพร้อมแกนระดับและระยะทาง หลุมเจาะ ระดับน้ำ ลายดินหิน คำอธิบายสัญลักษณ์ แผนที่แนวตัด และมาตราส่วน
+Well Sheet	แผ่นข้อมูลบ่อ
+Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.	ทำแผ่นข้อมูลหนึ่งหน้าต่อบ่อ สำหรับบ่อที่เลือกหรือทุกบ่อ มีชั้นดิน กราฟ log แบบก่อสร้าง และระดับน้ำตามความลึก พร้อมข้อมูลประจำบ่อ
 Redraw Section	วาดภาพตัดใหม่
 Redraw the lines between a section drawing's units and its panels for the 3D scene, after the units were changed by hand.	วาดเส้นรอยต่อชั้นดินและแผ่นภาพตัดสำหรับฉาก 3 มิติใหม่ หลังจากแก้ชั้นดินในแบบภาพตัดด้วยมือ
 How many times as tall as distances heights are drawn, up to 1000. 0 works out a round number that suits the section.	ขยายแนวตั้งกี่เท่าของแนวนอน ไม่เกิน 1000 ใส่ 0 ให้โปรแกรมเลือกตัวเลขกลม ๆ ที่เหมาะกับภาพตัด

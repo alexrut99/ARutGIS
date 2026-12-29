@@ -29,6 +29,13 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the units Section Drawing drew; default: the active layer, or the drawing its map holds), "section"?: 1..26 (which of the drawing's sections; default 1), "line"?: text (its letter, for its ends A and A′; default by its number), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "datum"?: text (what heights are measured from; default mean sea level), "note"?: text, "wells"?: a layer of the wells (default: one Bore Lines made of them with a water field; none: no water is drawn), "wellsId"?: its field of the wells' IDs, "wellsWater"?: its field of the depth to water in metres (both needed with "wells"), "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the section with its axes, wells, ground, water levels, rock patterns, legend, a map of the line, scales, vertical exaggeration, datum, sources, maker and date; draws the units with patterns by their names, sand, clay, gravel and so on in Thai or English, and adds the layers <layer>_Axes, _Lines, _Levels and _Texts to the drawing, which hide its _Grid and _Contacts, and a map <layer>_Location)"#,
             ),
+        C::new("section.wellSheet", "Well Sheet", "Publish › Layout", super::layout::well_sheet)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_wells)
+            .params(
+                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "wellsWater"?: its field of the depth to water, "well"?: an ID or a list of them, at most 30 (default: the wells selected, else every well with a log), "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, "curves"?: a table of geophysical logs with fields WELL and DEPTH_M (default Well_Logs, else the logs added from LAS files), "gamma"?: its gamma ray field, "resistivity"?: a field or a list of two, "build"?: a table of how the wells are built, a row for each part, "buildId"?, "buildFrom"?, "buildTo"?, "buildPart"?: its fields (casing, screen, gravel pack, bentonite seal, cement grout or sump, in Thai or English), "title"?: text, "sources"?: text, "author"?: text, "note"?: text, "language"?: "th" (the default)|"en"} (makes an A4 layout for each well: its beds with rock patterns, gamma ray and resistivity, casing, screens and fill, and water level by depth, with its particulars and a legend; tables and fields not given are found by their usual names, and what a well has no data for is said on its sheet; the drawing is a map of its own, <well>_Log)"#,
+            ),
         C::new("section.joinLogs", "Join Well Logs", "Data › Tables", join_logs)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -37,6 +44,10 @@ pub fn commands() -> Vec<C> {
                 r#"{"tables"?: [names of well logs added from LAS files, two or more; default: every one the project has], "name"? (default Well_Logs)} (puts the logs of several wells in one table, for Log Curves and Units From Logs to draw and read all at once; readings a probe sends when it lost its signal are left empty)"#,
             ),
     ]
+}
+
+fn need_wells(s: &Session) -> Option<&'static str> {
+    if super::layout::has_wells(s) { None } else { Some("the project has no point layer with a field of well IDs, such as WELL_ID") }
 }
 
 /// The table Join Well Logs makes.

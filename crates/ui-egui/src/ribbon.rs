@@ -3304,6 +3304,8 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 Value::Null,
                 false,
             );
+        });
+        col(ui, |ui| {
             small(
                 ui,
                 app,
@@ -3311,6 +3313,16 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 "Section Sheet",
                 "Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.",
                 "section.sheet",
+                Value::Null,
+                false,
+            );
+            small(
+                ui,
+                app,
+                "new_layout",
+                "Well Sheet",
+                "Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.",
+                "section.wellSheet",
                 Value::Null,
                 false,
             );

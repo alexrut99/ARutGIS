@@ -3380,6 +3380,17 @@ FGDC's signs; others keep their colour, and it says which. Units you coloured yo
 colours. Water needs a layer of the wells with a depth-to-water field: Bore Lines made with one is
 found by itself. Every part is an ordinary layout element, to move or edit. `language` is `th` or `en`.
 
+**A page for each well.** **Well Sheet** (Edit › Features, `section.wellSheet`) makes an A4 page for each
+selected well, or for every well (30 at most): its beds with rock patterns and their depths, gamma ray
+and one or two resistivity curves, how it is built, its water level, and its place, wellhead height and
+screens in a table over them. It reads a point layer of wells, a table of beds (`logs`), the logs from
+LAS files or Join Well Logs (`curves`) and a table of the construction (`build`), with a row for each
+part: casing, screen, gravel pack, bentonite, cement. Fields with usual names (`WELL_ID`, `FROM_M`,
+`TO_M`, `LITHOLOGY`, `PART`) are found by themselves; name others. A well's ID must be the same in all of
+them; a LAS file that names no well goes by its file's name. What a well has no data for is left blank
+and said so. Curves are evened out to 0.3 mm of the page, and the loudest 2 % of readings may run off
+the scale. Each sheet's drawing is a map of its own, `<well>_Log`.
+
 **Log Curves** (`logCurves`) draws a geophysical log's curve, such as gamma ray (`GR`) or resistivity,
 beside each well of the drawing, by depth and with its scale over it, to check the units' tops and
 bases against. Run it once for each side of the wells to compare two curves; `log` gives a logarithmic

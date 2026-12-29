@@ -159,12 +159,17 @@ impl Rock {
 
     /// Its fills: the class's colour under its pattern.
     fn fills(self) -> Value {
-        use base64::Engine;
         let (w, h, body) = self.tile();
-        let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'>{body}</svg>");
-        let image = base64::engine::general_purpose::STANDARD.encode(svg);
-        json!([{"color": null}, {"pattern": "dots", "marker": "image", "image": image, "size": w, "spacing": [w, h]}])
+        tiled(w, h, &body)
     }
+}
+
+/// A class's fills: its colour under a tile `w` by `h` points that repeats, with `body` on it.
+pub(super) fn tiled(w: u32, h: u32, body: &str) -> Value {
+    use base64::Engine;
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'>{body}</svg>");
+    let image = base64::engine::general_purpose::STANDARD.encode(svg);
+    json!([{"color": null}, {"pattern": "dots", "marker": "image", "image": image, "size": w, "spacing": [w, h]}])
 }
 
 /// One well of the section.
@@ -187,7 +192,7 @@ struct Drawn {
     exaggeration: f64,
 }
 
-fn text_of(d: &Dataset, row: usize, f: usize) -> Option<String> {
+pub(super) fn text_of(d: &Dataset, row: usize, f: usize) -> Option<String> {
     let t = d.value(row, f).to_string().trim().to_string();
     (!t.is_empty()).then_some(t)
 }
@@ -265,14 +270,14 @@ fn read_water(s: &Session, p: &Value, wells: &mut [Well]) -> Result<bool, String
 }
 
 /// A round step that takes `span` in about `parts`: 1, 2 or 5 times a power of ten.
-fn step(span: f64, parts: f64) -> f64 {
+pub(super) fn step(span: f64, parts: f64) -> f64 {
     let raw = (span / parts).max(1e-6);
     let unit = 10f64.powf(raw.log10().floor());
     unit * [1.0, 2.0, 5.0].into_iter().find(|m| raw <= m * unit * 1.0001).unwrap_or(10.0)
 }
 
 /// Puts `ds` in the active map's layer of its name, or in a new one, under its style's name.
-fn put_layer(s: &mut Session, ds: Dataset) -> Result<u32, String> {
+pub(super) fn put_layer(s: &mut Session, ds: Dataset) -> Result<u32, String> {
     match s.map().layer_by_name(&ds.name).map(|l| l.id) {
         Some(id) => {
             crate::cmd::section::put(s.map_mut().layer_mut(id).ok_or("no such layer")?, ds);
@@ -282,7 +287,7 @@ fn put_layer(s: &mut Session, ds: Dataset) -> Result<u32, String> {
     }
 }
 
-fn dataset(name: String, gt: GeometryType, crs: Option<Crs>, fields: &[&str]) -> Dataset {
+pub(super) fn dataset(name: String, gt: GeometryType, crs: Option<Crs>, fields: &[&str]) -> Dataset {
     let mut d = Dataset::new(name, gt, fields.iter().map(|f| Field::new(*f, FieldType::Text)).collect());
     if let Some(crs) = crs {
         (d.held_in, d.crs) = (crs, Some(crs));
@@ -291,10 +296,10 @@ fn dataset(name: String, gt: GeometryType, crs: Option<Crs>, fields: &[&str]) ->
 }
 
 /// One class of a line layer: its value, colour, width, dashes and name in the legend.
-type LineClass<'a> = (&'a str, &'a str, f64, Option<[f64; 2]>, &'a str);
+pub(super) type LineClass<'a> = (&'a str, &'a str, f64, Option<[f64; 2]>, &'a str);
 
 /// Draws a line layer by `KIND`, in the order given.
-fn style_lines(s: &mut Session, id: u32, classes: &[LineClass]) -> Result<(), String> {
+pub(super) fn style_lines(s: &mut Session, id: u32, classes: &[LineClass]) -> Result<(), String> {
     s.run("layer.symbology", &json!({"layer": id, "type": "unique", "field": "KIND"}))?;
     let there: Vec<String> = match s.map().layer(id).map(|l| &l.renderer) {
         Some(Renderer::Unique { classes, .. }) => classes.iter().map(|c| c.0.clone()).collect(),
@@ -310,7 +315,7 @@ fn style_lines(s: &mut Session, id: u32, classes: &[LineClass]) -> Result<(), St
 }
 
 /// Lists a layer's classes by `rank`.
-fn order(s: &mut Session, id: u32, rank: impl Fn(&str) -> f64) {
+pub(super) fn order(s: &mut Session, id: u32, rank: impl Fn(&str) -> f64) {
     if let Some(l) = s.map_mut().layer_mut(id)
         && let Renderer::Unique { classes, keep_order, .. } = &mut l.renderer
     {
@@ -320,10 +325,10 @@ fn order(s: &mut Session, id: u32, rank: impl Fn(&str) -> f64) {
 }
 
 /// One kind of a label layer's texts: its `KIND`, size, colour, boldness and where it stands.
-type TextClass<'a> = (&'a str, f32, Rgba, bool, LabelPlacement);
+pub(super) type TextClass<'a> = (&'a str, f32, Rgba, bool, LabelPlacement);
 
 /// Shows a point layer as its texts alone, each `KIND` in its own type.
-fn style_texts(s: &mut Session, id: u32, classes: &[TextClass]) {
+pub(super) fn style_texts(s: &mut Session, id: u32, classes: &[TextClass]) {
     let Some(l) = s.map_mut().layer_mut(id) else { return };
     l.selectable = false;
     let mut base = l.labels.default.clone();
@@ -361,7 +366,7 @@ fn heading(from: Coord, to: Coord) -> (&'static str, &'static str) {
 }
 
 /// `n` with commas between its thousands.
-fn commas(n: f64) -> String {
+pub(super) fn commas(n: f64) -> String {
     let digits = format!("{n:.0}");
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -768,7 +773,7 @@ pub(crate) fn section_sheet(s: &mut Session, id: u32, p: &Value) -> CmdResult {
 
 /// Gives the drawing's units their rocks' colours, unless they are classed by unit already, and
 /// patterns. The units with no pattern.
-fn style_units(s: &mut Session, id: u32) -> Result<Vec<String>, String> {
+pub(super) fn style_units(s: &mut Session, id: u32) -> Result<Vec<String>, String> {
     let classed = |s: &Session| match s.map().layer(id).map(|l| &l.renderer) {
         Some(Renderer::Unique { field, classes, .. }) if field == "UNIT" => Some(classes.iter().map(|c| c.0.clone()).collect::<Vec<_>>()),
         _ => None,

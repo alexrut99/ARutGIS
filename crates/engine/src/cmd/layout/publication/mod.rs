@@ -22,7 +22,9 @@ pub(crate) use section::section_sheet;
 mod sheet;
 pub use sheet::*;
 mod texts;
+mod well;
 pub(crate) use texts::*;
+pub(crate) use well::{has_wells, well_sheet};
 
 /// A `"decimal"` parameter: `","` for a decimal comma, `"."` for a point; `None` when not given.
 pub(in crate::cmd::layout) fn decimal_mark(p: &Value) -> Result<Option<bool>, String> {

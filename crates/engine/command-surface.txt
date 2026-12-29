@@ -574,6 +574,7 @@ script.run script
 section.joinLogs tables? name?
 section.redraw layer?
 section.sheet layer? section? line? title? subtitle? sources? author? datum? note? wells? wellsId? wellsWater? page? language? name?
+section.wellSheet wells? wellsId? wellsTop? wellsWater? well? logs? logsId? logsFrom? logsTo? logsUnit? curves? gamma? resistivity? build? buildId? buildFrom? buildTo? buildPart? title? sources? author? note? language?
 select.all layer?
 select.atPoint lon lat tolerancePx? mode?
 select.byAttributes layer? table? where mode?

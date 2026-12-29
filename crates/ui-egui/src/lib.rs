@@ -12579,6 +12579,7 @@ mod record_tests {
             // The map's section drawing, whichever layer is active.
             "section.redraw",
             "section.sheet",
+            "section.wellSheet",
             // The layer selection, as layer.paste's destination: the Layers pane's menus name the
             // layers they paste on.
             "layer.pasteSymbology",
