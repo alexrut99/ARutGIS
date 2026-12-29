@@ -6,7 +6,7 @@ use super::*;
 pub const THAI_FONT: &str = "Sarabun";
 
 /// Text in [`THAI_FONT`].
-fn thai_text(text: impl Into<String>, size: f64, bold: bool, align: TextAlign) -> ElementKind {
+pub(super) fn thai_text(text: impl Into<String>, size: f64, bold: bool, align: TextAlign) -> ElementKind {
     ElementKind::Text {
         text: text.into(),
         size,

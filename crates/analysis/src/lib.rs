@@ -52,7 +52,7 @@ pub use density::{
 };
 pub use parallel::scratch_budget;
 pub use parameters::StatisticList;
-pub use tools::groundwater::{Redrawn, redraw as redraw_section};
+pub use tools::groundwater::{Redrawn, redraw as redraw_section, section_lines};
 pub use tools::{
     DEGREES_HOLD, PLAUSIBLE_ELEVATION, SimplifyNotes, TOOLS, area_reads, beyond_degrees, fields_read, find_field_case_insensitive,
     holds_coordinates, in_its_units, layer_raster_crs, max_buffer_bytes, mercator_cut, min_pad, padded_around, param_applies, past_pole,

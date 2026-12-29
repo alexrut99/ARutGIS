@@ -21,6 +21,14 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the units Section Drawing drew, changed by hand; default: the active layer, or the drawing its map holds)} (redraws the lines between the units, <layer>_Contacts, and makes or updates the section's panels for the 3D scene, <layer>_3D, on the map the section came from; both then follow each vertex moved)"#,
             ),
+        C::new("section.sheet", "Section Sheet", "Publish › Layout", sheet)
+            .inputs(super::Inputs::single_layer)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_drawing)
+            .params(
+                r#"{"layer"? (the units Section Drawing drew; default: the active layer, or the drawing its map holds), "section"?: 1..26 (which of the drawing's sections; default 1), "line"?: text (its letter, for its ends A and A′; default by its number), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "datum"?: text (what heights are measured from; default mean sea level), "note"?: text, "wells"?: a layer of the wells (default: one Bore Lines made of them with a water field; none: no water is drawn), "wellsId"?: its field of the wells' IDs, "wellsWater"?: its field of the depth to water in metres (both needed with "wells"), "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the section with its axes, wells, ground, water levels, rock patterns, legend, a map of the line, scales, vertical exaggeration, datum, sources, maker and date; draws the units with patterns by their names, sand, clay, gravel and so on in Thai or English, and adds the layers <layer>_Axes, _Lines, _Levels and _Texts to the drawing, which hide its _Grid and _Contacts, and a map <layer>_Location)"#,
+            ),
         C::new("section.joinLogs", "Join Well Logs", "Data › Tables", join_logs)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -108,6 +116,17 @@ fn need_drawing(s: &Session) -> Option<&'static str> {
     if drawing(s).is_some() { None } else { Some("the map has no section drawing: make one with Section Drawing first") }
 }
 
+fn sheet(s: &mut Session, p: &Value) -> CmdResult {
+    let id = match p.get("layer") {
+        None | Some(Value::Null) => drawing(s).ok_or("the map has no section drawing")?,
+        Some(_) => s.layer_id(p)?,
+    };
+    if !s.map().layer(id).is_some_and(is_drawing) {
+        return Err("give the units Section Drawing drew".into());
+    }
+    super::layout::section_sheet(s, id, p)
+}
+
 fn redraw(s: &mut Session, p: &Value) -> CmdResult {
     let id = match p.get("layer") {
         None | Some(Value::Null) => drawing(s).ok_or("the map has no section drawing")?,
@@ -175,11 +194,17 @@ fn remake(s: &mut Session, id: u32, add: bool) -> Result<(Option<u32>, Rest), St
         }
         None => None,
     };
+    // The sheet's own lines, drawn in place of the contacts.
+    let lines = format!("{name}_Lines");
+    if let Some(at) = s.map().layers.iter().find(|l| l.name == lines && l.dataset.coord_crs() == Crs::Engineering).map(|l| l.id) {
+        let drawn = rustgis_analysis::section_lines(&s.map().layer(id).ok_or("no such layer")?.dataset, lines)?;
+        put(s.map_mut().layer_mut(at).ok_or("no such layer")?, drawn);
+    }
     Ok((contacts, Rest { panels, messages, losses }))
 }
 
 /// Puts new rows in a layer that keeps its style.
-fn put(l: &mut Layer, mut ds: Dataset) {
+pub(crate) fn put(l: &mut Layer, mut ds: Dataset) {
     ds.name.clone_from(&l.name);
     l.dataset = ds;
     l.selection.clear();

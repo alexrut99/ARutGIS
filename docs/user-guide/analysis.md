@@ -3370,6 +3370,16 @@ from, to add to a 3D Scene; from then on both follow each point dragged. The sec
 made is left as it was. Redraw Section also says when a line was moved at a well, away from where the
 log has it, and when units overlap.
 
+**A section to print.** **Section Sheet** (Edit › Features, `section.sheet`) makes a landscape layout of
+a section drawing: a title, height axes on both sides and distance along the foot, the ends named
+(A–A′) with their compass directions, the wells with their IDs, wellhead heights and depths, the ground
+between the wellheads, the water levels, a legend, a map of where the section runs, and the scales,
+exaggeration, datum, sources, author and date. Units named for a soil or rock, in Thai or English
+(clay, silt, sand, gravel, shale, sandstone, limestone, granite), get a colour and a pattern after the
+FGDC's signs; others keep their colour, and it says which. Units you coloured yourself keep your
+colours. Water needs a layer of the wells with a depth-to-water field: Bore Lines made with one is
+found by itself. Every part is an ordinary layout element, to move or edit. `language` is `th` or `en`.
+
 **Log Curves** (`logCurves`) draws a geophysical log's curve, such as gamma ray (`GR`) or resistivity,
 beside each well of the drawing, by depth and with its scale over it, to check the units' tops and
 bases against. Run it once for each side of the wells to compare two curves; `log` gives a logarithmic

@@ -982,6 +982,13 @@ pub(super) fn section(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
 }
 
+/// A plain exaggeration no less than `v`, in steps fine enough for the drawing to fill its page.
+fn round_exaggeration(v: f64) -> f64 {
+    let ten = 10f64.powf(v.log10().floor());
+    let steps = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.5, 10.0];
+    steps.into_iter().map(|k| k * ten).find(|r| *r >= v * (1.0 - 1e-9)).unwrap_or(ten * 10.0)
+}
+
 /// A round number (1, 2 or 5 times a power of ten) no less than `v`.
 fn round_up(v: f64) -> f64 {
     let ten = 10f64.powf(v.log10().floor());
@@ -1121,6 +1128,16 @@ fn outer(ds: &Dataset, row: usize) -> Option<&[Coord]> {
 /// that end at a question mark where it is questionable. Two units share the line between them,
 /// and what the surer one says of it holds.
 fn contact_lines(units: &Dataset, name: String) -> Result<Dataset, String> {
+    contacts(units, name, true)
+}
+
+/// The lines between a section drawing's units as [`redraw`] draws them, but each whole, for a
+/// layer to dash by its style and name in a legend.
+pub fn section_lines(units: &Dataset, name: String) -> Result<Dataset, String> {
+    contacts(units, name, false)
+}
+
+fn contacts(units: &Dataset, name: String, dashed: bool) -> Result<Dataset, String> {
     let col =
         |n: &str| units.field_index(n).ok_or_else(|| format!("'{}' has no field {n}: give the units Section Drawing drew", units.name));
     let (section, top_line, base_line, well_a, well_b) =
@@ -1171,7 +1188,7 @@ fn contact_lines(units: &Dataset, name: String) -> Result<Dataset, String> {
         }
         let kind = [CERTAIN, INFERRED, QUESTIONABLE][usize::from(c.sure.min(2))];
         if c.sure < 2 || !k.windows(2).all(|w| drawn.contains(&[w[0], w[1]])) {
-            let parts = if c.sure == 0 { vec![c.line.clone()] } else { dashes(&c.line, longest * 0.005) };
+            let parts = if c.sure == 0 || !dashed { vec![c.line.clone()] } else { dashes(&c.line, longest * 0.005) };
             lines.push_next(Some(Geometry::Line(parts)), vec![Value::Int(c.section), Value::Text(kind.into()), Value::Null]);
         }
         if c.sure == 2
@@ -1421,7 +1438,7 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         return Err(format!("the panels of '{}' have no length or no height to draw", ds.name));
     }
     // Worked out: the longest section about three times as wide as it is tall.
-    let ve = if asked > 0.0 { asked } else { round_up((longest / tallest / 3.0).max(1.0)).min(1_000.0) };
+    let ve = if asked > 0.0 { asked } else { round_exaggeration((longest / tallest / 3.0).max(1.0)).min(1_000.0) };
     let mut shift: BTreeMap<i64, f64> = BTreeMap::new();
     let mut next = 0.0;
     for (id, e) in &spans {

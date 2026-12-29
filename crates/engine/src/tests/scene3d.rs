@@ -620,3 +620,39 @@ fn a_clay_lens_closes_midway_and_is_drawn_and_read_back() {
     s.run("section.redraw", &json!({"layer": "Flat"})).unwrap();
     assert_eq!(panels(&s, "Flat_3D"), made, "read back as it was drawn");
 }
+
+/// The sheet of a section drawing: what it needs beside the units, once, however often it's made.
+#[test]
+fn a_section_sheet_holds_the_axes_the_legend_and_where_the_section_runs() {
+    let (mut s, _) = with_logs();
+    assert!(s.run("section.sheet", &json!({})).unwrap_err().contains("Section Drawing"));
+    s.run("gp.run", &json!({"tool": "sectionDrawing", "params": {"input": "Section", "output": "Drawn"}})).unwrap();
+    let here = s.project.active_map;
+    for bad in [json!({"section": 9}), json!({"section": 0}), json!({"language": "xx"}), json!({"page": "a99"})] {
+        assert!(s.run("section.sheet", &bad).is_err(), "{bad}");
+        assert!(s.project.layouts.is_empty(), "nothing made: {bad}");
+    }
+    let p = json!({"layer": "Drawn", "language": "en", "title": "My section", "sources": "Made up"});
+    let v = s.run("section.sheet", &p).unwrap();
+    assert_eq!(s.project.active_map, here, "the drawing stays open");
+    let names: Vec<String> = s.project.layouts[0].elements.iter().map(|e| e.name.clone()).collect();
+    for part in ["Title", "Start Letter", "End Direction", "Section", "Left Axis", "Distance Axis", "Legend", "Notes", "Location Map"] {
+        assert!(names.iter().any(|n| n == part), "{part}: {names:?}");
+    }
+    let (scale, ve) = (v["scale"].as_f64().unwrap(), v["exaggeration"].as_f64().unwrap());
+    assert!((v["verticalScale"].as_f64().unwrap() - scale / ve).abs() < 1e-6);
+    // The frame's middle is the drawing's.
+    let whole = s.map().layer_by_name("Drawn_Axes").unwrap().dataset.extent();
+    let center = s.project.layouts[0].elements.iter().find(|e| e.name == "Section").and_then(|e| match &e.kind {
+        rustgis_map::layout::ElementKind::MapFrame { center, .. } => s.map().to_map(*center),
+        _ => None,
+    });
+    assert!((center.unwrap().x - whole.center().x).abs() < whole.width() * 0.01, "{center:?} {whole:?}");
+    let shown = |s: &Session, l: &str| s.map().layer_by_name(l).map(|l| l.visible);
+    assert_eq!((shown(&s, "Drawn_Contacts"), shown(&s, "Drawn_Lines")), (Some(false), Some(true)));
+    // Again: another sheet, on the same layers and the same location map.
+    let count = |s: &Session| (s.project.maps.len(), s.project.maps.iter().map(|m| m.layers.len()).sum::<usize>());
+    let before = count(&s);
+    s.run("section.sheet", &p).unwrap();
+    assert_eq!((count(&s), s.project.layouts.len()), (before, 2));
+}
