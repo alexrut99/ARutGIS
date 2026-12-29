@@ -820,3 +820,56 @@ fn a_lithology_block_is_laid_out() {
         assert!(names.contains(&part), "{part}: {names:?}");
     }
 }
+
+#[test]
+fn water_levels_are_charted_with_their_trends() {
+    let (mut s, _) = with_logs();
+    let wells = "WELL_ID,lon,lat\nW1,100.5,14.1\nW2,100.7,14.1\nW3,100.5,14\nW4,100.7,14\n";
+    s.run("layer.addDataText", &json!({"fileName": "points.csv", "text": wells})).unwrap();
+    // W1 falls by 0.6 m a year, W2 rises by 0.3, W3 is new and W4 isn't measured; W9 isn't on the map.
+    let mut rows = String::from("WELL_ID,DATE,WATER_DEPTH\nW9,15/01/2560,5\nW1,sometime,5\n");
+    for m in 0..48 {
+        let (year, month, t) = (2560 + m / 12, m % 12 + 1, f64::from(m) / 12.0);
+        rows += &format!("W1,15/{month:02}/{year},{:.3}\nW2,15/{month:02}/{year},{:.3}\n", 10.0 + 0.6 * t, 20.0 - 0.3 * t);
+        if m < 3 {
+            rows += &format!("W3,15/{month:02}/{year},7\n");
+        }
+    }
+    s.run("layer.addDataText", &json!({"fileName": "levels.csv", "text": rows})).unwrap();
+    let q = json!({"wells": "points", "levels": "levels", "language": "en"});
+    for (key, bad) in [
+        ("wells", json!("none")),
+        ("levels", json!("none")),
+        ("levelsDate", json!("none")),
+        ("levelsHeight", json!("none")),
+        ("well", json!("W4")),
+        ("well", json!(3)),
+        ("language", json!("xx")),
+    ] {
+        let mut r = q.clone();
+        r[key] = bad;
+        assert!(s.run("section.levels", &r).is_err(), "{r}");
+        assert!(s.project.layouts.is_empty(), "nothing made: {r}");
+    }
+    let here = s.project.active_map;
+    let v = s.run("section.levels", &q).unwrap();
+    assert_eq!(s.project.active_map, here);
+    assert_eq!(v["drawn"], json!(["W1", "W2", "W3"]));
+    let states: Vec<&str> = v["wells"].as_array().unwrap().iter().map(|w| w["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["falling", "rising", "few"]);
+    assert!((v["wells"][0]["riseMPerYear"].as_f64().unwrap() + 0.6).abs() < 0.01, "{v}");
+    for said in ["Buddhist era", "1 row(s) have no date", "1 well(s) have no levels, and levels of 1 well(s)"] {
+        assert!(s.notices.iter().any(|n| n.text.contains(said)), "{said}");
+    }
+    let names: Vec<&str> = s.project.layouts[0].elements.iter().map(|e| e.name.as_str()).collect();
+    for part in ["Title", "Chart", "Legend", "Location Map", "Trend Legend", "Notes"] {
+        assert!(names.contains(&part), "{part}: {names:?}");
+    }
+    // The selected wells are the ones drawn; as heights, a deeper number is water that rises.
+    let mut r = q.clone();
+    r["levelsHeight"] = json!("WATER_DEPTH");
+    let id = s.project.maps[here].layers.iter().find(|l| l.name == "points").unwrap().id;
+    s.map_mut().layer_mut(id).unwrap().selection = vec![1];
+    let v = s.run("section.levels", &r).unwrap();
+    assert_eq!((&v["drawn"], v["wells"][1]["state"].as_str()), (&json!(["W2"]), Some("falling")));
+}

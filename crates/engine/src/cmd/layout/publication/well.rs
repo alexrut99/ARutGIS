@@ -25,7 +25,7 @@ const PART: &[&str] = &["PART", "MATERIAL", "COMPONENT", "ส่วนประ�
 const GAMMA: &[&str] = &["NGAM", "GR", "GAM", "GAMMA"];
 const RESISTIVITY: &[&str] = &["SHN", "SN", "LONG", "LN", "RES", "RT"];
 
-fn usual(d: &Dataset, names: &[&str]) -> Option<usize> {
+pub(super) fn usual(d: &Dataset, names: &[&str]) -> Option<usize> {
     names.iter().find_map(|n| d.fields.iter().position(|f| f.name.eq_ignore_ascii_case(n)))
 }
 
@@ -183,7 +183,7 @@ pub(super) fn interval_table(s: &Session, p: &Value, key: &str, last: (&str, &[&
 }
 
 /// The texts' heights moved apart to `gap`, in their order, within `low..=high` where they fit.
-fn spread(at: &[f64], gap: f64, low: f64, high: f64) -> Vec<f64> {
+pub(super) fn spread(at: &[f64], gap: f64, low: f64, high: f64) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::with_capacity(at.len());
     for y in at {
         out.push(out.last().map_or(y.max(low), |last| y.max(last + gap)));
@@ -197,7 +197,7 @@ fn spread(at: &[f64], gap: f64, low: f64, high: f64) -> Vec<f64> {
 }
 
 /// A curve's readings evened out to one for each `bin` metres, broken where it has a gap.
-fn evened(readings: &[(f64, f64)], bin: f64) -> Vec<Vec<(f64, f64)>> {
+pub(super) fn evened(readings: &[(f64, f64)], bin: f64) -> Vec<Vec<(f64, f64)>> {
     let gap = rustgis_data::welllog::gap_over(readings.iter().map(|r| r.0)).max(bin * 4.0).max(1.5);
     let mut bins: BTreeMap<i64, (f64, f64, f64)> = BTreeMap::new();
     for (d, v) in readings {

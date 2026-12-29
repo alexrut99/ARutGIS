@@ -3326,6 +3326,16 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 Value::Null,
                 false,
             );
+            small(
+                ui,
+                app,
+                "new_layout",
+                "Water Level Chart",
+                "Make a layout of the wells' water levels by date, up to six as lines, beside a map of where the water falls or rises.",
+                "section.levels",
+                Value::Null,
+                false,
+            );
         });
         col(ui, |ui| {
             small(

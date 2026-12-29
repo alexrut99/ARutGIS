@@ -3429,6 +3429,19 @@ them; a LAS file that names no well goes by its file's name. What a well has no 
 and said so. Curves are evened out to 0.3 mm of the page, and the loudest 2 % of readings may run off
 the scale. Each sheet's drawing is a map of its own, `<well>_Log`.
 
+**Water levels through time.** **Water Level Chart** (Edit › Features, `section.levels`) draws the levels
+measured at up to six wells as lines by date, on one landscape page beside a map of every well by whether
+its water falls or rises. Select wells to choose the lines; with none selected, those whose water changes
+most are drawn. It takes a point layer of wells and a table with a row for each reading: the well
+(`WELL_ID`), the date (`DATE`) and the depth to water from the wellhead (`WATER_DEPTH`) or the water's
+height above sea level (`WATER_LEVEL`); name others. Dates may be texts as 2024-01-15 or 15/01/2024, the
+day first, and years of 2400 and later are read as Buddhist era. The trend is Sen's slope of the monthly
+means, dashed in the chart and in metres a year on the map (below 0 where the water falls), where Hamed
+and Rao's Mann-Kendall test finds it significant at 0.05; a well needs readings in 8 months or more, over
+2 years or more. A line breaks where readings lie more than five times their usual step apart. The
+trends are a layer to use further, `<wells>_Water_Trend_Wells`, with `RISE_M_YR` and `P_VALUE`. A trend
+says that the water falls, not why: pumping, rain and a moved measuring point can all look alike.
+
 **Log Curves** (`logCurves`) draws a geophysical log's curve, such as gamma ray (`GR`) or resistivity,
 beside each well of the drawing, by depth and with its scale over it, to check the units' tops and
 bases against. Run it once for each side of the wells to compare two curves; `log` gives a logarithmic

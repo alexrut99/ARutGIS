@@ -8410,6 +8410,8 @@ Farthest Neighbour (m)	ระยะไกลสุดระหว่างบ่
 Wells farther apart than this aren't joined, and the ground between them is left empty. 0 sets no limit.	บ่อที่ห่างกันเกินระยะนี้จะไม่เชื่อมถึงกัน และเว้นพื้นที่ระหว่างบ่อไว้ ใส่ 0 คือไม่จำกัด
 Lithology Block	ก้อนชนิดดินหิน 3 มิติ
 Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.	ทำแผ่นภาพก้อนชนิดดินหินระหว่างบ่อแบบ 3 มิติ ทั้งแบบก้อนเต็มและแบบผ่าด้านหน้าให้เห็นข้างใน พร้อมปริมาตรของแต่ละชนิด
+Water Level Chart	กราฟระดับน้ำตามเวลา
+Make a layout of the wells' water levels by date, up to six as lines, beside a map of where the water falls or rises.	ทำแผ่นกราฟระดับน้ำตามวันที่ ไม่เกินหกบ่อ พร้อมแผนที่แสดงว่าน้ำลดหรือเพิ่มตรงไหน
 Well Sheet	แผ่นข้อมูลบ่อ
 Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.	ทำแผ่นข้อมูลหนึ่งหน้าต่อบ่อ สำหรับบ่อที่เลือกหรือทุกบ่อ มีชั้นดิน กราฟ log แบบก่อสร้าง และระดับน้ำตามความลึก พร้อมข้อมูลประจำบ่อ
 Redraw Section	วาดภาพตัดใหม่

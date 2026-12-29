@@ -59,6 +59,13 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "wellsWater"?: its field of the depth to water, "well"?: an ID or a list of them, at most 30 (default: the wells selected, else every well with a log), "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, "curves"?: a table of geophysical logs with fields WELL and DEPTH_M (default Well_Logs, else the logs added from LAS files), "gamma"?: its gamma ray field, "resistivity"?: a field or a list of two, "build"?: a table of how the wells are built, a row for each part, "buildId"?, "buildFrom"?, "buildTo"?, "buildPart"?: its fields (casing, screen, gravel pack, bentonite seal, cement grout or sump, in Thai or English), "title"?: text, "sources"?: text, "author"?: text, "note"?: text, "language"?: "th" (the default)|"en"} (makes an A4 layout for each well: its beds with rock patterns, gamma ray and resistivity, casing, screens and fill, and water level by depth, with its particulars and a legend; tables and fields not given are found by their usual names, and what a well has no data for is said on its sheet; the drawing is a map of its own, <well>_Log)"#,
             ),
+        C::new("section.levels", "Water Level Chart", "Publish › Layout", super::layout::levels_sheet)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_levels)
+            .params(
+                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field), "wellsId"?: its field of IDs, "levels"?: a table with a row for each reading, "levelsId"?, "levelsDate"?: its fields of the well and the date (dates, or texts as year-month-day or day/month/year; years of 2400 and later are of the Buddhist era), "levelsDepth"?: its field of the depth to water from the wellhead, or "levelsHeight"?: of the water's height above sea level, "well"?: an ID or a list of them, at most 6, to draw as lines (default: the wells selected, else those whose water changes most), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "language"?: "th" (the default)|"en", "name"?: the layout's name} → {"layout", "name", "drawn", "wells": [{"well", "state": "falling"|"rising"|"unclear"|"few", "readings", "riseMPerYear", "p"}], "elements"} (makes an A4 landscape layout of the wells' water levels by date, with their trends, beside a map of every well by whether its water falls or rises and by how many metres a year: Sen's slope of the monthly means, with the Hamed-Rao Mann-Kendall test at 0.05, of wells with readings in 8 months or more over 2 years or more; tables and fields not given are found by their usual names; the chart is a map of its own, <wells>_Water_Levels, and the trends a layer of the map <wells>_Water_Trend)"#,
+            ),
         C::new("section.joinLogs", "Join Well Logs", "Data › Tables", join_logs)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -81,6 +88,13 @@ fn need_block(s: &Session) -> Option<&'static str> {
 
 fn need_wells(s: &Session) -> Option<&'static str> {
     if super::layout::has_wells(s) { None } else { Some("the project has no point layer with a field of well IDs, such as WELL_ID") }
+}
+
+fn need_levels(s: &Session) -> Option<&'static str> {
+    need_wells(s).or_else(|| {
+        (!super::layout::has_levels(s))
+            .then_some("the project has no table of water levels, with fields such as WELL_ID, DATE and WATER_DEPTH")
+    })
 }
 
 /// The table Join Well Logs makes.
