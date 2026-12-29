@@ -29,6 +29,7 @@ pub mod georef;
 mod join;
 mod knn;
 pub mod kriging;
+pub mod lithology;
 mod merge;
 pub mod network;
 pub mod neural;

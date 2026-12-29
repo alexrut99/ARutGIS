@@ -11,7 +11,7 @@ use rustgis_geom::Coord;
 /// The most wells a block is made between.
 pub const MAX_WELLS: usize = 1_000;
 /// How much shorter than across the ground is drawn away from the eye.
-const SLANT: f64 = 0.55;
+pub(crate) const SLANT: f64 = 0.55;
 
 /// Metres east and north of the middle of some places, for ones near enough to be flat.
 pub(crate) fn flatten(places: &[Coord]) -> Vec<(f64, f64)> {
@@ -26,7 +26,7 @@ pub(crate) fn flatten(places: &[Coord]) -> Vec<(f64, f64)> {
 type P2 = (f64, f64);
 
 /// Twice a triangle's area, above 0 when it runs anticlockwise.
-fn twice(a: P2, b: P2, c: P2) -> f64 {
+pub(crate) fn twice(a: P2, b: P2, c: P2) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }
 
@@ -154,6 +154,22 @@ struct Prism {
     bottom: [f64; 3],
 }
 
+/// Metres to a millimetre across the drawing, and millimetres to a metre of height, for ground
+/// `wide` across and `away` from the eye as drawn, and `tall` metres of heights: at most `share` of
+/// the room's height goes to them.
+pub(crate) fn scales(wide: f64, away: f64, tall: f64, view: BlockView, share: f64) -> (f64, f64) {
+    let metres = (wide / view.width).max(away / (view.height * 0.5));
+    let metres = view.exaggeration.map_or(metres, |e| metres.max((away + tall * e) / view.height));
+    // A scale that reads easily: two figures, rounded up.
+    let two = 10f64.powf(metres.log10().floor() - 1.0);
+    let metres = (metres / two * (1.0 - 1e-9)).ceil() * two;
+    let exaggeration = view.exaggeration.unwrap_or_else(|| {
+        let left = view.height - away / metres;
+        crate::fence::plain((left.min(view.height * share) * metres / tall).max(1.0))
+    });
+    (metres, exaggeration / metres)
+}
+
 /// The fields of a block's prisms.
 const NUMBERS: [&str; 6] = ["TOP_A", "TOP_B", "TOP_C", "BOT_A", "BOT_B", "BOT_C"];
 
@@ -230,16 +246,7 @@ pub fn block(prisms: &Dataset, view: BlockView, apart: impl Fn(&str) -> bool) ->
         return Err("the block is too small to draw".into());
     }
     let away = (v1 - v0) * SLANT;
-    let metres = ((u1 - u0) / view.width).max(away / (view.height * 0.5));
-    let metres = view.exaggeration.map_or(metres, |e| metres.max((away + (high - low) * e) / view.height));
-    // A scale that reads easily: two figures, rounded up.
-    let two = 10f64.powf(metres.log10().floor() - 1.0);
-    let metres = (metres / two * (1.0 - 1e-9)).ceil() * two;
-    let exaggeration = view.exaggeration.unwrap_or_else(|| {
-        let left = view.height - away / metres;
-        crate::fence::plain((left.min(view.height * 0.36) * metres / (high - low)).max(1.0))
-    });
-    let rise = exaggeration / metres;
+    let (metres, rise) = scales(u1 - u0, away, high - low, view, 0.36);
     let shown: Vec<usize> = units.iter().enumerate().filter(|(_, u)| apart(&u.unit)).map(|(i, _)| i).collect();
     let mut lift: Vec<Option<f64>> = vec![None; units.len()];
     // Apart, the units share what height is left.
@@ -308,7 +315,7 @@ pub fn block(prisms: &Dataset, view: BlockView, apart: impl Fn(&str) -> bool) ->
     }
     let place = |i: usize| wells.get(i).map(|w| w.place);
     let ground = edges.iter().filter(|e| *e.1 == 1).filter_map(|((a, b), _)| Some(vec![place(*a)?, place(*b)?])).collect();
-    Ok(Block { whole, apart: parted, units, wells, ground, metres, exaggeration, north: Coord::new(-sin, cos * SLANT) })
+    Ok(Block { whole, apart: parted, units, wells, ground, metres, exaggeration: rise * metres, north: Coord::new(-sin, cos * SLANT) })
 }
 
 /// A prism whose base a log ends in, so it is that thick at least.
@@ -430,7 +437,7 @@ fn slope_shade(p: &Prism, turned: &[P2], tall: f64) -> u8 {
     }
 }
 
-fn rings(g: &MultiPolygon<f64>) -> Shape {
+pub(crate) fn rings(g: &MultiPolygon<f64>) -> Shape {
     let ring = |l: &LineString| l.coords().map(|c| Coord::new(c.x, c.y)).collect::<Vec<_>>();
     g.0.iter().map(|g| std::iter::once(g.exterior()).chain(g.interiors()).map(ring).collect()).collect()
 }

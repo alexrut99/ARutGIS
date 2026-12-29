@@ -3395,6 +3395,18 @@ landscape page from above at a slant, whole and beside that with the aquifers (`
 every unit when none is named so) lifted apart, each with its mean thickness and volume; `heading` turns
 it and `exaggeration` sets how tall heights are.
 
+**The rocks as a solid block.** **Lithology Block** (Edit › Features, `section.lithology`) draws the rocks
+and soils of the logs themselves, which may come again and again down a well: the block whole, beside it
+with its front cut out, and each one's volume and share. It takes the active layer of wells (only those
+selected, when some are) and the table of beds, and finds their fields by their usual names, or as given.
+At each depth of a place the eight nearest wells each say how far inside or outside a bed of each rock that
+depth is, nearer ones counting more, and the rock they are deepest in is drawn: a bed two wells show runs
+on between them, and one that only one shows thins out round it. Where the beds name their aquifer
+(`AQUIFER`, or `logsGroup`), a bed is compared only within it, and the aquifers' tops and bases run
+straight from well to well as in Aquifer Block; else beds are compared at the same height. Nothing is
+drawn below the logs or beyond the outer wells. Between the wells it is an estimate: have it checked by a
+geologist, and don't read a lens it draws as one that was drilled.
+
 **Several sections together.** Give Geologic Section a layer with several lines, best through shared
 wells, and **Fence Diagram** (Edit › Features, `section.fence`) draws them all on one landscape page as
 they look from above at a slant: heights stand upright, what is in front hides what is behind, and the

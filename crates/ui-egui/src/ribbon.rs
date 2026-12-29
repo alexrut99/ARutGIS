@@ -3320,6 +3320,18 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 ui,
                 app,
                 "new_layout",
+                "Lithology Block",
+                "Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.",
+                "section.lithology",
+                Value::Null,
+                false,
+            );
+        });
+        col(ui, |ui| {
+            small(
+                ui,
+                app,
+                "new_layout",
                 "Section Sheet",
                 "Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.",
                 "section.sheet",

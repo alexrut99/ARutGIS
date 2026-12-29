@@ -19,7 +19,7 @@ mod parts;
 use parts::*;
 mod placement;
 mod section;
-pub(crate) use block::{block_sheet, is_block};
+pub(crate) use block::{block_sheet, is_block, lithology_sheet};
 pub(crate) use fence::{fence_sheet, is_panels};
 pub(crate) use placement::*;
 pub(crate) use section::section_sheet;

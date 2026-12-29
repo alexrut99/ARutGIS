@@ -13,12 +13,14 @@ use super::*;
 const MOST: usize = 30;
 
 /// The usual names of the fields the sheet reads, best first.
-const ID: &[&str] = &["WELL_ID", "WELL", "WELLID", "WELL_NO", "BORE_ID", "HOLE_ID", "รหัสบ่อ", "หมายเลขบ่อ"];
-const TOP: &[&str] = &["GROUND_M", "TOP_ELEV", "HEAD_ELEV", "ELEV_M", "ELEVATION", "ELEV", "ระดับปากบ่อ"];
+pub(super) const ID: &[&str] = &["WELL_ID", "WELL", "WELLID", "WELL_NO", "BORE_ID", "HOLE_ID", "รหัสบ่อ", "หมายเลขบ่อ"];
+pub(super) const TOP: &[&str] = &["GROUND_M", "TOP_ELEV", "HEAD_ELEV", "ELEV_M", "ELEVATION", "ELEV", "ระดับปากบ่อ"];
 const WATER: &[&str] = &["WATER_DEPTH", "WATER_M", "SWL", "DTW", "ระดับน้ำ"];
 const FROM: &[&str] = &["FROM_M", "FROM", "TOP_M", "จาก"];
 const TO: &[&str] = &["TO_M", "TO", "BASE_M", "ถึง"];
-const UNIT: &[&str] = &["LITHOLOGY", "UNIT", "LITHO", "ROCK", "ชนิดดินหิน"];
+pub(super) const UNIT: &[&str] = &["LITHOLOGY", "UNIT", "LITHO", "ROCK", "ชนิดดินหิน"];
+/// The aquifer a bed is part of.
+pub(super) const GROUP: &[&str] = &["AQUIFER", "HYDRO_UNIT", "HYDROUNIT", "ชั้นน้ำ"];
 const PART: &[&str] = &["PART", "MATERIAL", "COMPONENT", "ส่วนประกอบ"];
 const GAMMA: &[&str] = &["NGAM", "GR", "GAM", "GAMMA"];
 const RESISTIVITY: &[&str] = &["SHN", "SN", "LONG", "LN", "RES", "RT"];
@@ -28,14 +30,14 @@ fn usual(d: &Dataset, names: &[&str]) -> Option<usize> {
 }
 
 /// The field `p` names under `key`, else one with a usual name.
-fn field(d: &Dataset, p: &Value, key: &str, names: &[&str]) -> Result<Option<usize>, String> {
+pub(super) fn field(d: &Dataset, p: &Value, key: &str, names: &[&str]) -> Result<Option<usize>, String> {
     match ps(p, key).map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) => d.field_index(f).map(Some).ok_or_else(|| format!("'{}' has no field '{f}' ({key})", d.name)),
         None => Ok(usual(d, names)),
     }
 }
 
-fn number(d: &Dataset, row: usize, f: usize) -> Option<f64> {
+pub(super) fn number(d: &Dataset, row: usize, f: usize) -> Option<f64> {
     d.value(row, f).as_f64().filter(|v| v.is_finite())
 }
 
@@ -162,7 +164,7 @@ fn intervals(d: &Dataset, fields: [usize; 4], well: &str) -> Vec<Bed> {
 
 /// The table `p` names under `key`, else the first with fields of the usual names `last` and an ID,
 /// a from and a to; with those fields.
-fn interval_table(s: &Session, p: &Value, key: &str, last: (&str, &[&str])) -> Result<Option<(Dataset, [usize; 4])>, String> {
+pub(super) fn interval_table(s: &Session, p: &Value, key: &str, last: (&str, &[&str])) -> Result<Option<(Dataset, [usize; 4])>, String> {
     let keys = [format!("{key}Id"), format!("{key}From"), format!("{key}To"), format!("{key}{}", last.0)];
     let names = [ID, FROM, TO, last.1];
     let tables = || s.project.tables.iter().map(|t| &**t).chain(s.project.maps.iter().flat_map(|m| &m.layers).map(|l| &l.dataset));
@@ -225,16 +227,11 @@ fn scale_end(curves: &[&Curve]) -> f64 {
     (most * 1.05 / s).ceil() * s
 }
 
-/// Well Sheet: a page for each well asked for.
-pub(crate) fn well_sheet(s: &mut Session, p: &Value) -> CmdResult {
-    let thai = match ps(p, "language").unwrap_or("th") {
-        "th" => true,
-        "en" => false,
-        l => return Err(format!("unknown language '{l}' (th, en)")),
-    };
+/// The layer of wells `p` names, else the active one or the first there is.
+pub(super) fn wells_layer<'a>(s: &'a Session, p: &Value) -> Result<&'a rustgis_map::Layer, String> {
     let named = ps(p, "wells").map(str::trim).filter(|n| !n.is_empty());
     let layers = || s.project.maps.iter().flat_map(|m| &m.layers);
-    let layer = match named {
+    Ok(match named {
         Some(n) => layers().find(|l| l.name.eq_ignore_ascii_case(n)).ok_or_else(|| format!("no layer '{n}'"))?,
         None => s
             .active_layer
@@ -242,7 +239,17 @@ pub(crate) fn well_sheet(s: &mut Session, p: &Value) -> CmdResult {
             .filter(|l| is_wells(&l.dataset))
             .or_else(|| layers().find(|l| is_wells(&l.dataset)))
             .ok_or("the project has no point layer with a field of well IDs")?,
+    })
+}
+
+/// Well Sheet: a page for each well asked for.
+pub(crate) fn well_sheet(s: &mut Session, p: &Value) -> CmdResult {
+    let thai = match ps(p, "language").unwrap_or("th") {
+        "th" => true,
+        "en" => false,
+        l => return Err(format!("unknown language '{l}' (th, en)")),
     };
+    let layer = wells_layer(s, p)?;
     let d = layer.dataset.clone();
     let id = field(&d, p, "wellsId", ID)?.ok_or_else(|| format!("'{}' needs wellsId, its field of the wells' IDs", d.name))?;
     let (top, water) = (field(&d, p, "wellsTop", TOP)?, field(&d, p, "wellsWater", WATER)?);

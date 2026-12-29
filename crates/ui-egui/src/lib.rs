@@ -12582,6 +12582,7 @@ mod record_tests {
             "section.wellSheet",
             "section.fence",
             "section.block",
+            "section.lithology",
             // The layer selection, as layer.paste's destination: the Layers pane's menus name the
             // layers they paste on.
             "layer.pasteSymbology",

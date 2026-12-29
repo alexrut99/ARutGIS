@@ -8408,6 +8408,8 @@ Fills the ground between the wells with the units of their logs, a prism for eac
 The interval's aquifer or confining bed: each only once down a well, and in the same order in every well.	ชั้นน้ำหรือชั้นกั้นน้ำของช่วงความลึกนั้น แต่ละชั้นต้องพบครั้งเดียวในหนึ่งบ่อ และเรียงลำดับเหมือนกันทุกบ่อ
 Farthest Neighbour (m)	ระยะไกลสุดระหว่างบ่อ (ม.)
 Wells farther apart than this aren't joined, and the ground between them is left empty. 0 sets no limit.	บ่อที่ห่างกันเกินระยะนี้จะไม่เชื่อมถึงกัน และเว้นพื้นที่ระหว่างบ่อไว้ ใส่ 0 คือไม่จำกัด
+Lithology Block	ก้อนชนิดดินหิน 3 มิติ
+Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.	ทำแผ่นภาพก้อนชนิดดินหินระหว่างบ่อแบบ 3 มิติ ทั้งแบบก้อนเต็มและแบบผ่าด้านหน้าให้เห็นข้างใน พร้อมปริมาตรของแต่ละชนิด
 Well Sheet	แผ่นข้อมูลบ่อ
 Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.	ทำแผ่นข้อมูลหนึ่งหน้าต่อบ่อ สำหรับบ่อที่เลือกหรือทุกบ่อ มีชั้นดิน กราฟ log แบบก่อสร้าง และระดับน้ำตามความลึก พร้อมข้อมูลประจำบ่อ
 Redraw Section	วาดภาพตัดใหม่

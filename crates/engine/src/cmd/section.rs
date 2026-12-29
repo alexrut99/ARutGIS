@@ -45,6 +45,13 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the prisms Aquifer Block made; default: the active layer, or the first such), "heading"?: degrees clockwise from north the eye looks (default -30), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the ground between the wells as a solid block seen from above at a slant, whole and beside it with its aquifers lifted apart, each with its mean thickness and volume, with rock patterns, a ruler of heights, a legend, a map of the ground it covers, scales and sources; the drawing is a map of its own, <layer>_Block, and the ground's map <layer>_Area)"#,
             ),
+        C::new("section.lithology", "Lithology Block", "Publish › Layout", super::layout::lithology_sheet)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_wells)
+            .params(
+                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, the last the rock or soil, "logsGroup"?: its field of the aquifer or confining bed each bed is part of, each once down a well: rocks are then compared only within it (default: one with a usual name; "none": they are compared at the same height), "heading"?: degrees clockwise from north the eye looks (default -30), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the rocks between the wells as a solid block seen from above at a slant, whole and beside it with its front cut out, with each rock's volume and share, rock patterns, a ruler of heights, a legend, a map of the ground it covers, scales and sources; a bed one well shows and the next doesn't thins out between them; fields not given are found by their usual names; the drawing is a map of its own, <wells>_Lithology)"#,
+            ),
         C::new("section.wellSheet", "Well Sheet", "Publish › Layout", super::layout::well_sheet)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)

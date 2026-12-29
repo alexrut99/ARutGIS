@@ -784,3 +784,39 @@ fn an_aquifer_block_is_measured_and_laid_out() {
     (q["logs"], q["logs_unit"]) = (json!("rocks"), json!("R"));
     assert!(s.run("gp.run", &json!({"tool": "aquiferBlock", "params": q})).unwrap_err().contains("more than once"));
 }
+
+/// Rocks that come again down a well are drawn as a block, within the aquifers where beds name them.
+#[test]
+fn a_lithology_block_is_laid_out() {
+    let (mut s, _) = with_logs();
+    let wells = "WELL_ID,lon,lat,GROUND_M\nW1,100.5,14.1,5\nW2,100.7,14.1,5\nW3,100.5,14,5\nW4,100.7,14,5\nW5,100.6,14.05,5\n";
+    let beds: String = (1..=4)
+        .map(|w| format!("W{w},0,10,clay,Top clay\nW{w},10,20,sand,Aquifer 1\nW{w},20,25,clay,Aquifer 1\nW{w},25,40,sand,Aquifer 1\n"))
+        .collect();
+    s.run("layer.addDataText", &json!({"fileName": "points.csv", "text": wells})).unwrap();
+    s.run("layer.addDataText", &json!({"fileName": "beds.csv", "text": format!("WELL_ID,FROM_M,TO_M,LITHOLOGY,AQUIFER\n{beds}")})).unwrap();
+    let q = json!({"wells": "points", "logs": "beds", "language": "en"});
+    for (key, bad) in [("wells", json!("none")), ("logsUnit", json!("none")), ("heading", json!("north")), ("language", json!("xx"))] {
+        let mut r = q.clone();
+        r[key] = bad;
+        assert!(s.run("section.lithology", &r).is_err(), "{r}");
+        assert!(s.project.layouts.is_empty(), "nothing made: {r}");
+    }
+    let here = s.project.active_map;
+    let v = s.run("section.lithology", &q).unwrap();
+    assert_eq!(s.project.active_map, here);
+    let of = |v: &serde_json::Value, rock: &str| {
+        let u = v["units"].as_array().unwrap().iter().find(|u| u["unit"] == rock).unwrap();
+        u["volumeM3"].as_f64().unwrap() / u["areaM2"].as_f64().unwrap()
+    };
+    assert!((of(&v, "sand") - 25.0).abs() < 0.1 && (of(&v, "clay") - 15.0).abs() < 0.1, "{v}");
+    assert!(s.notices.iter().any(|n| n.text.contains("W5")), "the well with no beds is said");
+    let mut r = q.clone();
+    r["logsGroup"] = json!("none");
+    let by_height = s.run("section.lithology", &r).unwrap();
+    assert!((of(&by_height, "sand") - 25.0).abs() < 0.1, "{by_height}");
+    let names: Vec<&str> = s.project.layouts[0].elements.iter().map(|e| e.name.as_str()).collect();
+    for part in ["Title", "Block", "Legend", "Location Map", "Notes"] {
+        assert!(names.contains(&part), "{part}: {names:?}");
+    }
+}

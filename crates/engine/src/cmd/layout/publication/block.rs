@@ -1,13 +1,16 @@
 //! A block diagram's sheet (ARutGIS): the ground between wells as a solid block, whole and with
-//! its aquifers lifted apart, each with its thickness and volume.
+//! its aquifers lifted apart, each with its thickness and volume; or the rocks of the wells' logs as
+//! one, whole and with its front cut out.
 
 use rustgis_analysis::block::{Block, BlockFace, BlockView, Shape, block};
+use rustgis_analysis::lithology::{LithoBed, LithoWell, lithology};
 use rustgis_data::{Dataset, Geometry, GeometryType, Value as Cell, raster::Crs};
 use rustgis_map::Projection;
 use rustgis_map::symbology::LabelPlacement;
 
 use super::fence::{boxed, legend, location, north_mark, zoom_location};
-use super::section::{commas, dataset, globe_map, is_aquifer, put_layer, step, style_lines, style_texts, style_units};
+use super::section::{commas, dataset, globe_map, is_aquifer, put_layer, step, style_lines, style_texts, style_units, text_of};
+use super::well::{GROUP, ID, TOP, UNIT, field, interval_table, number, wells_layer};
 use super::*;
 
 /// Whether a layer is the prisms Aquifer Block made, on the globe.
@@ -25,12 +28,6 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
         l => return Err(format!("unknown language '{l}' (th, en)")),
     };
     let say = |th: &str, en: &str| if thai { th.to_string() } else { en.to_string() };
-    let given = |k: &str| ps(p, k).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-    let number = |k: &str, low: f64, high: f64| match p.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v.as_f64().filter(|v| (low..=high).contains(v)).map(Some).ok_or_else(|| format!("{k} is a number, {low} to {high}")),
-    };
-    let (heading, exaggeration) = (number("heading", -360.0, 360.0)?.unwrap_or(-30.0), number("exaggeration", 0.1, 1_000.0)?);
     let layers = || s.project.maps.iter().flat_map(|m| &m.layers);
     let prisms = match p.get("layer") {
         None | Some(Value::Null) => s
@@ -45,27 +42,156 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
         }
     };
     let (base, prisms) = (prisms.name.clone(), prisms.dataset.clone());
-    if s.project.layouts.len() >= crate::project::MAX_LAYOUTS {
-        return Err(format!("a project holds at most {} layouts; remove one first", crate::project::MAX_LAYOUTS));
-    }
-    let (w, h) =
-        page_size(&json!({"page": ps(p, "page").unwrap_or("a4"), "orientation": "landscape", "width": null, "height": null}), None)?;
-    let k = w.min(h) / 210.0;
-    let edge = 8.0 * k;
-    let (ix, iw) = (edge + 4.0 * k, w - 2.0 * (edge + 4.0 * k));
-    let (top, foot) = (edge + 18.0 * k, 50.0 * k);
-    let fh = h - edge - foot - 3.0 * k - top;
-    // Each drawing's room: the ruler left of the whole block, the names right of the units.
-    let (ruler, names, between) = (20.0 * k, 36.0 * k, 4.0 * k);
-    let (over, under) = (16.0 * k, 3.0 * k);
-    let view = BlockView { heading, exaggeration, width: (iw - ruler - names - between) / 2.0, height: fh - over - under };
+    let room = Room::of(p)?;
+    let view = room.view(p)?;
     // The aquifers alone are lifted apart, where the names tell them.
     let unit = prisms.field_index("UNIT").ok_or("the block has no field UNIT")?;
     let told = (0..prisms.features.len()).any(|r| is_aquifer(&prisms.value(r, unit).to_string()));
     let drawn = block(&prisms, view, |u| !told || is_aquifer(u))?;
+    // The names stand in a column right of the units, in their order, none on another.
+    let right = room.right(&view);
+    let mut above = f64::MAX;
+    let mut column = Vec::new();
+    for u in &drawn.units {
+        let Some(c) = u.side else { continue };
+        let at = Coord::new(right + view.width + 3.0 * room.k, c.y.min(above - 15.5 * room.k));
+        above = at.y;
+        let (thick, volume) = (figure(u.volume / u.area.max(1.0)), figure(u.volume / 1e6));
+        let least = if u.at_least { "≥ " } else { "" };
+        let of = if thai {
+            format!("{}¦หนาเฉลี่ย {least}{thick} ม.¦{least}{volume} ล้าน ลบ.ม.", u.unit)
+        } else {
+            format!("{}¦{least}{thick} m thick¦{least}{volume} million m³", u.unit)
+        };
+        column.push((Some(Coord::new(c.x + right, c.y)), at, of));
+    }
+    let (n, m) = (drawn.units.len(), drawn.wells.len());
+    let cover = figure(drawn.units.iter().map(|u| u.area).fold(0.0, f64::max) / 1e6);
+    let mut notes = vec![
+        say("ผิวชั้นเชื่อมตรงจากบ่อถึงบ่อ ไม่รวมนอกแนวบ่อ", "Straight from well to well, nothing beyond the outer ones"),
+        say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
+    ];
+    if drawn.units.iter().any(|u| u.at_least) {
+        notes.push(say("≥ คือบางบ่อเจาะไม่ทะลุชั้นนั้น", "≥ marks a unit some wells don't go through"));
+    }
+    let words = Words {
+        thai,
+        base,
+        suffix: "Block",
+        beside: if told {
+            say("แยกเฉพาะชั้นน้ำ", "The aquifers apart")
+        } else {
+            say("แยกทีละชั้น", "The units apart")
+        },
+        title: say("แบบจำลองชั้นน้ำบาดาล 3 มิติ (Block Diagram)", "Hydrogeologic Block Diagram"),
+        subtitle: if thai {
+            format!("ชั้นใต้ดิน {n} ชั้น จากหลุมเจาะ {m} บ่อ พื้นที่ {cover} ตร.กม.")
+        } else {
+            format!("{n} units from {m} wells over {cover} km²")
+        },
+        column,
+        notes,
+    };
+    publish(s, p, &room, view, &drawn, words)
+}
 
+/// A number as it is read: to a tenth under a hundred, else whole.
+fn figure(v: f64) -> String {
+    if v < 100.0 { format!("{v:.1}") } else { commas(v) }
+}
+
+/// The page, millimetres, and the parts of it round the two drawings.
+struct Room {
+    w: f64,
+    h: f64,
+    /// The page's size against A4's.
+    k: f64,
+    edge: f64,
+    ix: f64,
+    iw: f64,
+    top: f64,
+    fh: f64,
+    ruler: f64,
+    names: f64,
+    between: f64,
+    over: f64,
+    under: f64,
+}
+
+impl Room {
+    fn of(p: &Value) -> Result<Room, String> {
+        let page = json!({"page": ps(p, "page").unwrap_or("a4"), "orientation": "landscape", "width": null, "height": null});
+        let (w, h) = page_size(&page, None)?;
+        let k = w.min(h) / 210.0;
+        let edge = 8.0 * k;
+        let (top, foot) = (edge + 18.0 * k, 50.0 * k);
+        Ok(Room {
+            w,
+            h,
+            k,
+            edge,
+            ix: edge + 4.0 * k,
+            iw: w - 2.0 * (edge + 4.0 * k),
+            top,
+            fh: h - edge - foot - 3.0 * k - top,
+            // The ruler left of the first drawing, the names right of the second.
+            ruler: 20.0 * k,
+            names: 36.0 * k,
+            between: 4.0 * k,
+            over: 16.0 * k,
+            under: 3.0 * k,
+        })
+    }
+
+    /// How the block is seen, as the command was asked, and the room each of its drawings has.
+    fn view(&self, p: &Value) -> Result<BlockView, String> {
+        let number = |k: &str, low: f64, high: f64| match p.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_f64().filter(|v| (low..=high).contains(v)).map(Some).ok_or_else(|| format!("{k} is a number, {low} to {high}")),
+        };
+        Ok(BlockView {
+            heading: number("heading", -360.0, 360.0)?.unwrap_or(-30.0),
+            exaggeration: number("exaggeration", 0.1, 1_000.0)?,
+            width: (self.iw - self.ruler - self.names - self.between) / 2.0,
+            height: self.fh - self.over - self.under,
+        })
+    }
+
+    /// How far right of the first drawing the second is.
+    fn right(&self, view: &BlockView) -> f64 {
+        view.width + self.between
+    }
+}
+
+/// What a block's sheet says besides its drawings.
+struct Words {
+    /// Whether it is written in Thai, else in English.
+    thai: bool,
+    /// The layer the drawing is made of.
+    base: String,
+    /// What the drawing's map is named by, after the layer.
+    suffix: &'static str,
+    /// Over the second drawing.
+    beside: String,
+    title: String,
+    subtitle: String,
+    /// The texts right of the drawings: the place each belongs to, where it stands, and it.
+    column: Vec<(Option<Coord>, Coord, String)>,
+    notes: Vec<String>,
+}
+
+/// Makes a block's drawing, on a map of its own, and its layout.
+fn publish(s: &mut Session, p: &Value, room: &Room, view: BlockView, drawn: &Block, words: Words) -> CmdResult {
+    let (thai, base) = (words.thai, words.base.clone());
+    let base = base.as_str();
+    if s.project.layouts.len() >= crate::project::MAX_LAYOUTS {
+        return Err(format!("a project holds at most {} layouts; remove one first", crate::project::MAX_LAYOUTS));
+    }
+    let say = |th: &str, en: &str| if thai { th.to_string() } else { en.to_string() };
+    let given = |k: &str| ps(p, k).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let Room { w, h, k, edge, ix, iw, top, fh, ruler, over, under, .. } = *room;
     let (here, active) = (s.project.active_map, s.active_layer);
-    let name = format!("{base}_Block");
+    let name = format!("{base}_{}", words.suffix);
     match s.project.maps.iter().position(|m| m.name == name && m.projection == Projection::Engineering) {
         Some(i) => s.project.active_map = i,
         None => {
@@ -76,7 +202,7 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
     let drawing = s.map().name.clone();
     // A millimetre of the page is a metre of the drawing.
     const SCALE: f64 = 1_000.0;
-    let right = view.width + between;
+    let right = room.right(&view);
     let mut units = dataset(format!("{base}_Units"), GeometryType::Polygon, Some(Crs::Engineering), &["UNIT"]);
     let mut shades = dataset(format!("{base}_Shades"), GeometryType::Polygon, Some(Crs::Engineering), &["KIND"]);
     // The legend's order is the order the units come in: from the top one down.
@@ -110,23 +236,11 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
         draw(&mut lines, "well", vec![shift(well.head, 0.0, 2.6), well.head]);
         write(&mut texts, "well", shift(well.head, 0.0, 2.8), well.id.clone());
     }
-    let figure = |v: f64| if v < 100.0 { format!("{v:.1}") } else { commas(v) };
-    // The names stand in a column right of the units, in their order, none on another.
-    let mut above = f64::MAX;
-    for u in &drawn.units {
-        let Some(c) = u.side else { continue };
-        let c = Coord::new(c.x + right, c.y);
-        let label = Coord::new(right + view.width + 3.0 * k, c.y.min(above - 15.5 * k));
-        above = label.y;
-        draw(&mut frame, "lead", vec![shift(c, 0.6, 0.0), label]);
-        let (thick, volume) = (figure(u.volume / u.area.max(1.0)), figure(u.volume / 1e6));
-        let least = if u.at_least { "≥ " } else { "" };
-        let of = if thai {
-            format!("{}¦หนาเฉลี่ย {least}{thick} ม.¦{least}{volume} ล้าน ลบ.ม.", u.unit)
-        } else {
-            format!("{}¦{least}{thick} m thick¦{least}{volume} million m³", u.unit)
-        };
-        write(&mut texts, "unit", shift(label, 0.8, 0.0), of);
+    for (from, at, of) in words.column {
+        if let Some(c) = from {
+            draw(&mut frame, "lead", vec![shift(c, 0.6, 0.0), at]);
+        }
+        write(&mut texts, "unit", shift(at, 0.8, 0.0), of);
     }
     let levelled = drawn.wells.iter().any(|w| w.top != 0.0);
     let rise = drawn.exaggeration / drawn.metres;
@@ -150,12 +264,7 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
     }
     let head = view.height + over - 7.0 * k;
     write(&mut texts, "head", Coord::new(view.width / 2.0, head), say("ก้อนชั้นใต้ดินทั้งหมด", "The whole block"));
-    let parts = if told {
-        say("แยกเฉพาะชั้นน้ำ", "The aquifers apart")
-    } else {
-        say("แยกทีละชั้น", "The units apart")
-    };
-    write(&mut texts, "head", Coord::new(right + view.width / 2.0, head), parts);
+    write(&mut texts, "head", Coord::new(right + view.width / 2.0, head), words.beside);
     let compass = Coord::new(iw - ruler - 8.0 * k, view.height + over - 12.0 * k);
     north_mark(&mut frame, &mut texts, compass, drawn.north, &say("น", "N"), k);
 
@@ -201,17 +310,9 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
     );
     let mut l = Layout::new(sheet.clone(), w, h);
     l.add("Neatline", (edge, edge, w - 2.0 * edge, h - 2.0 * edge), pub_box(Rgba::new(0, 0, 0, 0), ink, 1.4));
-    let title = given("title").unwrap_or_else(|| say("แบบจำลองชั้นน้ำบาดาล 3 มิติ (Block Diagram)", "Hydrogeologic Block Diagram"));
+    let title = given("title").unwrap_or(words.title);
     l.add("Title", (ix, edge + 2.0 * k, iw, 9.0 * k), thai_text(title, 17.0 * k, true, TextAlign::Center));
-    let cover = drawn.units.iter().map(|u| u.area).fold(0.0, f64::max) / 1e6;
-    let subtitle = given("subtitle").unwrap_or_else(|| {
-        let (n, m, a) = (drawn.units.len(), drawn.wells.len(), figure(cover));
-        if thai {
-            format!("ชั้นใต้ดิน {n} ชั้น จากหลุมเจาะ {m} บ่อ พื้นที่ {a} ตร.กม.")
-        } else {
-            format!("{n} units from {m} wells over {a} km²")
-        }
-    });
+    let subtitle = given("subtitle").unwrap_or(words.subtitle);
     l.add("Subtitle", (ix, edge + 10.5 * k, iw, 6.0 * k), thai_text(subtitle, 10.0 * k, false, TextAlign::Center));
     let mut kind = frame_kind(s, &drawing, iw, FrameShape::Rectangle);
     if let ElementKind::MapFrame { scale, border_width, hide_graticule, center, bearing, pitch, .. } = &mut kind {
@@ -234,12 +335,8 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
     let mut notes = vec![
         format!("{} 1:{}", say("มาตราส่วนแนวซ้ายขวา", "Scale from left to right"), commas(drawn.metres * 1000.0)),
         if thai { format!("ขยายแนวตั้ง {ve} เท่า") } else { format!("Vertical exaggeration {ve}×") },
-        say("ผิวชั้นเชื่อมตรงจากบ่อถึงบ่อ ไม่รวมนอกแนวบ่อ", "Straight from well to well, nothing beyond the outer ones"),
-        say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
     ];
-    if drawn.units.iter().any(|u| u.at_least) {
-        notes.push(say("≥ คือบางบ่อเจาะไม่ทะลุชั้นนั้น", "≥ marks a unit some wells don't go through"));
-    }
+    notes.extend(words.notes);
     notes.push(format!("{}: {}", say("ที่มาของข้อมูล", "Sources"), given("sources").unwrap_or_else(|| say("(แหล่งข้อมูล)", "(sources)"))));
     notes.push(format!("{}: {}", say("จัดทำโดย", "Prepared by"), given("author").unwrap_or_else(|| say("(ชื่อผู้จัดทำ)", "(name)"))));
     notes.push(format!("{}: {}", say("วันที่", "Date"), if thai { "{thaidate}" } else { "{date}" }));
@@ -248,7 +345,7 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
     let notes = rustgis_render::layout::wrap_text(&notes.join("\n"), note_box.2, 8.5 * k, face);
     l.add("Notes", note_box, thai_text(notes, 8.5 * k, false, TextAlign::Left));
 
-    let (map, line) = area_map(s, &base, &drawn, pt(6.0))?;
+    let (map, line) = area_map(s, base, drawn, pt(6.0))?;
     let f = location(s, &mut l, &map, map_box, k);
     let elements = element_list(&l);
     s.project.layouts.push(l);
@@ -265,9 +362,116 @@ pub(crate) fn block_sheet(s: &mut Session, p: &Value) -> CmdResult {
             false,
         );
     }
-    let volumes: Vec<Value> =
+    let units: Vec<Value> =
         drawn.units.iter().map(|u| json!({"unit": u.unit, "areaM2": u.area, "volumeM3": u.volume, "atLeast": u.at_least})).collect();
-    Ok(json!({"layout": index, "name": sheet, "heading": heading, "exaggeration": ve, "units": volumes, "elements": elements}))
+    Ok(json!({"layout": index, "name": sheet, "heading": view.heading, "exaggeration": ve, "units": units, "elements": elements}))
+}
+
+/// Lithology Block: the rocks of the wells' logs as a solid block, whole and with its front cut out.
+pub(crate) fn lithology_sheet(s: &mut Session, p: &Value) -> CmdResult {
+    let thai = match ps(p, "language").unwrap_or("th") {
+        "th" => true,
+        "en" => false,
+        l => return Err(format!("unknown language '{l}' (th, en)")),
+    };
+    let say = |th: &str, en: &str| if thai { th.to_string() } else { en.to_string() };
+    let layer = wells_layer(s, p)?;
+    let (d, picked) = (layer.dataset.clone(), layer.selection.clone());
+    let id = field(&d, p, "wellsId", ID)?.ok_or_else(|| format!("'{}' needs wellsId, its field of the wells' IDs", d.name))?;
+    let top = field(&d, p, "wellsTop", TOP)?;
+    let (beds, [bed_id, from, to, rock]) =
+        interval_table(s, p, "logs", ("Unit", UNIT))?.ok_or("the project has no table of beds: give logs, with a row for each bed")?;
+    let group = if ps(p, "logsGroup") == Some("none") { None } else { field(&beds, p, "logsGroup", GROUP)? };
+    let placed = d.in_lonlat()?;
+    let mut logs: BTreeMap<String, Vec<LithoBed>> = BTreeMap::new();
+    let mut nameless = 0usize;
+    for r in 0..beds.features.len() {
+        let (Some(id), Some(from), Some(to), Some(rock)) =
+            (text_of(&beds, r, bed_id), number(&beds, r, from), number(&beds, r, to), text_of(&beds, r, rock))
+        else {
+            continue;
+        };
+        if from < 0.0 || to <= from {
+            continue;
+        }
+        let group = group.and_then(|f| text_of(&beds, r, f)).unwrap_or_default();
+        nameless += usize::from(group.is_empty());
+        logs.entry(id).or_default().push(LithoBed { from, to, rock, group });
+    }
+    let mut wells: Vec<LithoWell> = Vec::new();
+    let mut left = Vec::new();
+    for r in (0..d.features.len()).filter(|r| picked.is_empty() || picked.contains(r)) {
+        let Some(id) = text_of(&d, r, id) else { continue };
+        if wells.iter().any(|w| w.id == id) {
+            continue;
+        }
+        let place = match placed.features.geometry(r) {
+            Some(Geometry::Point(c)) => Some(*c),
+            _ => None,
+        };
+        let height = top.map_or(Some(0.0), |f| number(&d, r, f));
+        match (place, height, logs.remove(&id)) {
+            (Some(place), Some(top), Some(mut beds)) => {
+                beds.sort_by(|a, b| a.from.total_cmp(&b.from));
+                wells.push(LithoWell { id, place, top, beds });
+            }
+            _ => left.push(id),
+        }
+    }
+    let room = Room::of(p)?;
+    let view = room.view(p)?;
+    let mut drawn = lithology(&wells, view)?;
+    let guided = group.is_some() && nameless == 0;
+    let all: f64 = drawn.units.iter().map(|u| u.volume).sum();
+    drawn.units.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+    let x = room.right(&view) + view.width + 3.0 * room.k;
+    let gap = (view.height / (drawn.units.len() as f64 + 1.0)).min(12.0 * room.k);
+    let start = view.height / 2.0 + gap * (drawn.units.len() as f64 - 1.0) / 2.0;
+    let mut column = vec![(None, Coord::new(x, start + gap), say("ปริมาตรแต่ละชนิด¦(ล้าน ลบ.ม.)", "Volume of each¦(million m³)"))];
+    for (i, u) in drawn.units.iter().enumerate() {
+        let (share, volume) = (u.volume / all.max(1.0) * 100.0, figure(u.volume / 1e6));
+        let of = format!("{}¦{volume} ({share:.0}%)", u.unit);
+        column.push((None, Coord::new(x, start - gap * i as f64), of));
+    }
+    let (n, m) = (drawn.units.len(), drawn.wells.len());
+    let cover = figure(drawn.units.iter().map(|u| u.area).fold(0.0, f64::max) / 1e6);
+    let words = Words {
+        thai,
+        base: d.name.clone(),
+        suffix: "Lithology",
+        beside: say("ผ่าด้านหน้าให้เห็นข้างใน", "The front cut out"),
+        title: say("แบบจำลองชนิดดินหิน 3 มิติ (Lithology Block)", "Lithology Block Diagram"),
+        subtitle: if thai {
+            format!("ดินหิน {n} ชนิด จากหลุมเจาะ {m} บ่อ พื้นที่ {cover} ตร.กม.")
+        } else {
+            format!("{n} rocks and soils from {m} wells over {cover} km²")
+        },
+        column,
+        notes: vec![
+            say("ระหว่างบ่อเป็นการประมาณจากบ่อใกล้เคียง ไม่ใช่ข้อมูลที่เจาะพบ", "Between the wells: estimated from those near, not logged"),
+            if guided {
+                say("เทียบชนิดดินหินเฉพาะภายในชั้นน้ำเดียวกัน", "Rocks are compared only within the same aquifer")
+            } else {
+                say("เทียบชนิดดินหินที่ระดับเดียวกัน", "Rocks are compared at the same height")
+            },
+            say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
+        ],
+    };
+    let out = publish(s, p, &room, view, &drawn, words)?;
+    if !left.is_empty() {
+        s.notify(format!("{} well(s) have no beds, place or height and are left out: {}", left.len(), some(&left)), false);
+    }
+    if group.is_some() && !guided {
+        s.notify(format!("{nameless} bed(s) name no aquifer, so rocks are compared by height and not within aquifers"), false);
+    }
+    s.notify("What lies between the wells is an estimate from the wells near it: have a geologist check it".to_string(), false);
+    Ok(out)
+}
+
+/// The first few of some names.
+fn some(names: &[String]) -> String {
+    let more = if names.len() > 5 { ", …" } else { "" };
+    format!("{}{more}", names.iter().take(5).cloned().collect::<Vec<_>>().join(", "))
 }
 
 /// Makes, or brings up to date, the map of the ground the block covers. Its name and the outline's

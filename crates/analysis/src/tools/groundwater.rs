@@ -1051,6 +1051,21 @@ fn found(log: &[Stretch], units: &[String]) -> Vec<Found> {
     out
 }
 
+/// The tops and bottoms of the aquifers of wells' beds, by aquifer from the top one down and then by
+/// well: `None` where a log doesn't say, the same twice where it passes one by.
+pub(crate) fn surfaces(wells: &[crate::lithology::LithoWell]) -> Result<Vec<Vec<Option<(f64, f64)>>>, String> {
+    let logs: Vec<Vec<Stretch>> = wells
+        .iter()
+        .map(|w| {
+            let log = w.beds.iter().map(|b| Interval { from: b.from, to: b.to, unit: b.group.clone(), group: String::new(), lens: false });
+            stretches(&Bore { id: w.id.clone(), at: w.place, top: w.top, water: None, log: log.collect() })
+        })
+        .collect();
+    let units = succession(&logs, &wells.iter().map(|w| w.id.as_str()).collect::<Vec<_>>())?;
+    let says: Vec<Vec<Found>> = logs.iter().map(|l| found(l, &units)).collect();
+    Ok((0..units.len()).map(|k| says.iter().map(|s| s.get(k).copied().flatten().map(|f| (f.0, f.1))).collect()).collect())
+}
+
 /// Aquifer Block: the ground between the wells filled unit by unit, a prism for each unit in each
 /// triangle of wells, with its thickness and volume.
 pub(super) fn block(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
