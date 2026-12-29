@@ -71,7 +71,9 @@ fn place(s: &mut Session, p: &Value) -> CmdResult {
     s.run("layer.lightShadow", &json!({"layer": id, "lighting": true, "shadows": true}))?;
     let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
     s.notify(format!("{name}: {}", m.note.en), false);
-    Ok(json!({"layer": id, "name": name, "pieces": m.pieces(), "height": m.height(), "lon": at.x, "lat": at.y, "rotation": rotation}))
+    Ok(
+        json!({"layer": id, "name": name, "pieces": m.pieces(), "height": m.height(), "lon": at.x, "lat": at.y, "rotation": rotation, "bearing": (m.bearing + rotation).rem_euclid(360.0), "reach": m.reach()}),
+    )
 }
 
 #[cfg(test)]

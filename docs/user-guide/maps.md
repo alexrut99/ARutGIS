@@ -108,7 +108,7 @@ program. Place Where It Stands puts one at the real building's place and shows i
 Map's Centre puts it anywhere else, turned by the degrees you give. A placed building is an ordinary
 polygon layer, a polygon for each piece with its material and heights, so it is styled, saved,
 exported and undone like any other. The models are made by eye, not surveyed: each says how true it
-is. `building.library` lists them and `building.place` places one
+is. Wat Arun comes with its halls, gallery, trees and piers and the houses around it. `building.library` lists them and `building.place` places one
 (`{"model": "th-dgr-main", "lon": 100.5, "lat": 13.8, "rotation": 90}`). They stand on flat ground,
 not on the 3D terrain, and the globe draws them flat.
 

@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::Rgba;
 
 /// The models that come with the program.
-const LIBRARY: &[&str] = &[include_str!("building_models/th-dgr-main.json")];
+const LIBRARY: &[&str] = &[include_str!("building_models/th-dgr-main.json"), include_str!("building_models/th-wat-arun.json")];
 /// The version of the file this program reads.
 const FORMAT: u32 = 1;
 /// The most blocks of one model, corners of one block, and metres from its middle or up.
@@ -63,6 +63,9 @@ pub struct Model {
     pub note: Text,
     /// Where the real building stands.
     pub place: [f64; 2],
+    /// The way to look at it from its front, clockwise from north.
+    #[serde(default)]
+    pub bearing: f64,
     pub materials: Vec<Material>,
     pieces: Vec<Piece>,
 }
@@ -84,6 +87,9 @@ impl Model {
         if let Some(c) = m.materials.iter().find(|c| Rgba::from_hex(&c.color).is_none()) {
             return Err(format!("the building model's material '{}' has no colour", c.name));
         }
+        if !m.bearing.is_finite() {
+            return Err("the building model's bearing isn't a number".into());
+        }
         let within = |v: &f64| v.is_finite() && v.abs() <= MAX_METRES;
         for (i, Piece(material, bottom, top, ring)) in m.pieces.iter().enumerate() {
             if *material >= m.materials.len()
@@ -103,6 +109,11 @@ impl Model {
 
     pub fn pieces(&self) -> usize {
         self.pieces.len()
+    }
+
+    /// How far it reaches from its middle (metres).
+    pub fn reach(&self) -> f64 {
+        self.pieces.iter().flat_map(|p| p.3.as_chunks::<2>().0).map(|&[x, y]| x.hypot(y)).fold(0.0, f64::max)
     }
 
     /// How high it stands (metres).
@@ -193,5 +204,6 @@ mod tests {
         assert!(east.x > at.x && (east.y - at.y).abs() < 1e-6, "{east:?}");
         let ds = m.place("t", at, 0.0);
         assert_eq!((ds.value(0, 1).as_f64(), ds.value(0, 2).as_f64()), (Some(2.0), Some(3.0)));
+        assert!((m.reach() - 10f64.hypot(100.0)).abs() < 1e-9);
     }
 }

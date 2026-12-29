@@ -6,15 +6,18 @@ use serde_json::{Value, json};
 
 use crate::RustGisApp;
 
-/// How wide the view is over the building when it is shown: its map scale.
-const SCALE: f64 = 600.0;
+/// The map scale a placed building is shown at, for each metre it reaches from its middle.
+const SCALE_PER_METRE: f64 = 7.0;
+/// The largest scale it is shown at.
+const CLOSEST: f64 = 600.0;
 
 /// Shows a placed building: off the globe, close to it and tilted, from its front.
 fn show(app: &mut RustGisApp, v: &Value) {
     if app.session.map().projection.is_globe() {
         let _ = app.run("map.projection", json!({"type": "mercator"}));
     }
-    let _ = app.run("map.goToXY", json!({"lon": v["lon"], "lat": v["lat"], "scale": SCALE, "bearing": 150, "pitch": 55}));
+    let scale = (v["reach"].as_f64().unwrap_or(0.0) * SCALE_PER_METRE).max(CLOSEST);
+    let _ = app.run("map.goToXY", json!({"lon": v["lon"], "lat": v["lat"], "scale": scale, "bearing": v["bearing"], "pitch": 55}));
     app.map.invalidate();
 }
 
