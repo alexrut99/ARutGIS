@@ -81,6 +81,7 @@ pub mod time;
 pub mod topojson;
 pub mod value;
 pub mod vpc;
+pub mod welllog;
 pub mod wkb;
 pub mod xml;
 pub mod zip;

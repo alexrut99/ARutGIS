@@ -8371,6 +8371,30 @@ A line past the wells; each line makes a section. Only the selected lines when s
 Largest Distance (m)	ระยะห่างมากที่สุด (ม.)
 Wells within this many metres of the line are on the section, in order along it. The panels run straight from well to well.	บ่อที่ห่างจากเส้นไม่เกินระยะนี้จะอยู่ในภาพตัด เรียงตามแนวเส้น แผ่นภาพตัดลากตรงจากบ่อถึงบ่อ
 The panels Geologic Section made.	แผ่นภาพตัดที่ได้จากเครื่องมือภาพตัดชั้นดินระหว่างบ่อ
+Log Curves	กราฟ log ข้างบ่อ
+Draws a curve of the wells' geophysical logs, such as gamma ray or resistivity, beside each well of a section drawing by depth, with its scale over it, to check the units' tops and bases against.	วาดกราฟ log ธรณีฟิสิกส์ของบ่อ เช่น รังสีแกมมาหรือความต้านทานไฟฟ้า ข้างแต่ละบ่อในแบบภาพตัดตามความลึก พร้อมสเกลด้านบน ใช้ตรวจขอบบนและขอบล่างของชั้นดิน
+Drawing's Wells	แนวบ่อในแบบภาพตัด
+The _Wells layer Section Drawing made.	ชั้นข้อมูล _Wells ที่ได้จากเครื่องมือแบบภาพตัดชั้นดิน 2 มิติ
+Geophysical Logs	ตาราง log ธรณีฟิสิกส์
+A table with a row for each depth, as a LAS well log is added.	ตารางที่มีหนึ่งแถวต่อหนึ่งความลึก เหมือนที่ได้เมื่อเพิ่มไฟล์ log แบบ LAS
+Depth Field	ฟิลด์ความลึก
+The depth of each value, in metres below the wellhead.	ความลึกของแต่ละค่า หน่วยเมตรจากปากบ่อ
+Curve Field	ฟิลด์ค่า log
+The values to draw.	ค่าที่จะวาดเป็นกราฟ
+Side of the Well	ด้านของบ่อ
+Two curves can stand on the two sides of a well.	วางกราฟสองเส้นไว้คนละด้านของบ่อได้
+Width (%)	ความกว้าง (%)
+How wide the scale is, as a percentage of the distance between the two nearest wells.	ความกว้างของสเกล เป็นร้อยละของระยะระหว่างบ่อสองบ่อที่ใกล้กันที่สุด
+Log Scale	สเกลลอการิทึม
+Usual for resistivity. Values of 0 or less have no place on it.	มักใช้กับความต้านทานไฟฟ้า ค่าที่เป็น 0 หรือติดลบจะแสดงบนสเกลนี้ไม่ได้
+Scale From	สเกลเริ่มที่
+The value at the scale's left. Left out, a round number under the least value.	ค่าที่ขอบซ้ายของสเกล ถ้าไม่ใส่ โปรแกรมจะเลือกตัวเลขกลม ๆ ที่ต่ำกว่าค่าน้อยสุด
+Scale To	สเกลถึง
+The value at the scale's right. Left out, a round number over the greatest value.	ค่าที่ขอบขวาของสเกล ถ้าไม่ใส่ โปรแกรมจะเลือกตัวเลขกลม ๆ ที่สูงกว่าค่ามากสุด
+Points to Drag	จำนวนจุดสำหรับลาก
+Points along each line between two wells, 1 to 21, to correct the lines by: with Shared Vertices and Edit Vertices on, dragging one moves the units on both sides. An even number is taken as the odd one after it.	จำนวนจุดบนเส้นรอยต่อระหว่างบ่อสองบ่อ 1 ถึง 21 จุด ใช้ลากแก้เส้น เมื่อเปิดจุดยอดร่วมและแก้ไขจุดยอด การลากหนึ่งจุดจะขยับชั้นดินทั้งสองด้านพร้อมกัน ถ้าใส่เลขคู่จะใช้เลขคี่ถัดไป
+Redraw Section	วาดภาพตัดใหม่
+Redraw the lines between a section drawing's units and its panels for the 3D scene, after the units were changed by hand.	วาดเส้นรอยต่อชั้นดินและแผ่นภาพตัดสำหรับฉาก 3 มิติใหม่ หลังจากแก้ชั้นดินในแบบภาพตัดด้วยมือ
 How many times as tall as distances heights are drawn, up to 1000. 0 works out a round number that suits the section.	ขยายแนวตั้งกี่เท่าของแนวนอน ไม่เกิน 1000 ใส่ 0 ให้โปรแกรมเลือกตัวเลขกลม ๆ ที่เหมาะกับภาพตัด
 Water Level Raster	ราสเตอร์ระดับน้ำ
 Water levels as heights above sea level, in metres: not depths below the ground.	ระดับน้ำเป็นความสูงเหนือระดับน้ำทะเล หน่วยเมตร ไม่ใช่ความลึกจากผิวดิน

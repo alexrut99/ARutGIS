@@ -52,6 +52,7 @@ pub use density::{
 };
 pub use parallel::scratch_budget;
 pub use parameters::StatisticList;
+pub use tools::groundwater::{Redrawn, redraw as redraw_section};
 pub use tools::{
     DEGREES_HOLD, PLAUSIBLE_ELEVATION, SimplifyNotes, TOOLS, area_reads, beyond_degrees, fields_read, find_field_case_insensitive,
     holds_coordinates, in_its_units, layer_raster_crs, max_buffer_bytes, mercator_cut, min_pad, padded_around, param_applies, past_pole,
@@ -377,6 +378,8 @@ const OWN_SYSTEM_TOOLS: &[&str] = &[
     "simplify",
     "pointsAlongLines",
     "near",
+    // Drawn beside the wells of a section drawing, which has no place on the globe.
+    "logCurves",
     // Grids and zones on rasters, from the system's own coordinates (#2032 C2e-4).
     "lidarGrid",
     "idwInterpolation",

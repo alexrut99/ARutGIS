@@ -3549,6 +3549,13 @@ pub(crate) fn add_data_file(s: &mut Session, p: &Value) -> CmdResult {
     if path.to_ascii_lowercase().ends_with(".rgislyr") {
         return add_layer_file(s, path);
     }
+    // A well log, whose extension is a point cloud's (`.las`): a table kept in the project.
+    if rustgis_data::welllog::is_well_log_path(Path::new(path)) {
+        let bytes = rustgis_data::provenance::read(path).map_err(|e| file_io_error(path, e))?;
+        let name = Path::new(path).file_stem().and_then(|n| n.to_str()).unwrap_or("log");
+        let read = rustgis_data::welllog::read_bytes(&bytes, name).map_err(|e| e.with_context(path))?;
+        return add_read(s, p, read, None);
+    }
     if rustgis_data::source::is_source_name(path) {
         // A Parquet or FlatGeobuf file opened ahead in the desktop app, and read whole there when it
         // is copied ([`in_place_ahead`]).

@@ -1,0 +1,156 @@
+//! Geologic sections drawn flat and corrected by hand (ARutGIS): the units of a Section Drawing
+//! are polygons that share the points of the lines between them, so dragging one moves the units
+//! on both sides (`edit.moveSharedVertex`). What is made from them follows here: the contacts,
+//! solid, dashed or queried, and the section's upright panels for the 3D scene.
+
+use rustgis_analysis::{Redrawn, redraw_section};
+use rustgis_data::Dataset;
+use rustgis_data::raster::Crs;
+use rustgis_map::{Layer, Projection};
+use serde_json::{Value, json};
+
+use crate::{CmdResult, CommandSpec as C, Session};
+
+pub fn commands() -> Vec<C> {
+    vec![
+        C::new("section.redraw", "Redraw Section", "Edit › Features", redraw)
+            .inputs(super::Inputs::single_layer)
+            .roles(&[])
+            .effects(crate::policy::Effects::NONE)
+            .when(need_drawing)
+            .params(
+                r#"{"layer"? (the units Section Drawing drew, changed by hand; default: the active layer, or the drawing its map holds)} (redraws the lines between the units, <layer>_Contacts, and makes or updates the section's panels for the 3D scene, <layer>_3D, on the map the section came from; both then follow each vertex moved)"#,
+            ),
+    ]
+}
+
+/// Whether a layer is the units of a section drawing.
+fn is_drawing(l: &Layer) -> bool {
+    l.dataset.coord_crs() == Crs::Engineering
+        && ["EXAG", "OFFSET_M", "TOP_LINE", "LON_A"].iter().all(|f| l.dataset.field_index(f).is_some())
+}
+
+/// The drawing a command without a layer means: the active layer, or the first its map holds.
+fn drawing(s: &Session) -> Option<u32> {
+    let map = s.map();
+    let active = s.active_layer.filter(|id| map.layer(*id).is_some_and(is_drawing));
+    active.or_else(|| map.layers.iter().find(|l| is_drawing(l)).map(|l| l.id))
+}
+
+fn need_drawing(s: &Session) -> Option<&'static str> {
+    if drawing(s).is_some() { None } else { Some("the map has no section drawing: make one with Section Drawing first") }
+}
+
+fn redraw(s: &mut Session, p: &Value) -> CmdResult {
+    let id = match p.get("layer") {
+        None | Some(Value::Null) => drawing(s).ok_or("the map has no section drawing")?,
+        Some(_) => s.layer_id(p)?,
+    };
+    let (contacts, Rest { panels, messages, losses }) = remake(s, id, true)?;
+    for m in &messages {
+        s.notify(m.clone(), false);
+    }
+    for loss in losses {
+        s.notify_loss(loss.code, loss.text.into());
+    }
+    let (map, panels) = put_panels(s, id, panels, true)?.ok_or("the section's panels have no map")?;
+    Ok(json!({"contacts": contacts, "panels": panels, "map": map, "messages": messages}))
+}
+
+/// After a drawing's units were changed: its contacts and its panels, where it has them, follow.
+/// A layer that is no drawing is left alone.
+pub(crate) fn follow(s: &mut Session, id: u32) {
+    if !s.map().layer(id).is_some_and(is_drawing) {
+        return;
+    }
+    let followed = remake(s, id, false).and_then(|(_, rest)| put_panels(s, id, rest.panels, false));
+    // The edit itself stands.
+    if let Err(e) = followed {
+        s.notify(format!("The section's contacts and panels weren't redrawn: {e}"), true);
+    }
+}
+
+/// After a tool's output was added: a section drawing's lines, wells, grid and curves are drawn
+/// over its units and aren't picked by a click, so that one lands on the unit to correct.
+pub(crate) fn landed(s: &mut Session, tool: &str, layer: u32) {
+    if matches!(tool, "sectionDrawing" | "logCurves")
+        && let Some(l) = s.map_mut().layer_mut(layer)
+        && !is_drawing(l)
+    {
+        l.selectable = false;
+    }
+}
+
+/// What is made of a drawing besides its contacts.
+struct Rest {
+    panels: Dataset,
+    messages: Vec<String>,
+    losses: Vec<rustgis_data::loss::LossMessage>,
+}
+
+/// Redraws the contacts of the drawing `id`, made again when they are gone and `add` says so.
+/// Their layer's id and what else was made.
+fn remake(s: &mut Session, id: u32, add: bool) -> Result<(Option<u32>, Rest), String> {
+    let layer = s.map().layer(id).ok_or("no such layer")?;
+    let name = layer.name.clone();
+    let Redrawn { contacts, panels, messages, losses } = redraw_section(&layer.dataset, format!("{name}_Contacts"), format!("{name}_3D"))?;
+    let there = s.map().layers.iter().find(|l| l.name == contacts.name && l.dataset.coord_crs() == Crs::Engineering).map(|l| l.id);
+    let contacts = match there {
+        Some(at) => {
+            put(s.map_mut().layer_mut(at).ok_or("no such layer")?, contacts);
+            Some(at)
+        }
+        None if add => {
+            let at = super::layer::add_dataset(s, contacts);
+            landed(s, "sectionDrawing", at);
+            s.active_layer = Some(id);
+            Some(at)
+        }
+        None => None,
+    };
+    Ok((contacts, Rest { panels, messages, losses }))
+}
+
+/// Puts new rows in a layer that keeps its style.
+fn put(l: &mut Layer, mut ds: Dataset) {
+    ds.name.clone_from(&l.name);
+    l.dataset = ds;
+    l.selection.clear();
+    l.touch_geometry();
+}
+
+/// Puts a drawing's panels on a map of the globe: in the layer made for them before, or, when
+/// `add` says so, in a new one with the drawing's symbology, on the map the section came from.
+/// The map's name and the layer's id.
+fn put_panels(s: &mut Session, id: u32, panels: Dataset, add: bool) -> Result<Option<(String, u32)>, String> {
+    for m in &mut s.project.maps {
+        let named = m.projection != Projection::Engineering;
+        if let Some(l) = m.layers.iter_mut().find(|l| named && l.name == panels.name && l.dataset.field_index("BASE_LINE").is_some()) {
+            put(l, panels);
+            let at = l.id;
+            return Ok(Some((m.name.clone(), at)));
+        }
+    }
+    if !add {
+        return Ok(None);
+    }
+    let renderer = s.map().layer(id).ok_or("no such layer")?.renderer.clone();
+    let (here, active) = (s.project.active_map, s.active_layer);
+    // The map with a section's panels, else any with a place on the globe; with none, one is made.
+    let on_globe = |m: &rustgis_map::Map| m.projection != Projection::Engineering;
+    let maps = &s.project.maps;
+    let to = maps
+        .iter()
+        .position(|m| on_globe(m) && m.layers.iter().any(|l| l.dataset.field_index("BASE_LINE").is_some()))
+        .or_else(|| maps.iter().position(on_globe));
+    if let Some(to) = to {
+        s.project.active_map = to;
+    }
+    let at = super::layer::add_dataset(s, panels);
+    let map = s.map().name.clone();
+    if let Some(l) = s.map_mut().layer_mut(at) {
+        l.renderer = renderer;
+    }
+    (s.project.active_map, s.active_layer) = (here, active);
+    Ok(Some((map, at)))
+}

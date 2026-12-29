@@ -5967,8 +5967,9 @@ fn apply_with(
             }
         }
         Output::Layer(ds) => {
-            let id = super::layer::add_dataset(s, ds);
-            json!({"layer": id})
+            let at = super::layer::add_dataset(s, ds);
+            super::section::landed(s, &id, at);
+            json!({"layer": at})
         }
         Output::Selection { layer, rows } => {
             let layer_id = s.map().layer_by_name(&layer).map(|l| l.id).ok_or("the input layer disappeared")?;
@@ -6019,8 +6020,9 @@ fn apply_with(
             for o in outputs {
                 match o {
                     OutputLayer::Vector(ds) => {
-                        let id = super::layer::add_dataset(s, ds);
-                        landed.push((id, s.project.active_map));
+                        let at = super::layer::add_dataset(s, ds);
+                        super::section::landed(s, &id, at);
+                        landed.push((at, s.project.active_map));
                     }
                     OutputLayer::Raster { name, file_name, bytes } => {
                         // One unreadable output doesn't undo the others: it's reported instead. In

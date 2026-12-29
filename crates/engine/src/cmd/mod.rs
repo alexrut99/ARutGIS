@@ -66,6 +66,7 @@ pub mod report;
 pub mod s3;
 pub mod scene;
 pub mod search;
+pub mod section;
 pub mod select;
 pub mod service;
 pub mod service_added;
@@ -149,6 +150,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(deeplearning::commands());
     v.extend(view::commands());
     v.extend(scene::commands());
+    v.extend(section::commands());
     v.extend(workspace::commands());
     v.extend(gp::commands());
     v.extend(history::commands());

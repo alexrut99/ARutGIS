@@ -571,6 +571,7 @@ scene.layer layer kind? depth? from? top? bottom? topEnd? bottomEnd? water? elev
 scene.remove
 scene.set extent? bbox? extentOf? dem? exaggeration? depthExaggeration? groundOpacity? depth? walls? ruler? rulerStep? rulerMin? rulerMax? rulerFrom? grid? gridStep? gridZStep? layers? camera?
 script.run script
+section.redraw layer?
 select.all layer?
 select.atPoint lon lat tolerancePx? mode?
 select.byAttributes layer? table? where mode?

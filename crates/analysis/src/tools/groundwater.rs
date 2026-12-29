@@ -782,13 +782,358 @@ fn round_up(v: f64) -> f64 {
 
 /// A line as dashes of about `dash`, half as far apart, one at each of its ends. They are drawn
 /// in the line itself, so they show however the layer is styled and wherever it is exported.
-fn dashes(from: Coord, to: Coord, dash: f64) -> Vec<Vec<Coord>> {
-    let len = (to.x - from.x).hypot(to.y - from.y);
+fn dashes(line: &[Coord], dash: f64) -> Vec<Vec<Coord>> {
+    let mut runs = vec![0.0];
+    let mut len = 0.0;
+    for w in line.windows(2) {
+        len += (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+        runs.push(len);
+    }
+    if !(len > 0.0 && dash > 0.0) {
+        return vec![line.to_vec()];
+    }
+    let at = |d: f64| {
+        let k = runs.partition_point(|r| *r < d).clamp(1, line.len() - 1);
+        let (from, to, span) = (line[k - 1], line[k], runs[k] - runs[k - 1]);
+        let t = if span > 0.0 { ((d - runs[k - 1]) / span).clamp(0.0, 1.0) } else { 0.0 };
+        Coord::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+    };
     // n dashes and the n - 1 gaps between them.
     let n = ((len / dash + 0.5) / 1.5).round().clamp(1.0, 1_000.0);
-    let step = 1.5 / (1.5 * n - 0.5);
-    let at = |t: f64| Coord::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
-    (0..n as usize).map(|k| vec![at(k as f64 * step), at((k as f64 * step + step / 1.5).min(1.0))]).collect()
+    let step = len * 1.5 / (1.5 * n - 0.5);
+    (0..n as usize)
+        .map(|k| {
+            let (a, b) = (k as f64 * step, (k as f64 * step + step / 1.5).min(len));
+            let bends = line.iter().zip(&runs).filter(|(_, r)| **r > a && **r < b).map(|(c, _)| *c);
+            std::iter::once(at(a)).chain(bends).chain([at(b)]).collect()
+        })
+        .collect()
+}
+
+/// The fields of a drawn unit that say where it is on the globe and in the drawing, after those
+/// of its panel, so that a drawing changed by hand can be read back ([`redraw`]).
+const PLACE_FIELDS: [(&str, FieldType); 6] = [
+    ("LON_A", FieldType::Double),
+    ("LAT_A", FieldType::Double),
+    ("LON_B", FieldType::Double),
+    ("LAT_B", FieldType::Double),
+    ("OFFSET_M", FieldType::Double),
+    (EXAG_FIELD, FieldType::Double),
+];
+/// How many times as tall as distances a drawing's heights are.
+const EXAG_FIELD: &str = "EXAG";
+
+/// Gives points that are the same but for rounding the same coordinates to the last bit: units
+/// next to each other then share the points of the line between them, and move together
+/// (Shared Vertices).
+#[derive(Default)]
+struct Shared(HashMap<(i64, i64), Coord>);
+
+impl Shared {
+    fn at(&mut self, x: f64, z: f64, ve: f64) -> Coord {
+        let (kx, kz) = ((x * 1_000.0).round() as i64, (z * 1_000.0).round() as i64);
+        let c = Coord::new(x, z * ve);
+        let near = |o: &Coord| (o.x - c.x).abs() < 1e-5 && (o.y - c.y).abs() < 1e-5 * ve;
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if let Some(o) = self.0.get(&(kx + dx, kz + dz)).filter(|o| near(o)) {
+                    return *o;
+                }
+            }
+        }
+        self.0.insert((kx, kz), c);
+        c
+    }
+}
+
+/// A drawn unit's top and base, each from left to right: its ring split at the corners of its
+/// left and right ends.
+fn top_and_base(ring: &[Coord]) -> Option<(Vec<Coord>, Vec<Coord>)> {
+    let ring = if ring.len() > 1 && ring.first() == ring.last() { &ring[..ring.len() - 1] } else { ring };
+    let n = ring.len();
+    if n < 3 || ring.iter().any(|c| !c.is_finite()) {
+        return None;
+    }
+    let (x0, x1) = ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), c| (a.min(c.x), b.max(c.x)));
+    if x1 - x0 < 1e-3 {
+        return None;
+    }
+    let corner =
+        |x: f64, up: f64| (0..n).filter(|i| (ring[*i].x - x).abs() < 1e-4).max_by(|i, j| (ring[*i].y * up).total_cmp(&(ring[*j].y * up)));
+    let (tl, bl, tr, br) = (corner(x0, 1.0)?, corner(x0, -1.0)?, corner(x1, 1.0)?, corner(x1, -1.0)?);
+    let walk = |from: usize, to: usize, step: usize| {
+        let mut out = vec![from];
+        let mut i = from;
+        while i != to && out.len() <= n {
+            i = (i + step) % n;
+            out.push(i);
+        }
+        out
+    };
+    let ways = [(1, n - 1), (n - 1, 1)].map(|(there, back)| (walk(tl, tr, there), walk(bl, br, back)));
+    // The way over the top passes neither lower corner; between two points, the higher way does.
+    let clear = |w: &[usize]| (bl == tl || !w.contains(&bl)) && (br == tr || !w.contains(&br));
+    let height = |w: &[usize]| w.iter().map(|i| ring[*i].y).sum::<f64>() / w.len() as f64;
+    let (top, base) = ways.into_iter().filter(|(t, _)| clear(t)).max_by(|a, b| height(&a.0).total_cmp(&height(&b.0)))?;
+    let points = |w: Vec<usize>| w.into_iter().map(|i| ring[i]).collect();
+    Some((points(top), points(base)))
+}
+
+/// The height of a line at `x`: where it folds back, the one furthest `up`.
+fn height_at(line: &[Coord], x: f64, up: f64) -> Option<f64> {
+    line.windows(2)
+        .filter(|w| x >= w[0].x.min(w[1].x) - 1e-6 && x <= w[0].x.max(w[1].x) + 1e-6)
+        .map(|w| {
+            let run = w[1].x - w[0].x;
+            if run.abs() < 1e-9 {
+                (w[0].y * up).max(w[1].y * up) * up
+            } else {
+                w[0].y + (w[1].y - w[0].y) * ((x - w[0].x) / run).clamp(0.0, 1.0)
+            }
+        })
+        .max_by(|a, b| (a * up).total_cmp(&(b * up)))
+}
+
+/// A layer of a drawing: in its metres, with no place on the globe.
+fn drawn_layer(name: String, gt: GeometryType, fields: &[(&str, FieldType)]) -> Dataset {
+    let mut d = Dataset::new(name, gt, fields.iter().map(|(n, t)| Field::new(*n, *t)).collect());
+    (d.held_in, d.crs) = (Crs::Engineering, Some(Crs::Engineering));
+    d
+}
+
+/// The rings of a layer's row, the outer ring of its first part.
+fn outer(ds: &Dataset, row: usize) -> Option<&[Coord]> {
+    match ds.features.geometry(row)? {
+        Geometry::Polygon(parts) => parts.first()?.first().map(Vec::as_slice),
+        _ => None,
+    }
+}
+
+/// The lines between a drawing's units: solid, short dashes where a line is inferred, and dashes
+/// that end at a question mark where it is questionable. Two units share the line between them,
+/// and what the surer one says of it holds.
+fn contact_lines(units: &Dataset, name: String) -> Result<Dataset, String> {
+    let col =
+        |n: &str| units.field_index(n).ok_or_else(|| format!("'{}' has no field {n}: give the units Section Drawing drew", units.name));
+    let (section, top_line, base_line, well_a, well_b) =
+        (col("SECTION")?, col("TOP_LINE")?, col("BASE_LINE")?, col("WELL_A")?, col("WELL_B")?);
+    struct Contact {
+        section: i64,
+        sure: u8,
+        from_b: bool,
+        line: Vec<Coord>,
+    }
+    let mm = |c: &Coord| ((c.x * 1_000.0).round() as i64, (c.y * 1_000.0).round() as i64);
+    let mut contacts: BTreeMap<Vec<(i64, i64)>, Contact> = BTreeMap::new();
+    let mut spans: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for row in 0..units.features.len() {
+        if row % 256 == 0 {
+            crate::control::check()?;
+        }
+        let Some((top, base)) = outer(units, row).and_then(top_and_base) else { continue };
+        let id = units.value(row, section).as_f64().unwrap_or(0.0) as i64;
+        let from_b = key(units.value(row, well_a)).is_none() && key(units.value(row, well_b)).is_some();
+        for (line, field) in [(top, top_line), (base, base_line)] {
+            let sure = match units.value(row, field).as_str() {
+                Some(CERTAIN) => 0,
+                Some(QUESTIONABLE) => 2,
+                _ => 1,
+            };
+            let e = spans.entry(id).or_insert((f64::INFINITY, f64::NEG_INFINITY));
+            for c in &line {
+                *e = (e.0.min(c.x), e.1.max(c.x));
+            }
+            let e = contacts.entry(line.iter().map(mm).collect()).or_insert(Contact { section: id, sure, from_b, line });
+            e.sure = e.sure.min(sure);
+        }
+    }
+    let longest = spans.values().map(|e| e.1 - e.0).fold(0.0, f64::max);
+    // The stretches drawn for a line that runs on: a questionable line on them isn't drawn again.
+    let drawn: HashSet<[(i64, i64); 2]> =
+        contacts.iter().filter(|(_, c)| c.sure < 2).flat_map(|(k, _)| k.windows(2).map(|w| [w[0], w[1]])).collect();
+    let mut lines = drawn_layer(
+        name,
+        GeometryType::Polyline,
+        &[("SECTION", FieldType::Integer), ("KIND", FieldType::Text), ("LABEL", FieldType::Text)],
+    );
+    for (k, mut c) in contacts {
+        // Away from the well it starts at.
+        if c.from_b {
+            c.line.reverse();
+        }
+        let kind = [CERTAIN, INFERRED, QUESTIONABLE][usize::from(c.sure.min(2))];
+        if c.sure < 2 || !k.windows(2).all(|w| drawn.contains(&[w[0], w[1]])) {
+            let parts = if c.sure == 0 { vec![c.line.clone()] } else { dashes(&c.line, longest * 0.005) };
+            lines.push_next(Some(Geometry::Line(parts)), vec![Value::Int(c.section), Value::Text(kind.into()), Value::Null]);
+        }
+        if c.sure == 2
+            && let Some(to) = c.line.last()
+        {
+            // A dash past its end, for the question mark to be written at.
+            let out = Coord::new(to.x + longest * if c.from_b { -0.008 } else { 0.008 }, to.y);
+            lines.push_next(
+                Some(Geometry::Line(vec![vec![*to, out]])),
+                vec![Value::Int(c.section), Value::Text(kind.into()), Value::Text("?".into())],
+            );
+        }
+    }
+    Ok(lines)
+}
+
+/// What [`redraw`] makes of a drawing changed by hand.
+pub struct Redrawn {
+    /// The lines between the units, as they now run.
+    pub contacts: Dataset,
+    /// The units as panels on the globe, for the 3D scene, as Geologic Section makes them.
+    pub panels: Dataset,
+    pub messages: Vec<String>,
+    pub losses: Vec<LossMessage>,
+}
+
+/// Reads back a section drawing whose units were changed by hand: the lines between them, named
+/// `contacts`, and the units as upright panels at their places on the globe, named `panels`. A
+/// unit whose top or base bends between its wells is as many panels as it has bends.
+pub fn redraw(units: &Dataset, contacts: String, panels: String) -> Result<Redrawn, String> {
+    let col =
+        |n: &str| units.field_index(n).ok_or_else(|| format!("'{}' has no field {n}: give the units Section Drawing drew", units.name));
+    let mut cols = [0usize; PANEL_FIELDS.len()];
+    for (slot, (name, _)) in cols.iter_mut().zip(PANEL_FIELDS) {
+        *slot = col(name)?;
+    }
+    let [section, unit, status, well_a, well_b, dist_a, dist_b, top_a, bot_a, top_b, bot_b, _, _, top_line, base_line] = cols;
+    let mut place = [0usize; PLACE_FIELDS.len()];
+    for (slot, (name, _)) in place.iter_mut().zip(PLACE_FIELDS) {
+        *slot = col(name)?;
+    }
+    let group = units.field_index(GROUP_FIELD);
+    let mut out = Dataset::new(
+        panels,
+        GeometryType::Polyline,
+        PANEL_FIELDS.iter().copied().chain(group.map(|_| (GROUP_FIELD, FieldType::Text))).map(|(n, t)| Field::new(n, t)).collect(),
+    );
+    let (mut unread, mut drawn) = (0usize, 0usize);
+    // Tops and bases at wells that are no longer where the log has them: how far, by place.
+    let mut moved: BTreeMap<(i64, i64), f64> = BTreeMap::new();
+    let mut wells: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // The units across a few upright lines between each two wells, to find any that cross.
+    let mut across: BTreeMap<i64, Vec<(f64, f64, String)>> = BTreeMap::new();
+    for row in 0..units.features.len() {
+        if row % 256 == 0 {
+            crate::control::check()?;
+        }
+        let n = |f: usize| units.value(row, f).as_f64().filter(|v| v.is_finite());
+        let read = (|| {
+            let [lon_a, lat_a, lon_b, lat_b, offset, ve] = place.map(n);
+            let (from, to) = (Coord::new(lon_a?, lat_a?), Coord::new(lon_b?, lat_b?));
+            let (da, db, ve) = (n(dist_a)?, n(dist_b)?, ve.filter(|v| *v > 0.0)?);
+            (db > da).then_some(())?;
+            Some((from, to, da, db, offset?, ve, top_and_base(outer(units, row)?)?))
+        })();
+        let Some((from, to, da, db, offset, ve, (top, base))) = read else {
+            unread += 1;
+            continue;
+        };
+        drawn += 1;
+        let v = |c: usize| units.value(row, c).to_value();
+        let (a, b) = (key(units.value(row, well_a)), key(units.value(row, well_b)));
+        for (id, x, line, logged) in
+            [(&a, da, top.first(), top_a), (&a, da, base.first(), bot_a), (&b, db, top.last(), top_b), (&b, db, base.last(), bot_b)]
+        {
+            if let (Some(id), Some(c), Some(z)) = (id, line, n(logged))
+                && (c.y / ve - z).abs() > 0.01
+            {
+                moved.insert(((x * 1_000.0).round() as i64, (z * 1_000.0).round() as i64), (c.y / ve - z).abs());
+                wells.insert(id.clone());
+            }
+        }
+        let at = |x: f64| height_at(&top, x, 1.0).zip(height_at(&base, x, -1.0)).map(|(t, b)| (t / ve, b / ve));
+        // Half a unit's ground is half the way between its wells.
+        let (start, whole) = match (&a, &b) {
+            (Some(_), None) => (da, 2.0 * (db - da)),
+            (None, Some(_)) => (2.0 * da - db, 2.0 * (db - da)),
+            _ => (da, db - da),
+        };
+        for k in 0..8 {
+            let d = start + whole * (f64::from(k) + 0.5) / 8.0;
+            if d > da
+                && d < db
+                && let Some((t, b)) = at(d + offset)
+            {
+                across.entry(((d + offset) * 1_000.0).round() as i64).or_default().push((t, b, units.value(row, unit).to_string()));
+            }
+        }
+        let mut xs: Vec<f64> = top.iter().chain(&base).map(|c| c.x - offset).filter(|d| *d > da + 0.01 && *d < db - 0.01).collect();
+        xs.extend([da, db]);
+        xs.sort_by(f64::total_cmp);
+        xs.dedup_by(|x, y| (*x - *y).abs() < 0.01);
+        let spot = |d: f64| {
+            let t = (d - da) / (db - da);
+            Coord::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+        };
+        let last = xs.len().saturating_sub(2);
+        for (k, w) in xs.windows(2).enumerate() {
+            let (Some(l), Some(r)) = (at(w[0] + offset), at(w[1] + offset)) else { continue };
+            let end = |well: &Option<String>, here: bool| well.clone().filter(|_| here).map_or(Value::Null, Value::Text);
+            let thick = |well: &Option<String>, here: bool, z: (f64, f64)| {
+                if here && well.is_some() { Value::Float(z.0 - z.1) } else { Value::Null }
+            };
+            let mut attrs = vec![
+                v(section),
+                v(unit),
+                v(status),
+                end(&a, k == 0),
+                end(&b, k == last),
+                Value::Float(w[0]),
+                Value::Float(w[1]),
+                Value::Float(l.0),
+                Value::Float(l.1),
+                Value::Float(r.0),
+                Value::Float(r.1),
+                thick(&a, k == 0, l),
+                thick(&b, k == last, r),
+                v(top_line),
+                v(base_line),
+            ];
+            attrs.extend(group.map(v));
+            out.push_next(Some(Geometry::Line(vec![vec![spot(w[0]), spot(w[1])]])), attrs);
+        }
+    }
+    if out.features.is_empty() {
+        return Err(format!("'{}' has no unit with its shape, distances and places: give the units Section Drawing drew", units.name));
+    }
+    let mut messages = vec![format!("{drawn} unit(s) of '{}' read back, as {} panel(s) for the 3D scene", units.name, out.features.len())];
+    if !moved.is_empty() {
+        messages.push(format!(
+            "{} contact(s) at well(s) {} are no longer where the logs have them, by up to {:.1} m: undo if that wasn't meant",
+            moved.len(),
+            wells.into_iter().collect::<Vec<_>>().join(", "),
+            moved.values().copied().fold(0.0, f64::max)
+        ));
+    }
+    let mut crossed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for column in across.values_mut() {
+        column.sort_by(|x, y| (y.0 + y.1).total_cmp(&(x.0 + x.1)));
+        for w in column.windows(2) {
+            if w[1].0 > w[0].1 + 0.01 {
+                crossed.insert(format!("{} / {}", w[0].2, w[1].2));
+            }
+        }
+    }
+    if !crossed.is_empty() {
+        messages.push(format!(
+            "Units overlap ({}): turn on Shared Vertices so both sides of a line move together, and keep each line below the one above it",
+            crossed.into_iter().take(5).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    let losses = if unread > 0 {
+        vec![loss(
+            LossCode::DroppedFeature,
+            format!("{unread} unit(s) of '{}' lack their shape, distances or places: left out", units.name),
+        )]
+    } else {
+        Vec::new()
+    };
+    Ok(Redrawn { contacts: contact_lines(units, contacts)?, panels: out, messages, losses })
 }
 
 /// Section Drawing: a geologic section's panels laid flat, distance across and height up, as a
@@ -800,12 +1145,18 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     for (slot, (name, _)) in cols.iter_mut().zip(PANEL_FIELDS) {
         *slot = ds.field_index(name).ok_or_else(|| format!("'{}' has no field {name}: give a layer Geologic Section made", ds.name))?;
     }
-    let [section, unit, status, well_a, well_b, dist_a, dist_b, top_a, bot_a, top_b, bot_b, _, _, top_line, base_line] = cols;
+    let [section, _, _, well_a, well_b, dist_a, dist_b, top_a, bot_a, top_b, bot_b, ..] = cols;
     let group = ds.field_index(GROUP_FIELD);
     let asked = num(p, "exaggeration").unwrap_or(0.0);
     if !(0.0..=1_000.0).contains(&asked) {
         return Err("exaggeration is 0 (worked out) to 1000".into());
     }
+    // An odd number, so that one is midway, where the units that go no further end.
+    let handles = num(p, "handles").unwrap_or(3.0);
+    if !(1.0..=21.0).contains(&handles) {
+        return Err("handles is 1 to 21".into());
+    }
+    let steps = (handles.ceil() as usize / 2 * 2 + 2).min(22);
     let picked = rows(inp, p, "input", ds);
     struct Flat {
         row: usize,
@@ -813,6 +1164,8 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         x: [f64; 2],
         a: [f64; 2],
         b: [f64; 2],
+        /// Its ends on the globe.
+        ends: [Option<Coord>; 2],
     }
     let mut flats: Vec<Flat> = Vec::new();
     let mut unread = 0usize;
@@ -821,8 +1174,13 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             crate::control::check()?;
         }
         let n = |f: usize| ds.value(row, f).as_f64().filter(|v| v.is_finite() && v.abs() < 1e7);
+        let ends = match ds.features.geometry(row) {
+            Some(Geometry::Line(parts)) => [parts.first().and_then(|l| l.first()).copied(), parts.last().and_then(|l| l.last()).copied()],
+            _ => [None, None],
+        };
         let read = (|| {
             Some(Flat {
+                ends,
                 row,
                 section: n(section)? as i64,
                 x: [n(dist_a)?, n(dist_b)?],
@@ -864,18 +1222,9 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
     }
 
     let name = out_name(p, format!("{}_Drawing", ds.name));
-    let layer = |suffix: &str, gt: GeometryType, fields: &[(&str, FieldType)]| {
-        let mut d = Dataset::new(format!("{name}{suffix}"), gt, fields.iter().map(|(n, t)| Field::new(*n, *t)).collect());
-        (d.held_in, d.crs) = (Crs::Engineering, Some(Crs::Engineering));
-        d
-    };
-    let mut fields = vec![
-        ("SECTION", FieldType::Integer),
-        ("UNIT", FieldType::Text),
-        ("STATUS", FieldType::Text),
-        ("WELL_A", FieldType::Text),
-        ("WELL_B", FieldType::Text),
-    ];
+    let layer = |suffix: &str, gt: GeometryType, fields: &[(&str, FieldType)]| drawn_layer(format!("{name}{suffix}"), gt, fields);
+    let mut fields = PANEL_FIELDS.to_vec();
+    fields.extend(PLACE_FIELDS);
     fields.extend(group.map(|_| (GROUP_FIELD, FieldType::Text)));
     let mut units = layer("", GeometryType::Polygon, &fields);
     let mut wells = layer(
@@ -887,33 +1236,36 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             ("DIST_M", FieldType::Double),
             ("TOP_ELEV", FieldType::Double),
             ("BOT_ELEV", FieldType::Double),
+            (EXAG_FIELD, FieldType::Double),
         ],
     );
     let mut grid =
         layer("_Grid", GeometryType::Polyline, &[("KIND", FieldType::Text), ("VALUE", FieldType::Double), ("LABEL", FieldType::Text)]);
     // A well by its section and how far along it is (millimetres): its ID, highest and lowest.
     let mut sticks: BTreeMap<(i64, i64), (String, f64, f64)> = BTreeMap::new();
-    // The panels' tops and bases, by their section and ends (millimetres), each with how sure it is:
-    // two panels share the line between them, and what the surer one says of it holds.
-    let mut contacts: BTreeMap<(i64, [i64; 4]), (u8, bool)> = BTreeMap::new();
-    let mm = |v: f64| (v * 1_000.0).round() as i64;
+    let mut shared = Shared::default();
     for (i, f) in flats.iter().enumerate() {
         if i % 256 == 0 {
             crate::control::check()?;
         }
-        for (z, line) in [((f.a[0], f.b[0]), top_line), ((f.a[1], f.b[1]), base_line)] {
-            let sure = match ds.value(f.row, line).as_str() {
-                Some(CERTAIN) => 0,
-                Some(QUESTIONABLE) => 2,
-                _ => 1,
-            };
-            let from_b = key(ds.value(f.row, well_a)).is_none();
-            let e = contacts.entry((f.section, [mm(f.x[0]), mm(z.0), mm(f.x[1]), mm(z.1)])).or_insert((sure, from_b));
-            e.0 = e.0.min(sure);
-        }
         let dx = shift.get(&f.section).copied().unwrap_or(0.0);
-        let at = |x: f64, z: f64| Coord::new(x + dx, z * ve);
-        let mut ring = vec![at(f.x[0], f.a[0]), at(f.x[1], f.b[0]), at(f.x[1], f.b[1]), at(f.x[0], f.a[1])];
+        // Points along its top and base to drag, at the same distances for every unit between the
+        // two wells: one drawn to midway has half of them, and a piece between no wells none.
+        let parts = match (key(ds.value(f.row, well_a)), key(ds.value(f.row, well_b))) {
+            (Some(_), Some(_)) => steps,
+            (None, None) => 1,
+            _ => steps / 2,
+        };
+        let mut line = |l: f64, r: f64| -> Vec<Coord> {
+            (0..=parts)
+                .map(|k| {
+                    let t = k as f64 / parts as f64;
+                    shared.at(f.x[0] + (f.x[1] - f.x[0]) * t + dx, l + (r - l) * t, ve)
+                })
+                .collect()
+        };
+        let mut ring = line(f.a[0], f.b[0]);
+        ring.extend(line(f.a[1], f.b[1]).into_iter().rev());
         ring.dedup();
         if ring.first() == ring.last() {
             ring.pop();
@@ -932,40 +1284,14 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
             ring.push(first);
         }
         let v = |c: usize| ds.value(f.row, c).to_value();
-        let mut attrs = vec![Value::Int(f.section), v(unit), v(status), v(well_a), v(well_b)];
+        let mut attrs: Vec<Value> = cols.iter().map(|c| v(*c)).collect();
+        let deg = |c: Option<f64>| c.map_or(Value::Null, Value::Float);
+        attrs.extend(f.ends.iter().flat_map(|e| [deg(e.map(|c| c.x)), deg(e.map(|c| c.y))]));
+        attrs.extend([Value::Float(dx), Value::Float(ve)]);
         attrs.extend(group.map(v));
         units.push_next(Some(Geometry::Polygon(vec![vec![ring]])), attrs);
     }
-    let mut lines = layer(
-        "_Contacts",
-        GeometryType::Polyline,
-        &[("SECTION", FieldType::Integer), ("KIND", FieldType::Text), ("LABEL", FieldType::Text)],
-    );
-    for (&(id, [x0, z0, x1, z1]), &(sure, from_b)) in &contacts {
-        // Half a line that is there from well to well.
-        let whole = if from_b { [2 * x0 - x1, 2 * z0 - z1, x1, z1] } else { [x0, z0, 2 * x1 - x0, 2 * z1 - z0] };
-        // The middle was rounded, so the far end can be out by two millimetres.
-        let near = |k: &[i64; 4]| k.iter().zip(&whole).all(|(p, q)| (p - q).abs() <= 2);
-        let (low, high) = (whole.map(|v| v - 2), whole.map(|v| v + 2));
-        let drawn = sure == 2 && contacts.range((id, low)..=(id, high)).any(|((_, k), v)| v.0 < 2 && near(k));
-        let dx = shift.get(&id).copied().unwrap_or(0.0);
-        let at = |x: i64, z: i64| Coord::new(x as f64 / 1_000.0 + dx, z as f64 / 1_000.0 * ve);
-        // Away from the well it starts at.
-        let (from, to) = if from_b { (at(x1, z1), at(x0, z0)) } else { (at(x0, z0), at(x1, z1)) };
-        let kind = [CERTAIN, INFERRED, QUESTIONABLE][usize::from(sure.min(2))];
-        if !drawn {
-            let parts = if sure == 0 { vec![vec![from, to]] } else { dashes(from, to, longest * 0.005) };
-            lines.push_next(Some(Geometry::Line(parts)), vec![Value::Int(id), Value::Text(kind.into()), Value::Null]);
-        }
-        if sure == 2 {
-            // A dash past its end, for the question mark to be written at.
-            let out = Coord::new(to.x + longest * if from_b { -0.008 } else { 0.008 }, to.y);
-            lines.push_next(
-                Some(Geometry::Line(vec![vec![to, out]])),
-                vec![Value::Int(id), Value::Text(kind.into()), Value::Text("?".into())],
-            );
-        }
-    }
+    let lines = contact_lines(&units, format!("{name}_Contacts"))?;
     for ((id, x), (well, top, bottom)) in sticks {
         let x = x as f64 / 1_000.0;
         let dx = shift.get(&id).copied().unwrap_or(0.0);
@@ -973,7 +1299,7 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         let over = top + tallest * 0.04;
         wells.push_next(
             Some(Geometry::Line(vec![vec![Coord::new(x + dx, bottom * ve), Coord::new(x + dx, over * ve)]])),
-            vec![Value::Int(id), Value::Text(well), Value::Float(x), Value::Float(top), Value::Float(bottom)],
+            vec![Value::Int(id), Value::Text(well), Value::Float(x), Value::Float(top), Value::Float(bottom), Value::Float(ve)],
         );
     }
     let (z_step, x_step) = (round_up(tallest / GRID_LINES), round_up(longest / GRID_LINES));
@@ -1021,6 +1347,160 @@ pub(super) fn drawing(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> 
         messages,
         losses,
     })
+}
+
+/// The most values of one curve drawn.
+const MAX_CURVE_POINTS: usize = 2_000_000;
+
+/// Log Curves: a geophysical log's curve drawn beside each well of a section drawing, by depth,
+/// with its scale over it.
+pub(super) fn curves(inp: &dyn Inputs, p: &Json) -> Result<ToolResult, String> {
+    let (wells, logs) = (input(inp, p, "input")?, input(inp, p, "logs")?);
+    let col = |n: &str| {
+        wells.field_index(n).ok_or_else(|| format!("'{}' has no field {n}: give the _Wells layer Section Drawing made", wells.name))
+    };
+    let (well, top, exag) = (col("WELL")?, col("TOP_ELEV")?, col(EXAG_FIELD)?);
+    let field = |k: &str| find_field_case_insensitive(logs, s(p, k).trim());
+    let (id, depth, curve) = (field("logs_id")?, field("logs_depth")?, field("curve")?);
+    let left = s(p, "side").eq_ignore_ascii_case("left");
+    let log = p.get("log").and_then(Json::as_bool).unwrap_or(false);
+    let share = num(p, "width").unwrap_or(25.0);
+    if !(share > 0.0 && share <= 100.0) {
+        return Err("width is a percentage of the distance to the nearest well, above 0 and at most 100".into());
+    }
+    // The wells: where each stands in the drawing, its head and how tall heights are drawn.
+    let mut stands: Vec<(String, f64, f64, f64)> = Vec::new();
+    for row in rows(inp, p, "input", wells) {
+        let n = |f: usize| wells.value(row, f).as_f64().filter(|v| v.is_finite());
+        let x = match wells.features.geometry(row) {
+            Some(Geometry::Line(l)) => l.first().and_then(|l| l.first()).map(|c| c.x),
+            _ => None,
+        };
+        if let (Some(id), Some(x), Some(top), Some(ve)) = (key(wells.value(row, well)), x, n(top), n(exag)) {
+            stands.push((id, x, top, ve));
+        }
+    }
+    // Each well's values, down it; a value that is empty, or not above 0 on a log scale, breaks it.
+    let mut read: HashMap<String, Vec<(f64, Option<f64>)>> = HashMap::new();
+    let (mut unread, mut below) = (0usize, 0usize);
+    let picked = rows(inp, p, "logs", logs);
+    if picked.len() > MAX_CURVE_POINTS {
+        return Err(format!("'{}' has {} rows, more than the {MAX_CURVE_POINTS} drawn: select the ones to draw", logs.name, picked.len()));
+    }
+    let ids: HashSet<&str> = stands.iter().map(|s| s.0.as_str()).collect();
+    for (i, row) in picked.into_iter().enumerate() {
+        if i % 1_024 == 0 {
+            crate::control::check()?;
+        }
+        let n = |f: usize| logs.value(row, f).as_f64().filter(|v| v.is_finite());
+        let (Some(id), Some(d)) = (key(logs.value(row, id)), n(depth).filter(|d| *d >= 0.0)) else {
+            unread += 1;
+            continue;
+        };
+        if !ids.contains(id.as_str()) {
+            continue;
+        }
+        let mut v = n(curve);
+        if log && v.is_some_and(|v| v <= 0.0) {
+            below += 1;
+            v = None;
+        }
+        read.entry(id).or_default().push((d, v));
+    }
+    let values = || read.values().flatten().filter_map(|v| v.1);
+    let (least, most) = values().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    if !least.is_finite() {
+        return Err(format!(
+            "'{}' has no value of {} at a well of '{}': check that {} holds the wells' IDs",
+            logs.name,
+            s(p, "curve").trim(),
+            wells.name,
+            s(p, "logs_id").trim()
+        ));
+    }
+    // A scale of round numbers, or whole powers of ten.
+    let (low, high) = if log {
+        let from = (least.log10() + 1e-9).floor();
+        (10f64.powf(from), 10f64.powf((most.log10() - 1e-9).ceil().max(from + 1.0)))
+    } else {
+        let step = round_up(((most - least) / 5.0).max(most.abs() * 1e-6).max(1e-9));
+        ((least / step).floor() * step, (most / step).ceil() * step)
+    };
+    let (low, high) = (num(p, "low").unwrap_or(low), num(p, "high").unwrap_or(high));
+    if !(high > low && (!log || low > 0.0)) {
+        return Err(format!("the scale runs from {low} to {high}: 'high' is above 'low', and on a log scale 'low' is above 0"));
+    }
+    let scaled = |v: f64| if log { (v.log10() - low.log10()) / (high.log10() - low.log10()) } else { (v - low) / (high - low) };
+    let mut places: Vec<f64> = stands.iter().map(|s| s.1).collect();
+    places.sort_by(f64::total_cmp);
+    let nearest = places.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0.01).fold(f64::INFINITY, f64::min);
+    let width = if nearest.is_finite() { nearest } else { stands.iter().map(|s| s.2.abs() * s.3).fold(1_000.0, f64::max) } * share / 100.0;
+
+    let name = s(p, "curve").trim().to_string();
+    let mut out = drawn_layer(
+        out_name(p, format!("{}_{name}", wells.name)),
+        GeometryType::Polyline,
+        &[("WELL", FieldType::Text), ("CURVE", FieldType::Text), ("KIND", FieldType::Text), ("LABEL", FieldType::Text)],
+    );
+    let (mut drawn, mut off) = (0usize, 0usize);
+    let tall = stands.iter().map(|s| s.3).fold(0.0, f64::max);
+    for (id, x, top, ve) in &stands {
+        crate::control::check()?;
+        let Some(values) = read.get_mut(id) else { continue };
+        values.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let from = if left { x - width } else { *x };
+        let mut parts: Vec<Vec<Coord>> = vec![Vec::new()];
+        for (d, v) in values.iter() {
+            match v {
+                Some(v) => {
+                    let t = scaled(*v);
+                    off += usize::from(!(-1e-9..=1.0 + 1e-9).contains(&t));
+                    let c = Coord::new(from + width * t.clamp(0.0, 1.0), (top - d) * ve);
+                    if let Some(l) = parts.last_mut() {
+                        l.push(c);
+                    }
+                }
+                None if parts.last().is_some_and(|l| !l.is_empty()) => parts.push(Vec::new()),
+                None => {}
+            }
+        }
+        parts.retain(|l| l.len() > 1);
+        let (Some(first), Some(last)) = (parts.first().and_then(|l| l.first()).copied(), parts.last().and_then(|l| l.last()).copied())
+        else {
+            continue;
+        };
+        drawn += 1;
+        let text = |kind: &str, label: Value| vec![Value::Text(id.clone()), Value::Text(name.clone()), Value::Text(kind.into()), label];
+        // The scale's frame down the curve, and its ends' values over it.
+        let rail = |x: f64| vec![Coord::new(x, first.y), Coord::new(x, last.y)];
+        out.push_next(Some(Geometry::Line(vec![rail(from), rail(from + width)])), text("scale", Value::Null));
+        let over = first.y + tall;
+        out.push_next(
+            Some(Geometry::Line(vec![vec![Coord::new(from, over), Coord::new(from + width, over)]])),
+            text("scale", Value::Text(format!("{name} {low}\u{2013}{high}"))),
+        );
+        out.push_next(Some(Geometry::Line(parts)), text("curve", Value::Null));
+    }
+    if drawn == 0 {
+        return Err(format!("no well of '{}' has two values of {name} in a row to draw", wells.name));
+    }
+    let mut messages = vec![format!(
+        "Log Curves: {name} at {drawn} of {} well(s), from {low} to {high}{}",
+        stands.len(),
+        if log { " on a log scale" } else { "" }
+    )];
+    if off > 0 {
+        messages.push(format!("{off} value(s) are off the scale: drawn at its edge"));
+    }
+    if below > 0 {
+        messages.push(format!("{below} value(s) of 0 or less have no place on a log scale: the curve breaks there"));
+    }
+    let losses = if unread > 0 {
+        vec![loss(LossCode::DroppedFeature, format!("{unread} row(s) of '{}' have no well ID or no depth: left out", logs.name))]
+    } else {
+        Vec::new()
+    };
+    Ok(ToolResult { findings: None, output: Output::Layer(out), messages, losses })
 }
 
 /// Groundwater Flow: arrows down the slope of a water level surface, with the slope (the hydraulic
@@ -1419,10 +1899,15 @@ mod tests {
 
     #[test]
     fn dashes_fill_a_line_from_end_to_end() {
-        let d = dashes(Coord::new(0.0, 0.0), Coord::new(100.0, 0.0), 10.0);
+        let line = [Coord::new(0.0, 0.0), Coord::new(12.0, 0.0), Coord::new(100.0, 0.0)];
+        let d = dashes(&line, 10.0);
         assert_eq!((d.len(), d[0][0].x), (7, 0.0));
-        assert!((d[6][1].x - 100.0).abs() < 1e-9 && (d[1][0].x - d[0][1].x - d[0][1].x / 2.0).abs() < 1e-9);
-        assert_eq!(dashes(Coord::new(0.0, 0.0), Coord::new(1.0, 0.0), 10.0).len(), 1);
+        assert!((d[6][1].x - 100.0).abs() < 1e-9 && (d[1][0].x - d[0].last().unwrap().x * 1.5).abs() < 1e-9);
+        // A bend inside a dash is kept.
+        assert_eq!(
+            dashes(&[line[0], Coord::new(5.0, 5.0), Coord::new(10.0, 0.0)], 100.0),
+            [vec![line[0], Coord::new(5.0, 5.0), Coord::new(10.0, 0.0)]]
+        );
     }
 
     #[test]
@@ -1515,6 +2000,111 @@ mod tests {
         assert_eq!((t(ds[3], 0, "WELL"), n(ds[3], 0, "BOT_ELEV")), ("W3".to_string(), -21.0));
         let e = crate::run("sectionDrawing", &inp, &json!({"input": "line"})).err().unwrap();
         assert!(e.contains("Geologic Section"), "{e}");
+    }
+
+    /// The units of a drawing of FULL, and all its layers.
+    fn drawn_section(inp: &mut Inp) -> Vec<Dataset> {
+        let r = crate::run("geologicSection", inp, &params(json!({"line": "line", "distance": 500}))).unwrap();
+        inp.layers.insert("panels".into(), layer(&r).clone());
+        let r = crate::run("sectionDrawing", inp, &json!({"input": "panels", "exaggeration": 10, "output": "D"})).unwrap();
+        let Output::Layers(layers) = r.output else { panic!("layers") };
+        layers.into_iter().map(|l| if let OutputLayer::Vector(d) = l { d } else { panic!("vector") }).collect()
+    }
+
+    #[test]
+    fn units_share_the_points_of_the_line_between_them() {
+        let units = drawn_section(&mut ground(FULL)).remove(0);
+        let mut seen: HashMap<[u64; 2], usize> = HashMap::new();
+        for row in 0..units.features.len() {
+            for c in &outer(&units, row).unwrap()[1..] {
+                *seen.entry([c.x.to_bits(), c.y.to_bits()]).or_default() += 1;
+            }
+        }
+        // To the last bit, or not near each other: every point midway but the ground's and the feet's.
+        let places: Vec<Coord> = seen.keys().map(|k| Coord::new(f64::from_bits(k[0]), f64::from_bits(k[1]))).collect();
+        for (i, a) in places.iter().enumerate() {
+            assert!(places[i + 1..].iter().all(|b| (a.x - b.x).hypot(a.y - b.y) > 0.1), "{a:?}");
+        }
+        assert!(seen.values().filter(|n| **n > 1).count() >= 12, "{seen:?}");
+    }
+
+    #[test]
+    fn a_drawing_changed_by_hand_is_read_back() {
+        let mut inp = ground(FULL);
+        let layers = drawn_section(&mut inp);
+        let mut units = layers[0].clone();
+        let same = redraw(&units, "C".into(), "P".into()).unwrap();
+        assert_eq!(same.messages.len(), 1, "{:?}", same.messages);
+        assert_eq!(same.contacts.features.len(), layers[2].features.len());
+        assert_eq!((same.contacts.coord_crs(), same.panels.coord_crs()), (Crs::Engineering, Crs::LonLat));
+        // The first clay's base midway, which the unit under it shares, 5 m deeper.
+        let base = top_and_base(outer(&units, 0).unwrap()).unwrap().1;
+        let (old, new) = (base[2], Coord::new(base[2].x, base[2].y - 50.0));
+        let mut touched = 0;
+        let move_to = |units: &mut Dataset, old: Coord, new: Coord, touched: &mut usize| {
+            for row in 0..units.features.len() {
+                let mut ring = outer(units, row).unwrap().to_vec();
+                if ring.contains(&old) {
+                    *touched += 1;
+                    ring.iter_mut().filter(|c| **c == old).for_each(|c| *c = new);
+                    units.features.set_geometry(row, Some(Geometry::Polygon(vec![vec![ring]])));
+                }
+            }
+        };
+        move_to(&mut units, old, new, &mut touched);
+        assert_eq!(touched, 2);
+        let r = redraw(&units, "C".into(), "P".into()).unwrap();
+        assert_eq!(r.messages.len(), 1, "{:?}", r.messages);
+        let deep = |d: &Dataset| {
+            (0..d.features.len()).filter(|i| t(d, *i, "UNIT") == "clay" && t(d, *i, "WELL_A") == "W3").map(|i| n(d, i, "BOT_B")).next()
+        };
+        assert_eq!(deep(&same.panels), Some(n(&same.panels, 0, "BOT_B")));
+        // The panel that ends midway ends 5 m deeper, on the globe midway between the wells.
+        let mid = (0..r.panels.features.len()).find(|i| (n(&r.panels, *i, "BOT_B") * 10.0 - new.y).abs() < 1e-6).unwrap();
+        assert!((n(&same.panels, mid, "BOT_B") - n(&r.panels, mid, "BOT_B") - 5.0).abs() < 1e-6);
+        let Some(Geometry::Line(l)) = r.panels.features.geometry(mid) else { panic!("line") };
+        assert!((l[0][1].x - 100.515).abs() < 1e-9 && (l[0][1].y - 13.75).abs() < 1e-9, "{l:?}");
+        // A contact moved at a well is said, and so are units that cross.
+        let (old, new) = (base[0], Coord::new(base[0].x, base[0].y - 20.0));
+        move_to(&mut units, old, new, &mut touched);
+        let mut ring = outer(&units, 0).unwrap().to_vec();
+        ring.iter_mut().filter(|c| **c == base[1]).for_each(|c| c.y -= 80.0);
+        units.features.set_geometry(0, Some(Geometry::Polygon(vec![vec![ring]])));
+        let said = redraw(&units, "C".into(), "P".into()).unwrap().messages;
+        assert!(said.iter().any(|m| m.contains("well(s) W3") && m.contains("2.0 m")), "{said:?}");
+        assert!(said.iter().any(|m| m.contains("clay / gravel")), "{said:?}");
+        assert!(redraw(&layers[1], "C".into(), "P".into()).err().unwrap().contains("Section Drawing"));
+    }
+
+    #[test]
+    fn a_curve_is_drawn_beside_its_well() {
+        let mut inp = ground(FULL);
+        let wells = drawn_section(&mut inp).remove(3);
+        inp.layers.insert("D_Wells".into(), wells);
+        let fields = vec![Field::new("w", FieldType::Text), Field::new("d", FieldType::Double), Field::new("GR", FieldType::Double)];
+        let mut logs = Dataset::new("curves", GeometryType::None, fields);
+        for (d, v) in [(0.0, Some(20.0)), (1.0, Some(100.0)), (2.0, None), (3.0, Some(60.0)), (4.0, Some(0.0))] {
+            logs.push(None, vec![Value::Text("W2".into()), Value::Float(d), v.map_or(Value::Null, Value::Float)]);
+        }
+        inp.layers.insert("curves".into(), logs);
+        let mut p = json!({"input": "D_Wells", "logs": "curves", "logs_id": "w", "logs_depth": "d", "curve": "gr", "width": 50});
+        let r = crate::run("logCurves", &inp, &p).unwrap();
+        let ds = layer(&r);
+        assert_eq!((ds.features.len(), t(ds, 1, "LABEL")), (3, "gr 0\u{2013}100".to_string()));
+        let Some(Geometry::Line(parts)) = ds.features.geometry(2) else { panic!("line") };
+        let apart = rustgis_geom::wgs84_distance_m(Coord::new(100.5, 13.75), Coord::new(100.51, 13.75));
+        // The empty value breaks it. The well's head is 3 m up, and heights are ten times as tall.
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+        assert!((parts[0][0].x - apart * 1.1).abs() < 0.01 && (parts[0][0].y - 30.0).abs() < 1e-9, "{parts:?}");
+        assert!((parts[0][1].x - apart * 1.5).abs() < 0.01 && (parts[1][1].y + 10.0).abs() < 1e-9, "{parts:?}");
+        p["side"] = json!("Left");
+        p["log"] = json!(true);
+        let r = crate::run("logCurves", &inp, &p).unwrap();
+        assert!(r.messages.iter().any(|m| m.starts_with("1 value(s) of 0 or less")), "{:?}", r.messages);
+        let Some(Geometry::Line(parts)) = layer(&r).features.geometry(2) else { panic!("line") };
+        assert!((parts[0][1].x - apart).abs() < 0.01, "100 is the scale's end, at the well: {parts:?}");
+        p["curve"] = json!("nothing");
+        assert!(crate::run("logCurves", &inp, &p).is_err());
     }
 
     /// Water levels falling to the east by `per` metres a cell of 0.001°.

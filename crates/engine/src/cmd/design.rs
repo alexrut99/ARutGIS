@@ -1795,9 +1795,18 @@ fn set_geometry(s: &mut Session, p: &Json) -> CmdResult {
     Ok(Json::Null)
 }
 
+/// Edits a vertex ([`edit_vertex_in`]); a section drawing's contacts and panels go with its units.
+fn edit_vertex(s: &mut Session, p: &Json) -> CmdResult {
+    let done = edit_vertex_in(s, p)?;
+    if let Ok(id) = s.layer_id(p) {
+        super::section::follow(s, id);
+    }
+    Ok(done)
+}
+
 /// Moves, inserts or deletes one vertex of a feature: one edit, through the same checks and undo
 /// as `edit.setGeometry`.
-fn edit_vertex(s: &mut Session, p: &Json) -> CmdResult {
+fn edit_vertex_in(s: &mut Session, p: &Json) -> CmdResult {
     let id = s.layer_id(p)?;
     let row = p.get("row").and_then(Json::as_u64).ok_or("row is required")? as usize;
     // Absent is 0 (part and ring); anything else must be a whole number, never quietly 0.

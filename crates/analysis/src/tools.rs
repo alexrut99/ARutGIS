@@ -10,7 +10,7 @@ mod dissolve_lines;
 mod flowpath;
 mod geoid;
 mod geometry;
-mod groundwater;
+pub(crate) mod groundwater;
 mod lidar;
 mod network_analysis;
 mod repair_geometry;
@@ -1956,9 +1956,100 @@ pub static TOOLS: &[ToolSpec] = &[
                 default: "0",
                 help: "How many times as tall as distances heights are drawn, up to 1000. 0 works out a round number that suits the section.",
             },
+            P {
+                name: "handles",
+                label: "Points to Drag",
+                kind: K::Number,
+                required: false,
+                default: "3",
+                help: "Points along each line between two wells, 1 to 21, to correct the lines by: with Shared Vertices and Edit Vertices on, dragging one moves the units on both sides. An even number is taken as the odd one after it.",
+            },
             P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
         ],
         run: groundwater::drawing,
+    },
+    ToolSpec {
+        id: "logCurves",
+        name: "Log Curves",
+        toolbox: "Analysis › Groundwater",
+        summary: "Draws a curve of the wells' geophysical logs, such as gamma ray or resistivity, beside each well of a section drawing by depth, with its scale over it, to check the units' tops and bases against.",
+        params: &[
+            P {
+                name: "input",
+                label: "Drawing's Wells",
+                kind: K::LineLayer,
+                required: true,
+                default: "",
+                help: "The _Wells layer Section Drawing made.",
+            },
+            P {
+                name: "logs",
+                label: "Geophysical Logs",
+                kind: K::Layer,
+                required: true,
+                default: "",
+                help: "A table with a row for each depth, as a LAS well log is added.",
+            },
+            P {
+                name: "logs_id",
+                label: "Log Well ID Field",
+                kind: K::Field,
+                required: true,
+                default: "",
+                help: "The field of the logs that names the well.",
+            },
+            P {
+                name: "logs_depth",
+                label: "Depth Field",
+                kind: K::NumericField,
+                required: true,
+                default: "",
+                help: "The depth of each value, in metres below the wellhead.",
+            },
+            P { name: "curve", label: "Curve Field", kind: K::NumericField, required: true, default: "", help: "The values to draw." },
+            P {
+                name: "side",
+                label: "Side of the Well",
+                kind: K::Choice(&["Right", "Left"]),
+                required: false,
+                default: "\"Right\"",
+                help: "Two curves can stand on the two sides of a well.",
+            },
+            P {
+                name: "width",
+                label: "Width (%)",
+                kind: K::Number,
+                required: false,
+                default: "25",
+                help: "How wide the scale is, as a percentage of the distance between the two nearest wells.",
+            },
+            P {
+                name: "log",
+                label: "Log Scale",
+                kind: K::Bool,
+                required: false,
+                default: "false",
+                help: "Usual for resistivity. Values of 0 or less have no place on it.",
+            },
+            P {
+                name: "low",
+                label: "Scale From",
+                kind: K::Number,
+                required: false,
+                default: "",
+                help: "The value at the scale's left. Left out, a round number under the least value.",
+            },
+            P {
+                name: "high",
+                label: "Scale To",
+                kind: K::Number,
+                required: false,
+                default: "",
+                help: "The value at the scale's right. Left out, a round number over the greatest value.",
+            },
+            P { name: "output", label: "Output Name", kind: K::Text, required: false, default: "", help: "" },
+        ],
+        run: groundwater::curves,
     },
     ToolSpec {
         id: "groundwaterFlow",
@@ -17061,6 +17152,7 @@ mod tests {
                     | "boreLines"
                     | "geologicSection"
                     | "sectionDrawing"
+                    | "logCurves"
                     | "groundwaterFlow"
             ));
             let mut p = serde_json::Map::new();

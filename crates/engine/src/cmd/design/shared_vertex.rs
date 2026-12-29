@@ -64,6 +64,8 @@ pub(super) fn run(s: &mut Session, p: &Value) -> CmdResult {
             _ => true,
         })
         .count();
+    // A section drawing's contacts and panels go with its units.
+    crate::cmd::section::follow(s, id);
     Ok(json!({"part": vertex.part, "ring": vertex.ring, "index": vertex.index, "modified": modified}))
 }
 

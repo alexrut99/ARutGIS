@@ -435,10 +435,17 @@ pub(crate) fn mif_path(path: &Path, _: ReadOptions<'_>) -> Result<Vec<LayerRead>
 }
 
 pub(crate) fn lidar(input: BytesInput<'_>) -> Result<Vec<LayerRead>> {
+    // A well log has a point cloud's extension.
+    if crate::welllog::looks_like_well_log(&input.bytes) {
+        return Ok(plain([crate::welllog::read_bytes(&input.bytes, input.stem())?]));
+    }
     Ok(plain([crate::lidar::read_bytes(&input.bytes, input.stem(), input.options.csv.crs)?]))
 }
 
 pub(crate) fn lidar_path(path: &Path, options: ReadOptions<'_>) -> Result<Vec<LayerRead>> {
+    if crate::welllog::is_well_log_path(path) {
+        return Ok(plain([crate::welllog::read_bytes(&crate::provenance::read(path)?, stem(path, "layer"))?]));
+    }
     Ok(plain([crate::lidar::read(BufReader::new(crate::provenance::open(path)?), stem(path, "layer"), options.csv.crs)?]))
 }
 

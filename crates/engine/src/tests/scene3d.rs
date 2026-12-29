@@ -510,3 +510,59 @@ fn a_section_drawing_lands_on_a_map_of_its_own() {
     // The units, the lines between them, the grid and the wells.
     assert_eq!(names.len(), 4, "{names:?}");
 }
+
+/// A drawing's point, dragged with both units that share it: the lines between the units and the
+/// panels for the 3D scene go with it, in one step to undo.
+#[test]
+fn a_section_corrected_by_hand_takes_its_contacts_and_panels_along() {
+    let (mut s, _) = with_logs();
+    assert!(s.run("section.redraw", &json!({})).unwrap_err().contains("Section Drawing"));
+    s.run("gp.run", &json!({"tool": "sectionDrawing", "params": {"input": "Section", "output": "Drawn"}})).unwrap();
+    let globe = s.project.maps.iter().position(|m| m.projection != rustgis_map::Projection::Engineering).unwrap();
+    let here = s.project.active_map;
+    let v = s.run("section.redraw", &json!({"layer": "Drawn"})).unwrap();
+    assert_eq!((v["map"].as_str(), s.project.active_map), (Some(s.project.maps[globe].name.as_str()), here), "{v}");
+    let rows = |s: &Session, map: usize, layer: &str| s.project.maps[map].layer_by_name(layer).unwrap().dataset.features.clone();
+    let (lines, panels) = (rows(&s, here, "Drawn_Contacts"), rows(&s, globe, "Drawn_3D"));
+    let picked = s.map().layers.iter().filter(|l| l.selectable).map(|l| l.name.as_str()).collect::<Vec<_>>();
+    assert_eq!(picked, ["Drawn"], "a click lands on a unit, not on a line over it");
+    let layers = s.project.maps.iter().map(|m| m.layers.len()).sum::<usize>();
+    // The first clay's base midway: its ring runs along its top, five points, and back along its base.
+    let ring = |s: &Session, row: usize| match s.map().layer_by_name("Drawn").unwrap().dataset.features.geometry(row) {
+        Some(rustgis_data::Geometry::Polygon(p)) => p[0][0].clone(),
+        _ => panic!("a polygon"),
+    };
+    let at = ring(&s, 0)[7];
+    let moved = json!({"layer": "Drawn", "row": 0, "index": 7, "x": at.x, "y": at.y - 5.0});
+    assert_eq!(s.run("edit.moveSharedVertex", &moved).unwrap()["modified"], 2, "the clay and what lies under it");
+    let shapes = |f: &rustgis_data::Features| (0..f.len()).filter_map(|r| f.geometry(r).cloned()).collect::<Vec<_>>();
+    let changed = shapes(&rows(&s, here, "Drawn_Contacts")).iter().filter(|g| !shapes(&lines).contains(g)).count();
+    assert_eq!(changed, 1, "one line runs elsewhere");
+    let bottoms = |f: &rustgis_data::Features| (0..f.len()).map(|r| f.value(r, 10).as_f64().unwrap()).collect::<Vec<_>>();
+    assert_ne!(bottoms(&rows(&s, globe, "Drawn_3D")), bottoms(&panels));
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!((ring(&s, 0)[7], bottoms(&rows(&s, globe, "Drawn_3D"))), (at, bottoms(&panels)));
+    // Redrawn again, it is the same layers.
+    s.run("section.redraw", &json!({})).unwrap();
+    assert_eq!(s.project.maps.iter().map(|m| m.layers.len()).sum::<usize>(), layers);
+}
+
+#[test]
+fn a_well_log_is_added_as_a_table_and_drawn_beside_its_well() {
+    let (mut s, _) = with_logs();
+    let las = "~Version\n VERS. 2.0 :\n WRAP. NO :\n~Well\n NULL. -999.25 :\n WELL. 1 :\n~Curve\n DEPT.M :\n GR.GAPI :\n~A\n 0 40\n 10 90\n 20 30\n";
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(las);
+    s.run("layer.addDataBytes", &json!({"fileName": "gamma.las", "data": data})).unwrap();
+    let dir = std::env::temp_dir().join(format!("rustgis-welllog-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("on disk.las"), las).unwrap();
+    s.run("layer.addData", &json!({"path": dir.join("on disk.las").display().to_string()})).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let tables: Vec<(&str, usize)> = s.project.tables.iter().map(|t| (t.dataset.name.as_str(), t.dataset.features.len())).collect();
+    assert!(tables.contains(&("gamma", 3)) && tables.contains(&("on disk", 3)), "{tables:?}");
+    s.run("gp.run", &json!({"tool": "sectionDrawing", "params": {"input": "Section", "output": "Drawn"}})).unwrap();
+    let p = json!({"input": "Drawn_Wells", "logs": "gamma", "logs_id": "WELL", "logs_depth": "DEPTH_M", "curve": "GR", "output": "Gamma"});
+    s.run("gp.run", &json!({"tool": "logCurves", "params": p})).unwrap();
+    assert_eq!(s.map().layer_by_name("Gamma").unwrap().dataset.features.len(), 3);
+}

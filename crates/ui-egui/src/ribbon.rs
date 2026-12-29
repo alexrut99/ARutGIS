@@ -3282,6 +3282,16 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 Value::Null,
                 app.map.trace_edges,
             );
+            small(
+                ui,
+                app,
+                "relief",
+                "Redraw Section",
+                "Redraw the lines between a section drawing's units and its panels for the 3D scene, after the units were changed by hand.",
+                "section.redraw",
+                Value::Null,
+                false,
+            );
         });
     });
     group(ui, "Tools", |ui| {

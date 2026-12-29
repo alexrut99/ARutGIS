@@ -12576,6 +12576,8 @@ mod record_tests {
             "layout.frameZoom",
             "report.update",
             "share.replaceWebLayer",
+            // The map's section drawing, whichever layer is active.
+            "section.redraw",
             // The layer selection, as layer.paste's destination: the Layers pane's menus name the
             // layers they paste on.
             "layer.pasteSymbology",

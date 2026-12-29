@@ -575,6 +575,7 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Bore Lines | `boreLines` | Analysis › Groundwater |
 | Geologic Section | `geologicSection` | Analysis › Groundwater |
 | Section Drawing | `sectionDrawing` | Analysis › Groundwater |
+| Log Curves | `logCurves` | Analysis › Groundwater |
 | Groundwater Flow | `groundwaterFlow` | Analysis › Groundwater |
 | Kernel Density | `kernelDensity` | Analysis › Density |
 
@@ -3301,7 +3302,7 @@ A Shaded Relief layer can draw the same texture as one more light, with no raste
 
 ## Groundwater
 
-Four tools (ARutGIS) make a picture of the ground under a set of wells from their borehole logs,
+Five tools (ARutGIS) make a picture of the ground under a set of wells from their borehole logs,
 and of the water's way through it. They read a point layer of wells and a table of logs with a row
 for each interval: the well's ID, the depths it lies between (metres below the wellhead) and its
 unit, a rock, a soil or an aquifer.
@@ -3352,6 +3353,22 @@ labels by `LABEL`). The dashes and queries follow the FGDC standard for
 [geologic map symbols](https://ngmdb.usgs.gov/fgdc_gds/geolsymstd.php) (FGDC-STD-013-2006, section 4).
 Set the units' outline width to 0, so that their own solid edges don't show under the dashes.
 
+**Correcting a section by hand.** Section Drawing puts `handles` points (3, at most 21) on each line
+between two wells, the same ones for the units above and below it. On the drawing's map, turn on
+**Shared Vertices** and **Edit Vertices** (Edit › Features), click a unit and drag a point: the units
+on both sides move together. (The lines, wells, grid and curves over the units aren't selectable, so
+that a click lands on a unit.) **Redraw Section** (`section.redraw`) then redraws the solid, dashed and
+queried lines, and makes the corrected section's panels, `<drawing>_3D`, on the map the section came
+from, to add to a 3D Scene; from then on both follow each point dragged. The section Geologic Section
+made is left as it was. Redraw Section also says when a line was moved at a well, away from where the
+log has it, and when units overlap.
+
+**Log Curves** (`logCurves`) draws a geophysical log's curve, such as gamma ray (`GR`) or resistivity,
+beside each well of the drawing, by depth and with its scale over it, to check the units' tops and
+bases against. Run it once for each side of the wells to compare two curves; `log` gives a logarithmic
+scale. The logs are a table with a row for each depth. A
+[LAS well log](data-formats.md#well-logs) added with Add Data is one, for one well.
+
 **Groundwater Flow** (`groundwaterFlow`) draws arrows down the slope of a raster of water levels
 (heights above sea level, as Ordinary Kriging makes from water levels in wells), with the hydraulic
 gradient in `GRADIENT` and the way it runs in `AZIMUTH`. With a hydraulic `conductivity` in metres a
@@ -3364,6 +3381,7 @@ recharge, pumping or time.
 {"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"UNIT","line":"Section line","distance":1000,"output":"Section"}}
 {"tool":"geologicSection","params":{"wells":"wells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"logs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"LITHOLOGY","logs_group":"AQUIFER","line":"Section line","distance":1000,"output":"Rock section"}}
 {"tool":"sectionDrawing","params":{"input":"Section"}}
+{"tool":"logCurves","params":{"input":"Section_Drawing_Wells","logs":"BK-03","logs_id":"WELL","logs_depth":"DEPTH_M","curve":"GR"}}
 {"tool":"groundwaterFlow","params":{"input":"Water level","conductivity":20,"porosity":0.2}}
 ```
 

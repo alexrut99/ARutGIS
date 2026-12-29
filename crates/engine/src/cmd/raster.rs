@@ -2707,6 +2707,12 @@ pub(crate) fn add_named_bytes_read(
         Some(DownloadRead::Gpkg(read)) => return super::layer::add_gpkg_bytes_read(s, p, &name, bytes, *read, zoom),
         _ => {}
     }
+    // A well log, whose extension is a point cloud's (`.las`).
+    if rustgis_data::lidar::is_lidar_name(&name) && rustgis_data::welllog::looks_like_well_log(&bytes) {
+        let stem = Path::new(&name).file_stem().and_then(|n| n.to_str()).unwrap_or("log");
+        let read = rustgis_data::welllog::read_bytes(&bytes, stem).map_err(|e| e.with_context(&name))?;
+        return super::layer::add_read(s, p, read, zoom);
+    }
     if rustgis_data::source::is_source_name(&name) {
         return super::layer::add_source(s, p, super::layer::Origin::Bytes(&name, bytes), zoom);
     }
