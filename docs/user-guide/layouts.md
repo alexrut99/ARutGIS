@@ -965,6 +965,31 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
     half the labels' size is left out: a larger patch (`"patchWidth"`, `"patchHeight"`) makes room for it. So is that
     of a line or point row, which has no box to write it in, and that of sizes drawn one inside another. What is left out is
     said when the legend is drawn.
+  - **Patches** (`"patches"`, or the colour button beside a class in the Layers section): a patch
+    of the legend's own for a layer or a class, drawn in place of its symbol's colours while the map
+    keeps the symbol, a white outline on white paper say:
+    `layout.update {"element": 3, "patches": {"Study area": {"fill": "#8C8C8C", "outline": "#FFFFFF", "width": 2}}}`
+    gives the layer's row a grey box with a white outline. A patch takes `"fill"` (an area's or a
+    point's), `"outline"` (a line's colour, an area's or a point's outline), `"width"` (of the line
+    or outline, 0 to 20 points) and, for a line or polygon layer, `"shape"`: `"box"` or `"line"`
+    draws the row as a polygon's patch or a line's zigzag (a line drawn as a box is clear inside
+    unless given a fill). Each key left out keeps the symbol's, and a point marker keeps its shape
+    and size.
+    A patched row is drawn plain: the layer's stacked strokes and fills, with their dashes and
+    hatches, aren't drawn in it. In a block of nested sizes a patched marker takes the patch too,
+    and one whose patch gives a width gets no edge in the legend's ink. `{"<layer>": {…}}` gives one patch to all of a layer's rows, and
+    `{"<layer>": {"<class label>": {…}}}` one to a class, named as in `"classLabels"`. A layer's
+    patch replaces what it had, a class's that class's; a class's patch on a layer of one patch
+    keeps the layer patch's keys it doesn't give (rather than the symbol's) and gives that patch to
+    its other classes, each its own from then on. A layer's or class's `null`
+    or `{}` gives back its symbol (as does a layer's object of only `null`s for the patch's keys:
+    a class labelled `fill`, `outline`, `width` or `shape` is given its patch as an object), and
+    `{}` every layer's. A layer or class it can't find is refused, and so is a
+    shape for a point layer or a patch for a web layer, whose legend is its service's picture. In the
+    Format pane, the colour button sets the fill (a line's colour) of a class, or of a layer drawn
+    in one symbol, one undo step a press; **Reset** beside it gives back the symbol. The patches
+    follow a renamed layer as `"hiddenClasses"` does, and a project or layout file with them lists
+    them in its `requires`.
   - **Column breaks** (`"columnBreaks"`): a legend shares its rows out among its columns by
     itself, unless it is told which layers start one:
     `layout.update {"element": 3, "columnBreaks": ["Rivers", "Roads"]}` draws what is listed before
@@ -1754,6 +1779,12 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   ARutGIS 0.7.0 or later opens in 0.7.0 or later: an older version says to update rather than
   read the layout without what it doesn't know (a dashed outline, a legend's own labels).
   Layout files from older versions, and RustGIS's, open as before.
+  Projects and layout files from RustGIS 0.13 open too when their elements are turned, their legend,
+  scale bar or north arrow has type of its own, their legend's patches have a size or shape, or
+  their grid has a halo or labels outside: these become ARutGIS's own settings, and a notice says
+  how many elements were converted, and how many may look slightly different
+  ([`approximated.rustgis-layout`](loss-codes.md#approximated.rustgis-layout)). RustGIS may not open
+  the project once ARutGIS has saved it, so keep a copy if you still need it there.
 - **Print** (the desktop app) sends the layout to one of the computer's printers. Its dialog lists
   the printers, with the one last printed to (else the system's default) chosen, and takes the
   number of copies and the size:

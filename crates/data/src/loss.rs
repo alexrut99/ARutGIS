@@ -911,6 +911,12 @@ loss_codes! {
         "A map or feature service layer's own symbology was drawn otherwise than the service draws it, or left out in part or in whole, such as a symbol size or line width past RustGIS's largest drawn at it, hatched fills or dashed outlines drawn solid, a marker's angle or offset left out, a picture marker drawn as a circle, or a description that couldn't be read, so the layer has RustGIS's single symbol.",
         "Check the layer against the service's own map, and set its symbology by hand (Symbology pane) where it matters; the notice lists what was drawn otherwise."
     ),
+    ApproximatedRustgisLayout => (
+        "approximated.rustgis-layout",
+        Approximated,
+        "A layout saved by RustGIS has a legend, scale bar or other element that ARutGIS draws in its own way, so it may look slightly different, or a saved step changes one and was kept as RustGIS wrote it.",
+        "Compare the layout with the original and adjust the elements the notice counts; check saved steps before running them.",
+    ),
     AssumedNullMarker => (
         "assumed.null-marker",
         Assumed,

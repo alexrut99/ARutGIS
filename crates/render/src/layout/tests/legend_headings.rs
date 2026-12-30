@@ -311,6 +311,7 @@ fn a_block_split_in_the_room_is_measured_as_drawn() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &rustgis_map::layout::LegendPatches::NONE,
         headings: &headings,
         patches: &NO_PATCHES,
         show_counts: false,

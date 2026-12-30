@@ -3,7 +3,7 @@
 use super::*;
 use details::Own;
 use rustgis_map::effects::{HeatMap, heat_colour};
-use rustgis_map::layout::{ClassDetails, ClassLabels, HiddenClasses, LegendHeading, LegendSizes};
+use rustgis_map::layout::{ClassDetails, ClassLabels, HiddenClasses, LayerPatches, LegendHeading, LegendPatch, LegendPatches, LegendSizes};
 
 /// Each visible layer's legend for what it draws at a scale denominator (#207), by layer id; a
 /// layer that draws nothing there isn't listed. The scale is the one the renderer draws the frame
@@ -247,6 +247,8 @@ pub(super) struct LegendOptions<'a> {
     pub(super) class_labels: &'a ClassLabels,
     /// The classes it leaves out, by the label their layer gives them (#3735).
     pub(super) hidden_classes: &'a HiddenClasses,
+    /// Its own patches for layers and classes (#3735).
+    pub(super) patches: &'a LegendPatches,
     /// Its features' numbers (#3237); none, no numbers.
     pub(super) counts: Option<Counts<'a>>,
     pub(super) scale: f64,
@@ -305,7 +307,8 @@ impl<'a> LegendOptions<'a> {
 /// classes, or one of them, or a WMS or WMTS layer's legend picture (under its name). The name is
 /// the one the legend shows: the layer's label, if the legend gives it one.
 pub(super) enum LegendRow<'a> {
-    Plain(&'a rustgis_map::Layer, std::borrow::Cow<'a, str>),
+    /// A layer drawn in one symbol, what the legend shows for its name, and the patch it gives it.
+    Plain(&'a rustgis_map::Layer, std::borrow::Cow<'a, str>, Option<LegendPatch>),
     /// A layer's name over its classes or picture: the layer's own, and what the legend shows.
     Head(&'a str, std::borrow::Cow<'a, str>),
     /// One of a layer's classes, and what the legend gives it of its own.
@@ -341,7 +344,11 @@ impl LegendRow<'_> {
         if let LegendRow::Sizes(_, block) = self {
             return block.iter().map(|(_, ink)| ink.side).fold(0.0, f32::max);
         }
-        let (LegendRow::Plain(l, _) | LegendRow::Class(l, ..)) = self else { return 0.0 };
+        let (l, patch) = match self {
+            LegendRow::Plain(l, _, patch) => (l, *patch),
+            LegendRow::Class(l, _, own) => (l, own.patch),
+            _ => return 0.0,
+        };
         if l.geometry_type() != GeometryType::Point {
             return 0.0;
         }
@@ -349,6 +356,8 @@ impl LegendRow<'_> {
             LegendRow::Class(_, en, _) => (en.symbol, row_strokes(l, en)),
             _ => (l.renderer.symbol_for(&l.dataset, 0), l.line_strokes.as_slice()),
         };
+        // A patch draws the point plain, in its colours and width (#3735).
+        let ((s, strokes, _), _) = patched((s, strokes, &[]), patch, GeometryType::Point);
         point_side(l, &s, strokes, scale)
     }
 
@@ -386,7 +395,7 @@ impl LegendRow<'_> {
     /// none. `None` for a row with no text of its own.
     pub(super) fn typ<'b>(&'b self, look: &'b LegendLook, size: f32) -> Option<(&'b LabelText, f32)> {
         let (t, default) = match self {
-            LegendRow::Plain(l, _) => (look.name_type(&l.name).unwrap_or(&look.label), LEGEND_NAME_PT),
+            LegendRow::Plain(l, ..) => (look.name_type(&l.name).unwrap_or(&look.label), LEGEND_NAME_PT),
             LegendRow::Head(name, _) => (look.name_type(name).unwrap_or(&look.layer), LEGEND_NAME_PT),
             LegendRow::Class(_, _, t) => (t.typ.as_deref().unwrap_or(&look.label), LEGEND_LABEL_PT),
             // As much larger than a layer's name whatever size that is set to.
@@ -405,7 +414,7 @@ impl LegendRow<'_> {
     pub(super) fn text_width(&self, size: f32, look: &LegendLook) -> f32 {
         let Some((t, pt)) = self.typ(look, size) else { return 0.0 };
         let shown = match self {
-            LegendRow::Plain(_, name) | LegendRow::Head(_, name) | LegendRow::Heading(name) => name.as_ref(),
+            LegendRow::Plain(_, name, _) | LegendRow::Head(_, name) | LegendRow::Heading(name) => name.as_ref(),
             LegendRow::Class(_, en, _) => en.label.as_str(),
             LegendRow::Sizes(_, block) => {
                 #[cfg(test)]
@@ -429,7 +438,7 @@ impl LegendRow<'_> {
     /// place theirs by their marks.
     fn label(&self) -> Option<&str> {
         match self {
-            LegendRow::Plain(_, name) | LegendRow::Head(_, name) | LegendRow::Heading(name) => Some(name.as_ref()),
+            LegendRow::Plain(_, name, _) | LegendRow::Head(_, name) | LegendRow::Heading(name) => Some(name.as_ref()),
             LegendRow::Class(_, en, _) => Some(en.label.as_str()),
             _ => None,
         }
@@ -1446,6 +1455,21 @@ pub fn class_row_labels(l: &rustgis_map::Layer) -> Vec<String> {
     entries.into_iter().map(|e| e.label).collect()
 }
 
+/// The symbols of a layer's class rows (its classes, size-by rows, classified raster classes and
+/// diagram categories, without its missing-value row), in the same order as [`class_row_labels`],
+/// for the Format pane's patch colour buttons (#3735).
+pub fn class_row_symbols(l: &rustgis_map::Layer) -> Vec<(String, rustgis_map::Symbol)> {
+    // A heat map is listed by its colour bar, which has no classes.
+    if !legend_lists(l) || l.heat_map().is_some() {
+        return Vec::new();
+    }
+    let mut entries = every_class(l);
+    if let Some(d) = &l.diagram {
+        entries.extend(d.legend(l.geometry_type()));
+    }
+    entries.into_iter().map(|e| (e.label, e.symbol)).collect()
+}
+
 /// [`legend_rows_headed`] under no headings, its rows alone.
 #[cfg(test)]
 pub(super) fn legend_rows<'a>(map: &'a Map, drawn: Option<&[(u32, Vec<LegendEntry>)]>, opts: &LegendOptions<'a>) -> Vec<LegendRow<'a>> {
@@ -1582,7 +1606,11 @@ pub(super) fn legend_rows_headed<'a>(
             // A Unique Values layer that lists nothing draws nothing visible (#207); a raster has
             // no symbol of its own to show.
             if !l.is_raster() && !matches!(l.renderer, rustgis_map::Renderer::Unique { .. }) {
-                rows.push(LegendRow::Plain(l, counted_name(opts.shown(&l.name), total)));
+                let patch = opts.patches.of(&l.name).and_then(|p| match p {
+                    LayerPatches::Layer(patch) => Some(*patch),
+                    LayerPatches::Classes(_) => None,
+                });
+                rows.push(LegendRow::Plain(l, counted_name(opts.shown(&l.name), total), patch));
             }
             continue;
         }
@@ -1604,8 +1632,10 @@ pub(super) fn legend_rows_headed<'a>(
         let own = opts.class_labels.of(&l.name);
         let look = opts.look;
         let details = opts.details.and_then(|d| d.of(&l.name));
+        let patches = opts.patches.of(&l.name);
         let entries = entries.into_iter().map(|mut en| {
             let typ = look.label_type(&l.name, &en.label);
+            let patch = patches.and_then(|p| p.for_row(&en.label)).copied();
             // Its title comes before every other text (#5196); nested sizes keep their labels, which
             // is said.
             let detail = details.and_then(|d| d.get(&en.label));
@@ -1625,7 +1655,7 @@ pub(super) fn legend_rows_headed<'a>(
             if let Some(n) = en.count {
                 en.label = format!("{} ({n})", en.label);
             }
-            (en, Own { typ, detail, eclipsed })
+            (en, Own { typ, patch, detail, eclipsed })
         });
         if nested {
             // Its sizes make one block, where the first of them would be listed.
@@ -1861,6 +1891,8 @@ pub(super) enum Piece<'a> {
         w: f32,
         h: f32,
         layer: &'a rustgis_map::Layer,
+        /// What it is drawn as: its layer's geometry, or the form its own patch gives it.
+        gt: GeometryType,
         symbol: rustgis_map::Symbol,
         strokes: Vec<rustgis_map::LineStroke>,
         fills: Vec<rustgis_map::fills::FillLayer>,
@@ -2053,9 +2085,9 @@ pub(super) fn legend_headed(
     for piece in pieces {
         match piece {
             Piece::Text { s, x, cy, pt, t } => legend_text(pm, &s, x, cy, pt, &t, ink, ppp),
-            Piece::Swatch { x, y, w, h, layer, symbol, strokes, fills, patch, room, own } => {
+            Piece::Swatch { x, y, w, h, layer, gt, symbol, strokes, fills, patch, room, own } => {
                 let opacity = map.layer_opacity(layer);
-                let p = Patch { w: patch.0, h: patch.1, set: look.patch_height > 0.0, look };
+                let p = Patch { gt, w: patch.0, h: patch.1, set: look.patch_height > 0.0, look };
                 swatch(pm, (x, y, w, h), layer, (&symbol, &strokes, &fills), (opacity, scale), &p, (ppp, p.w, room));
                 let k = layer.size_factor(scale);
                 if let Some((code, t)) = &own.code {
@@ -2219,13 +2251,15 @@ fn column_pieces<'a>(
             }
         };
         match (row, typ) {
-            (LegendRow::Plain(l, name), Some((t, pt))) => {
+            (LegendRow::Plain(l, name, own_patch), Some((t, pt))) => {
                 let symbol = l.renderer.symbol_for(&l.dataset, 0);
-                let (strokes, fills) = (l.line_strokes.clone(), l.fill_layers.clone());
+                let ((symbol, strokes, fills), gt) =
+                    patched((symbol, l.line_strokes.as_slice(), l.fill_layers.as_slice()), *own_patch, l.geometry_type());
+                let (strokes, fills) = (strokes.to_vec(), fills.to_vec());
                 // Its room: left of the column, and the gap before its name.
                 let room = (lead, LEGEND_INDENT * size * ppp);
                 let given = details::Given::default();
-                out.push(Piece::Swatch { x: r.x(), y: top, w: sw, h: own, layer: l, symbol, strokes, fills, patch, room, own: given });
+                out.push(Piece::Swatch { x: r.x(), y: top, w: sw, h: own, layer: l, gt, symbol, strokes, fills, patch, room, own: given });
                 write(out, name, r.x() + sw + LEGEND_INDENT * size * ppp, pt, t);
             }
             (LegendRow::Head(_, name) | LegendRow::Heading(name), Some((t, pt))) => {
@@ -2234,12 +2268,14 @@ fn column_pieces<'a>(
                 }
             }
             (LegendRow::Class(l, en, has), Some((t, pt))) => {
-                let (strokes, fills) = (row_strokes(l, en).to_vec(), row_fills(l, en).to_vec());
+                let ((symbol, strokes, fills), gt) =
+                    patched((en.symbol, row_strokes(l, en), row_fills(l, en)), has.patch, l.geometry_type());
+                let (strokes, fills) = (strokes.to_vec(), fills.to_vec());
                 // Its room: its indent and what lies left of the column, and the gap before its label.
                 let room = (lead + LEGEND_INDENT * size * ppp, (LEGEND_LABEL_INDENT - LEGEND_INDENT) * size * ppp);
-                let (x, symbol) = (r.x() + LEGEND_INDENT * size * ppp, en.symbol);
+                let x = r.x() + LEGEND_INDENT * size * ppp;
                 let given = has.given(&look.label, type_size(&look.label, LEGEND_LABEL_PT, size));
-                out.push(Piece::Swatch { x, y: top, w: sw, h: own, layer: l, symbol, strokes, fills, patch, room, own: given });
+                out.push(Piece::Swatch { x, y: top, w: sw, h: own, layer: l, gt, symbol, strokes, fills, patch, room, own: given });
                 write(out, &en.label, r.x() + sw + LEGEND_LABEL_INDENT * size * ppp, pt, t);
             }
             (LegendRow::Sizes(l, block), _) => out.push(Piece::Sizes {
@@ -2373,7 +2409,7 @@ pub fn legend_sizes_in_columns_mm<const N: usize>(
     // Measured with no class labels: publication's legends have none, and the public sizers that
     // come here (`legend_sizes_mm`, `legend_sizes_with_no_data_mm`) take none. A saved legend is
     // measured through `LegendAsked`, which carries its own.
-    let (class_labels, hidden_classes) = (&ClassLabels::NONE, &HiddenClasses::NONE);
+    let (class_labels, hidden_classes, patches) = (&ClassLabels::NONE, &HiddenClasses::NONE, &LegendPatches::NONE);
     let asked = LegendAsked {
         all_classes,
         hide_other,
@@ -2387,6 +2423,7 @@ pub fn legend_sizes_in_columns_mm<const N: usize>(
         labels,
         class_labels,
         hidden_classes,
+        patches,
         headings: &[],
         show_counts: false,
         sizes: Default::default(),
@@ -2415,6 +2452,8 @@ pub struct LegendAsked<'a> {
     pub class_labels: &'a ClassLabels,
     /// The classes it leaves out (#3735).
     pub hidden_classes: &'a HiddenClasses,
+    /// Its own patches (#3735).
+    pub patches: &'a LegendPatches,
     /// Its headings over blocks of its rows (#5196).
     pub headings: &'a [LegendHeading],
     pub show_counts: bool,
@@ -2461,6 +2500,7 @@ fn asked_rows<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOn
         labels,
         class_labels,
         hidden_classes,
+        patches,
         headings,
         show_counts,
         sizes,
@@ -2485,6 +2525,7 @@ fn asked_rows<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOn
         labels,
         class_labels,
         hidden_classes,
+        patches,
         counts,
         scale,
         size,
@@ -2735,6 +2776,7 @@ pub fn legend_pieces_mm(
         labels: asked.labels,
         class_labels: asked.class_labels,
         hidden_classes: asked.hidden_classes,
+        patches: asked.patches,
         counts: None,
         scale,
         size: legend_size(asked.text_size),
@@ -2761,9 +2803,9 @@ pub fn legend_pieces_mm(
             Piece::Swatch { x, y, w, h, layer, symbol, .. } if layer.geometry_type() == GeometryType::Point => {
                 out.push(LegendPiece::Patch { x: mm(x), y: mm(y), w: mm(w), h: mm(h), geometry: GeometryType::Point, symbol });
             }
-            Piece::Swatch { x, y, w, h, layer, symbol, fills, patch: (pw, ph), own, .. } => {
+            Piece::Swatch { x, y, w, h, layer, gt, symbol, fills, patch: (pw, ph), own, .. } => {
                 let code = own.code.as_ref().and_then(|(code, t)| {
-                    let p = Patch { w: pw, h: ph, set, look };
+                    let p = Patch { gt, w: pw, h: ph, set, look };
                     let (k, paper) = (layer.size_factor(scale), Rgba::new(255, 255, 255, 255));
                     let ((x, cy), px) = details::code_in(code, t, (layer, &symbol), (x, y, w, h), &p, (1.0, k)).ok()?;
                     let under = details::under_code(layer, (&symbol, &fills), (w, h), &p, (1.0, k), (map.layer_opacity(layer), paper));
@@ -2772,7 +2814,6 @@ pub fn legend_pieces_mm(
                 });
                 // The box `swatch` fills in the row, in the middle of the column: the patch's height
                 // set by hand, else the share of the row each kind of patch takes.
-                let gt = layer.geometry_type();
                 let bh = match gt {
                     _ if set => ph,
                     GeometryType::Polyline => h * 0.4,
@@ -2832,7 +2873,7 @@ pub(super) fn lone_swatch(
         return;
     }
     let look = LegendLook { line_patch: shapes.0, area_patch: shapes.1, ..LegendLook::default() };
-    let patch = Patch { w: r.width(), h: r.height(), set: true, look: &look };
+    let patch = Patch { gt, w: r.width(), h: r.height(), set: true, look: &look };
     flat_swatch(pm, (r.x(), r.y(), r.width(), r.height()), gt, symbol, (r.width(), ppp), &patch);
 }
 

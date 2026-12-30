@@ -18,6 +18,10 @@ pub(in crate::layout) struct Ink {
     up: f32,
     down: f32,
     pub(super) side: f32,
+    /// Drawn in a patch of the legend's own (#3735): without stacked strokes.
+    plain: bool,
+    /// Its patch gives the outline's width, which is final: no edge is added to it.
+    no_edge: bool,
     /// Whether its class has details (#5196), which nested sizes don't show.
     pub(super) detailed: bool,
 }
@@ -62,24 +66,24 @@ fn edged<'a>(
 
 /// The [`Ink`] of the layer `l`'s marker `s` with its stacked `strokes` at 1:`scale`, as a block
 /// draws it ([`edged`]); one with no ink takes nothing.
-fn ink_of(l: &rustgis_map::Layer, s: &rustgis_map::Symbol, strokes: &[rustgis_map::LineStroke], scale: f64) -> Ink {
+fn ink_of(l: &rustgis_map::Layer, s: &rustgis_map::Symbol, strokes: &[rustgis_map::LineStroke], scale: f64, no_edge: bool) -> Ink {
     let side = point_side(l, s, strokes, scale);
     // One its row would give no room is not drawn.
     if side <= 0.0 {
-        return Ink { up: 0.0, down: 0.0, side: 0.0, detailed: false };
+        return Ink { up: 0.0, down: 0.0, side: 0.0, plain: false, no_edge, detailed: false };
     }
     let k = l.size_factor(scale);
     // Its colour changes nothing here.
-    let (symbol, stack) = edged(s, strokes, k, INK);
+    let (symbol, stack) = if no_edge { (*s, Cow::Borrowed(strokes)) } else { edged(s, strokes, k, INK) };
     let Some((up, down)) = point_marks::ink_reach(&symbol, &stack) else {
-        return Ink { up: 0.0, down: 0.0, side: 0.0, detailed: false };
+        return Ink { up: 0.0, down: 0.0, side: 0.0, plain: false, no_edge, detailed: false };
     };
     let (up, down) = (up * k, down * k);
     // One past the largest a legend draws is cut to its square.
     if up + down > MAX_LEGEND_SIDE as f32 {
-        Ink { up: side / 2.0, down: side / 2.0, side, detailed: false }
+        Ink { up: side / 2.0, down: side / 2.0, side, plain: false, no_edge, detailed: false }
     } else {
-        Ink { up, down, side, detailed: false }
+        Ink { up, down, side, plain: false, no_edge, detailed: false }
     }
 }
 
@@ -87,8 +91,16 @@ fn ink_of(l: &rustgis_map::Layer, s: &rustgis_map::Symbol, strokes: &[rustgis_ma
 pub(super) fn block<'a>(l: &'a rustgis_map::Layer, entries: Vec<(LegendEntry, super::details::Own)>, scale: f64) -> LegendRow<'a> {
     let mut block: Vec<(LegendEntry, Ink)> = entries
         .into_iter()
-        .map(|(en, own)| {
-            let mut ink = ink_of(l, &en.symbol, row_strokes(l, &en), scale);
+        .map(|(mut en, own)| {
+            // One with a patch of the legend's own (#3735) takes its colours and draws no stacked
+            // strokes, as its row would.
+            if let Some(patch) = own.patch {
+                en.symbol = patch.apply(&en.symbol);
+            }
+            let plain = own.patch.is_some();
+            let no_edge = own.patch.is_some_and(|p| p.width.is_some());
+            let mut ink = ink_of(l, &en.symbol, if plain { &[] } else { row_strokes(l, &en) }, scale, no_edge);
+            ink.plain = plain;
             ink.detailed = own.detail.is_some_and(|d| !d.is_blank());
             (en, ink)
         })
@@ -149,7 +161,8 @@ pub(super) fn draw(
             if ink_box.side <= 0.0 {
                 continue;
             }
-            let (symbol, strokes) = edged(&en.symbol, row_strokes(l, en), k, ink);
+            let strokes = if ink_box.plain { &[] } else { row_strokes(l, en) };
+            let (symbol, strokes) = if ink_box.no_edge { (en.symbol, Cow::Borrowed(strokes)) } else { edged(&en.symbol, strokes, k, ink) };
             let across = ink_box.side * ppp + 2.0 * room;
             // Its point as far above the base as its ink reaches below it.
             let cy = base - ink_box.down * ppp;

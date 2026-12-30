@@ -171,6 +171,7 @@ pub(crate) fn thai_standard(s: &mut Session, p: &Value, l: &mut Layout) -> Resul
                 show_layer_names: LayerNames::Shown,
                 class_labels: Default::default(),
                 hidden_classes: Default::default(),
+                patches: Default::default(),
                 headings: Default::default(),
                 class_details: Default::default(),
                 one_row: false,

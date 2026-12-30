@@ -56,6 +56,7 @@ fn a_hidden_class_is_not_measured() {
     let map = rows_map(5);
     let height = |hidden: &HiddenClasses| {
         let asked = LegendAsked {
+            patches: &rustgis_map::layout::LegendPatches::NONE,
             all_classes: false,
             hide_other: false,
             show_no_data: false,

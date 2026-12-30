@@ -5647,6 +5647,7 @@ dependencies = [
  "rustgis-data",
  "rustgis-geom",
  "serde",
+ "serde_ignored",
  "serde_json",
  "terrio-crs",
  "web-time",

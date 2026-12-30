@@ -13885,6 +13885,7 @@ pub(crate) fn legends_follow_layer(s: &mut Session, old: &str, new: Option<&str>
     };
     let (mut unlabelled, mut unclassed, mut unhidden) = (0usize, 0usize, 0usize);
     let (mut undetailed, mut details_capped) = (0usize, 0usize);
+    let (mut unpatched, mut patches_capped) = (0usize, 0usize);
     let (mut labels_capped, mut listed_capped, mut class_labels_capped, mut hidden_classes_capped) = (0usize, 0usize, 0usize, 0usize);
     // Map frames whose choice of its labels it lost the same way.
     let mut unchosen = 0usize;
@@ -13906,6 +13907,7 @@ pub(crate) fn legends_follow_layer(s: &mut Session, old: &str, new: Option<&str>
                 labels,
                 class_labels,
                 hidden_classes,
+                patches,
                 headings,
                 class_details,
                 ..
@@ -13975,6 +13977,20 @@ pub(crate) fn legends_follow_layer(s: &mut Session, old: &str, new: Option<&str>
                     Some(n) if !shared && !copy => look.rename(old, n),
                     Some(_) => {}
                     None => look.forget(old),
+                }
+                // Its own patches (#3735), the same way.
+                match follow_name(
+                    &mut patches.by_layer,
+                    old,
+                    new,
+                    shared,
+                    copy,
+                    rustgis_map::layout::LayerPatches::count,
+                    rustgis_map::layout::MAX_LEGEND_LABELS,
+                ) {
+                    FollowClass::Kept => {}
+                    FollowClass::Shared => unpatched += 1,
+                    FollowClass::AtLimit => patches_capped += 1,
                 }
                 // Its classes' details (#5196), the same way.
                 match follow_name(
@@ -14083,6 +14099,29 @@ pub(crate) fn legends_follow_layer(s: &mut Session, old: &str, new: Option<&str>
             crate::notice_text::NoticeText::format(
                 "'{old}', renamed '{new}', lost its hidden classes in {count} legend(s): another layer is called '{new}', and a legend leaves classes out by layer name",
                 [("old", old.to_string().into()), ("new", n.to_string().into()), ("count", unhidden.to_string().into())],
+            ),
+        );
+    }
+    if let Some(n) = new.filter(|_| unpatched > 0) {
+        s.notify_loss(
+            rustgis_data::loss::LossCode::DroppedLegendSetting,
+            crate::notice_text::NoticeText::format(
+                "'{old}', renamed '{new}', lost its patches in {count} legend(s): another layer is called '{new}', and a legend gives patches by layer name",
+                [("old", old.to_string().into()), ("new", n.to_string().into()), ("count", unpatched.to_string().into())],
+            ),
+        );
+    }
+    if let Some(n) = new.filter(|_| patches_capped > 0) {
+        s.notify_loss(
+            rustgis_data::loss::LossCode::DroppedLegendSetting,
+            crate::notice_text::NoticeText::format(
+                "'{old}', renamed '{new}', did not get its patches in {count} legend(s): the legend would pass its limit of {limit} patches",
+                [
+                    ("old", old.to_string().into()),
+                    ("new", n.to_string().into()),
+                    ("count", patches_capped.to_string().into()),
+                    ("limit", rustgis_map::layout::MAX_LEGEND_LABELS.to_string().into()),
+                ],
             ),
         );
     }

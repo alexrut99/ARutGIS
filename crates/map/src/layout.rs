@@ -28,6 +28,7 @@ mod markup;
 mod north;
 mod picture;
 mod profile;
+mod rustgis;
 mod scale_bar;
 mod section;
 mod stats;
@@ -45,6 +46,7 @@ pub use markup::*;
 pub use north::*;
 pub use picture::*;
 pub use profile::*;
+pub use rustgis::{Converted, RUSTGIS_LAYOUT_CAPABILITIES, reading as reading_rustgis_layouts};
 pub use scale_bar::*;
 pub use section::*;
 pub use stats::*;
@@ -232,7 +234,13 @@ impl<'de> Deserialize<'de> for Element {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // Cleared first: a read that failed may have left it set.
         FONT_UNREAD.set(false);
-        let mut element = Element::deserialize(deserializer)?;
+        let mut element = if rustgis::active() {
+            let own = rustgis::element(serde_json::Value::deserialize(deserializer)?);
+            let mut unread = |path: serde_ignored::Path| rustgis::unread(&path.to_string());
+            Element::deserialize(serde_ignored::Deserializer::new(own, &mut unread)).map_err(<D::Error as serde::de::Error>::custom)?
+        } else {
+            Element::deserialize(deserializer)?
+        };
         element.font_unread = FontUnread(FONT_UNREAD.take());
         Ok(element)
     }
@@ -1606,6 +1614,7 @@ impl Layout {
                     show_layer_names,
                     class_labels,
                     hidden_classes,
+                    patches,
                     headings,
                     class_details,
                     one_row,
@@ -1624,6 +1633,7 @@ impl Layout {
                     *sizes = sizes.kept();
                     cut |= class_labels.clamp();
                     cut |= hidden_classes.clamp();
+                    cut |= patches.clamp();
                     cut |= headings.clamp();
                     cut |= class_details.clamp();
                     *wrap_width = wrap_width

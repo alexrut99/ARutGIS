@@ -1225,6 +1225,14 @@ A map or feature service layer's own symbology was drawn otherwise than the serv
 
 **What to do:** Check the layer against the service's own map, and set its symbology by hand (Symbology pane) where it matters; the notice lists what was drawn otherwise.
 
+### `approximated.rustgis-layout` { #approximated.rustgis-layout }
+
+A layout saved by RustGIS has a legend, scale bar or other element that ARutGIS draws in its own way, so it may look slightly different, or a saved step changes one and was kept as RustGIS wrote it.
+
+**Where you see it:** opening a RustGIS project (`project.open`) or importing its layout file (`layout.import`) with a scale bar that fits by changing its divisions or width, a legend whose levels have a size or style of their own, or saved steps that add or change layout elements.
+
+**What to do:** Compare the layout with the original and adjust the elements the notice counts; check saved steps before running them.
+
 ### `approximated.pdf-font` { #approximated.pdf-font }
 
 PDF text may be drawn with a substitute font, or not drawn, because a font the page chooses can't be read or isn't in the file.

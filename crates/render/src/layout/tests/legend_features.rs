@@ -2,7 +2,7 @@
 //! the pieces it is drawn and converted to graphics from.
 
 use super::*;
-use rustgis_map::layout::{ClassDetail, ClassDetails, LegendHeading, LegendSizes};
+use rustgis_map::layout::{ClassDetail, ClassDetails, LayerPatches, LegendHeading, LegendPatch, LegendPatches, LegendSizes, PatchForm};
 
 const LONG: &str = "Protected areas for sustainable use and conservation";
 
@@ -48,11 +48,24 @@ struct Ask {
     details: ClassDetails,
     headings: Vec<LegendHeading>,
     look: LegendLook,
+    patches: LegendPatches,
 }
 
 /// The pieces of `map`'s legend in a box `w` by 200 mm: its texts and its patches as (x, y, width).
 type Texts = Vec<(String, f64, f64, f64, bool)>;
 fn pieces(map: &mut Map, w: f64, ask: &Ask) -> (Texts, Vec<(f64, f64, f64)>) {
+    let (mut texts, mut patches) = (Vec::new(), Vec::new());
+    for piece in all_pieces(map, w, ask) {
+        match piece {
+            LegendPiece::Text { text, x, y, w, t, .. } => texts.push((text, x, y, w, t.bold)),
+            LegendPiece::Patch { x, y, w, .. } => patches.push((x, y, w)),
+            LegendPiece::Picture { .. } => {}
+        }
+    }
+    (texts, patches)
+}
+
+fn all_pieces(map: &mut Map, w: f64, ask: &Ask) -> Vec<LegendPiece> {
     let asked = LegendAsked {
         all_classes: true,
         hide_other: true,
@@ -65,6 +78,7 @@ fn pieces(map: &mut Map, w: f64, ask: &Ask) -> (Texts, Vec<(f64, f64, f64)>) {
         labels: &Default::default(),
         class_labels: &Default::default(),
         hidden_classes: &Default::default(),
+        patches: &ask.patches,
         headings: &ask.headings,
         show_counts: false,
         sizes: LegendSizes::Rows,
@@ -73,15 +87,7 @@ fn pieces(map: &mut Map, w: f64, ask: &Ask) -> (Texts, Vec<(f64, f64, f64)>) {
         wrap: ask.wrap,
         details: Some(&ask.details),
     };
-    let (mut texts, mut patches) = (Vec::new(), Vec::new());
-    for piece in legend_pieces_mm(map, 1e6, ("", "", 1), &asked, (w, 200.0), false).unwrap() {
-        match piece {
-            LegendPiece::Text { text, x, y, w, t, .. } => texts.push((text, x, y, w, t.bold)),
-            LegendPiece::Patch { x, y, w, .. } => patches.push((x, y, w)),
-            LegendPiece::Picture { .. } => {}
-        }
-    }
-    (texts, patches)
+    legend_pieces_mm(map, 1e6, ("", "", 1), &asked, (w, 200.0), false).unwrap()
 }
 
 fn words(texts: &Texts) -> Vec<&str> {
@@ -183,4 +189,32 @@ fn the_wrap_room_is_what_a_label_has_in_its_column() {
     let two = legend_wrap_room_mm(80.0, 2, LEGEND_TEXT_PT, &look);
     assert!(two > 20.0 && two < one / 2.0, "{two}");
     assert_eq!(legend_wrap_room_mm(1.0, 0, LEGEND_TEXT_PT, &look), 0.0);
+}
+
+/// A class's own patch is drawn in its colours and form, in the row it had; the class without one
+/// keeps its symbol, and its code is still written.
+#[test]
+fn a_class_draws_its_own_patch() {
+    let mut map = land(&["f", "w"]);
+    let look = LegendLook { patch_width: 28.0, patch_height: 14.0, ..Default::default() };
+    let plain = pieces(&mut map, 100.0, &Ask { look: look.clone(), ..Default::default() });
+    let grey = LegendPatch { fill: Some(Rgba::rgb(140, 140, 140)), outline: Some(Rgba::rgb(0, 0, 255)), width: Some(2.0), shape: None };
+    let ask = |patch: LegendPatch| {
+        let mut patches = LegendPatches::default();
+        patches.by_layer.insert("Land".into(), LayerPatches::Classes([("f".to_string(), patch)].into()));
+        Ask { look: look.clone(), details: details(&[("f", "A1", "")]), patches, ..Default::default() }
+    };
+    let drawn = |map: &mut Map, ask: &Ask| -> Vec<(GeometryType, rustgis_map::Symbol)> {
+        let patch = |p| if let LegendPiece::Patch { geometry, symbol, .. } = p { Some((geometry, symbol)) } else { None };
+        all_pieces(map, 100.0, ask).into_iter().filter_map(patch).collect()
+    };
+    let own = drawn(&mut map, &ask(grey));
+    assert_eq!((own[0].1.fill, own[0].1.stroke, own[0].1.stroke_width), (Rgba::rgb(140, 140, 140), Rgba::rgb(0, 0, 255), 2.0));
+    assert_eq!((own[0].0, own[1].0), (GeometryType::Polygon, GeometryType::Polygon));
+    assert_eq!(own[1].1.fill, Rgba::rgb(200, 0, 0), "the other class keeps its symbol");
+    let (texts, patches) = pieces(&mut map, 100.0, &ask(grey));
+    assert_eq!(patches, plain.1);
+    assert!(words(&texts).contains(&"A1"), "{texts:?}");
+    let line = drawn(&mut map, &ask(LegendPatch { shape: Some(PatchForm::Line), ..grey }));
+    assert_eq!((line[0].0, line[1].0), (GeometryType::Polyline, GeometryType::Polygon));
 }

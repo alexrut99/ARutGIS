@@ -194,6 +194,11 @@ impl Project {
         required
     }
 
+    /// Whether a saved step adds an element to a layout or changes one.
+    pub(super) fn changes_layouts_in_steps(&self) -> bool {
+        self.uses_commands(&|id: &str, _: &Value| matches!(id, "layout.addElement" | "layout.update"))
+    }
+
     /// Apply the same capability predicate to every replayable project container.
     fn uses_commands(&self, uses: &impl Fn(&str, &Value) -> bool) -> bool {
         self.models.iter().any(|m| model_uses(&m.steps, m.graph.as_ref(), uses))
@@ -933,6 +938,7 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layout-legend-fit", command_uses_legend_fit),
     ("layout-legend-class-labels", command_uses_legend_class_labels),
     ("layout-legend-hidden-classes", command_uses_legend_hidden_classes),
+    ("layout-legend-patches", command_uses_legend_patches),
     ("layout-legend-headings", command_uses_legend_headings),
     ("layout-scale-bar-numbers", command_uses_scale_bar_numbers),
     ("layout-north-arrow-halo", command_uses_north_arrow_halo),
@@ -1883,6 +1889,28 @@ fn command_uses_legend_class_labels(id: &str, params: &Value) -> bool {
 /// Whether a layout element is a legend with its own text for a class.
 fn legend_labels_classes(e: &rustgis_map::layout::Element) -> bool {
     e.kind.legend_labels_classes()
+}
+
+/// A layout command that gives a legend's layer or class a patch of its own (#3735): an older reader
+/// ignores `patches`, and a legend saved with them, drawing the symbols. `null` and an empty object
+/// only give the symbols back, as does a layer's or class's `null` or `{}`.
+fn command_uses_legend_patches(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => params.get("patches").and_then(Value::as_object).is_some_and(|layers| {
+            layers
+                .values()
+                .filter_map(Value::as_object)
+                .any(|o| o.values().any(|v| !v.is_null() && v.as_object().is_none_or(|c| !c.is_empty())))
+        }),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"patches\""], legend_has_patches),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_patches)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend with a patch of its own.
+fn legend_has_patches(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_has_patches()
 }
 
 /// A layout command that leaves a class out of a legend (#3735): an older reader ignores
@@ -4695,6 +4723,7 @@ fn layout_capabilities(layouts: &[rustgis_map::layout::Layout]) -> Vec<&'static 
         (elements().any(legends_fitting), "layout-legend-fit"),
         (elements().any(legend_labels_classes), "layout-legend-class-labels"),
         (elements().any(legend_hides_classes), "layout-legend-hidden-classes"),
+        (elements().any(legend_has_patches), "layout-legend-patches"),
         (elements().any(legend_has_headings), "layout-legend-headings"),
         (elements().any(scale_bar_numbers), "layout-scale-bar-numbers"),
         (elements().any(north_arrows_with_halo), "layout-north-arrow-halo"),
@@ -6267,6 +6296,8 @@ mod tests {
             (&["layout-legend-fit"], "layout.update", json!({"element": 1, "fit": "adjustSize"})),
             (&["layout-legend-class-labels"], "layout.update", json!({"element": 1, "classLabels": {"a": {"x": "X"}}})),
             (&["layout-legend-hidden-classes"], "layout.update", json!({"element": 1, "hiddenClasses": {"a": ["x"]}})),
+            (&["layout-legend-patches"], "layout.update", json!({"element": 1, "patches": {"a": {"fill": "#8C8C8C"}}})),
+            (&["layout-legend-patches"], "layout.update", json!({"element": 1, "patches": {"a": {"x": {"outline": "#FFFFFF"}}}})),
             (&["layout-legend-headings"], "layout.update", json!({"element": 1, "headings": [{"text": "H"}]})),
             (&["layout-legend-class-titles"], "layout.update", json!({"element": 1, "classDetails": {"a": {"x": {"title": "T"}}}})),
             (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "divisionsBeforeZero": 1})),

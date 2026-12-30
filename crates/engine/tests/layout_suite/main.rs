@@ -43,3 +43,4 @@ mod layout_text_justify;
 mod layout_text_markup;
 mod layout_text_outline;
 mod layout_typed_values;
+mod rustgis_layouts;

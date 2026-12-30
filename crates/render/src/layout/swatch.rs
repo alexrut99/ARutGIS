@@ -5,6 +5,8 @@ use super::*;
 /// A legend's patch: its width and height in pixels (the height set by hand, or the row's own
 /// proportion), and the shapes it draws lines and areas in.
 pub(super) struct Patch<'a> {
+    /// What it is drawn as: its layer's geometry, or the form the legend gives the row (#3735).
+    pub(super) gt: GeometryType,
     pub(super) w: f32,
     pub(super) h: f32,
     pub(super) set: bool,
@@ -34,7 +36,7 @@ pub(super) fn swatch(
     if opacity <= 0.0 || opacity.is_nan() {
         return;
     }
-    let gt = l.geometry_type();
+    let gt = patch.gt;
     let k = l.size_factor(scale);
     let plain = if gt == GeometryType::Polyline { strokes.is_empty() } else { fills.is_empty() };
     if let Some(b) = beneath(l, opacity) {
@@ -118,6 +120,28 @@ pub(super) fn swatch(
     if capped {
         crate::approximations::marks_capped();
     }
+}
+
+/// What a legend row draws with the legend's own `patch` (#3735): its symbol `s` with the patch's
+/// colours and width, drawn plain (none of its stacked `strokes` or `fills`), as a feature of the
+/// shape the patch gives a line or polygon row, else `gt`. A point stays a point. A line drawn as a
+/// box is clear inside unless the patch gives a fill. Without a patch, all as given.
+pub(super) fn patched<'a>(
+    (s, strokes, fills): (rustgis_map::Symbol, &'a [rustgis_map::LineStroke], &'a [rustgis_map::fills::FillLayer]),
+    patch: Option<rustgis_map::layout::LegendPatch>,
+    gt: GeometryType,
+) -> ((rustgis_map::Symbol, &'a [rustgis_map::LineStroke], &'a [rustgis_map::fills::FillLayer]), GeometryType) {
+    let Some(patch) = patch else { return ((s, strokes, fills), gt) };
+    let mut out = patch.apply(&s);
+    let shown = match (gt, patch.shape) {
+        (GeometryType::Point, _) | (_, None) => gt,
+        (_, Some(rustgis_map::layout::PatchForm::Box)) => GeometryType::Polygon,
+        (_, Some(rustgis_map::layout::PatchForm::Line)) => GeometryType::Polyline,
+    };
+    if gt == GeometryType::Polyline && shown == GeometryType::Polygon && patch.fill.is_none() {
+        out.fill = rustgis_map::Rgba::new(0, 0, 0, 0);
+    }
+    ((out, &[], &[]), shown)
 }
 
 /// The drop shadow and outer glow (#3734) layer `l`'s legend swatches cast at the layer's

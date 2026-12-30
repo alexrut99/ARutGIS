@@ -919,6 +919,18 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
         }
     };
     // And the classes it leaves out (#3735), each layer's list in place of its own.
+    // And its own patches (#3735), each layer's in place of its own, a class's class by class.
+    let new_patches = {
+        let l = s.project.layouts.get(li).ok_or("no layout")?;
+        match l.element(id).map(|e| &e.kind) {
+            Some(ElementKind::Legend { frame, patches, .. }) => match legend_patches(s, (l, *frame), patches, p)? {
+                Some(given) => Some(with_patches(patches, given)?),
+                None => None,
+            },
+            _ if p.get("patches").is_some_and(|v| !v.is_null()) => return Err(ONLY_LEGEND_PATCHES.into()),
+            _ => None,
+        }
+    };
     let new_hidden_classes = {
         let l = s.project.layouts.get(li).ok_or("no layout")?;
         match l.element(id).map(|e| &e.kind) {
@@ -1311,6 +1323,7 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             show_layer_names,
             class_labels,
             hidden_classes,
+            patches,
             headings,
             class_details,
             one_row,
@@ -1339,6 +1352,9 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             }
             if let Some(given) = new_class_labels {
                 *class_labels = given;
+            }
+            if let Some(given) = new_patches {
+                *patches = given;
             }
             if let Some(given) = new_hidden_classes {
                 *hidden_classes = given;

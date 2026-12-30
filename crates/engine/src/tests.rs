@@ -12,6 +12,8 @@ mod layout_publication_veiled;
 /// An extent indicator's fill (#4019).
 #[path = "tests/layout_extent_fill.rs"]
 mod layout_extent_fill;
+#[path = "tests/layout_legend_patches.rs"]
+mod layout_legend_patches;
 #[path = "tests/layout_removed_layer.rs"]
 mod layout_removed_layer;
 
@@ -402,6 +404,7 @@ fn plugin_store_turn() -> std::sync::MutexGuard<'static, ()> {
 }
 
 static NO_CLASS_LABELS: rustgis_map::layout::ClassLabels = rustgis_map::layout::ClassLabels::NONE;
+static NO_PATCHES: rustgis_map::layout::LegendPatches = rustgis_map::layout::LegendPatches::NONE;
 static NO_HIDDEN_CLASSES: rustgis_map::layout::HiddenClasses = rustgis_map::layout::HiddenClasses::NONE;
 
 fn world() -> Session {
@@ -10287,6 +10290,7 @@ fn a_manual_legend_that_overflows_still_warns_and_a_fitted_one_does_not() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         headings: &[],
         show_counts: false,
         sizes: Default::default(),
@@ -10348,6 +10352,7 @@ fn a_fit_that_cannot_make_a_legend_fit_says_so() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         headings: &[],
         show_counts: false,
         sizes: Default::default(),
@@ -10436,6 +10441,7 @@ fn a_report_says_the_fitted_legends_on_its_layouts_that_no_longer_fit() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         headings: &[],
         show_counts: false,
         sizes: Default::default(),
@@ -10515,6 +10521,7 @@ fn a_fitted_legend_that_no_longer_fits_says_so_at_export() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         headings: &[],
         show_counts: false,
         sizes: Default::default(),

@@ -98,6 +98,15 @@ same files. New and changed code follows these rules; not every existing reader 
     and refuse it. RustGIS writes the layout itself, with no format: ARutGIS reads that (one
     that says a format is checked against `READ_FORMAT`, as RustGIS's other files are), and
     RustGIS refuses ARutGIS's.
+  - What RustGIS 0.13 keeps in a layout in another form than ARutGIS (an element's turn, a scale
+    bar's details, a legend's, scale bar's or north arrow's type, a legend's patch size and shape,
+    a grid's halo and outside labels: `layout::RUSTGIS_LAYOUT_CAPABILITIES`) isn't in
+    `CAPABILITIES`. Reading a project or a layout file that requires any converts each element as
+    it is read (`layout::reading_rustgis_layouts`), since the same key can mean otherwise in each
+    (a turn is clockwise there). What can't look the same is counted in a notice
+    (`approximated.rustgis-layout`), saved steps are kept as written and said, and a name no
+    element has is refused as unknown. Tasks, models and peers' projects that require one are
+    refused. ARutGIS saves its own form and names, never RustGIS's.
 - A key a project file has that this version doesn't read (a hand edit, another program) is left
   out on open and said: one notice per part of the project, with a count and the first few
   places. Keys inside a setting read leniently or flattened into another (a layer's labels) aren't
@@ -712,6 +721,14 @@ and saving the legend again without them (#3735). Saved `layout.addElement` and 
 commands whose `hiddenClasses` name a class require it too; `null`, an empty list and an empty
 object need nothing. A saved `layout.import` whose `text` has such a legend requires it as well,
 and a layout file (`.rgislayout`) with one lists it in its header.
+
+Projects with a legend that gives a layer or class a patch of its own (`patches` on a legend
+element) require `layout-legend-patches`, so an older reader refuses them instead of drawing the
+symbols and saving the legend again without them (#3735). Saved `layout.addElement` and
+`layout.update` commands whose `patches` give a layer or class a patch require it too; `null`, an
+empty object and a layer's or class's `null` or `{}` need nothing. A saved `layout.import` whose
+`text` has such a legend requires it as well, and a layout file (`.rgislayout`) with one lists it
+in its header.
 
 Projects with a legend that has a subtitle (`subtitle` on a legend element) require
 `layout-legend-subtitle`, so an older reader refuses them instead of drawing no subtitle and

@@ -9,6 +9,8 @@ use std::borrow::Cow;
 #[derive(Clone, Default)]
 pub(in crate::layout) struct Own<'a> {
     pub(in crate::layout) typ: Option<Cow<'a, LabelText>>,
+    /// Its own patch (#3735).
+    pub(in crate::layout) patch: Option<rustgis_map::layout::LegendPatch>,
     pub(in crate::layout) detail: Option<&'a ClassDetail>,
     /// Whether this class also has a `classLabels` text left out because its title took its place.
     pub(in crate::layout) eclipsed: bool,
@@ -114,7 +116,7 @@ pub(super) fn code_in(
     patch: &Patch,
     (ppp, k): (f32, f32),
 ) -> Result<((f32, f32), f32), Unwritten> {
-    if matches!(l.geometry_type(), GeometryType::Point | GeometryType::Polyline) && !l.is_raster() {
+    if matches!(patch.gt, GeometryType::Point | GeometryType::Polyline) && !l.is_raster() {
         return Err(Unwritten::NoBox);
     }
     let area = swatch_box(cell, patch.w, patch).ok_or(Unwritten::Cramped)?;

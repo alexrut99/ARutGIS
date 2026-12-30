@@ -2023,6 +2023,7 @@ fn legends_keep_their_look_and_texts() {
     assert_eq!((look.patch_width, look.spacing), (MAX_PATCH, 0.0));
     let kind = ElementKind::Legend {
         hidden_classes: Default::default(),
+        patches: Default::default(),
         headings: Default::default(),
         class_details: Default::default(),
         one_row: false,

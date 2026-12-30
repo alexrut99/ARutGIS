@@ -74,8 +74,8 @@ fn a_layout_file_read_from_its_path_is_checked_too() {
     assert_eq!(s.project.layouts.len(), 2);
 }
 
-/// ARutGIS draws its own scale bars, not RustGIS 0.9's details, so it refuses a layout file
-/// needing them by name rather than drawing its bar without them.
+/// ARutGIS converts RustGIS's scale bar details as it reads them, so a file needing them for
+/// something its elements don't have is refused by name.
 #[test]
 fn a_layout_file_requiring_scale_bar_details_is_refused_by_name() {
     let (mut s, bare) = with_layout();
@@ -178,6 +178,7 @@ fn a_saved_layout_file_requires_what_its_elements_use_and_reads_back_the_same() 
         ("north-arrow-halo", include_str!("../../../../schema/fixtures/layout_north_arrow_halo.rgis")),
         ("scale-bar-halo", include_str!("../../../../schema/fixtures/layout_scale_bar_halo.rgis")),
         ("legend-halo", include_str!("../../../../schema/fixtures/layout_legend_halo.rgis")),
+        ("legend-patches", include_str!("../../../../schema/fixtures/layout_legend_patches.rgis")),
         ("grid-halo-width", include_str!("../../../../schema/fixtures/layout_grid_halo_width.rgis")),
         ("legend-counts", include_str!("../../../../schema/fixtures/layout_legend_counts.rgis")),
         ("legend-subtitle", include_str!("../../../../schema/fixtures/layout_legend_subtitle.rgis")),

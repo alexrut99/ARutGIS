@@ -235,6 +235,9 @@ pub enum ElementKind {
         /// gives them. Left out when empty, so layouts saved before keep their bytes.
         #[serde(default, skip_serializing_if = "HiddenClasses::is_empty")]
         hidden_classes: HiddenClasses,
+        /// Its own patches for layers and classes (#3735), in place of their symbols.
+        #[serde(default, skip_serializing_if = "LegendPatches::is_empty")]
+        patches: LegendPatches,
         /// Its headings (#5196), each over a block of the layers and classes it names; what none
         /// names stays before the first. Left out when none, so layouts saved before keep their
         /// bytes.
@@ -926,6 +929,11 @@ impl ElementKind {
     pub fn legend_hides_classes(&self) -> bool {
         let ElementKind::Legend { hidden_classes, .. } = self else { return false };
         hidden_classes.by_layer.values().any(|classes| !classes.is_empty())
+    }
+
+    /// Whether this is a legend with a patch of its own that changes a row's symbol.
+    pub fn legend_has_patches(&self) -> bool {
+        matches!(self, ElementKind::Legend { patches, .. } if patches.changes_any())
     }
 
     /// Whether this is a scale bar with divisions left of zero or its decimals fixed: what a layout

@@ -74,7 +74,7 @@ fn left_out_rows_counts_by_the_layers_own_name() {
     let picture = std::sync::Arc::new(rustgis_tiles::cache::Payload::Image(Pixmap::new(4, 4).unwrap()));
     let rows = vec![
         LegendRow::Head("b", "Display (3)".into()),
-        LegendRow::Plain(layer, "anything".into()),
+        LegendRow::Plain(layer, "anything".into(), None),
         LegendRow::Head("web", "web".into()),
         LegendRow::Picture(picture, "web"),
     ];

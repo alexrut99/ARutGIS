@@ -23,6 +23,7 @@ fn circles(min: f32, max: f32, edge: f32) -> Map {
 fn options(sizes: LegendSizes) -> LegendOptions<'static> {
     static LABELS: BTreeMap<String, String> = BTreeMap::new();
     static CLASSES: std::sync::LazyLock<ClassLabels> = std::sync::LazyLock::new(Default::default);
+    static NO_PATCHES: rustgis_map::layout::LegendPatches = rustgis_map::layout::LegendPatches::NONE;
     static HIDDEN: rustgis_map::layout::HiddenClasses = rustgis_map::layout::HiddenClasses::NONE;
     LegendOptions {
         hide_other: false,
@@ -34,6 +35,7 @@ fn options(sizes: LegendSizes) -> LegendOptions<'static> {
         labels: &LABELS,
         class_labels: &CLASSES,
         hidden_classes: &HIDDEN,
+        patches: &NO_PATCHES,
         counts: None,
         scale: 1e6,
         size: 1.0,

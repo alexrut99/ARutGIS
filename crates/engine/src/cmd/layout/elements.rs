@@ -644,6 +644,9 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if kind != "legend" && gives(p, "classLabels") {
         return Err(ONLY_LEGEND_CLASS_LABELS.into());
     }
+    if kind != "legend" && gives(p, "patches") {
+        return Err(ONLY_LEGEND_PATCHES.into());
+    }
     if kind != "legend" && gives(p, "hiddenClasses") {
         return Err(ONLY_LEGEND_HIDDEN_CLASSES.into());
     }
@@ -814,6 +817,10 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 Some(given) => with_class_labels(&ClassLabels::default(), given)?,
                 None => ClassLabels::default(),
             };
+            let patches = match legend_patches(s, (l, frame), &LegendPatches::NONE, p)? {
+                Some(given) => with_patches(&LegendPatches::default(), given)?,
+                None => LegendPatches::default(),
+            };
             let hidden_classes = match legend_hidden_classes(s, (l, frame), &HiddenClasses::NONE, p)? {
                 Some(given) => with_hidden_classes(&HiddenClasses::default(), given)?,
                 None => HiddenClasses::default(),
@@ -856,6 +863,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                     show_layer_names,
                     class_labels,
                     hidden_classes,
+                    patches,
                     headings,
                     class_details,
                     one_row,
@@ -1742,6 +1750,7 @@ const ADD_LEGEND_KEYS: &[&str] = &[
     "labels",
     "classLabels",
     "hiddenClasses",
+    "patches",
     "headings",
     "classDetails",
     "oneRow",
@@ -2296,7 +2305,7 @@ mod tests {
         let err = s.run("layout.addElement", &json!({"kind": "northArrow", "step": 5})).unwrap_err();
         assert_eq!(
             err,
-            "layout.addElement: a north arrow takes no \"step\" (it reads layout, kind, frame, x, y, w, h, background, style, fill, outline, label, textSize, textColor, bold, italic, font, fallback, svg, path)"
+            "layout.addElement: a north arrow takes no \"step\" (it reads layout, kind, frame, x, y, w, h, background, style, fill, outline, label, textSize, textColor, bold, italic, font, fallback, svg, path, halo, haloColor, haloWidth)"
         );
 
         let err = s.run("layout.addElement", &json!({"kind": "rectangle", "angle": 30})).unwrap_err();
@@ -2466,7 +2475,7 @@ mod tests {
         assert_eq!(
             ignores(&s, mark),
             [
-                "layout.update grid ignores 'stpe' (it reads type, crs, step, stepY, short, mgrs, color, width, labels, labelSize, style, tickLength, format, hemisphere, edges, labelOrientation, labelPosition, outside, labelFont, halo, labelOffset, edgeOrientations, emphasis, fullCorners, suffix, minorTicks, labelEvery, decimals, dmsParts, thousands, dash, second, index)"
+                "layout.update grid ignores 'stpe' (it reads type, crs, step, stepY, short, mgrs, color, width, labels, labelSize, style, tickLength, format, hemisphere, edges, labelOrientation, labelPosition, outside, labelFont, halo, haloWidth, labelOffset, edgeOrientations, emphasis, fullCorners, suffix, minorTicks, labelEvery, decimals, dmsParts, thousands, dash, second, index)"
             ]
         );
 
