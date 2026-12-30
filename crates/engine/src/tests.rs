@@ -12,6 +12,8 @@ mod layout_publication_veiled;
 /// An extent indicator's fill (#4019).
 #[path = "tests/layout_extent_fill.rs"]
 mod layout_extent_fill;
+#[path = "tests/layout_legend_patches.rs"]
+mod layout_legend_patches;
 #[path = "tests/layout_removed_layer.rs"]
 mod layout_removed_layer;
 
@@ -311,8 +313,17 @@ mod tile_fetch_error;
 #[path = "tests/layout_legend_class_labels.rs"]
 mod layout_legend_class_labels;
 
+#[path = "tests/layout_legend_class_details.rs"]
+mod layout_legend_class_details;
+
+#[path = "tests/layout_legend_wrap.rs"]
+mod layout_legend_wrap;
+
 #[path = "tests/layout_legend_heat.rs"]
 mod layout_legend_heat;
+
+#[path = "tests/layout_legend_headings.rs"]
+mod layout_legend_headings;
 #[path = "tests/layout_legend_hidden_classes.rs"]
 mod layout_legend_hidden_classes;
 
@@ -393,6 +404,7 @@ fn plugin_store_turn() -> std::sync::MutexGuard<'static, ()> {
 }
 
 static NO_CLASS_LABELS: rustgis_map::layout::ClassLabels = rustgis_map::layout::ClassLabels::NONE;
+static NO_PATCHES: rustgis_map::layout::LegendPatches = rustgis_map::layout::LegendPatches::NONE;
 static NO_HIDDEN_CLASSES: rustgis_map::layout::HiddenClasses = rustgis_map::layout::HiddenClasses::NONE;
 
 fn world() -> Session {
@@ -10095,30 +10107,32 @@ fn layout_legends_take_a_fit_and_layer_names() {
     assert!(err.contains("fit is manual, adjustSize, adjustColumns or adjustColumnsAndSize"), "{err}");
     let err = s.run("layout.update", &json!({"element": legend, "showLayerNames": "no"})).unwrap_err().to_string();
     assert!(err.contains("showLayerNames is true or false"), "{err}");
-    // ARutGIS's scale bar takes no fit; a legend's names there are refused as before.
-    let err = s.run("layout.update", &json!({"element": bar, "fit": "adjustWidth"})).unwrap_err().to_string();
-    assert!(err.contains("only legends take fit"), "{err}");
+    // A scale bar has fits of its own; a legend's names there are refused.
+    s.run("layout.update", &json!({"element": bar, "fit": "adjustWidth"})).unwrap();
+    let err = s.run("layout.update", &json!({"element": bar, "fit": "adjustSize"})).unwrap_err().to_string();
+    assert!(err.contains("fit is adjustDivisionValue, adjustDivision or adjustWidth"), "{err}");
     let err = s.run("layout.update", &json!({"element": bar, "showLayerNames": false})).unwrap_err().to_string();
     assert!(err.contains("only legends take showLayerNames"), "{err}");
     // Other kinds: fit and showLayerNames refused, null not.
     let title = s.project.layouts[0].elements.iter().find(|e| e.name == "Title").unwrap().id;
     let err = s.run("layout.update", &json!({"element": title, "fit": "adjustSize"})).unwrap_err().to_string();
-    assert!(err.contains("only legends take fit"), "{err}");
+    assert!(err.contains("only legends and scale bars take fit"), "{err}");
     let err = s.run("layout.update", &json!({"element": title, "showLayerNames": true})).unwrap_err().to_string();
     assert!(err.contains("only legends take showLayerNames"), "{err}");
     let err = s.run("layout.update", &json!({"element": title, "showLayerNames": 1})).unwrap_err().to_string();
     assert!(err.contains("showLayerNames is true or false"), "a wrong kind of value is said as such: {err}");
     s.run("layout.update", &json!({"element": title, "fit": null, "showLayerNames": null})).unwrap();
     let err = s.run("layout.addElement", &json!({"kind": "text", "fit": "manual"})).unwrap_err().to_string();
-    assert!(err.contains("only legends take fit"), "{err}");
+    assert!(err.contains("only legends and scale bars take fit"), "{err}");
     let err = s.run("layout.addElement", &json!({"kind": "northArrow", "showLayerNames": false})).unwrap_err().to_string();
     assert!(err.contains("only legends take showLayerNames"), "{err}");
     // Given beside a key the element does take, the refused one still changes nothing, the valid
     // one included: no element moved or added, no undo step.
     let (layout, depth) = (s.project.layouts[0].clone(), s.undo_depth());
-    for (refused, said) in
-        [(json!({"fit": "adjustSize"}), "only legends take fit"), (json!({"showLayerNames": false}), "only legends take showLayerNames")]
-    {
+    for (refused, said) in [
+        (json!({"fit": "adjustSize"}), "only legends and scale bars take fit"),
+        (json!({"showLayerNames": false}), "only legends take showLayerNames"),
+    ] {
         let mut update = refused.clone();
         update["element"] = json!(title);
         update["x"] = json!(42);
@@ -10278,8 +10292,13 @@ fn a_manual_legend_that_overflows_still_warns_and_a_fitted_one_does_not() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     // A box as wide as its rows at 9 points, and half-way between their heights at 9 and at 4.
     let (big, small) = (legend_sizes(&mut s, frame, &at(9.0))[0], legend_sizes(&mut s, frame, &at(4.0))[0]);
@@ -10335,8 +10354,13 @@ fn a_fit_that_cannot_make_a_legend_fit_says_so() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let (big, small) = (legend_sizes(&mut s, frame, &at(9.0)), legend_sizes(&mut s, frame, &at(4.0)));
     // A box less than half as tall as its rows in six columns at 4 points: no fit makes them fit.
@@ -10419,8 +10443,13 @@ fn a_report_says_the_fitted_legends_on_its_layouts_that_no_longer_fit() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let point = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[2.35,48.85]}}]}"#;
     let added = json!({"fileName": "extra.geojson", "text": point, "name": "Extra"});
@@ -10494,8 +10523,13 @@ fn a_fitted_legend_that_no_longer_fits_says_so_at_export() {
         labels: &labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let point = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[2.35,48.85]}}]}"#;
     let added = json!({"fileName": "extra.geojson", "text": point, "name": "Extra"});

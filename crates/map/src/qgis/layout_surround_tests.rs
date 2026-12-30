@@ -54,28 +54,34 @@ fn a_scale_bar_comes_in_showing_its_maps_frame() {
     let frame = l.first_frame().unwrap();
     let b = bars(l);
     assert_eq!(b.len(), 1);
-    let ElementKind::ScaleBar { frame: f, units, divisions, style, numbers, unit_label, division, text_size, text, color, fill, .. } =
-        &b[0].kind
+    let ElementKind::ScaleBar {
+        frame: f,
+        units,
+        divisions,
+        divisions_before_zero,
+        style,
+        numbers,
+        unit_label,
+        division,
+        text_size,
+        text,
+        color,
+        fill,
+        ..
+    } = &b[0].kind
     else {
         panic!("not a scale bar")
     };
     assert_eq!(*f, frame);
-    assert_eq!((*units, *divisions, *style), (ScaleUnits::Kilometers, 3, ScaleBarStyle::Alternating));
+    assert_eq!((*units, *divisions, *divisions_before_zero, *style), (ScaleUnits::Kilometers, 3, 1, ScaleBarStyle::Alternating));
     // ARutGIS's bar picks its own division length to fill its box.
     assert_eq!((*numbers, *unit_label, *division), (NumberPlace::Below, UnitLabel::Abbreviation, 0.0));
     assert!((text_size - 9.0).abs() < 1e-9);
     assert_eq!(text.font_name.as_deref(), Some("DejaVu Sans"));
     assert_eq!((*color, *fill), (Rgba::rgb(0, 0, 0), Rgba::rgb(255, 255, 255)));
-    // Only its division values, ARutGIS's own (QGIS fits them within its bar's widths), and its
-    // division before zero, which ARutGIS's bar doesn't draw.
+    // Only its division values, ARutGIS's own (QGIS fits them within its bar's widths).
     let texts: Vec<&str> = report.notes.iter().map(|n| n.text.as_str()).collect();
-    assert_eq!(
-        texts,
-        [
-            "its print layouts' scale bars' division values, chosen anew to fit their box (1)",
-            "its print layouts' scale bars' divisions before zero, left out: ARutGIS's bar starts at zero (1)",
-        ]
-    );
+    assert_eq!(texts, ["its print layouts' scale bars' division values, chosen anew to fit their box (1)",]);
 }
 
 /// QGIS's styles as RustGIS's nearest: a single box, ticks up and a stepped line as they are; a
@@ -671,17 +677,17 @@ fn what_doesnt_turn_comes_in_upright() {
     assert!(notes.contains(&"pictures whose image is turned inside their box, drawn upright"), "{notes:?}");
 }
 
-/// A bar with divisions before zero, which ARutGIS's bar (starting at zero) leaves out, is said;
-/// one with none is not.
+/// A bar of several divisions before zero, which QGIS draws as one division split into them and
+/// ARutGIS as that many whole divisions, is said; one of none or one division before zero is not.
 #[test]
-fn divisions_before_zero_are_said() {
-    for (left, split) in [("0", false), ("1", true), ("2", true)] {
+fn several_divisions_before_zero_are_said() {
+    for (left, split) in [("0", false), ("1", false), ("2", true)] {
         let attrs = format!(
             r#"style="Single Box" segmentSizeMode="0" numUnitsPerSegment="100" unitType="meters" numSegments="2" numSegmentsLeft="{left}""#
         );
         let mut report = Report::default();
         read(&layout(PAGE, &(map("{m}", 10.0, 0, "") + &bar("{m}", &attrs, BAR_COLOURS))), &mut report);
-        assert_eq!(said(&report, "divisions before zero, left out"), split, "{left}");
+        assert_eq!(said(&report, "divisions before zero, drawn each a whole division"), split, "{left}");
     }
 }
 

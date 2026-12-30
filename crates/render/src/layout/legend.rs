@@ -1,8 +1,9 @@
 //! The legend: its rows, columns, sizes and the wait for service legend pictures.
 
 use super::*;
+use details::Own;
 use rustgis_map::effects::{HeatMap, heat_colour};
-use rustgis_map::layout::{ClassLabels, HiddenClasses, LegendSizes};
+use rustgis_map::layout::{ClassDetails, ClassLabels, HiddenClasses, LayerPatches, LegendHeading, LegendPatch, LegendPatches, LegendSizes};
 
 /// Each visible layer's legend for what it draws at a scale denominator (#207), by layer id; a
 /// layer that draws nothing there isn't listed. The scale is the one the renderer draws the frame
@@ -246,6 +247,8 @@ pub(super) struct LegendOptions<'a> {
     pub(super) class_labels: &'a ClassLabels,
     /// The classes it leaves out, by the label their layer gives them (#3735).
     pub(super) hidden_classes: &'a HiddenClasses,
+    /// Its own patches for layers and classes (#3735).
+    pub(super) patches: &'a LegendPatches,
     /// Its features' numbers (#3237); none, no numbers.
     pub(super) counts: Option<Counts<'a>>,
     pub(super) scale: f64,
@@ -255,6 +258,26 @@ pub(super) struct LegendOptions<'a> {
     pub(super) sizes: LegendSizes,
     /// Its type, patches and spacing, and the texts it shows of its own ([`legend_look`]).
     pub(super) look: &'a LegendLook,
+    /// Every entry side by side in one row (#3487).
+    pub(super) one_row: bool,
+    /// The width in mm its names and labels are broken to (#3854).
+    pub(super) wrap: Option<f64>,
+    /// The codes and titles it writes for classes (#5196).
+    pub(super) details: Option<&'a ClassDetails>,
+}
+
+/// How a legend's rows are measured and drawn: its look, and the width in mm its names and labels
+/// are broken to (#3854).
+#[derive(Clone, Copy)]
+pub(super) struct Look<'l> {
+    pub(super) look: &'l LegendLook,
+    pub(super) wrap: Option<f64>,
+}
+
+impl<'l> From<&'l LegendLook> for Look<'l> {
+    fn from(look: &'l LegendLook) -> Self {
+        Look { look, wrap: None }
+    }
 }
 
 /// How many times the default a legend of `text_size` points draws its text, rows, swatches and
@@ -265,6 +288,10 @@ pub(super) fn legend_size(text_size: f64) -> f32 {
 }
 
 impl<'a> LegendOptions<'a> {
+    pub(super) fn look(&self) -> Look<'a> {
+        Look { look: self.look, wrap: self.wrap }
+    }
+
     /// What the legend shows for the layer named `name`: the name its look gives it, else its
     /// label (by name, any case), or the name when it has neither (#1654).
     pub(super) fn shown(&self, name: &'a str) -> &'a str {
@@ -280,11 +307,12 @@ impl<'a> LegendOptions<'a> {
 /// classes, or one of them, or a WMS or WMTS layer's legend picture (under its name). The name is
 /// the one the legend shows: the layer's label, if the legend gives it one.
 pub(super) enum LegendRow<'a> {
-    Plain(&'a rustgis_map::Layer, std::borrow::Cow<'a, str>),
+    /// A layer drawn in one symbol, what the legend shows for its name, and the patch it gives it.
+    Plain(&'a rustgis_map::Layer, std::borrow::Cow<'a, str>, Option<LegendPatch>),
     /// A layer's name over its classes or picture: the layer's own, and what the legend shows.
     Head(&'a str, std::borrow::Cow<'a, str>),
-    /// One of a layer's classes, and the type its look sets for it, if any.
-    Class(&'a rustgis_map::Layer, LegendEntry, Option<&'a LabelText>),
+    /// One of a layer's classes, and what the legend gives it of its own.
+    Class(&'a rustgis_map::Layer, LegendEntry, Own<'a>),
     /// A point layer's sizes drawn nested (#3347): the tallest first, each with what its marker
     /// takes.
     Sizes(&'a rustgis_map::Layer, Vec<(LegendEntry, nested::Ink)>),
@@ -296,6 +324,15 @@ pub(super) enum LegendRow<'a> {
     /// one among them, a legend's rows are laid in the columns these open ([`flow`]); the first
     /// row is one whenever the legend names such layers, so breaks that open no column leave one.
     Break,
+    /// A heading over the block of rows under it (#5196): in the type of the layers' names, a
+    /// little larger, its row a little taller so the blocks stand apart.
+    Heading(std::borrow::Cow<'a, str>),
+    /// The first row of a legend in one row ([`in_one_row`]): no height, width or ink. Every entry
+    /// after the first has a [`LegendRow::Break`] before it.
+    OneRow,
+    /// In one row, the room of the name over the entry under it, whose layer the column before
+    /// bears: a name tall, no width or ink. A column with one goes on its layer's ([`column_widths`]).
+    Under,
 }
 
 impl LegendRow<'_> {
@@ -307,7 +344,11 @@ impl LegendRow<'_> {
         if let LegendRow::Sizes(_, block) = self {
             return block.iter().map(|(_, ink)| ink.side).fold(0.0, f32::max);
         }
-        let (LegendRow::Plain(l, _) | LegendRow::Class(l, ..)) = self else { return 0.0 };
+        let (l, patch) = match self {
+            LegendRow::Plain(l, _, patch) => (l, *patch),
+            LegendRow::Class(l, _, own) => (l, own.patch),
+            _ => return 0.0,
+        };
         if l.geometry_type() != GeometryType::Point {
             return 0.0;
         }
@@ -315,6 +356,8 @@ impl LegendRow<'_> {
             LegendRow::Class(_, en, _) => (en.symbol, row_strokes(l, en)),
             _ => (l.renderer.symbol_for(&l.dataset, 0), l.line_strokes.as_slice()),
         };
+        // A patch draws the point plain, in its colours and width (#3735).
+        let ((s, strokes, _), _) = patched((s, strokes, &[]), patch, GeometryType::Point);
         point_side(l, &s, strokes, scale)
     }
 
@@ -337,9 +380,11 @@ impl LegendRow<'_> {
         let text = |row: &Self| row.typ(look, size).map_or(0.0, |(_, pt)| pt * 1.66);
         match self {
             LegendRow::Picture(p, _) => picture_size(p).1 * size,
-            LegendRow::Break => 0.0,
+            LegendRow::Break | LegendRow::OneRow => 0.0,
             LegendRow::Sizes(_, block) => nested::places(&nested::heights(block), nested::LINE * size).2,
+            LegendRow::Under => LEGEND_ROW * size,
             LegendRow::Head(..) => (LEGEND_ROW * size).max(text(self)),
+            LegendRow::Heading(_) => (LEGEND_ROW * LEGEND_TITLE_ROWS * size).max(text(self)),
             LegendRow::Heat(..) => HEAT_ROWS * (LEGEND_ROW * size).max(text(self)),
             _ => (LEGEND_ROW * size).max(text(self)).max(patch_height(look, size) + 6.0 * size).max(side),
         }
@@ -350,11 +395,16 @@ impl LegendRow<'_> {
     /// none. `None` for a row with no text of its own.
     pub(super) fn typ<'b>(&'b self, look: &'b LegendLook, size: f32) -> Option<(&'b LabelText, f32)> {
         let (t, default) = match self {
-            LegendRow::Plain(l, _) => (look.name_type(&l.name).unwrap_or(&look.label), LEGEND_NAME_PT),
+            LegendRow::Plain(l, ..) => (look.name_type(&l.name).unwrap_or(&look.label), LEGEND_NAME_PT),
             LegendRow::Head(name, _) => (look.name_type(name).unwrap_or(&look.layer), LEGEND_NAME_PT),
-            LegendRow::Class(_, _, t) => (t.unwrap_or(&look.label), LEGEND_LABEL_PT),
+            LegendRow::Class(_, _, t) => (t.typ.as_deref().unwrap_or(&look.label), LEGEND_LABEL_PT),
+            // As much larger than a layer's name whatever size that is set to.
+            LegendRow::Heading(_) => {
+                let pt = type_size(&look.layer, LEGEND_NAME_PT, size) * LEGEND_HEADING_PT / LEGEND_NAME_PT;
+                return Some((&look.layer, pt));
+            }
             LegendRow::Sizes(..) | LegendRow::Heat(..) => (&look.label, LEGEND_LABEL_PT),
-            LegendRow::Picture(..) | LegendRow::Break => return None,
+            LegendRow::Picture(..) | LegendRow::Break | LegendRow::OneRow | LegendRow::Under => return None,
         };
         Some((t, type_size(t, default, size)))
     }
@@ -364,7 +414,7 @@ impl LegendRow<'_> {
     pub(super) fn text_width(&self, size: f32, look: &LegendLook) -> f32 {
         let Some((t, pt)) = self.typ(look, size) else { return 0.0 };
         let shown = match self {
-            LegendRow::Plain(_, name) | LegendRow::Head(_, name) => name.as_ref(),
+            LegendRow::Plain(_, name, _) | LegendRow::Head(_, name) | LegendRow::Heading(name) => name.as_ref(),
             LegendRow::Class(_, en, _) => en.label.as_str(),
             LegendRow::Sizes(_, block) => {
                 #[cfg(test)]
@@ -377,11 +427,62 @@ impl LegendRow<'_> {
                 let (high, low) = heat_ends(heat);
                 return legend_text_width(&high, pt, t).max(legend_text_width(low, pt, t));
             }
-            LegendRow::Picture(..) | LegendRow::Break => return 0.0,
+            LegendRow::Picture(..) | LegendRow::Break | LegendRow::OneRow | LegendRow::Under => return 0.0,
         };
         #[cfg(test)]
         tests::TEXT_MEASURES.with(|n| n.set(n.get() + 1));
         legend_text_width(shown, pt, t)
+    }
+
+    /// The name or label it shows on lines of its own; `None` for the rows that have none, or
+    /// place theirs by their marks.
+    fn label(&self) -> Option<&str> {
+        match self {
+            LegendRow::Plain(_, name, _) | LegendRow::Head(_, name) | LegendRow::Heading(name) => Some(name.as_ref()),
+            LegendRow::Class(_, en, _) => Some(en.label.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The lines its name or label is broken into at the legend's wrap width (#3854), at spaces
+    /// and inside a longer word (Thai between its words), and the distance between two of them in
+    /// points. They are measured in points as the legend lays its columns out
+    /// ([`legend_text_width`]), so every resolution breaks the same ones. No line for a legend
+    /// without a width, for a row without a name or label of its own, for a name that fits on one,
+    /// or for one that would take more lines than a text draws: those are drawn as without a width.
+    fn broken_lines(&self, size: f32, look: Look) -> (Vec<String>, f32) {
+        let (Some(width), Some(shown), Some((t, pt))) = (look.wrap, self.label(), self.typ(look.look, size)) else {
+            return Default::default();
+        };
+        // The slack a title has, so a name exactly as wide as the width stays on one line.
+        let width = (width + COLORBAR_TITLE_SLACK_MM) * PT_PER_MM;
+        let measure = |s: &str| f64::from(legend_text_width(s, pt, t));
+        if !shown.contains('\n') && measure(shown) <= width {
+            return Default::default();
+        }
+        let lines = crate::report::wrap_lines(shown, width, measure, MAX_TEXT_LINES);
+        if lines.len() > MAX_TEXT_LINES {
+            return Default::default();
+        }
+        (lines, self.line_pitch(size, look.look))
+    }
+
+    /// The distance between two lines of its broken name or label, in points; 0 without one.
+    fn line_pitch(&self, size: f32, look: &LegendLook) -> f32 {
+        self.typ(look, size).map_or(0.0, |(_, pt)| (line_pitch_mm(f64::from(pt)) * PT_PER_MM) as f32)
+    }
+
+    /// How wide the widest of the `lines` its name or label is broken into is
+    /// ([`LegendRow::broken_lines`]); of none, its width on one line ([`LegendRow::text_width`]).
+    fn lines_width(&self, lines: &[String], size: f32, look: &LegendLook) -> f32 {
+        match self.typ(look, size) {
+            Some((t, pt)) if !lines.is_empty() => {
+                #[cfg(test)]
+                tests::TEXT_MEASURES.with(|n| n.set(n.get() + 1));
+                lines.iter().map(|line| legend_text_width(line, pt, t)).fold(0.0, f32::max)
+            }
+            _ => self.text_width(size, look),
+        }
     }
 
     /// Its width beside a column of swatches `column` points wide ([`swatch_column`]) in a legend
@@ -390,9 +491,9 @@ impl LegendRow<'_> {
     pub(super) fn width(&self, column: f32, size: f32, text: f32) -> f32 {
         match self {
             LegendRow::Plain(..) => column + LEGEND_INDENT * size + text,
-            LegendRow::Head(..) => text,
+            LegendRow::Head(..) | LegendRow::Heading(_) => text,
             LegendRow::Class(..) | LegendRow::Sizes(..) | LegendRow::Heat(..) => column + LEGEND_LABEL_INDENT * size + text,
-            LegendRow::Picture(..) | LegendRow::Break => text,
+            LegendRow::Picture(..) | LegendRow::Break | LegendRow::OneRow | LegendRow::Under => text,
         }
     }
 }
@@ -458,30 +559,53 @@ pub(super) struct RowSizes {
     patch: f32,
     /// The room under each row its look sets ([`LegendLook::spacing`]), counted in its height.
     spacing: f32,
+    /// The lines each row's name or label is broken into ([`LegendRow::broken_lines`]); none for
+    /// one drawn as it is.
+    lines: Vec<Vec<String>>,
+    /// How much of each row's height lies under the room its first line takes, its spacing aside.
+    below: Vec<f32>,
 }
 
 impl RowSizes {
     /// `rows` beside their point symbols' `sides` ([`symbol_sides`]), measured at `size` times the
     /// default in the type, patches and spacing `look` sets. A row's height holds the room under
     /// it.
-    pub(super) fn of(rows: &[LegendRow], sides: &[f32], size: f32, look: &LegendLook) -> Self {
+    pub(super) fn of<'l>(rows: &[LegendRow], sides: &[f32], size: f32, look: impl Into<Look<'l>>) -> Self {
+        let wrapped: Look = look.into();
+        let look = wrapped.look;
         let spacing = look.spacing.max(0.0) as f32;
-        let heights = rows
-            .iter()
-            .zip(sides)
-            .map(|(row, &side)| match row {
-                LegendRow::Break => 0.0,
-                _ => row.height_beside(side, size, look) + spacing,
-            })
-            .collect();
+        let mut heights: Vec<f32> = rows.iter().zip(sides).map(|(row, &side)| row.height_beside(side, size, look)).collect();
+        let (lines, pitches): (Vec<Vec<String>>, Vec<f32>) = rows.iter().map(|row| row.broken_lines(size, wrapped)).unzip();
+        let mut below: Vec<f32> = lines.iter().zip(pitches).map(|(lines, pitch)| lines.len().saturating_sub(1) as f32 * pitch).collect();
+        // In one row, every entry is as tall as the tallest, so their first lines share one line;
+        // a block of nested sizes keeps its own height. So do the names over them.
+        if matches!(rows.first(), Some(LegendRow::OneRow)) {
+            let entry = |row: &LegendRow| matches!(row, LegendRow::Plain(..) | LegendRow::Class(..));
+            let name = |row: &LegendRow| matches!(row, LegendRow::Head(..) | LegendRow::Under);
+            for alike in [&entry as &dyn Fn(&LegendRow) -> bool, &name] {
+                let most = |of: &[f32]| rows.iter().zip(of).filter(|(row, _)| alike(row)).map(|(_, &h)| h).fold(0.0, f32::max);
+                let (first, rest) = (most(&heights), most(&below));
+                for ((row, height), below) in rows.iter().zip(&mut heights).zip(&mut below) {
+                    if alike(row) {
+                        (*height, *below) = (first, rest);
+                    }
+                }
+            }
+        }
+        for ((row, height), below) in rows.iter().zip(&mut heights).zip(&below) {
+            if !matches!(row, LegendRow::Break | LegendRow::OneRow) {
+                *height += below + spacing;
+            }
+        }
         let texts = rows
             .iter()
-            .map(|row| match row {
+            .zip(&lines)
+            .map(|(row, lines)| match row {
                 LegendRow::Picture(p, _) => (LEGEND_INDENT + picture_size(p).0) * size,
-                _ => row.text_width(size, look),
+                _ => row.lines_width(lines, size, look),
             })
             .collect();
-        RowSizes { size, heights, texts, patch: patch_width(look, size), spacing }
+        RowSizes { size, heights, texts, patch: patch_width(look, size), spacing, lines, below }
     }
 
     /// These measures as a box `room` points wide draws the rows: a legend picture wider than it,
@@ -505,7 +629,7 @@ impl RowSizes {
 
 /// A legend's rows with their measures at one size: their point symbols' sides
 /// ([`symbol_sides`]), their heights and their texts' widths ([`RowSizes`]). [`flow`],
-/// [`balanced`], [`widest`] and [`measure`] take a row's size only from these, so the drawing and
+/// [`balanced`], [`widest`] and [`measure_within`] take a row's size only from these, so the drawing and
 /// the fit lay rows out by the one rule, and every column count tried at a size reuses its
 /// measures. Each slice is as long as the rows.
 #[derive(Clone, Copy)]
@@ -514,6 +638,8 @@ pub(super) struct Measured<'m, 'a> {
     sides: &'m [f32],
     heights: &'m [f32],
     texts: &'m [f32],
+    lines: &'m [Vec<String>],
+    below: &'m [f32],
     /// How many times the default the rows are measured at ([`legend_size`]).
     size: f32,
     /// Its patches' width and the room under each row ([`RowSizes`]).
@@ -524,7 +650,17 @@ pub(super) struct Measured<'m, 'a> {
 impl<'m, 'a> Measured<'m, 'a> {
     /// `rows` beside their point symbols' `sides`, with their `sizes` at one size.
     pub(super) fn new(rows: &'m [LegendRow<'a>], sides: &'m [f32], sizes: &'m RowSizes) -> Self {
-        Measured { rows, sides, heights: &sizes.heights, texts: &sizes.texts, size: sizes.size, patch: sizes.patch, spacing: sizes.spacing }
+        Measured {
+            rows,
+            sides,
+            heights: &sizes.heights,
+            texts: &sizes.texts,
+            lines: &sizes.lines,
+            below: &sizes.below,
+            size: sizes.size,
+            patch: sizes.patch,
+            spacing: sizes.spacing,
+        }
     }
 
     /// Its rows in `range`, with their measures.
@@ -536,6 +672,8 @@ impl<'m, 'a> Measured<'m, 'a> {
             sides: cut(self.sides),
             heights: cut(self.heights),
             texts: cut(self.texts),
+            lines: self.lines.get(range.clone()).unwrap_or_default(),
+            below: cut(self.below),
             size: self.size,
             patch: self.patch,
             spacing: self.spacing,
@@ -552,11 +690,14 @@ impl<'m, 'a> Measured<'m, 'a> {
 /// starts at, and whether they all fit. A layer's name stays with the row under it; a row taller
 /// than `limit` has a column to itself, and the last column takes what is left. Rows with a
 /// [`LegendRow::Break`] among them are in the columns those open, whatever `columns` says; they
-/// fit when none of those is taller than `limit`.
-pub(super) fn flow(m: Measured, columns: usize, limit: f32) -> (Vec<usize>, bool) {
+/// fit when none of those is taller than `limit`. A heading's block stays whole when it is no
+/// taller than a column can hold, `capacity` points (#5196), which can be more than `limit`: the
+/// height [`balanced`] tries, or the room.
+pub(super) fn flow(m: Measured, columns: usize, limit: f32, capacity: f32) -> (Vec<usize>, bool) {
     // A thousandth of a row's slack, as the rows have when drawn; and the room under a column's
     // last row, which it doesn't need.
-    let limit = limit + LEGEND_ROW * m.size * 1e-3 + m.spacing;
+    let slack = LEGEND_ROW * m.size * 1e-3 + m.spacing;
+    let (limit, capacity) = (limit + slack, capacity + slack);
     let rows = m.rows;
     if broken(rows) {
         // The one at the first row opens none: the first column starts there anyway.
@@ -567,7 +708,11 @@ pub(super) fn flow(m: Measured, columns: usize, limit: f32) -> (Vec<usize>, bool
     }
     let (mut starts, mut used, mut fits, mut i) = (vec![0], 0.0f32, true, 0);
     while i < rows.len() {
-        let end = if matches!(rows[i], LegendRow::Head(..)) { (i + 2).min(rows.len()) } else { i + 1 };
+        let end = match rows[i] {
+            LegendRow::Head(..) => (i + 2).min(rows.len()),
+            LegendRow::Heading(_) => block_part(m, i, capacity),
+            _ => i + 1,
+        };
         let part: f32 = m.heights.get(i..end).unwrap_or_default().iter().copied().sum();
         if used > 0.0 && used + part > limit && starts.len() < columns {
             starts.push(i);
@@ -580,25 +725,39 @@ pub(super) fn flow(m: Measured, columns: usize, limit: f32) -> (Vec<usize>, bool
     (starts, fits)
 }
 
+/// Where the rows `m` that go into a column together from the heading at `i` end (#5196): its whole
+/// block when that is no taller than a column holds, `capacity`; else the heading with the first
+/// entry under it (a layer's name with the row under that), the rest flowing on as rows do.
+fn block_part(m: Measured, i: usize, capacity: f32) -> usize {
+    let rows = m.rows;
+    let block_end = rows.iter().skip(i + 1).position(|row| matches!(row, LegendRow::Heading(_))).map_or(rows.len(), |k| i + 1 + k);
+    if m.heights.get(i..block_end).unwrap_or_default().iter().sum::<f32>() <= capacity {
+        return block_end;
+    }
+    let first = if matches!(rows.get(i + 1), Some(LegendRow::Head(..))) { i + 3 } else { i + 2 };
+    first.min(block_end)
+}
+
 /// Whether a legend's rows say where their columns start.
 fn broken(rows: &[LegendRow]) -> bool {
-    rows.iter().any(|row| matches!(row, LegendRow::Break))
+    rows.iter().any(|row| matches!(row, LegendRow::Break | LegendRow::OneRow))
 }
 
 /// The rows `m` laid into at most `columns` columns as evenly as they go: where each starts
-/// ([`flow`]), and the height of the tallest, in points.
-pub(super) fn balanced(m: Measured, columns: usize) -> (Vec<usize>, f32) {
+/// ([`flow`]), and the height of the tallest, in points. A heading's block no taller than a column
+/// holds, `capacity` points (the room, or without one [`f32::INFINITY`]), stays whole (#5196).
+pub(super) fn balanced(m: Measured, columns: usize, capacity: f32) -> (Vec<usize>, f32) {
     let total: f32 = m.heights.iter().copied().sum::<f32>() - m.spacing;
     let (mut low, mut high) = (total / columns as f32, total);
     for _ in 0..24 {
         let middle = (low + high) / 2.0;
-        if flow(m, columns, middle).1 {
+        if flow(m, columns, middle, capacity).1 {
             high = middle;
         } else {
             low = middle;
         }
     }
-    let starts = flow(m, columns, high).0;
+    let starts = flow(m, columns, high, capacity).0;
     // The room under each column's last row left out.
     let tallest = m.parts(&starts).map(|part| (part.heights.iter().copied().sum::<f32>() - m.spacing).max(0.0)).fold(0.0f32, f32::max);
     (starts, tallest)
@@ -916,6 +1075,8 @@ pub(super) const LEGEND_ROW: f32 = 15.0;
 pub(super) const LEGEND_TITLE_PT: f32 = 12.0;
 pub(super) const LEGEND_NAME_PT: f32 = 9.0;
 pub(super) const LEGEND_LABEL_PT: f32 = 8.5;
+/// A heading's text (#5196), between a layer's name and the title, as the title is bold.
+pub(super) const LEGEND_HEADING_PT: f32 = 10.5;
 pub(super) const LEGEND_TITLE_ROWS: f32 = 1.3;
 pub(super) const LEGEND_INDENT: f32 = 6.0;
 pub(super) const LEGEND_LABEL_INDENT: f32 = 12.0;
@@ -997,14 +1158,14 @@ pub(super) fn beyond(measured: f32, room: f32, size: f32) -> bool {
 /// no rows always fit. At most 11 sizes are tried ([`largest_fitting`]), in at most
 /// [`MAX_LEGEND_COLUMNS`] columns each: 66 layouts, whatever is asked. The rows' point symbols are
 /// measured once, and their heights and texts once a size tried ([`Trials`]).
-pub(super) fn fit_legend(
+pub(super) fn fit_legend<'l>(
     rows: &[LegendRow],
     (columns, fit): (usize, LegendFit),
     (room_w, room_h): (f32, f32),
     (scale, text_size): (f64, f64),
-    look: &LegendLook,
+    look: impl Into<Look<'l>>,
 ) -> Fitted {
-    fit_measured(rows, &symbol_sides(rows, scale), (columns, fit), (room_w, room_h), (text_size, look)).0
+    fit_measured(rows, &symbol_sides(rows, scale), (columns, fit), (room_w, room_h), (text_size, look.into())).0
 }
 
 /// [`fit_legend`] of `rows` beside their point symbols' `sides` ([`symbol_sides`]), and the rows'
@@ -1014,7 +1175,7 @@ fn fit_measured(
     sides: &[f32],
     (columns, fit): (usize, LegendFit),
     (room_w, room_h): (f32, f32),
-    (text_size, look): (f64, &LegendLook),
+    (text_size, look): (f64, Look),
 ) -> (Fitted, RowSizes) {
     let safe = |v: f32| if v.is_nan() { 0.0 } else { v.max(0.0) };
     let n = legend_columns_in_range(columns);
@@ -1030,6 +1191,12 @@ fn fit_measured(
         LegendFit::AdjustColumns => trials.columns_at(n, text_size).0,
         LegendFit::AdjustColumnsAndSize => largest_fitting(text_size, |pt| trials.columns_at(n, pt)),
     };
+    let fitted = match fit.kept() {
+        LegendFit::AdjustSize | LegendFit::AdjustColumnsAndSize if look.wrap.is_some() && !fitted.fits() => {
+            trials.between(n, fit.kept(), text_size).unwrap_or(fitted)
+        }
+        _ => fitted,
+    };
     let sizes = trials.take(fitted.size);
     (fitted, sizes)
 }
@@ -1042,7 +1209,7 @@ struct Trials<'m, 'a> {
     sides: &'m [f32],
     room: (f32, f32),
     sizes: Vec<RowSizes>,
-    look: &'m LegendLook,
+    look: Look<'m>,
 }
 
 impl Trials<'_, '_> {
@@ -1053,7 +1220,7 @@ impl Trials<'_, '_> {
         let size = legend_size(pt);
         let sizes = self.take(size);
         let m = Measured::new(self.rows, self.sides, &sizes);
-        let tallest = balanced(m, columns).1;
+        let tallest = balanced(m, columns, self.room.1).1;
         let starts = drawn_starts(m, columns, tallest, self.room.1);
         let width = across(m, &starts);
         self.sizes.push(sizes);
@@ -1069,6 +1236,49 @@ impl Trials<'_, '_> {
         match self.sizes.iter().position(|s| s.size.to_bits() == size.to_bits()) {
             Some(k) => self.sizes.swap_remove(k),
             None => RowSizes::of(self.rows, self.sides, size, self.look).narrowed(self.rows, self.room.0),
+        }
+    }
+
+    /// For rows broken at a width (#3854), whose smaller text can make a row wider, as it puts
+    /// more words on a line: when neither `text_size` nor the least size fits (what
+    /// [`largest_fitting`] leaves then), the largest of the sizes between them that does, each
+    /// tried in turn in `n` columns (or from `n` up under [`LegendFit::AdjustColumnsAndSize`]).
+    /// None are tried when no name is broken at `text_size`, as none is at a smaller one and rows
+    /// as they are only narrow with their text; nor when the rows are too tall at the least size
+    /// in the most columns the fit may use, since a smaller text is never taller (both but for a
+    /// name past the lines a text draws).
+    fn between(&mut self, n: usize, fit: LegendFit, text_size: f64) -> Option<Fitted> {
+        let start = self.take(legend_size(text_size));
+        let breaks = start.lines.iter().any(|lines| !lines.is_empty());
+        self.sizes.push(start);
+        if !breaks {
+            return None;
+        }
+        let least = *LAYOUT_TEXT_SIZE.start();
+        let grows = fit == LegendFit::AdjustColumnsAndSize;
+        let most = if grows && !broken(self.rows) { MAX_LEGEND_COLUMNS } else { n };
+        if self.at(most, least).too_tall {
+            return None;
+        }
+        let mut step = 1;
+        loop {
+            let pt = text_size - LEGEND_FIT_STEP_PT * f64::from(step);
+            if pt <= least {
+                return None;
+            }
+            let (fitted, fits) = if grows {
+                self.columns_at(n, pt)
+            } else {
+                let fitted = self.at(n, pt);
+                let fits = fitted.fits();
+                (fitted, fits)
+            };
+            if fits {
+                return Some(fitted);
+            }
+            // A size that doesn't fit is not drawn: its measures go, however many are tried.
+            self.sizes.clear();
+            step += 1;
         }
     }
 
@@ -1136,7 +1346,10 @@ pub(super) fn left_out_rows(rows: &[LegendRow], dropped: &[usize]) -> Vec<(Strin
     let mut out: Vec<(String, usize)> = Vec::new();
     for &i in dropped {
         let name = match rows.get(i) {
-            None | Some(LegendRow::Break) => continue,
+            // A heading goes only with the rows under it, which are counted.
+            None | Some(LegendRow::Break | LegendRow::OneRow | LegendRow::Under | LegendRow::Heading(_) | LegendRow::Head("", _)) => {
+                continue;
+            }
             Some(LegendRow::Plain(l, ..) | LegendRow::Class(l, ..) | LegendRow::Sizes(l, ..) | LegendRow::Heat(l, ..)) => l.name.as_str(),
             Some(LegendRow::Head(owner, _) | LegendRow::Picture(_, owner)) => owner,
         };
@@ -1157,25 +1370,66 @@ pub(super) fn left_out_rows(rows: &[LegendRow], dropped: &[usize]) -> Vec<(Strin
 /// even as they go when that is no taller than `room_h` points, the `tallest` of those even columns
 /// ([`balanced`]); else each filled in turn to `room_h`, the last rows left out ([`flow`]).
 pub(super) fn drawn_starts(m: Measured, columns: usize, tallest: f32, room_h: f32) -> Vec<usize> {
-    flow(m, columns, tallest.min(room_h)).0
+    flow(m, columns, tallest.min(room_h), room_h).0
 }
 
 /// How wide the rows `m` are in the columns starting at `starts`, side by side with their gaps, in
 /// points: the widest of each column ([`widest`]).
 pub(super) fn across(m: Measured, starts: &[usize]) -> f32 {
-    m.parts(starts).map(widest).sum::<f32>() + LEGEND_COLUMN_GAP * m.size * starts.len().saturating_sub(1) as f32
+    column_widths(m, starts).iter().sum::<f32>() + LEGEND_COLUMN_GAP * m.size * starts.len().saturating_sub(1) as f32
+}
+
+/// How wide each of the columns of the rows `m` starting at `starts` is, in points, which the
+/// fit measures and the drawing lays them out by.
+pub(super) fn column_widths(m: Measured, starts: &[usize]) -> Vec<f32> {
+    let parts: Vec<Measured> = m.parts(starts).collect();
+    let mut widths: Vec<f32> = parts.iter().map(|&part| widest(part)).collect();
+    let goes_on = |part: &Measured| part.rows.iter().any(|row| matches!(row, LegendRow::Under));
+    // A name over several columns ([`in_one_row`]) has the room of all of them: its own column is as
+    // wide as what is under it, and the last takes what the name is wider than them together.
+    let mut first = 0;
+    while let Some(part) = parts.get(first) {
+        let end = first + 1 + parts.iter().skip(first + 1).take_while(|part| goes_on(part)).count();
+        if end > first + 1 {
+            let column = swatch_column(part.sides.iter().copied(), part.patch);
+            let (mut name, mut under) = (0.0f32, 0.0f32);
+            for (row, &text) in part.rows.iter().zip(part.texts) {
+                let width = row.width(column, part.size, text);
+                let most = if matches!(row, LegendRow::Head(..)) { &mut name } else { &mut under };
+                *most = most.max(width);
+            }
+            if let Some(width) = widths.get_mut(first) {
+                *width = under;
+            }
+            let gaps = LEGEND_COLUMN_GAP * m.size * (end - first - 1) as f32;
+            let together = widths.get(first..end).unwrap_or_default().iter().sum::<f32>() + gaps;
+            if let Some(last) = widths.get_mut(end - 1) {
+                *last += (name - together).max(0.0);
+            }
+        }
+        first = end;
+    }
+    widths
+}
+
+/// [`measure_within`] without a box: a heading's block is never split.
+#[cfg(test)]
+pub(super) fn measure(m: Measured, columns: usize) -> (f32, f32) {
+    measure_within(m, columns, f32::INFINITY)
 }
 
 /// A legend's rows `m` laid into at most `columns` columns as evenly as they go ([`balanced`]): how
-/// wide they are side by side with their gaps, and how tall the tallest, in points.
-pub(super) fn measure(m: Measured, columns: usize) -> (f32, f32) {
+/// wide they are side by side with their gaps, and how tall the tallest, in points. In a box
+/// `capacity` points high, a heading's block no taller than that stays whole and one taller is
+/// split, as the drawing lays them (#5196).
+fn measure_within(m: Measured, columns: usize, capacity: f32) -> (f32, f32) {
     #[cfg(test)]
     tests::LAYOUTS_MEASURED.with_borrow_mut(|n| {
         if let Some(n) = n {
             n.push(columns);
         }
     });
-    let (starts, height) = balanced(m, columns);
+    let (starts, height) = balanced(m, columns, capacity);
     (across(m, &starts), height)
 }
 
@@ -1201,22 +1455,48 @@ pub fn class_row_labels(l: &rustgis_map::Layer) -> Vec<String> {
     entries.into_iter().map(|e| e.label).collect()
 }
 
+/// The symbols of a layer's class rows (its classes, size-by rows, classified raster classes and
+/// diagram categories, without its missing-value row), in the same order as [`class_row_labels`],
+/// for the Format pane's patch colour buttons (#3735).
+pub fn class_row_symbols(l: &rustgis_map::Layer) -> Vec<(String, rustgis_map::Symbol)> {
+    // A heat map is listed by its colour bar, which has no classes.
+    if !legend_lists(l) || l.heat_map().is_some() {
+        return Vec::new();
+    }
+    let mut entries = every_class(l);
+    if let Some(d) = &l.diagram {
+        entries.extend(d.legend(l.geometry_type()));
+    }
+    entries.into_iter().map(|e| (e.label, e.symbol)).collect()
+}
+
+/// [`legend_rows_headed`] under no headings, its rows alone.
+#[cfg(test)]
+pub(super) fn legend_rows<'a>(map: &'a Map, drawn: Option<&[(u32, Vec<LegendEntry>)]>, opts: &LegendOptions<'a>) -> Vec<LegendRow<'a>> {
+    legend_rows_headed(map, drawn, opts, &[]).0
+}
+
 /// The rows of the legend of a frame's map. With `drawn` (from [`shown_legends`]) it shows what the
 /// frame draws: only the layers listed there, with their classes. Without, every class of every
 /// visible layer. `opts` leaves out `<all other values>`, the classes it hides and the layers it
 /// names, either way, and without `names` the name over a layer's classes or its legend picture: a
-/// layer drawn in one symbol keeps its row, whose name labels its swatch.
-pub(super) fn legend_rows<'a>(map: &'a Map, drawn: Option<&[(u32, Vec<LegendEntry>)]>, opts: &LegendOptions<'a>) -> Vec<LegendRow<'a>> {
-    legend_rows_missing(map, drawn, opts).0
-}
-
-/// [`legend_rows`], and whether a WMS or WMTS legend picture was still on its way when the lookup
-/// that makes its rows was made (the row is then left out).
-pub(super) fn legend_rows_missing<'a>(
+/// layer drawn in one symbol keeps its row, whose name labels its swatch. With whether a WMS or
+/// WMTS legend picture was still on its way when the lookup that makes its rows was made (the row
+/// is then left out).
+///
+/// Under `headings` (#5196): what no heading names first, as the map orders it, then each heading
+/// over its block, those of no row left out; in a block, its rows in the map's order, a layer's
+/// name over its classes in each block that has some. Headings lay out the columns themselves: a
+/// legend with any has no column breaks and no single row. With what the headings name that no row
+/// under them shows, each as `"<heading>": layer '<name>'` or `"<heading>": class '<label>' of
+/// '<layer>'`.
+pub(super) fn legend_rows_headed<'a>(
     map: &'a Map,
     drawn: Option<&[(u32, Vec<LegendEntry>)]>,
     opts: &LegendOptions<'a>,
-) -> (Vec<LegendRow<'a>>, bool) {
+    headings: &'a [LegendHeading],
+) -> (Vec<LegendRow<'a>>, bool, Vec<String>) {
+    let mut blocks = Blocks { headings, ..Blocks::default() };
     let mut missing = false;
     let excluded = |name: &str| opts.exclude.iter().any(|n| n.eq_ignore_ascii_case(name));
     let mut rows = Vec::new();
@@ -1242,6 +1522,7 @@ pub(super) fn legend_rows_missing<'a>(
         };
         let breaks_at = name.and_then(|n| opts.column_breaks.iter().position(|b| b.eq_ignore_ascii_case(n)));
         items.push((rows.len(), breaks_at));
+        blocks.next_item(&rows, name.map_or("", String::as_str));
         let l = match item {
             rustgis_map::Drawn::Layer(i) => match map.layers.get(i) {
                 Some(l) => l,
@@ -1325,9 +1606,20 @@ pub(super) fn legend_rows_missing<'a>(
             // A Unique Values layer that lists nothing draws nothing visible (#207); a raster has
             // no symbol of its own to show.
             if !l.is_raster() && !matches!(l.renderer, rustgis_map::Renderer::Unique { .. }) {
-                rows.push(LegendRow::Plain(l, counted_name(opts.shown(&l.name), total)));
+                let patch = opts.patches.of(&l.name).and_then(|p| match p {
+                    LayerPatches::Layer(patch) => Some(*patch),
+                    LayerPatches::Classes(_) => None,
+                });
+                rows.push(LegendRow::Plain(l, counted_name(opts.shown(&l.name), total), patch));
             }
             continue;
+        }
+        let nested = opts.sizes == LegendSizes::Nested && l.geometry_type() == GeometryType::Point;
+        if !headings.is_empty() {
+            // The labels the layer gives its class rows, in their order, before the legend's own.
+            blocks.classes = entries.iter().filter(|e| !(nested && e.sized)).map(|e| e.label.clone()).collect();
+            // Nested, its sizes make one row: it goes under the heading that names one of them.
+            blocks.sizes = entries.iter().filter(|e| nested && e.sized).map(|e| e.label.clone()).collect();
         }
         if opts.names {
             // A one-symbol layer counts beside its name over its diagram's rows too; a classed
@@ -1339,9 +1631,23 @@ pub(super) fn legend_rows_missing<'a>(
         // its look gives it; and the type its look sets for it, by that label too.
         let own = opts.class_labels.of(&l.name);
         let look = opts.look;
+        let details = opts.details.and_then(|d| d.of(&l.name));
+        let patches = opts.patches.of(&l.name);
         let entries = entries.into_iter().map(|mut en| {
             let typ = look.label_type(&l.name, &en.label);
-            if let Some(text) = own.and_then(|o| o.get(&en.label)).map(String::as_str).or_else(|| look.label_of(&l.name, &en.label)) {
+            let patch = patches.and_then(|p| p.for_row(&en.label)).copied();
+            // Its title comes before every other text (#5196); nested sizes keep their labels, which
+            // is said.
+            let detail = details.and_then(|d| d.get(&en.label));
+            let title = detail.map(|d| d.title.as_str()).filter(|t| !t.is_empty() && !(nested && en.sized));
+            let labelled = own.and_then(|o| o.get(&en.label)).map(String::as_str);
+            let eclipsed = title.is_some() && labelled.is_some();
+            // Bold unless the class has a type of its own.
+            let typ = match typ {
+                Some(t) => Some(std::borrow::Cow::Borrowed(t)),
+                None => title.map(|_| std::borrow::Cow::Owned(LabelText { bold: true, ..look.label.clone() })),
+            };
+            if let Some(text) = title.or(labelled).or_else(|| look.label_of(&l.name, &en.label)) {
                 en.label = text.to_string();
                 en.numbers_from = None;
             }
@@ -1349,25 +1655,33 @@ pub(super) fn legend_rows_missing<'a>(
             if let Some(n) = en.count {
                 en.label = format!("{} ({n})", en.label);
             }
-            (en, typ)
+            (en, Own { typ, patch, detail, eclipsed })
         });
-        if opts.sizes == LegendSizes::Nested && l.geometry_type() == GeometryType::Point {
+        if nested {
             // Its sizes make one block, where the first of them would be listed.
             let (mut sizes, mut at) = (Vec::new(), None);
-            for (en, typ) in entries {
+            for (en, own) in entries {
                 if en.sized {
                     at.get_or_insert(rows.len());
-                    sizes.push(en);
+                    sizes.push((en, own));
                 } else {
-                    rows.push(LegendRow::Class(l, en, typ));
+                    rows.push(LegendRow::Class(l, en, own));
                 }
             }
             if let Some(at) = at {
                 rows.insert(at, nested::block(l, sizes, opts.scale));
             }
         } else {
-            rows.extend(entries.map(|(en, typ)| LegendRow::Class(l, en, typ)));
+            rows.extend(entries.map(|(en, own)| LegendRow::Class(l, en, own)));
         }
+    }
+    if !headings.is_empty() {
+        blocks.next_item(&rows, "");
+        let (rows, unshown) = blocks.regroup(rows);
+        return (rows, missing, unshown);
+    }
+    if opts.one_row {
+        return (in_one_row(rows), missing, Vec::new());
     }
     // A column opens at the first item of each name that lists a row, so layers sharing a name
     // open one; the first rows start one already. No more than the most a legend takes. From the
@@ -1391,7 +1705,165 @@ pub(super) fn legend_rows_missing<'a>(
     if !opts.column_breaks.is_empty() && !rows.is_empty() {
         rows.insert(0, LegendRow::Break);
     }
-    (rows, missing)
+    (rows, missing, Vec::new())
+}
+
+/// The tag of a layer's name row ([`Blocks`]): it goes over its layer's rows in each block.
+const NAME_ROW: usize = usize::MAX;
+
+/// Which heading's block each of a legend's rows goes in (#5196), worked out as its rows are made.
+#[derive(Default)]
+struct Blocks<'h> {
+    headings: &'h [LegendHeading],
+    /// Each row's block (0 before every heading, `k + 1` under the `k`th) or [`NAME_ROW`], and the
+    /// item (a layer, or a WMS or WMTS layer) it is of.
+    tags: Vec<(usize, usize)>,
+    /// The item whose rows come next, its name, and the labels its layer gives its class rows.
+    item: usize,
+    layer: String,
+    classes: std::collections::VecDeque<String>,
+    /// The labels of the sizes the item's nested sizes row ([`LegendRow::Sizes`]) shows.
+    sizes: Vec<String>,
+    /// What a row under each heading shows of what it names: the block, the layer's name in lower
+    /// case, and the class.
+    hits: std::collections::HashSet<(usize, String, Option<String>)>,
+}
+
+impl<'h> Blocks<'h> {
+    /// Tags the rows made so far, then takes the item named `layer`, whose rows come next.
+    fn next_item(&mut self, rows: &[LegendRow], layer: &str) {
+        self.catch_up(rows);
+        self.item += 1;
+        layer.clone_into(&mut self.layer);
+        self.classes.clear();
+        self.sizes.clear();
+    }
+
+    /// Tags the rows of the item that are not yet: a class by its label, under the heading that
+    /// names it, else under the one that names its layer, else before every heading.
+    fn catch_up(&mut self, rows: &[LegendRow]) {
+        let headings = self.headings;
+        if headings.is_empty() || rows.len() <= self.tags.len() {
+            return;
+        }
+        let lower = self.layer.to_ascii_lowercase();
+        let of_layer = headings.iter().position(|h| h.layers.iter().any(|n| n.eq_ignore_ascii_case(&self.layer))).map_or(0, |k| k + 1);
+        let names = |h: &LegendHeading, c: &String| h.classes.iter().any(|(n, cs)| n.eq_ignore_ascii_case(&self.layer) && cs.contains(c));
+        // The first heading naming each of the layer's classes, so a row looks its label up.
+        let mut first = std::collections::HashMap::<&str, usize>::new();
+        for (k, h) in headings.iter().enumerate() {
+            for c in h.classes.iter().filter(|(n, _)| n.eq_ignore_ascii_case(&self.layer)).flat_map(|(_, cs)| cs) {
+                first.entry(c).or_insert(k);
+            }
+        }
+        for row in rows.get(self.tags.len()..).unwrap_or_default() {
+            let class = matches!(row, LegendRow::Class(..)).then(|| self.classes.pop_front()).flatten();
+            let of_class = match row {
+                LegendRow::Class(..) => class.as_ref().and_then(|c| first.get(c.as_str()).copied()),
+                LegendRow::Sizes(..) => self.sizes.iter().filter_map(|c| first.get(c.as_str()).copied()).min(),
+                _ => None,
+            }
+            .map(|k| k + 1);
+            let block = match (row, of_class) {
+                (LegendRow::Head(..), _) => NAME_ROW,
+                (_, Some(block)) => {
+                    // The sizes row shows each size its heading names.
+                    let heading = block.checked_sub(1).and_then(|k| headings.get(k));
+                    let shown = self.sizes.iter().filter(|c| matches!(row, LegendRow::Sizes(..)) && heading.is_some_and(|h| names(h, c)));
+                    for c in class.into_iter().chain(shown.cloned()) {
+                        self.hits.insert((block, lower.clone(), Some(c)));
+                    }
+                    // A layer its own heading names, its classes under it, shows there too.
+                    if block == of_layer {
+                        self.hits.insert((of_layer, lower.clone(), None));
+                    }
+                    block
+                }
+                _ => {
+                    self.hits.insert((of_layer, lower.clone(), None));
+                    of_layer
+                }
+            };
+            self.tags.push((block, self.item));
+        }
+    }
+
+    /// `rows`, tagged, laid in their blocks, and what the headings name that no row under them shows.
+    fn regroup<'a>(self, rows: Vec<LegendRow<'a>>) -> (Vec<LegendRow<'a>>, Vec<String>)
+    where
+        'h: 'a,
+    {
+        let mut slots: Vec<Option<LegendRow<'a>>> = rows.into_iter().map(Some).collect();
+        let mut out = Vec::with_capacity(slots.len() + self.headings.len());
+        for block in 0..=self.headings.len() {
+            let mut headed = false;
+            let mut start = 0;
+            while start < slots.len() {
+                let item = self.tags.get(start).map_or(0, |t| t.1);
+                let end = start + self.tags.iter().skip(start).take_while(|t| t.1 == item).count().max(1);
+                let tags = self.tags.get(start..end).unwrap_or_default();
+                if tags.iter().any(|t| t.0 == block) {
+                    if !headed && let Some(h) = block.checked_sub(1).and_then(|k| self.headings.get(k)) {
+                        out.push(LegendRow::Heading(h.text.as_str().into()));
+                    }
+                    headed = true;
+                    for (slot, &(tag, _)) in slots.get_mut(start..end).unwrap_or_default().iter_mut().zip(tags) {
+                        match slot {
+                            Some(LegendRow::Head(owner, name)) if tag == NAME_ROW => out.push(LegendRow::Head(owner, name.clone())),
+                            _ if tag == block => out.extend(slot.take()),
+                            _ => {}
+                        }
+                    }
+                }
+                start = end;
+            }
+        }
+        let unshown =
+            headings_naming(self.headings, |k, layer, class| !self.hits.contains(&(k + 1, layer.to_ascii_lowercase(), class.cloned())));
+        (out, unshown)
+    }
+}
+
+/// What `headings` name that `left` (given the heading's place, the layer and the class) says is
+/// left out, as a legend says it (#5196).
+fn headings_naming(headings: &[LegendHeading], left: impl Fn(usize, &str, Option<&String>) -> bool) -> Vec<String> {
+    let mut unshown = Vec::new();
+    for (k, h) in headings.iter().enumerate() {
+        unshown.extend(h.layers.iter().filter(|n| left(k, n, None)).map(|n| format!("\"{}\": layer '{n}'", h.text)));
+        for (layer, classes) in &h.classes {
+            let lost = classes.iter().filter(|c| left(k, layer, Some(c)));
+            unshown.extend(lost.map(|c| format!("\"{}\": class '{c}' of '{layer}'", h.text)));
+        }
+    }
+    unshown
+}
+
+/// Every name `headings` hold, as a legend that lists nothing says them unshown (#5196).
+pub fn legend_headings_named(headings: &[LegendHeading]) -> Vec<String> {
+    headings_naming(headings, |_, _, _| true)
+}
+
+/// `rows` with a column of its own for every entry, side by side in one row (#3487): a name stays over
+/// the row under it. With names shown, the other columns leave that line free, so every entry is on
+/// the one under the names: after an [`LegendRow::Under`] where the layer goes on, and after an
+/// empty name for a layer drawn in one symbol, which has none over it.
+pub(super) fn in_one_row(rows: Vec<LegendRow>) -> Vec<LegendRow> {
+    let named = rows.iter().any(|row| matches!(row, LegendRow::Head(..)));
+    let mut laid = Vec::with_capacity(rows.len() * 3);
+    let mut under_a_name = false;
+    for row in rows {
+        if !under_a_name {
+            laid.push(if laid.is_empty() { LegendRow::OneRow } else { LegendRow::Break });
+            match row {
+                LegendRow::Class(..) | LegendRow::Sizes(..) if named => laid.push(LegendRow::Under),
+                LegendRow::Plain(..) if named => laid.push(LegendRow::Head("", "".into())),
+                _ => {}
+            }
+        }
+        under_a_name = matches!(row, LegendRow::Head(..));
+        laid.push(row);
+    }
+    laid
 }
 
 /// A layer's name as its row shows it, ending in its number of features when the row counts them.
@@ -1419,12 +1891,16 @@ pub(super) enum Piece<'a> {
         w: f32,
         h: f32,
         layer: &'a rustgis_map::Layer,
+        /// What it is drawn as: its layer's geometry, or the form its own patch gives it.
+        gt: GeometryType,
         symbol: rustgis_map::Symbol,
         strokes: Vec<rustgis_map::LineStroke>,
         fills: Vec<rustgis_map::fills::FillLayer>,
         patch: (f32, f32),
         /// The room left and right of it that holds nothing (pixels), which its ink may reach into.
         room: (f32, f32),
+        /// What its class's row has of its own (#5196), and its code with the type it is written in.
+        own: details::Given,
     },
     Sizes {
         x: f32,
@@ -1434,6 +1910,8 @@ pub(super) enum Piece<'a> {
         block: Vec<(LegendEntry, nested::Ink)>,
         size: f32,
         text_x: f32,
+        /// How many of them have details, which nested sizes don't show.
+        detailed: usize,
     },
     /// A heat map's colour bar in its box.
     Heat {
@@ -1450,7 +1928,7 @@ pub(super) enum Piece<'a> {
 }
 
 /// The pieces of the legend of a frame's map in `r`: its title and subtitle, and its rows
-/// ([`legend_rows`]) under them in `columns` columns, each as wide as its widest row, in the type,
+/// ([`legend_rows_headed`]) under them in `columns` columns, each as wide as its widest row, in the type,
 /// patches and spacing its look sets. As even as they go in the height the box leaves; in less,
 /// each is filled in turn and the last rows are left out. In a box too narrow they close up, so
 /// that none is left out for it: long labels run into the next, and the last column's past the
@@ -1465,7 +1943,7 @@ pub(super) enum Piece<'a> {
 pub(super) fn legend_pieces<'a>(
     r: Rect,
     map: &'a Map,
-    ((title, subtitle), columns, fit): ((&str, &str), usize, LegendFit),
+    ((title, subtitle), columns, fit, headings): ((&str, &str), usize, LegendFit, &'a [LegendHeading]),
     drawn: Option<&[(u32, Vec<LegendEntry>)]>,
     opts: LegendOptions<'a>,
     ppp: f32,
@@ -1489,7 +1967,7 @@ pub(super) fn legend_pieces<'a>(
         out.push(Piece::Text { s: subtitle.to_string(), x: r.x(), cy: y + line / 2.0, pt: LEGEND_LABEL_PT * opts.size, t });
         y += line;
     }
-    let (mut rows, missing) = legend_rows_missing(map, drawn, &opts);
+    let (mut rows, missing, _) = legend_rows_headed(map, drawn, &opts, headings);
     if comma {
         decimal_commas(&mut rows);
     }
@@ -1500,13 +1978,13 @@ pub(super) fn legend_pieces<'a>(
     let (opts, columns, sizes, starts, fitted) = match fit.kept() {
         LegendFit::Manual | LegendFit::Invalid => {
             let columns = legend_columns_in_range(columns);
-            let sizes = RowSizes::of(&rows, &sides, opts.size, look);
+            let sizes = RowSizes::of(&rows, &sides, opts.size, opts.look());
             let m = Measured::new(&rows, &sides, &sizes);
-            let starts = drawn_starts(m, columns, balanced(m, columns).1, room_h);
+            let starts = drawn_starts(m, columns, balanced(m, columns, room_h).1, room_h);
             (opts, columns, sizes, starts, None)
         }
         _ => {
-            let (fitted, sizes) = fit_measured(&rows, &sides, (columns, fit), (r.width() / ppp, room_h), (opts.text_size, look));
+            let (fitted, sizes) = fit_measured(&rows, &sides, (columns, fit), (r.width() / ppp, room_h), (opts.text_size, opts.look()));
             let starts = fitted.starts.clone();
             (LegendOptions { size: fitted.size, text_size: fitted.text_size, ..opts }, fitted.columns, sizes, starts, Some(fitted))
         }
@@ -1517,12 +1995,13 @@ pub(super) fn legend_pieces<'a>(
     let gap = LEGEND_COLUMN_GAP * opts.size;
     let across = across(m, &starts) * ppp;
     let close_up = if across > r.width() { r.width() / across } else { 1.0 };
+    let widths = column_widths(m, &starts);
     let mut x = r.x();
     // The rows it leaves out, by where they are in `rows`.
     let mut dropped: Vec<usize> = Vec::new();
     for (k, (part, range)) in m.parts(&starts).zip(column_ranges(&starts, rows.len())).enumerate() {
         // The last has the rest of the box's width.
-        let right = if k + 1 < starts.len() { x + widest(part) * ppp * close_up } else { r.right() };
+        let right = if k + 1 < starts.len() { x + widths.get(k).copied().unwrap_or_default() * ppp * close_up } else { r.right() };
         let Some(column) = Rect::from_ltrb(x, y, right, r.bottom()) else {
             dropped.extend(range.start..rows.len());
             break;
@@ -1570,29 +2049,60 @@ fn decimal_commas(rows: &mut [LegendRow]) {
 /// sets a colour, its patches as its look shapes them, a point layer's symbol drawn as the map
 /// draws its points. Whether a picture of its rows was still on its way, and what they were drawn
 /// at.
-pub(super) fn legend_missing(
+pub(super) fn legend_headed(
     pm: &mut Canvas,
     r: Rect,
     map: &Map,
-    head_fit: ((&str, &str), usize, LegendFit),
+    head_fit: ((&str, &str), usize, LegendFit, &[LegendHeading]),
     drawn: Option<&[(u32, Vec<LegendEntry>)]>,
     opts: LegendOptions,
-    ink: Rgba,
+    (ink, paper, halo): (Rgba, Rgba, TextHalo),
     ppp: f64,
     comma: bool,
 ) -> (bool, Fitted) {
     let ppp = ppp as f32;
     let (look, scale) = (opts.look, opts.scale);
     let (pieces, missing, fitted) = legend_pieces(r, map, head_fit, drawn, opts, ppp, comma);
+    let mut undrawn = details::Undrawn::default();
+    // Every halo first (#3722), under all the patches and letters, so a wide one covers none.
+    if halo.on {
+        for piece in &pieces {
+            match piece {
+                Piece::Text { s, x, cy, pt, t } => {
+                    if let Some(h) = halo.drawn(t.color.unwrap_or(ink)) {
+                        legend_text_halo(pm, s, (*x, *cy), *pt, t, h, ppp);
+                    }
+                }
+                Piece::Sizes { y, block, size, text_x, .. } => {
+                    if let Some(h) = halo.drawn(ink) {
+                        nested::draw_halos(pm, *y, block, (*size, ppp), *text_x, h);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     for piece in pieces {
         match piece {
             Piece::Text { s, x, cy, pt, t } => legend_text(pm, &s, x, cy, pt, &t, ink, ppp),
-            Piece::Swatch { x, y, w, h, layer, symbol, strokes, fills, patch, room } => {
+            Piece::Swatch { x, y, w, h, layer, gt, symbol, strokes, fills, patch, room, own } => {
                 let opacity = map.layer_opacity(layer);
-                let p = Patch { w: patch.0, h: patch.1, set: look.patch_height > 0.0, look };
+                let p = Patch { gt, w: patch.0, h: patch.1, set: look.patch_height > 0.0, look };
                 swatch(pm, (x, y, w, h), layer, (&symbol, &strokes, &fills), (opacity, scale), &p, (ppp, p.w, room));
+                let k = layer.size_factor(scale);
+                if let Some((code, t)) = &own.code {
+                    match details::code_in(code, t, (layer, &symbol), (x, y, w, h), &p, (ppp, k)) {
+                        Ok((at, px)) => {
+                            let under = details::under_code(layer, (&symbol, &fills), (w, h), &p, (ppp, k), (opacity, paper));
+                            details::write_code(pm, code, at, px, t, rustgis_map::layout::chart_ink_on(under, paper));
+                        }
+                        Err(how) => undrawn.count([how]),
+                    }
+                }
+                undrawn.count(own.unwritten);
             }
-            Piece::Sizes { x, y, w, layer, block, size, text_x } => {
+            Piece::Sizes { x, y, w, layer, block, size, text_x, detailed } => {
+                undrawn.count(std::iter::repeat_n(details::Unwritten::Nested, detailed));
                 nested::draw(pm, (x, y, w), (layer, block.as_slice()), (map.layer_opacity(layer), scale), (size, ppp), (text_x, ink));
             }
             Piece::Heat { at, layer, heat } => heat_bar(pm, at, &heat.ramp, map.layer_opacity(layer), ppp),
@@ -1603,7 +2113,24 @@ pub(super) fn legend_missing(
             }
         }
     }
+    undrawn.say();
     (missing, fitted)
+}
+
+/// [`legend_headed`] under no headings.
+#[cfg(test)]
+pub(super) fn legend_missing(
+    pm: &mut Canvas,
+    r: Rect,
+    map: &Map,
+    (head, columns, fit): ((&str, &str), usize, LegendFit),
+    drawn: Option<&[(u32, Vec<LegendEntry>)]>,
+    opts: LegendOptions,
+    ink: Rgba,
+    ppp: f64,
+    comma: bool,
+) -> (bool, Fitted) {
+    legend_headed(pm, r, map, (head, columns, fit, &[]), drawn, opts, (ink, Rgba::rgb(0xFF, 0xFF, 0xFF), TextHalo::default()), ppp, comma)
 }
 
 /// [`legend_missing`], for a legend drawn at its own size: whether a picture of its rows was still
@@ -1682,27 +2209,74 @@ fn column_pieces<'a>(
         {
             return at;
         }
+        // A heading only with room for the first entry of its block (#5196): the row under it, or a
+        // layer's name with the row under that, a picture's by one row of its pixels.
+        if let LegendRow::Heading(_) = row {
+            let named = matches!(m.rows.get(at + 1), Some(LegendRow::Head(..)));
+            let last = if named { at + 2 } else { at + 1 };
+            let mut under: f32 = m.heights.get(at + 1..last).unwrap_or_default().iter().sum::<f32>() * ppp;
+            under += match m.rows.get(last) {
+                Some(LegendRow::Picture(p, _)) => match &**p {
+                    rustgis_tiles::cache::Payload::Image(pic) => {
+                        let k = picture_scale(r, pic, ppp * size);
+                        if k > 0.0 { k } else { f32::INFINITY }
+                    }
+                    _ => 0.0,
+                },
+                Some(_) => m.heights.get(last).copied().unwrap_or_default() * ppp - gap,
+                None => 0.0,
+            };
+            if y + height + gap + under > r.bottom() + line * 1e-3 {
+                return at;
+            }
+        }
         let typ = row.typ(look, size).map(|(t, pt)| (t.clone(), pt));
-        let cy = y + height / 2.0;
+        // An entry given more than it takes, as in one row, is drawn at its own height in the
+        // middle of it. Its patch and first line stay there; its further lines go under them.
+        let room = height - m.below.get(at).copied().unwrap_or_default() * ppp;
+        let own = row.height_beside(m.sides.get(at).copied().unwrap_or_default(), size, look) * ppp;
+        let own = if own + line * 1e-3 < room { own } else { room };
+        let top = y + (room - own) / 2.0;
+        let cy = top + own / 2.0;
+        let lines = m.lines.get(at).map(Vec::as_slice).unwrap_or_default();
+        let pitch = row.line_pitch(size, look) * ppp;
+        // Its name or label, on the lines it is broken into.
+        let write = |out: &mut Vec<Piece<'a>>, s: &str, x: f32, pt: f32, t: LabelText| {
+            if lines.is_empty() {
+                out.push(Piece::Text { s: s.to_string(), x, cy, pt, t });
+                return;
+            }
+            for (i, line) in lines.iter().enumerate() {
+                out.push(Piece::Text { s: line.clone(), x, cy: cy + pitch * i as f32, pt, t: t.clone() });
+            }
+        };
         match (row, typ) {
-            (LegendRow::Plain(l, name), Some((t, pt))) => {
+            (LegendRow::Plain(l, name, own_patch), Some((t, pt))) => {
                 let symbol = l.renderer.symbol_for(&l.dataset, 0);
-                let (strokes, fills) = (l.line_strokes.clone(), l.fill_layers.clone());
+                let ((symbol, strokes, fills), gt) =
+                    patched((symbol, l.line_strokes.as_slice(), l.fill_layers.as_slice()), *own_patch, l.geometry_type());
+                let (strokes, fills) = (strokes.to_vec(), fills.to_vec());
                 // Its room: left of the column, and the gap before its name.
                 let room = (lead, LEGEND_INDENT * size * ppp);
-                out.push(Piece::Swatch { x: r.x(), y, w: sw, h: height, layer: l, symbol, strokes, fills, patch, room });
-                out.push(Piece::Text { s: name.to_string(), x: r.x() + sw + LEGEND_INDENT * size * ppp, cy, pt, t });
+                let given = details::Given::default();
+                out.push(Piece::Swatch { x: r.x(), y: top, w: sw, h: own, layer: l, gt, symbol, strokes, fills, patch, room, own: given });
+                write(out, name, r.x() + sw + LEGEND_INDENT * size * ppp, pt, t);
             }
-            (LegendRow::Head(_, name), Some((t, pt))) => {
-                out.push(Piece::Text { s: name.to_string(), x: r.x(), cy, pt, t });
+            (LegendRow::Head(_, name) | LegendRow::Heading(name), Some((t, pt))) => {
+                if !name.is_empty() {
+                    write(out, name, r.x(), pt, t);
+                }
             }
-            (LegendRow::Class(l, en, _), Some((t, pt))) => {
-                let (strokes, fills) = (row_strokes(l, en).to_vec(), row_fills(l, en).to_vec());
+            (LegendRow::Class(l, en, has), Some((t, pt))) => {
+                let ((symbol, strokes, fills), gt) =
+                    patched((en.symbol, row_strokes(l, en), row_fills(l, en)), has.patch, l.geometry_type());
+                let (strokes, fills) = (strokes.to_vec(), fills.to_vec());
                 // Its room: its indent and what lies left of the column, and the gap before its label.
                 let room = (lead + LEGEND_INDENT * size * ppp, (LEGEND_LABEL_INDENT - LEGEND_INDENT) * size * ppp);
-                let (x, symbol) = (r.x() + LEGEND_INDENT * size * ppp, en.symbol);
-                out.push(Piece::Swatch { x, y, w: sw, h: height, layer: l, symbol, strokes, fills, patch, room });
-                out.push(Piece::Text { s: en.label.clone(), x: r.x() + sw + LEGEND_LABEL_INDENT * size * ppp, cy, pt, t });
+                let x = r.x() + LEGEND_INDENT * size * ppp;
+                let given = has.given(&look.label, type_size(&look.label, LEGEND_LABEL_PT, size));
+                out.push(Piece::Swatch { x, y: top, w: sw, h: own, layer: l, gt, symbol, strokes, fills, patch, room, own: given });
+                write(out, &en.label, r.x() + sw + LEGEND_LABEL_INDENT * size * ppp, pt, t);
             }
             (LegendRow::Sizes(l, block), _) => out.push(Piece::Sizes {
                 x: r.x() + LEGEND_INDENT * size * ppp,
@@ -1712,6 +2286,7 @@ fn column_pieces<'a>(
                 block: block.clone(),
                 size,
                 text_x: r.x() + sw + LEGEND_LABEL_INDENT * size * ppp,
+                detailed: block.iter().filter(|(_, ink)| ink.detailed).count(),
             }),
             (LegendRow::Heat(l, heat), Some((t, pt))) => {
                 // Its labels in the first and last of the rows the bar is tall; the bar where a
@@ -1834,7 +2409,7 @@ pub fn legend_sizes_in_columns_mm<const N: usize>(
     // Measured with no class labels: publication's legends have none, and the public sizers that
     // come here (`legend_sizes_mm`, `legend_sizes_with_no_data_mm`) take none. A saved legend is
     // measured through `LegendAsked`, which carries its own.
-    let (class_labels, hidden_classes) = (&ClassLabels::NONE, &HiddenClasses::NONE);
+    let (class_labels, hidden_classes, patches) = (&ClassLabels::NONE, &HiddenClasses::NONE, &LegendPatches::NONE);
     let asked = LegendAsked {
         all_classes,
         hide_other,
@@ -1848,9 +2423,14 @@ pub fn legend_sizes_in_columns_mm<const N: usize>(
         labels,
         class_labels,
         hidden_classes,
+        patches,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
         look,
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     sizes_asked_mm(map, scale, &asked)
 }
@@ -1872,10 +2452,26 @@ pub struct LegendAsked<'a> {
     pub class_labels: &'a ClassLabels,
     /// The classes it leaves out (#3735).
     pub hidden_classes: &'a HiddenClasses,
+    /// Its own patches (#3735).
+    pub patches: &'a LegendPatches,
+    /// Its headings over blocks of its rows (#5196).
+    pub headings: &'a [LegendHeading],
     pub show_counts: bool,
     pub sizes: LegendSizes,
     /// Its type, patches and spacing, and the texts it shows of its own.
     pub look: &'a LegendLook,
+    /// Every entry side by side in one row (#3487).
+    pub one_row: bool,
+    /// The width in mm its names and labels are broken to (#3854).
+    pub wrap: Option<f64>,
+    /// The codes and titles it writes for classes (#5196).
+    pub details: Option<&'a ClassDetails>,
+}
+
+impl<'a> LegendAsked<'a> {
+    fn look(&self) -> Look<'a> {
+        Look { look: self.look, wrap: self.wrap }
+    }
 }
 
 /// The columns and text size a legend's fit draws its rows at, and whether they are still wider
@@ -1889,8 +2485,9 @@ pub struct LegendFitted {
 }
 
 /// The rows of the legend `asked` of `map` at the renderer's scale denominator `scale`, as the
-/// drawing makes them, given to `with`. `None` when a listed layer's complete source can't be read.
-fn asked_rows<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOnce(&[LegendRow]) -> T) -> Option<T> {
+/// drawing makes them, given to `with` with what its headings name that no row under them shows
+/// ([`legend_rows_headed`]). `None` when a listed layer's complete source can't be read.
+fn asked_rows<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOnce(&[LegendRow], &[String]) -> T) -> Option<T> {
     let LegendAsked {
         all_classes,
         hide_other,
@@ -1903,9 +2500,14 @@ fn asked_rows<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOn
         labels,
         class_labels,
         hidden_classes,
+        patches,
+        headings,
         show_counts,
         sizes,
         look,
+        one_row,
+        wrap,
+        details,
     } = *asked;
     let env = Env::default();
     let drawn = if all_classes { None } else { Some(complete_shown_legends(map, scale, show_no_data, exclude, &mut None, &env)?) };
@@ -1923,14 +2525,19 @@ fn asked_rows<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOn
         labels,
         class_labels,
         hidden_classes,
+        patches,
         counts,
         scale,
         size,
         text_size,
         sizes,
         look,
+        one_row,
+        wrap,
+        details,
     };
-    Some(with(&legend_rows(map, drawn.as_deref(), &opts)))
+    let (rows, _, unshown) = legend_rows_headed(map, drawn.as_deref(), &opts, headings);
+    Some(with(&rows, &unshown))
 }
 
 /// [`legend_sizes_mm`] of the legend `asked`: its size in one column, in two and so on, in mm.
@@ -1942,31 +2549,59 @@ pub fn legend_sizes_asked_mm(map: &mut Map, scale: f64, asked: &LegendAsked) -> 
 /// larger `N` doesn't build.
 fn sizes_asked_mm<const N: usize>(map: &mut Map, scale: f64, asked: &LegendAsked) -> Option<[(f64, f64); N]> {
     const { assert!(N <= MAX_LEGEND_COLUMNS) };
-    asked_measures(map, scale, asked, |m| std::array::from_fn(|i| measure_mm(m, i + 1)))
+    asked_measures(map, scale, asked, |m, _| std::array::from_fn(|i| measure_mm(m, i + 1, f32::INFINITY)))
 }
 
 /// [`legend_sizes_asked_mm`] in `columns` columns alone (taken into range as a legend takes them,
 /// [`legend_columns_in_range`]), in mm: what a legend laid out in them needs, no other column
 /// count measured.
 pub fn legend_size_asked_mm(map: &mut Map, scale: f64, asked: &LegendAsked, columns: usize) -> Option<(f64, f64)> {
-    let columns = legend_columns_in_range(columns);
-    asked_measures(map, scale, asked, |m| measure_mm(m, columns))
+    legend_size_asked_unshown_mm(map, scale, asked, columns, f64::INFINITY).map(|(size, _)| size)
 }
 
-/// The rows of the legend `asked` ([`asked_rows`]) measured at its text size, given to `with`.
-fn asked_measures<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOnce(Measured<'_, '_>) -> T) -> Option<T> {
+/// [`legend_size_asked_mm`] with, from the same pass, what the legend's headings name that no row
+/// under them shows (#5196): a layer or class the legend leaves out, or the frame doesn't draw at
+/// the renderer's scale denominator `scale`; or a layer whose every listed class another heading
+/// names. Each as `"<heading>": layer '<name>'` or `"<heading>": class '<label>' of '<layer>'`.
+/// Measured in a box whose rows have `room_h_mm` mm, as the drawing lays them: a heading's block
+/// taller than that is split across the columns (#5196), which a legend without headings never is.
+pub fn legend_size_asked_unshown_mm(
+    map: &mut Map,
+    scale: f64,
+    asked: &LegendAsked,
+    columns: usize,
+    room_h_mm: f64,
+) -> Option<((f64, f64), Vec<String>)> {
+    let columns = legend_columns_in_range(columns);
+    let capacity = (room_h_mm * PT_PER_MM) as f32;
+    asked_measures(map, scale, asked, |m, unshown| (measure_mm(m, columns, capacity), unshown.to_vec()))
+}
+
+/// What the headings of the legend `asked` name that no row under them shows, as
+/// [`legend_size_asked_unshown_mm`] gives it, from its rows alone: nothing measured or fitted.
+/// `None` when a listed layer's complete source can't be read.
+pub fn legend_headings_unshown(map: &mut Map, scale: f64, asked: &LegendAsked) -> Option<Vec<String>> {
+    if asked.headings.is_empty() {
+        return Some(Vec::new());
+    }
+    asked_rows(map, scale, asked, |_, unshown| unshown.to_vec())
+}
+
+/// The rows of the legend `asked` ([`asked_rows`]) measured at its text size, given to `with` with
+/// what its headings name that no row shows.
+fn asked_measures<T>(map: &mut Map, scale: f64, asked: &LegendAsked, with: impl FnOnce(Measured<'_, '_>, &[String]) -> T) -> Option<T> {
     let size = legend_size(asked.text_size);
-    asked_rows(map, scale, asked, |rows| {
+    asked_rows(map, scale, asked, |rows, unshown| {
         let sides = symbol_sides(rows, scale);
-        let sizes = RowSizes::of(rows, &sides, size, asked.look);
-        with(Measured::new(rows, &sides, &sizes))
+        let sizes = RowSizes::of(rows, &sides, size, asked.look());
+        with(Measured::new(rows, &sides, &sizes), unshown)
     })
 }
 
-/// [`measure`] of `m` in `columns` columns, in mm.
-fn measure_mm(m: Measured, columns: usize) -> (f64, f64) {
+/// [`measure_within`] of `m` in `columns` columns of `capacity` points, in mm.
+fn measure_mm(m: Measured, columns: usize, capacity: f32) -> (f64, f64) {
     let mm = 25.4 / 96.0;
-    let (width, height) = measure(m, columns);
+    let (width, height) = measure_within(m, columns, capacity);
     (f64::from(width) * mm, f64::from(height) * mm)
 }
 
@@ -1981,10 +2616,23 @@ pub fn legend_fitted_mm(
     (columns, fit): (usize, LegendFit),
     room_mm: (f64, f64),
 ) -> Option<LegendFitted> {
+    legend_fitted_unshown_mm(map, scale, asked, (columns, fit), room_mm).map(|(f, _)| f)
+}
+
+/// [`legend_fitted_mm`] with, from the same pass, what the legend's headings name that no row under
+/// them shows, as [`legend_size_asked_unshown_mm`] gives it.
+pub fn legend_fitted_unshown_mm(
+    map: &mut Map,
+    scale: f64,
+    asked: &LegendAsked,
+    (columns, fit): (usize, LegendFit),
+    room_mm: (f64, f64),
+) -> Option<(LegendFitted, Vec<String>)> {
     let room = ((room_mm.0 * PT_PER_MM) as f32, (room_mm.1 * PT_PER_MM) as f32);
-    asked_rows(map, scale, asked, |rows| {
-        let f = fit_legend(rows, (columns, fit), room, (scale, asked.text_size), asked.look);
-        LegendFitted { columns: f.columns, text_size: f.text_size, too_wide: f.too_wide, too_tall: f.too_tall }
+    asked_rows(map, scale, asked, |rows, unshown| {
+        let f = fit_legend(rows, (columns, fit), room, (scale, asked.text_size), asked.look());
+        let fitted = LegendFitted { columns: f.columns, text_size: f.text_size, too_wide: f.too_wide, too_tall: f.too_tall };
+        (fitted, unshown.to_vec())
     })
 }
 
@@ -1993,6 +2641,18 @@ pub fn legend_fitted_mm(
 pub fn legend_title_width_mm(title: &str, text_size: f64, look: &LegendLook) -> f64 {
     let t = &look.title;
     f64::from(legend_text_width(title, type_size(t, LEGEND_TITLE_PT, legend_size(text_size)), t)) / PT_PER_MM
+}
+
+/// How wide in mm a class label can be before it runs past the legend's box: the room of one of
+/// `columns` columns in a box `box_mm` wide, less the gaps between columns, the patch and the
+/// indent of the label's text, in a legend whose text is `text_size` points. A point layer's larger
+/// symbols and a fit that shrinks the text change it; this is the start a width is offered from.
+/// Never below 0.
+pub fn legend_wrap_room_mm(box_mm: f64, columns: usize, text_size: f64, look: &LegendLook) -> f64 {
+    let size = legend_size(text_size);
+    let columns = columns.max(1) as f64;
+    let column = (box_mm * PT_PER_MM - f64::from(LEGEND_COLUMN_GAP * size) * (columns - 1.0)) / columns;
+    ((column - f64::from(patch_width(look, size) + LEGEND_LABEL_INDENT * size)) / PT_PER_MM).max(0.0)
 }
 
 /// The height in mm [`legend`] gives a title above its rows, which [`legend_sizes_mm`] leaves out,
@@ -2055,6 +2715,17 @@ pub(super) fn legend_text(pm: &mut Canvas, s: &str, x: f32, cy: f32, pt: f32, t:
     }
 }
 
+/// The halo behind what [`legend_text`] writes, alone.
+fn legend_text_halo(pm: &mut Canvas, s: &str, (x, cy): (f32, f32), pt: f32, t: &LabelText, halo: (Rgba, f64), ppp: f32) {
+    let px = pt * 1.33 * ppp;
+    if plain_type(t) {
+        // From the pen, as [`text::text_at`] starts it.
+        text::styled_halo_at(pm, s, x, cy, px, text::Face { bold: t.bold, ..text::Face::default() }, 0.0, halo, ppp);
+    } else {
+        label_halo_at(pm, s, (x, cy), px, label_face(t), false, halo, f64::from(ppp));
+    }
+}
+
 /// How wide [`legend_text`] draws `s`, in points.
 pub(super) fn legend_text_width(s: &str, pt: f32, t: &LabelText) -> f32 {
     if plain_type(t) { text::measure(s, pt, t.bold) } else { label_width(s, pt * 1.33, label_face(t)) }
@@ -2105,18 +2776,24 @@ pub fn legend_pieces_mm(
         labels: asked.labels,
         class_labels: asked.class_labels,
         hidden_classes: asked.hidden_classes,
+        patches: asked.patches,
         counts: None,
         scale,
         size: legend_size(asked.text_size),
         text_size: asked.text_size,
         sizes: asked.sizes,
         look,
+        one_row: asked.one_row,
+        wrap: asked.wrap,
+        details: asked.details,
     };
     let mm = |v: f32| f64::from(v) / PT_PER_MM;
     let set = look.patch_height > 0.0;
     let map = &*map;
     let mut out = Vec::new();
-    for piece in legend_pieces(r, map, ((title, subtitle), columns, LegendFit::Manual), drawn.as_deref(), opts, 1.0, comma).0 {
+    for piece in
+        legend_pieces(r, map, ((title, subtitle), columns, LegendFit::Manual, asked.headings), drawn.as_deref(), opts, 1.0, comma).0
+    {
         match piece {
             Piece::Text { s, x, cy, pt, t } => {
                 let w = mm(legend_text_width(&s, pt, &t));
@@ -2126,10 +2803,17 @@ pub fn legend_pieces_mm(
             Piece::Swatch { x, y, w, h, layer, symbol, .. } if layer.geometry_type() == GeometryType::Point => {
                 out.push(LegendPiece::Patch { x: mm(x), y: mm(y), w: mm(w), h: mm(h), geometry: GeometryType::Point, symbol });
             }
-            Piece::Swatch { x, y, w, h, layer, symbol, patch: (pw, ph), .. } => {
+            Piece::Swatch { x, y, w, h, layer, gt, symbol, fills, patch: (pw, ph), own, .. } => {
+                let code = own.code.as_ref().and_then(|(code, t)| {
+                    let p = Patch { gt, w: pw, h: ph, set, look };
+                    let (k, paper) = (layer.size_factor(scale), Rgba::new(255, 255, 255, 255));
+                    let ((x, cy), px) = details::code_in(code, t, (layer, &symbol), (x, y, w, h), &p, (1.0, k)).ok()?;
+                    let under = details::under_code(layer, (&symbol, &fills), (w, h), &p, (1.0, k), (map.layer_opacity(layer), paper));
+                    let t = LabelText { color: Some(rustgis_map::layout::chart_ink_on(under, paper)), ..t.clone() };
+                    Some((code.clone(), x, cy, px / 1.33, t))
+                });
                 // The box `swatch` fills in the row, in the middle of the column: the patch's height
                 // set by hand, else the share of the row each kind of patch takes.
-                let gt = layer.geometry_type();
                 let bh = match gt {
                     _ if set => ph,
                     GeometryType::Polyline => h * 0.4,
@@ -2137,6 +2821,11 @@ pub fn legend_pieces_mm(
                 };
                 let x = x + (w - pw) / 2.0;
                 out.push(LegendPiece::Patch { x: mm(x), y: mm(y + (h - bh) / 2.0), w: mm(pw), h: mm(bh), geometry: gt, symbol });
+                // Its code, over the patch.
+                if let Some((text, x, cy, pt, t)) = code {
+                    let w = mm(legend_text_width(&text, pt, &t));
+                    out.push(LegendPiece::Text { text, x: mm(x), y: mm(cy), w, size: f64::from(pt), t });
+                }
             }
             Piece::Sizes { y, block, size, text_x, .. } => {
                 // Their labels, one under another as the block lists them.
@@ -2184,10 +2873,11 @@ pub(super) fn lone_swatch(
         return;
     }
     let look = LegendLook { line_patch: shapes.0, area_patch: shapes.1, ..LegendLook::default() };
-    let patch = Patch { w: r.width(), h: r.height(), set: true, look: &look };
+    let patch = Patch { gt, w: r.width(), h: r.height(), set: true, look: &look };
     flat_swatch(pm, (r.x(), r.y(), r.width(), r.height()), gt, symbol, (r.width(), ppp), &patch);
 }
 
 #[cfg(test)]
 mod count_tests;
+mod details;
 mod nested;

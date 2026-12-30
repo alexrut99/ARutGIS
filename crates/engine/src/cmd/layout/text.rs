@@ -149,7 +149,7 @@ pub(in crate::cmd::layout) const ONLY_LAYOUT_TEXT_SIZE: &str =
 
 /// What a scale bar's `fit` given alongside a division asked for by length says (#3741): the
 /// divisions take the length asked, so the fit isn't read.
-pub(in crate::cmd::layout) const FIT_UNREAD: &str = "fit isn't read while divisionValue is given: the divisions take the length asked";
+pub(in crate::cmd::layout) const FIT_UNREAD: &str = "fit isn't read while division is given: the divisions take the length asked";
 
 /// Says, once, that the `fit` `p` gives isn't read when scale bar `id` has a division asked for by
 /// length (#3741), rather than storing it without a word.
@@ -562,7 +562,8 @@ pub(crate) fn text_block_settings(p: &Value, current: (TextVAlign, f64, TextCase
 pub(crate) const HALO_KEYS: [&str; 3] = ["halo", "haloColor", "haloWidth"];
 
 /// What halo keys given for an element that takes none are told.
-pub(in crate::cmd::layout) const ONLY_HALO: &str = "only text elements take a halo (a grid's is in its \"grid\" options)";
+pub(in crate::cmd::layout) const ONLY_HALO: &str =
+    "only texts, scale bars, north arrows, legends and grids take a halo (a map frame's in its \"grid\" options)";
 
 /// An element's halo from [`HALO_KEYS`] in `p` over `current`, its colour and width read as
 /// `labels.style` reads a label's: ""/null the automatic colour, a width held to its range and

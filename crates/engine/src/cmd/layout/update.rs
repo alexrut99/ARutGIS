@@ -3,11 +3,17 @@
 use super::*;
 
 /// A scale bar's keys beyond its details ([`SCALE_BAR_KEYS`]).
-pub(in crate::cmd::layout) const SCALE_BAR_LOOK_KEYS: [&str; 12] =
-    ["style", "units", "divisions", "color", "fill", "altColor", "textSize", "textColor", "bold", "italic", "font", "fallback"];
+pub(in crate::cmd::layout) const SCALE_BAR_LOOK_KEYS: [&str; 13] =
+    ["style", "units", "divisions", "color", "fill", "altColor", "textSize", "textColor", "bold", "italic", "font", "fallback", "decimals"];
 
 /// Keys read by [`changed_indicators`] (`layout.update`'s `"extentIndicator"` object).
 const UPDATE_INDICATOR_KEYS: &[&str] = &["of", "color", "width", "fill", "remove"];
+
+/// A legend's keys that change which layers and classes it shows, and so what its headings
+/// (#5196) can find: its headings themselves, what it leaves out or hides, its `Other` and
+/// missing-value rows, whether it lists every class, and whether nested sizes make one row. Its
+/// order, labels and look change none of that.
+const LEGEND_LISTS_KEYS: &[&str] = &["headings", "exclude", "hiddenClasses", "allClasses", "hideOther", "showNoData", "sizes"];
 
 /// A map frame's extent indicators with the one the object `v` names restyled, or removed with
 /// `"remove": true`. `of` is the frame it outlines; left out, the frame's only one (#3394).
@@ -170,12 +176,13 @@ fn north_svg_given(
 /// or when `p` has none. A bad value is an error, leaving nothing changed.
 pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<Option<ElementKind>, String> {
     match kind {
-        ElementKind::NorthArrow { frame, style, fill, outline, label, text, svg } => {
+        ElementKind::NorthArrow { frame, style, fill, outline, label, text, svg, halo } => {
             // The mistake the call says, before a `path` is read.
             if gives(p, "image") {
                 return Err(NORTH_NO_IMAGE.into());
             }
-            if !["style", "fill", "outline", "label", "svg", "path"].iter().chain(LABEL_KEYS).any(|k| p.get(*k).is_some()) {
+            if !["style", "fill", "outline", "label", "svg", "path"].iter().chain(LABEL_KEYS).chain(&HALO_KEYS).any(|k| p.get(*k).is_some())
+            {
                 return Ok(None);
             }
             // A style of the wrong type is refused, not ignored (RustGIS #3161).
@@ -190,7 +197,16 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             let was = (*fill, *outline);
             let (fill, outline) = (color(p, "fill", *fill)?, color(p, "outline", *outline)?);
             let svg = north_svg_given(p, svg.as_ref(), was, fill, outline)?;
-            Ok(Some(ElementKind::NorthArrow { frame: *frame, style, fill, outline, label, text: label_text(p, text)?, svg }))
+            Ok(Some(ElementKind::NorthArrow {
+                frame: *frame,
+                style,
+                fill,
+                outline,
+                label,
+                text: label_text(p, text)?,
+                svg,
+                halo: text_halo(p, *halo)?,
+            }))
         }
         ElementKind::ScaleBar {
             frame,
@@ -198,7 +214,10 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             divisions,
             style,
             subdivisions,
+            divisions_before_zero,
+            decimals,
             division,
+            fit,
             unit_label,
             unit_text,
             unit_place,
@@ -208,14 +227,18 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             bar_height,
             text,
             text_size,
+            halo,
         } => {
             // The light parts as "fill", or "altColor" as ARutGIS 0.5 named them.
-            const KEYS: [&str; 14] = [
+            const KEYS: [&str; 17] = [
                 "style",
                 "units",
                 "divisions",
                 "subdivisions",
+                "divisionsBeforeZero",
+                "decimals",
                 "division",
+                "fit",
                 "unitLabel",
                 "unitText",
                 "unitPlace",
@@ -226,7 +249,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 "barHeight",
                 "label",
             ];
-            if !KEYS.iter().chain(LABEL_KEYS).any(|k| p.get(*k).is_some()) {
+            if !KEYS.iter().chain(LABEL_KEYS).chain(&HALO_KEYS).any(|k| p.get(*k).is_some()) {
                 return Ok(None);
             }
             if p.get("label").is_some_and(|v| !v.is_null()) {
@@ -264,11 +287,20 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             };
             let divisions = given_count_from(p, "divisions", 1, MAX_SCALE_DIVISIONS)?.unwrap_or(*divisions);
             let subdivisions = count("subdivisions", *subdivisions, 0.0)?;
+            let divisions_before_zero = given_count(p, "divisionsBeforeZero", MAX_SCALE_BEFORE_ZERO)?.unwrap_or(*divisions_before_zero);
+            // A bar draws at most ten divisions in all: more is refused, not quietly cut.
+            if divisions.saturating_add(divisions_before_zero) > MAX_SCALE_DIVISIONS {
+                return Err("divisions and divisionsBeforeZero are at most 10 together".into());
+            }
+            // "auto", the decimals each label needs, or that many with the thousands apart; null
+            // leaves them as they are.
+            let decimals = given_decimals(p, MAX_SCALE_DECIMALS)?.unwrap_or(*decimals);
             let division = match given_num(p, "division", "a length in the scale bar's units (0 for a round one)")? {
                 Some(v) if v >= 0.0 => v,
                 Some(_) => return Err("division is 0 (a round one) or a length".into()),
                 None => *division,
             };
+            let fit = given_choice(p, "fit", ScaleBarFit::from_name, &ScaleBarFit::codes())?.unwrap_or(*fit);
             let unit_text = match p.get("unitText").filter(|v| !v.is_null()) {
                 Some(v) => surround_text(v, "unitText")?,
                 None => unit_text.clone(),
@@ -292,7 +324,10 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 divisions,
                 style,
                 subdivisions,
+                divisions_before_zero,
+                decimals,
                 division,
+                fit,
                 unit_label,
                 unit_text,
                 unit_place: ps(p, "unitPlace").and_then(UnitPlace::from_name).unwrap_or(*unit_place),
@@ -302,6 +337,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 bar_height,
                 text: label_text(p, text)?,
                 text_size: *text_size,
+                halo: text_halo(p, *halo)?,
             }))
         }
         ElementKind::Rectangle { fill, outline, width, dash, .. } | ElementKind::Ellipse { fill, outline, width, dash } => {
@@ -748,14 +784,17 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
         _ if gives_text_block(p) => return Err(ONLY_TEXT_BLOCK.into()),
         _ => None,
     };
-    // Only a text takes a halo here; a grid's is in its own options.
-    let takes_halo = matches!(kind_now, Some(ElementKind::Text { .. }));
+    // A grid's is in its own options.
+    let takes_halo = matches!(
+        kind_now,
+        Some(ElementKind::Text { .. } | ElementKind::NorthArrow { .. } | ElementKind::ScaleBar { .. } | ElementKind::Legend { .. })
+    );
     if !takes_halo && HALO_KEYS.iter().any(|k| gives(p, k)) {
         return Err(ONLY_HALO.into());
     }
-    // A text's halo, checked before anything changes.
+    // A text's or legend's halo, checked before anything changes.
     let new_halo = match kind_now {
-        Some(ElementKind::Text { halo, .. }) => Some(text_halo(p, *halo)?),
+        Some(ElementKind::Text { halo, .. } | ElementKind::Legend { halo, .. }) => Some(text_halo(p, *halo)?),
         _ => None,
     };
     // "unitLabel": null too, since it means something on a scale bar.
@@ -884,6 +923,18 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
         }
     };
     // And the classes it leaves out (#3735), each layer's list in place of its own.
+    // And its own patches (#3735), each layer's in place of its own, a class's class by class.
+    let new_patches = {
+        let l = s.project.layouts.get(li).ok_or("no layout")?;
+        match l.element(id).map(|e| &e.kind) {
+            Some(ElementKind::Legend { frame, patches, .. }) => match legend_patches(s, (l, *frame), patches, p)? {
+                Some(given) => Some(with_patches(patches, given)?),
+                None => None,
+            },
+            _ if p.get("patches").is_some_and(|v| !v.is_null()) => return Err(ONLY_LEGEND_PATCHES.into()),
+            _ => None,
+        }
+    };
     let new_hidden_classes = {
         let l = s.project.layouts.get(li).ok_or("no layout")?;
         match l.element(id).map(|e| &e.kind) {
@@ -892,6 +943,33 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
                 None => None,
             },
             _ if p.get("hiddenClasses").is_some_and(|v| !v.is_null()) => return Err(ONLY_LEGEND_HIDDEN_CLASSES.into()),
+            _ => None,
+        }
+    };
+    // And its classes' details (#5196), a class's in place of its own.
+    let new_class_details = {
+        let l = s.project.layouts.get(li).ok_or("no layout")?;
+        match l.element(id).map(|e| &e.kind) {
+            Some(ElementKind::Legend { frame, class_labels, class_details, .. }) => {
+                let new = match legend_class_details(s, (l, *frame), p)? {
+                    Some(given) => Some(with_class_details(class_details, given)?),
+                    None => None,
+                };
+                if new.is_some() || new_class_labels.is_some() {
+                    titles_beside_labels(p, new_class_labels.as_ref().unwrap_or(class_labels), new.as_ref().unwrap_or(class_details))?;
+                }
+                new
+            }
+            _ if p.get("classDetails").is_some_and(|v| !v.is_null()) => return Err(ONLY_LEGEND_CLASS_DETAILS.into()),
+            _ => None,
+        }
+    };
+    // And its headings (#5196), the list given in place of its own.
+    let new_headings = {
+        let l = s.project.layouts.get(li).ok_or("no layout")?;
+        match l.element(id).map(|e| &e.kind) {
+            Some(ElementKind::Legend { frame, headings, .. }) => legend_headings(s, (l, *frame), &headings.list, p)?,
+            _ if p.get("headings").is_some_and(|v| !v.is_null()) => return Err(ONLY_LEGEND_HEADINGS.into()),
             _ => None,
         }
     };
@@ -941,9 +1019,9 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
     let is_colorbar = kind_of.is_some_and(|k| matches!(k, ElementKind::Colorbar { .. }));
     let new_decimals = if is_colorbar { given_decimals(p, usize::from(MAX_COLORBAR_DECIMALS))? } else { None };
     let sized = is_legend || kind_of.is_some_and(|k| matches!(k, ElementKind::ScaleBar { .. } | ElementKind::NorthArrow { .. }));
-    // A legend's fit (ARutGIS's scale bars take none).
+    // A legend's fit; a scale bar's is read with its other settings.
     let new_fit = if is_legend { legend_fit_param(p)? } else { None };
-    if gives(p, "fit") && !is_legend {
+    if gives(p, "fit") && !is_legend && !kind_of.is_some_and(|k| matches!(k, ElementKind::ScaleBar { .. })) {
         return Err(ONLY_FIT.into());
     }
     if new_names.is_some() && !is_legend {
@@ -983,11 +1061,25 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
     if new_columns.is_some() && !is_legend {
         return Err(ONLY_LEGEND_COLUMNS.into());
     }
-    if let Some(ElementKind::Legend { column_breaks, columns, fit, .. }) = kind_of {
-        columns_set_by_breaks(
+    let new_one_row = legend_one_row_param(p)?;
+    if new_one_row.is_some() && !is_legend {
+        return Err(ONLY_LEGEND_ONE_ROW.into());
+    }
+    if gives(p, "wrapWidth") && !is_legend {
+        return Err(ONLY_LEGEND_WRAP_WIDTH.into());
+    }
+    let new_wrap_width = legend_wrap_width_param(p)?;
+    if let Some(ElementKind::Legend { column_breaks, one_row, columns, fit, headings, .. }) = kind_of {
+        columns_set_elsewhere(
+            new_one_row.unwrap_or(*one_row),
             (new_breaks.as_deref().unwrap_or(column_breaks), new_breaks.is_some()),
             (new_columns.unwrap_or(*columns), new_columns.is_some()),
             (new_fit.unwrap_or(*fit), new_fit.is_some()),
+        )?;
+        headings_beside_breaks(
+            new_headings.as_ref().map_or(!headings.is_empty(), |h| !h.is_empty()),
+            new_one_row.unwrap_or(*one_row),
+            new_breaks.as_deref().unwrap_or(column_breaks),
         )?;
     }
     // A picture's new image, or its file read again, before anything changes; refused before any
@@ -1235,12 +1327,21 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             show_layer_names,
             class_labels,
             hidden_classes,
+            patches,
+            headings,
+            class_details,
+            one_row,
+            wrap_width,
             show_counts,
             subtitle,
             sizes,
             look,
+            halo,
             ..
         } => {
+            if let Some(h) = new_halo {
+                *halo = h;
+            }
             if let Some(lk) = new_look {
                 **look = lk;
             }
@@ -1256,8 +1357,23 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             if let Some(given) = new_class_labels {
                 *class_labels = given;
             }
+            if let Some(given) = new_patches {
+                *patches = given;
+            }
             if let Some(given) = new_hidden_classes {
                 *hidden_classes = given;
+            }
+            if let Some(given) = new_class_details {
+                *class_details = given;
+            }
+            if let Some(one) = new_one_row {
+                *one_row = one;
+            }
+            if let Some(width) = new_wrap_width {
+                *wrap_width = width;
+            }
+            if let Some(list) = new_headings {
+                headings.list = list;
             }
             if let Some(names) = new_exclude {
                 *exclude = names;
@@ -1476,6 +1592,10 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
     // can't key.
     let excluding =
         matches!(&e.kind, ElementKind::Legend { .. }) && (p.get("exclude").is_some_and(|v| !v.is_null()) || b(p, "allClasses").is_some());
+    // A legend with headings says what they name that it doesn't show (#5196) when what it lists
+    // changes; a move or a change of its look builds no rows.
+    let headed = matches!(&e.kind, ElementKind::Legend { headings, .. } if !headings.is_empty())
+        && LEGEND_LISTS_KEYS.iter().any(|k| p.get(*k).is_some());
     // `null` included: it gives a text size or the header back.
     let tells_table_fit = TABLE_FIT_KEYS.iter().any(|k| p.get(*k).is_some());
     let grid_keys = [GRID_OPTION_KEYS, &["index"]].concat();
@@ -1505,6 +1625,8 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
     }
     if tells_legend_fit(s, li, id, p, false) {
         say_legend_fit(s, li, id);
+    } else if headed {
+        say_legend_headings(s, li, id);
     }
     if excluding {
         say_raster_keys(s, li, id);

@@ -28,6 +28,7 @@ mod markup;
 mod north;
 mod picture;
 mod profile;
+mod rustgis;
 mod scale_bar;
 mod section;
 mod stats;
@@ -45,6 +46,7 @@ pub use markup::*;
 pub use north::*;
 pub use picture::*;
 pub use profile::*;
+pub use rustgis::{Converted, RUSTGIS_LAYOUT_CAPABILITIES, reading as reading_rustgis_layouts};
 pub use scale_bar::*;
 pub use section::*;
 pub use stats::*;
@@ -232,7 +234,13 @@ impl<'de> Deserialize<'de> for Element {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // Cleared first: a read that failed may have left it set.
         FONT_UNREAD.set(false);
-        let mut element = Element::deserialize(deserializer)?;
+        let mut element = if rustgis::active() {
+            let own = rustgis::element(serde_json::Value::deserialize(deserializer)?);
+            let mut unread = |path: serde_ignored::Path| rustgis::unread(&path.to_string());
+            Element::deserialize(serde_ignored::Deserializer::new(own, &mut unread)).map_err(<D::Error as serde::de::Error>::custom)?
+        } else {
+            Element::deserialize(deserializer)?
+        };
         element.font_unread = FontUnread(FONT_UNREAD.take());
         Ok(element)
     }
@@ -1043,20 +1051,24 @@ impl Layout {
     /// again without what it didn't know. Written this way it finds no layout at the top and
     /// refuses the file, giving `width` (a sentence where it expects a number) as its reason.
     pub fn to_file(&self) -> serde_json::Result<String> {
-        self.to_file_as(self.file_format())
+        self.to_file_as(self.file_format(), &[])
     }
 
     /// [`Layout::to_file`] of the given `format`: a newer one than [`Layout::file_format`] for a
     /// layout holding what only the engine tells apart (what RustGIS 0.9 brought, written as
-    /// [`FILE_FORMAT`]).
-    pub fn to_file_as(&self, format: u32) -> serde_json::Result<String> {
+    /// [`FILE_FORMAT`]), with what it `requires` of its reader by name (the project capabilities),
+    /// so a version that reads the format but not one of them refuses the file rather than reading
+    /// past it.
+    pub fn to_file_as(&self, format: u32, requires: &[&str]) -> serde_json::Result<String> {
         #[derive(Serialize)]
         struct Nested<'a> {
             format: u32,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            requires: &'a [&'a str],
             layout: &'a Layout,
             width: &'static str,
         }
-        serde_json::to_string_pretty(&Nested { format, layout: self, width: NEEDS_NEWER })
+        serde_json::to_string_pretty(&Nested { format, requires, layout: self, width: NEEDS_NEWER })
     }
 
     /// The format its layout file is written as, of what this crate tells apart:
@@ -1602,6 +1614,11 @@ impl Layout {
                     show_layer_names,
                     class_labels,
                     hidden_classes,
+                    patches,
+                    headings,
+                    class_details,
+                    one_row,
+                    wrap_width,
                     show_counts,
                     subtitle,
                     sizes,
@@ -1616,6 +1633,12 @@ impl Layout {
                     *sizes = sizes.kept();
                     cut |= class_labels.clamp();
                     cut |= hidden_classes.clamp();
+                    cut |= patches.clamp();
+                    cut |= headings.clamp();
+                    cut |= class_details.clamp();
+                    *wrap_width = wrap_width
+                        .filter(|w| w.is_finite() && *w > 0.0)
+                        .map(|w| w.clamp(*LEGEND_WRAP_RANGE.start(), *LEGEND_WRAP_RANGE.end()));
                     *text_size = layout_text_in_range(*text_size, LEGEND_TEXT_PT);
                     // A file's unknown name or wrong kind of value is read as a marker: back to the
                     // default.
@@ -1639,6 +1662,21 @@ impl Layout {
                     column_breaks.truncate(MAX_LEGEND_COLUMNS - 1);
                     cut |= column_breaks.len() < broken;
                     *columns = legend_columns_in_range(*columns);
+                    // Headings lay their blocks in the columns (#5196): the breaks the commands refuse
+                    // beside them go, before one row could set the columns and fit.
+                    if !headings.is_empty() {
+                        *one_row = false;
+                        column_breaks.clear();
+                    } else if *one_row {
+                        // One row sets the columns: what the commands refuse beside it goes.
+                        *columns = 1;
+                        column_breaks.clear();
+                        *fit = match *fit {
+                            LegendFit::AdjustColumns => LegendFit::Manual,
+                            LegendFit::AdjustColumnsAndSize => LegendFit::AdjustSize,
+                            kept => kept,
+                        };
+                    }
                     // The same for the names labelled; a label is cut to its length, and a blank
                     // one shows the name, as it would without.
                     labels.retain(|_, label| !label.trim().is_empty());
@@ -1712,9 +1750,28 @@ impl Layout {
                     }
                     *bar_outline = chart_outline(*bar_outline);
                 }
-                ElementKind::ScaleBar { divisions, subdivisions, division, unit_text, bar_height, text, text_size, .. } => {
+                ElementKind::ScaleBar {
+                    divisions,
+                    subdivisions,
+                    divisions_before_zero,
+                    decimals,
+                    division,
+                    unit_text,
+                    bar_height,
+                    text,
+                    text_size,
+                    ..
+                } => {
                     *divisions = (*divisions).clamp(1, MAX_SCALE_DIVISIONS);
                     *subdivisions = (*subdivisions).min(MAX_SCALE_DIVISIONS);
+                    // A bar draws at most ten divisions in all.
+                    *divisions_before_zero =
+                        (*divisions_before_zero).min(MAX_SCALE_BEFORE_ZERO).min(MAX_SCALE_DIVISIONS.saturating_sub(*divisions));
+                    // A file's invalid count is read as a marker: back to automatic.
+                    *decimals = match *decimals {
+                        Some(SCALE_DECIMALS_INVALID) => None,
+                        d => d.map(|d| d.min(MAX_SCALE_DECIMALS as u8)),
+                    };
                     *division = finite_or(*division, 0.0).max(0.0);
                     cut_text(unit_text, MAX_SURROUND_TEXT);
                     *bar_height = finite_or(*bar_height, 0.0).clamp(0.0, MAX_BAR_HEIGHT);

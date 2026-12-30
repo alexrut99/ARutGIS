@@ -98,6 +98,15 @@ same files. New and changed code follows these rules; not every existing reader 
     and refuse it. RustGIS writes the layout itself, with no format: ARutGIS reads that (one
     that says a format is checked against `READ_FORMAT`, as RustGIS's other files are), and
     RustGIS refuses ARutGIS's.
+  - What RustGIS 0.13 keeps in a layout in another form than ARutGIS (an element's turn, a scale
+    bar's details, a legend's, scale bar's or north arrow's type, a legend's patch size and shape,
+    a grid's halo and outside labels: `layout::RUSTGIS_LAYOUT_CAPABILITIES`) isn't in
+    `CAPABILITIES`. Reading a project or a layout file that requires any converts each element as
+    it is read (`layout::reading_rustgis_layouts`), since the same key can mean otherwise in each
+    (a turn is clockwise there). What can't look the same is counted in a notice
+    (`approximated.rustgis-layout`), saved steps are kept as written and said, and a name no
+    element has is refused as unknown. Tasks, models and peers' projects that require one are
+    refused. ARutGIS saves its own form and names, never RustGIS's.
 - A key a project file has that this version doesn't read (a hand edit, another program) is left
   out on open and said: one notice per part of the project, with a count and the first few
   places. Keys inside a setting read leniently or flattened into another (a layer's labels) aren't
@@ -586,7 +595,12 @@ saved `layout.import` or `report.existingTemplate` carrying such a text and a sa
 `project.openText` whose project needs it. A saved `layout.update` doesn't: it names no element
 kind, and an older reader refuses a halo on a text when the step runs. A halo turned off keeps its
 colour and width without requiring it: an older reader draws the same text and, saving it again,
-forgets only those.
+forgets only those. A north arrow's, scale bar's and legend's halo require `layout-north-arrow-halo`
+(#3645), `layout-scale-bar-halo` (#3633) and `layout-legend-halo` (#3722) in the same way.
+
+Projects with a map frame whose grid's halo has a width (`halo_width` on a grid or its second)
+require `layout-grid-halo-width`, ARutGIS's own, and so do saved commands giving a grid a
+`haloWidth` over 0: an older ARutGIS draws the usual thin border and saves the grid without it.
 
 Projects with a layout text that has an outline or a fill other than solid (`outline`, or `fill`
 `"none"`, on a text) require `layout-text-outline`, so an older reader refuses them instead of
@@ -708,6 +722,14 @@ commands whose `hiddenClasses` name a class require it too; `null`, an empty lis
 object need nothing. A saved `layout.import` whose `text` has such a legend requires it as well,
 and a layout file (`.rgislayout`) with one lists it in its header.
 
+Projects with a legend that gives a layer or class a patch of its own (`patches` on a legend
+element) require `layout-legend-patches`, so an older reader refuses them instead of drawing the
+symbols and saving the legend again without them (#3735). Saved `layout.addElement` and
+`layout.update` commands whose `patches` give a layer or class a patch require it too; `null`, an
+empty object and a layer's or class's `null` or `{}` need nothing. A saved `layout.import` whose
+`text` has such a legend requires it as well, and a layout file (`.rgislayout`) with one lists it
+in its header.
+
 Projects with a legend that has a subtitle (`subtitle` on a legend element) require
 `layout-legend-subtitle`, so an older reader refuses them instead of drawing no subtitle and
 saving the legend again without it (#3324). Saved `layout.addElement` and `layout.update` commands
@@ -822,6 +844,8 @@ too: a saved `layout.update` can't tell whose they are, so a number there requir
 `layout.import` whose `text` has such a bar requires it as well, and a layout file
 (`.rgislayout`) with such a bar lists it in its header, so an older reader refuses the file too.
 A scale bar's text size isn't one of its details: it requires `layout-text-size`, as above.
+ARutGIS saves its own bars' divisions before zero, decimals and fit under
+`layout-scale-bar-numbers` instead, and needs it for a saved command that sets one.
 
 Projects with a layout whose `{date}` reads day first (`day_first_date` on the layout, #3740)
 require `layout-day-first-date`, so an older reader refuses them instead of printing the date year

@@ -9,12 +9,24 @@ pub(crate) fn import(s: &mut Session, text: &str) -> CmdResult {
     // One saved by a newer RustGIS is refused, not read without what this version doesn't know.
     // (ARutGIS's layout files, the layout one level down, count a format of their own; RustGIS's
     // are the layout itself, of the format its files share.)
-    let newest = if Layout::file_is_nested(text) { rustgis_map::layout::FILE_FORMAT } else { crate::project::READ_FORMAT };
-    crate::project::check_format_up_to(text, "layout", newest)?;
-    let mut l = Layout::from_file(text).map_err(|e| format!("not a RustGIS layout: {e}"))?;
+    let convert = if Layout::file_is_nested(text) {
+        crate::project::check_format_up_to(text, "layout", rustgis_map::layout::FILE_FORMAT)?;
+        Vec::new()
+    } else {
+        crate::project::check_rustgis_layout(text)?
+    };
+    let (read, converted) = rustgis_map::layout::reading_rustgis_layouts(convert, || Layout::from_file(text));
+    let mut l = read.map_err(|e| format!("not a RustGIS layout: {e}"))?;
+    crate::project::refuse_unconverted(&converted, "layout")?;
     // Refused before anything is said of it.
     if s.project.layouts.len() >= crate::project::MAX_LAYOUTS {
         return Err(format!("a project holds at most {} layouts; remove one first", crate::project::MAX_LAYOUTS));
+    }
+    for notice in crate::project::converted_notices(&converted) {
+        match notice.loss {
+            Some(code) => s.notify_loss(code, notice.text),
+            None => s.notify_text(notice.text, false),
+        }
     }
     let repairs = l.clamp();
     if !repairs.is_empty() {
@@ -23,6 +35,7 @@ pub(crate) fn import(s: &mut Session, text: &str) -> CmdResult {
         }
     }
     s.say_styles_unread(repairs.styles_unread);
+    s.say_class_texts_undrawn(l.elements.iter().filter(|e| e.kind.legend_has_class_texts()).count());
     s.say_halos_unread(&[(l.name.clone(), repairs.halos_unread)]);
     s.say_turns_dropped(&[(l.name.clone(), repairs.turns_dropped)]);
     let (name, cut) = unique_name(s, "Import Layout", "the layout file's name", &l.name);

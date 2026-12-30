@@ -803,6 +803,32 @@ pub(crate) fn legend_swatch_left_out(name: &str) {
     );
 }
 
+/// A legend left out what it gives some classes (#5196), each how many: the text a file gave them,
+/// the code of a row with no box to write it in, a code its patch has no room for, the details of
+/// sizes drawn one inside another, and the `classLabels` text of those that also have a title.
+pub(crate) fn legend_details_left_out([texts, no_box, cramped, nested, labels]: [usize; 5]) {
+    let legend = ELEMENT.with_borrow(Clone::clone).map_or_else(String::new, |e| format!("{e}: "));
+    let mut left = Vec::new();
+    if texts > 0 {
+        left.push(format!("the text of {texts} class(es) isn't drawn"));
+    }
+    if no_box > 0 {
+        left.push(format!("the code of {no_box} class(es) isn't drawn, as a line or point row has no box to write it in"));
+    }
+    if cramped > 0 {
+        left.push(format!(
+            "the code of {cramped} class(es) isn't drawn, as its patch has no room for it: a larger one (patchWidth, patchHeight) or a shorter code gives it some"
+        ));
+    }
+    if nested > 0 {
+        left.push(format!("the classDetails of {nested} class(es) aren't drawn, as their sizes are drawn one inside another"));
+    }
+    if labels > 0 {
+        left.push(format!("the classLabels text of {labels} class(es) isn't drawn, as each has a title in classDetails"));
+    }
+    note_loss(format!("\0legend details left out\0{legend}"), LossCode::DroppedLegendDetail, format!("{legend}{}", left.join("; ")));
+}
+
 /// A map frame's graticule step of `asked` degrees was too fine for the frame, which it would have
 /// taken more than `most` lines to cover, so it was drawn at `drawn` (#4068). One notice for each
 /// layout frame and way (the step, and a step `across` of its own), named as the element drawing

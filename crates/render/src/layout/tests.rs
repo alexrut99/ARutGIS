@@ -3,6 +3,7 @@ use super::*;
 pub(crate) mod bivariate;
 mod colorbar_classes;
 mod colorbar_labels;
+mod element_halos;
 mod element_shadow_kinds;
 mod extent_fill;
 mod frame_shape_layer;
@@ -11,12 +12,14 @@ mod grid_step_y;
 mod legend_breaks;
 mod legend_decimal;
 mod legend_effects;
+mod legend_features;
 mod legend_heat;
 mod legend_hidden;
 mod legend_left_out;
 mod line_curve;
 mod map_graticule;
 mod multi_grid;
+mod scale_bar_numbers;
 mod statistic_passes;
 mod text_halo;
 mod text_hatch;
@@ -35,6 +38,9 @@ thread_local! {
     /// While a test collects them (`Some`): each line of text a legend drew in ink on this
     /// thread, with its size in pixels, as [`legend::legend_text`] was given them.
     pub(super) static LINES_DRAWN: std::cell::RefCell<Option<Vec<(String, f32)>>> = const { std::cell::RefCell::new(None) };
+    /// While a test collects them (`Some`): as [`LINES_DRAWN`], each line with where it was drawn,
+    /// `(text, x, y, px)`.
+    pub(super) static LINES_AT: std::cell::RefCell<Option<Vec<(String, f32, f32, f32)>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// `rows` at 1:`scale`, measured at `size` times the default as the drawing measures them
@@ -47,12 +53,12 @@ fn measured<T>(rows: &[LegendRow], (scale, size): (f64, f32), with: impl FnOnce(
 
 /// [`flow`] of `rows` measured at `at` ([`measured`]).
 fn flow_at(rows: &[LegendRow], columns: usize, limit: f32, at: (f64, f32)) -> (Vec<usize>, bool) {
-    measured(rows, at, |m| flow(m, columns, limit))
+    measured(rows, at, |m| flow(m, columns, limit, limit))
 }
 
 /// [`balanced`] of `rows` measured at `at` ([`measured`]).
 fn balanced_at(rows: &[LegendRow], columns: usize, at: (f64, f32)) -> (Vec<usize>, f32) {
-    measured(rows, at, |m| balanced(m, columns))
+    measured(rows, at, |m| balanced(m, columns, f32::INFINITY))
 }
 
 /// [`widest`] of `rows` measured at `at` ([`measured`]).
@@ -1049,9 +1055,13 @@ fn layout_no_data_legend_follows_the_frame() {
             text_size: 9.0,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_rows(map, drawn.as_deref(), &opts)
             .into_iter()
@@ -1142,6 +1152,12 @@ fn layout_text_clipping_uses_ink_and_visibility() {
             show_layer_names: rustgis_map::layout::LayerNames::Shown,
             class_labels: Default::default(),
             hidden_classes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -1199,6 +1215,7 @@ impl Drop for ShortLegendWait {
 /// No layer labelled: every layer under its name.
 static NO_LABELS: BTreeMap<String, String> = BTreeMap::new();
 static NO_CLASS_LABELS: rustgis_map::layout::ClassLabels = rustgis_map::layout::ClassLabels::NONE;
+static NO_PATCHES: rustgis_map::layout::LegendPatches = rustgis_map::layout::LegendPatches::NONE;
 static NO_HIDDEN_CLASSES: rustgis_map::layout::HiddenClasses = rustgis_map::layout::HiddenClasses::NONE;
 
 fn legend_page(url: &str) -> (Layout, Vec<Map>) {
@@ -1226,6 +1243,12 @@ fn legend_page(url: &str) -> (Layout, Vec<Map>) {
             show_layer_names: rustgis_map::layout::LayerNames::Shown,
             class_labels: Default::default(),
             hidden_classes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -1343,6 +1366,12 @@ fn an_svg_export_gives_up_on_held_legends_at_one_deadline() {
             show_layer_names: rustgis_map::layout::LayerNames::Shown,
             class_labels: Default::default(),
             hidden_classes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -1409,9 +1438,13 @@ fn a_legend_says_from_the_lookup_that_draws_it_whether_a_picture_is_missing() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let mut canvas = Canvas::new(200, 200).unwrap();
     let draw = |canvas: &mut Canvas| {
@@ -1813,9 +1846,13 @@ fn a_web_layers_legend_is_its_services_picture() {
             text_size: 9.0,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         crate::canvas::with_canvas(&mut pm, |c| legend(c, Rect::from_xywh(0.0, 0.0, width, 400.0).unwrap(), map, ("", 1), None, opts, 1.0));
         let hits: Vec<u32> = (0..pm.height())
@@ -1859,9 +1896,13 @@ fn a_web_layers_legend_is_its_services_picture() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     crate::canvas::with_canvas(&mut pm, |c| legend(c, Rect::from_xywh(0.0, 0.0, 70.0, 200.0).unwrap(), &map, ("", 1), None, opts, 1.0));
     let red_rows =
@@ -1884,7 +1925,7 @@ fn a_web_layers_legend_is_its_services_picture() {
         .iter()
         .filter_map(|r| match r {
             LegendRow::Head(_, n) => Some(n.to_string()),
-            LegendRow::Plain(_, name) => Some(name.to_string()),
+            LegendRow::Plain(_, name, _) => Some(name.to_string()),
             _ => None,
         })
         .collect();
@@ -2459,9 +2500,13 @@ fn a_legends_rows_go_into_columns() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let rows = legend_rows(&map, None, &opts());
     assert_eq!(rows.len(), 32);
@@ -2570,9 +2615,13 @@ fn a_layers_name_stays_with_its_class_only_in_columns() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let rows = legend_rows(&map, None, &opts());
     let (starts, _) = flow_at(&rows, 2, LEGEND_ROW, (1e6, 1.0));
@@ -2610,9 +2659,13 @@ fn a_legends_columns_hold_large_point_symbols() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let rows = legend_rows(&map, None, &opts);
     let tall = rows[1].height(1e6, 1.0, plain());
@@ -2695,9 +2748,13 @@ fn opts(names: bool) -> LegendOptions<'static> {
         text_size,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     }
 }
 
@@ -2816,13 +2873,16 @@ fn legend_columns_never_draw_over_each_other() {
 fn row_kinds(rows: &[LegendRow]) -> Vec<String> {
     rows.iter()
         .map(|row| match row {
-            LegendRow::Plain(_, name) => format!("Plain({name})"),
+            LegendRow::Plain(_, name, _) => format!("Plain({name})"),
             LegendRow::Head(_, _) => "Head".into(),
             LegendRow::Class(..) => "Class".into(),
             LegendRow::Picture(..) => "Picture".into(),
             LegendRow::Sizes(..) => "Sizes".into(),
             LegendRow::Break => "Break".into(),
             LegendRow::Heat(..) => "heat".into(),
+            LegendRow::Heading(n) => format!("# {n}"),
+            LegendRow::OneRow => "one row".into(),
+            LegendRow::Under => "under".into(),
         })
         .collect()
 }
@@ -2858,7 +2918,7 @@ fn layer_names_can_be_left_off_a_legend() {
     let labels = BTreeMap::from([("Parks".to_string(), "Green space".to_string())]);
     for names in [true, false] {
         let rows = legend_rows(&map, None, &LegendOptions { labels: &labels, ..opts(names) });
-        assert!(rows.iter().any(|row| matches!(row, LegendRow::Plain(_, name) if name == "Green space")), "names {names}");
+        assert!(rows.iter().any(|row| matches!(row, LegendRow::Plain(_, name, _) if name == "Green space")), "names {names}");
     }
     // Measured as drawn: two rows less in one column, the picture's height the same either way.
     let height = |layer_names: bool| {
@@ -2875,8 +2935,13 @@ fn layer_names_can_be_left_off_a_legend() {
             labels: &NO_LABELS,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
+            headings: &[],
             show_counts: false,
             sizes: Default::default(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_sizes_asked_mm(&mut map.clone(), 1e6, &asked).unwrap()[0].1
     };
@@ -2983,6 +3048,12 @@ fn fit_page(map: Map, (w, h): (f64, f64), (columns, fit): (usize, LegendFit), (t
             show_layer_names: rustgis_map::layout::LayerNames::Shown,
             class_labels: Default::default(),
             hidden_classes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -3011,8 +3082,13 @@ fn a_legends_fit_is_the_same_at_every_resolution() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     for (fit, room) in [(LegendFit::AdjustSize, (40.0, 20.0 * row)), (LegendFit::AdjustColumns, (100.0, 12.0 * row))] {
         let (page, mut maps, scale) = fit_page(rows_map(32), room, (1, fit), ("", 9.0));
@@ -3055,8 +3131,13 @@ fn a_fitted_legend_exports_as_a_manual_legend_of_its_fitted_size() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let info = PageInfo::default();
     let export = |(page, mut maps, _): (Layout, Vec<Map>, f64)| {
@@ -3418,8 +3499,13 @@ fn a_legend_measured_in_its_own_columns_lays_out_only_those() {
         labels: &NO_LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let six = legend_sizes_asked_mm(&mut map, 1e6, &asked).unwrap();
     for (columns, laid_in) in [(0, 1), (1, 1), (2, 2), (3, 3), (6, 6), (9, 6)] {
@@ -3476,15 +3562,19 @@ fn a_legend_shows_a_layers_label() {
             text_size: 9.0,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_rows(&map, None, &opts)
             .iter()
             .filter_map(|r| match r {
                 LegendRow::Head(_, n) => Some(n.to_string()),
-                LegendRow::Plain(_, n) => Some(n.to_string()),
+                LegendRow::Plain(_, n, _) => Some(n.to_string()),
                 _ => None,
             })
             .collect()
@@ -3518,9 +3608,13 @@ fn a_legend_shows_a_layers_label() {
             text_size: 9.0,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         crate::canvas::with_canvas(&mut pm, |c| {
             legend(c, Rect::from_xywh(0.0, 0.0, 400.0, 200.0).unwrap(), &map, ("", 1), None, opts, 1.0)
@@ -3580,9 +3674,13 @@ fn legends_leave_out_what_the_frame_does_not_draw() {
             text_size: 9.0,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         crate::canvas::with_canvas(&mut pm, |c| {
             legend(c, Rect::from_xywh(0.0, 0.0, 300.0, 400.0).unwrap(), map, ("", 1), drawn, opts, 1.0)
@@ -3625,9 +3723,13 @@ fn legends_leave_out_what_the_frame_does_not_draw() {
                     text_size: 9.0,
                     class_labels: &NO_CLASS_LABELS,
                     hidden_classes: &NO_HIDDEN_CLASSES,
+                    patches: &NO_PATCHES,
                     counts: None,
                     sizes: Default::default(),
                     look: plain(),
+                    one_row: false,
+                    wrap: None,
+                    details: None,
                 },
                 1.0,
             )
@@ -4309,20 +4411,27 @@ fn a_legend_lists_a_classified_rasters_classes() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     let labels = |rows: &[LegendRow]| -> Vec<String> {
         rows.iter()
             .map(|r| match r {
                 LegendRow::Head(_, name) => format!("[{name}]"),
                 LegendRow::Class(_, en, _) => en.label.clone(),
-                LegendRow::Plain(_, name) => format!("plain {name}"),
+                LegendRow::Plain(_, name, _) => format!("plain {name}"),
                 LegendRow::Picture(..) => "picture".into(),
                 LegendRow::Sizes(..) => "sizes".into(),
                 LegendRow::Break => "break".into(),
                 LegendRow::Heat(..) => "heat".into(),
+                LegendRow::Heading(n) => format!("# {n}"),
+                LegendRow::OneRow => "one row".into(),
+                LegendRow::Under => "under".into(),
             })
             .collect()
     };
@@ -7899,7 +8008,7 @@ fn north_arrow_styles_differ_and_take_their_colours() {
         let mut pm = Pixmap::new(80, 120).unwrap();
         pm.fill(tiny_skia::Color::WHITE);
         let text = LabelText::arrow();
-        let a = Arrow { style, fill, outline: Rgba::rgb(0x22, 0x22, 0x22), label: "N", text: &text };
+        let a = Arrow { style, fill, outline: Rgba::rgb(0x22, 0x22, 0x22), label: "N", text: &text, halo: TextHalo::default() };
         crate::canvas::with_canvas(&mut pm, |c| north_arrow(c, Rect::from_xywh(0.0, 0.0, 80.0, 120.0).unwrap(), &a, 1.0, 0.0));
         pm
     };
@@ -7929,6 +8038,7 @@ fn a_north_arrow_turns_with_its_frame() {
             outline: Rgba::rgb(0x22, 0x22, 0x22),
             label: "N",
             text: &text,
+            halo: TextHalo::default(),
         };
         crate::canvas::with_canvas(&mut pm, |c| north_arrow(c, r, &a, 1.0, bearing));
         let pts: Vec<(f64, f64)> = (0..120)
@@ -8035,7 +8145,13 @@ fn surrounds_sheet() {
     for (i, style) in ArrowStyle::ALL.into_iter().enumerate() {
         let t = LabelText::arrow();
         let r = Rect::from_xywh(20.0 + i as f32 * 125.0, 10.0, 70.0, 110.0).unwrap();
-        north_arrow(&mut pm, r, &Arrow { style, fill: ink, outline: ink, label: if i == 9 { "น" } else { "N" }, text: &t }, 1.5, 0.0);
+        north_arrow(
+            &mut pm,
+            r,
+            &Arrow { style, fill: ink, outline: ink, label: if i == 9 { "น" } else { "N" }, text: &t, halo: TextHalo::default() },
+            1.5,
+            0.0,
+        );
     }
     let looks: Vec<ElementKind> = ScaleBarStyle::ALL
         .into_iter()
@@ -8115,7 +8231,7 @@ fn north_arrows_take_a_typed_letter_or_none() {
         let mut pm = Pixmap::new(80, 120).unwrap();
         pm.fill(tiny_skia::Color::WHITE);
         let ink = Rgba::rgb(0x22, 0x22, 0x22);
-        let a = Arrow { style: ArrowStyle::Triangle, fill: ink, outline: ink, label, text };
+        let a = Arrow { style: ArrowStyle::Triangle, fill: ink, outline: ink, label, text, halo: TextHalo::default() };
         crate::canvas::with_canvas(&mut pm, |c| north_arrow(c, Rect::from_xywh(0.0, 0.0, 80.0, 120.0).unwrap(), &a, 1.0, 0.0));
         pm
     };
@@ -8957,9 +9073,13 @@ fn point_legend(map: &Map) -> Pixmap {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     crate::canvas::with_canvas(&mut pm, |c| legend(c, Rect::from_xywh(0.0, 0.0, 200.0, 200.0).unwrap(), map, ("", 1), None, opts, 1.0));
     pm
@@ -8982,9 +9102,13 @@ fn recorded_legend(map: &Map, side: u32) -> Pixmap {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     legend(&mut c, Rect::from_xywh(0.0, 0.0, side as f32, side as f32).unwrap(), map, ("", 1), None, opts, 1.0);
     let (_, _, items) = c.into_drawing().unwrap().finish();
@@ -9216,9 +9340,13 @@ fn a_legend_grows_to_hold_a_large_point() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     crate::canvas::with_canvas(&mut pm, |c| legend(c, Rect::from_xywh(0.0, 0.0, 200.0, 47.0).unwrap(), &map, ("", 1), None, opts, 1.0));
     assert!(pm.data() == blank.data());
@@ -9266,9 +9394,13 @@ fn a_legends_text_size_scales_its_rows_but_not_its_point_symbols() {
         text_size: 18.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     crate::canvas::with_canvas(&mut pm, |c| legend(c, Rect::from_xywh(0.0, 0.0, 200.0, 200.0).unwrap(), &map, ("", 1), None, opts, 1.0));
     assert!(same_corner(&pm, &drawn_point(&s(40.0), &[], (24.0, 24.0), 1.0), 48, 48), "the symbol as the map draws it");
@@ -9311,7 +9443,7 @@ fn a_legends_text_size_scales_its_rows_but_not_its_point_symbols() {
     // A thin one stays within its row and keeps the plain swatch it always had.
     let thin = rustgis_map::Symbol { stroke_width: 1.0, ..wide };
     let row = (0.0, 0.0, LEGEND_SWATCH, LEGEND_ROW);
-    let patch = Patch { w: patch_width(plain(), 1.0), h: patch_height(plain(), 1.0), set: false, look: plain() };
+    let patch = Patch { gt: GeometryType::Polygon, w: patch_width(plain(), 1.0), h: patch_height(plain(), 1.0), set: false, look: plain() };
     let b = swatch_ink(row, GeometryType::Polyline, (&thin, &[], &[]), (LEGEND_SWATCH, 1.0), &patch).unwrap();
     assert!(b.top() >= 0.0 && b.bottom() <= LEGEND_ROW, "{b:?}");
     // A polygon's wide outline is cut at its row's top and bottom, plain or stacked, and on the
@@ -9698,9 +9830,13 @@ fn a_recorded_point_is_cut_at_its_box() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     legend(&mut c, Rect::from_xywh(0.5, 0.5, 2099.0, 2099.0).unwrap(), &map, ("", 1), None, opts, 1.0);
     let (_, _, items) = c.into_drawing().unwrap().finish();
@@ -9841,9 +9977,13 @@ fn an_oversized_point_stays_in_its_row() {
             text_size: 9.0,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         crate::canvas::with_canvas(&mut pm, |c| {
             legend(c, Rect::from_xywh(0.0, 0.0, 2100.0, 2100.0).unwrap(), &map, ("", 1), None, opts, 1.0)
@@ -9886,9 +10026,13 @@ fn a_see_through_point_larger_than_the_canvas_covers_it_from_off_its_edge() {
         text_size: 9.0,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     crate::canvas::with_canvas(&mut pm, |c| {
         legend(c, Rect::from_xywh(-50.0, -50.0, 2100.0, 2100.0).unwrap(), &map, ("", 1), None, opts, 1.0)
@@ -10288,12 +10432,16 @@ fn a_legend_labels_a_layers_classes_itself() {
         labels: &NO_LABELS,
         class_labels,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
         counts: None,
         scale: 1e6,
         size: 1.0,
         text_size: 9.0,
         sizes: Default::default(),
         look: plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     assert_eq!(labels_of(&legend_rows(&map, None, &opts(&listed, false))), ["c0", "c1", "c99"]);
     assert_eq!(class_row_labels(&map.layers[0]), ["c0", "c1", "c99"]);
@@ -10352,8 +10500,13 @@ fn a_legend_labels_a_layers_classes_itself() {
             labels: &NO_LABELS,
             class_labels,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
+            headings: &[],
             show_counts: false,
             sizes: Default::default(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_size_asked_mm(&mut map, 1e6, &asked, 1).unwrap().0
     };
@@ -10394,17 +10547,21 @@ fn a_legend_lists_its_layers_in_its_own_order() {
             labels: &NO_LABELS,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: None,
             scale: 1e6,
             size: 1.0,
             text_size: 9.0,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_rows(map, None, &opts)
             .iter()
             .map(|r| match r {
-                LegendRow::Plain(l, _) => l.name.clone(),
+                LegendRow::Plain(l, ..) => l.name.clone(),
                 LegendRow::Picture(..) => "picture".into(),
                 LegendRow::Sizes(..) => "sizes".into(),
                 _ => "other".into(),
@@ -10474,23 +10631,30 @@ fn a_legend_counts_the_features_of_each_row() {
             labels: &NO_LABELS,
             class_labels: own,
             hidden_classes: &NO_HIDDEN_CLASSES,
+            patches: &NO_PATCHES,
             counts: counted.then_some(Counts { env: &env, streamed: &[] }),
             scale: 1e6,
             size: 1.0,
             text_size: 9.0,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_rows(map, drawn.as_deref(), &opts)
             .iter()
             .map(|r| match r {
                 LegendRow::Head(_, n) => n.to_string(),
-                LegendRow::Plain(_, n) => n.to_string(),
+                LegendRow::Plain(_, n, _) => n.to_string(),
                 LegendRow::Class(_, e, _) => e.label.clone(),
                 LegendRow::Picture(..) => "picture".into(),
                 LegendRow::Sizes(..) => "sizes".into(),
                 LegendRow::Break => "break".into(),
                 LegendRow::Heat(..) => "heat".into(),
+                LegendRow::Heading(n) => format!("# {n}"),
+                LegendRow::OneRow => "one row".into(),
+                LegendRow::Under => "under".into(),
             })
             .collect()
     };
@@ -10666,9 +10830,14 @@ fn pieces_mm(
         labels,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts: false,
         sizes: Default::default(),
         look,
+        one_row: false,
+        wrap: None,
+        details: None,
     };
     legend_pieces_mm(map, scale, (title, "", columns), &asked, size, false)
 }

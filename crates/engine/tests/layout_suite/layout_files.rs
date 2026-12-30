@@ -74,8 +74,8 @@ fn a_layout_file_read_from_its_path_is_checked_too() {
     assert_eq!(s.project.layouts.len(), 2);
 }
 
-/// ARutGIS draws its own scale bars, not RustGIS 0.9's details, so it refuses a layout file
-/// needing them by name rather than drawing its bar without them.
+/// ARutGIS converts RustGIS's scale bar details as it reads them, so a file needing them for
+/// something its elements don't have is refused by name.
 #[test]
 fn a_layout_file_requiring_scale_bar_details_is_refused_by_name() {
     let (mut s, bare) = with_layout();
@@ -107,7 +107,7 @@ fn a_layout_file_requiring_text_block_opens() {
 
 /// The format ARutGIS writes a layout file as: 3 for a plain layout, 5 for one using only what
 /// ARutGIS 0.8 took in from RustGIS 0.8, [`rustgis_map::layout::FILE_FORMAT`] for one using
-/// anything newer. Its file holds the layout one level down, with no `requires`.
+/// anything newer. Its file holds the layout one level down.
 const PLAIN: u32 = rustgis_map::layout::PLAIN_FILE_FORMAT;
 const RUSTGIS_0_8: u32 = rustgis_map::layout::RUSTGIS_0_8_FILE_FORMAT;
 const NEWER: u32 = rustgis_map::layout::FILE_FORMAT;
@@ -170,6 +170,16 @@ fn a_saved_layout_file_requires_what_its_elements_use_and_reads_back_the_same() 
         ("legend-fit", include_str!("../../../../schema/fixtures/layout_legend_fit.rgis")),
         ("legend-class-labels", include_str!("../../../../schema/fixtures/layout_legend_class_labels.rgis")),
         ("legend-hidden-classes", include_str!("../../../../schema/fixtures/layout_legend_hidden_classes.rgis")),
+        ("legend-headings", include_str!("../../../../schema/fixtures/layout_legend_headings.rgis")),
+        ("legend-class-titles", include_str!("../../../../schema/fixtures/layout_legend_class_titles.rgis")),
+        ("legend-one-row", include_str!("../../../../schema/fixtures/layout_legend_one_row.rgis")),
+        ("legend-wrap", include_str!("../../../../schema/fixtures/layout_legend_wrap.rgis")),
+        ("scale-bar-numbers", include_str!("../../../../schema/fixtures/layout_scale_bar_numbers.rgis")),
+        ("north-arrow-halo", include_str!("../../../../schema/fixtures/layout_north_arrow_halo.rgis")),
+        ("scale-bar-halo", include_str!("../../../../schema/fixtures/layout_scale_bar_halo.rgis")),
+        ("legend-halo", include_str!("../../../../schema/fixtures/layout_legend_halo.rgis")),
+        ("legend-patches", include_str!("../../../../schema/fixtures/layout_legend_patches.rgis")),
+        ("grid-halo-width", include_str!("../../../../schema/fixtures/layout_grid_halo_width.rgis")),
         ("legend-counts", include_str!("../../../../schema/fixtures/layout_legend_counts.rgis")),
         ("legend-subtitle", include_str!("../../../../schema/fixtures/layout_legend_subtitle.rgis")),
         ("grid-step-y", include_str!("../../../../schema/fixtures/layout_grid_step_y.rgis")),
@@ -202,7 +212,11 @@ fn a_saved_layout_file_requires_what_its_elements_use_and_reads_back_the_same() 
         let mut s = crate::common::new_session(project.clone());
         let (text, file) = saved_file(&mut s, 0, name);
         assert_eq!(file["format"], json!(expected), "{name}: {requires:?}");
-        assert!(file.get("requires").is_none() && file["layout"].is_object(), "{name}");
+        assert!(file["layout"].is_object(), "{name}");
+        // The newest format says by name what it holds, so an ARutGIS that reads the format but not
+        // that refuses it; the older ones need no names.
+        let names = if expected == NEWER { json!(requires) } else { Value::Null };
+        assert_eq!(file.get("requires").cloned().unwrap_or_default(), names, "{name}");
         // Read into the same project without its layout, then saved again.
         let mut bare = project;
         bare.layouts.clear();

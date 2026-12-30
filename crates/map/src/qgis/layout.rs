@@ -1701,7 +1701,10 @@ impl Tally {
                 ),
             ),
             (self.bar_values, "scale bars' division values, chosen anew to fit their box"),
-            (self.bar_left_split, "scale bars' divisions before zero, left out: ARutGIS's bar starts at zero"),
+            (
+                self.bar_left_split,
+                "scale bars' divisions before zero, drawn each a whole division where QGIS splits one division into them",
+            ),
             (
                 self.bar_layout,
                 "scale bars' heights, line widths, spacing, alignment in their box or labels over their divisions' middles, as RustGIS draws them",

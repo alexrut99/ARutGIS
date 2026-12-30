@@ -194,6 +194,11 @@ impl Project {
         required
     }
 
+    /// Whether a saved step adds an element to a layout or changes one.
+    pub(super) fn changes_layouts_in_steps(&self) -> bool {
+        self.uses_commands(&|id: &str, _: &Value| matches!(id, "layout.addElement" | "layout.update"))
+    }
+
     /// Apply the same capability predicate to every replayable project container.
     fn uses_commands(&self, uses: &impl Fn(&str, &Value) -> bool) -> bool {
         self.models.iter().any(|m| model_uses(&m.steps, m.graph.as_ref(), uses))
@@ -933,6 +938,16 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layout-legend-fit", command_uses_legend_fit),
     ("layout-legend-class-labels", command_uses_legend_class_labels),
     ("layout-legend-hidden-classes", command_uses_legend_hidden_classes),
+    ("layout-legend-patches", command_uses_legend_patches),
+    ("layout-legend-headings", command_uses_legend_headings),
+    ("layout-scale-bar-numbers", command_uses_scale_bar_numbers),
+    ("layout-north-arrow-halo", command_uses_north_arrow_halo),
+    ("layout-scale-bar-halo", command_uses_scale_bar_halo),
+    ("layout-legend-halo", command_uses_legend_halo),
+    ("layout-grid-halo-width", command_uses_grid_halo_width),
+    ("layout-legend-class-titles", command_uses_legend_class_titles),
+    ("layout-legend-wrap", command_uses_legend_wrap),
+    ("layout-legend-one-row", command_uses_legend_one_row),
     ("layout-legend-counts", command_uses_legend_counts),
     ("layout-legend-subtitle", command_uses_legend_subtitle),
     ("layout-legend-nested-sizes", command_uses_legend_nested_sizes),
@@ -1876,6 +1891,28 @@ fn legend_labels_classes(e: &rustgis_map::layout::Element) -> bool {
     e.kind.legend_labels_classes()
 }
 
+/// A layout command that gives a legend's layer or class a patch of its own (#3735): an older reader
+/// ignores `patches`, and a legend saved with them, drawing the symbols. `null` and an empty object
+/// only give the symbols back, as does a layer's or class's `null` or `{}`.
+fn command_uses_legend_patches(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => params.get("patches").and_then(Value::as_object).is_some_and(|layers| {
+            layers
+                .values()
+                .filter_map(Value::as_object)
+                .any(|o| o.values().any(|v| !v.is_null() && v.as_object().is_none_or(|c| !c.is_empty())))
+        }),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"patches\""], legend_has_patches),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_patches)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend with a patch of its own.
+fn legend_has_patches(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_has_patches()
+}
+
 /// A layout command that leaves a class out of a legend (#3735): an older reader ignores
 /// `hiddenClasses`, and a legend saved with them, listing every class. `null`, an empty list and
 /// an empty object only list them again.
@@ -1894,6 +1931,104 @@ fn command_uses_legend_hidden_classes(id: &str, params: &Value) -> bool {
 /// Whether a layout element is a legend that leaves a class out.
 fn legend_hides_classes(e: &rustgis_map::layout::Element) -> bool {
     e.kind.legend_hides_classes()
+}
+
+/// A layout command that gives a legend headings (#5196): an older reader ignores `headings`, and a
+/// legend saved with them, listing its rows without their blocks. `null` and an empty list only
+/// take them off.
+fn command_uses_legend_headings(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => params.get("headings").and_then(Value::as_array).is_some_and(|h| !h.is_empty()),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"headings\""], legend_has_headings),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_headings)),
+        _ => false,
+    }
+}
+
+/// A layout command that gives a scale bar divisions left of zero, fixed decimals or a fit that
+/// changes its divisions or width: an older reader ignores them, and a bar saved with them, drawing
+/// it from zero with its own decimals and divisions. 0, `"auto"` and `null` ask for what it draws.
+fn command_uses_scale_bar_numbers(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => {
+            params.get("divisionsBeforeZero").and_then(Value::as_f64).is_some_and(|n| n > 0.0)
+                // (A legend's fits have other names.)
+                || params.get("fit").and_then(Value::as_str).and_then(rustgis_map::layout::ScaleBarFit::from_name).is_some_and(|f| !f.is_division_value())
+                // A chart and a colorbar have decimals too, since before these. A saved
+                // `layout.update` isn't told what kind of element it changes, so its may be a bar's.
+                || (id == "layout.update"
+                    || params.get("kind").and_then(Value::as_str).is_some_and(|k| k.trim().eq_ignore_ascii_case("scaleBar")))
+                    && params.get("decimals").is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|t| t.trim().eq_ignore_ascii_case("auto")))
+        }
+        "layout.import" | "report.existingTemplate" => {
+            imported_layout_uses(id, params, &["\"divisions_before_zero\"", "\"decimals\"", "\"fit\""], scale_bar_numbers)
+        }
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_scale_bar_numbers)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a scale bar with divisions left of zero, fixed decimals or a fit.
+fn scale_bar_numbers(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.scale_bar_numbers_features()
+}
+
+/// Whether a layout element is a legend with headings.
+fn legend_has_headings(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_has_headings()
+}
+
+/// A layout command that gives a legend's class a code or a title (#5196): an older reader ignores
+/// `classDetails`, and a legend saved with them, writing the labels alone. `null`, a blank one and
+/// an empty object only take them off.
+fn command_uses_legend_class_titles(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => params.get("classDetails").and_then(Value::as_object).is_some_and(|layers| {
+            let mut classes = layers.values().filter_map(Value::as_object).flat_map(|c| c.values());
+            classes.any(|d| ["code", "title"].iter().any(|k| d.get(k).and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty())))
+        }),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"class_details\""], legend_details_classes),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_class_titles)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend that gives a class a code, title or text.
+fn legend_details_classes(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_details_classes()
+}
+
+/// A layout command that lays a legend in one row (#3487): an older reader ignores `oneRow`, and a
+/// legend saved with it, drawing its rows in one column. `false` and `null` ask for what it draws.
+fn command_uses_legend_one_row(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => matches!(crate::cmd::layout::legend_one_row_param(params), Ok(Some(true))),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"one_row\""], legend_in_one_row),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_one_row)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend in one row.
+fn legend_in_one_row(e: &rustgis_map::layout::Element) -> bool {
+    matches!(&e.kind, rustgis_map::layout::ElementKind::Legend { one_row: true, .. })
+}
+
+/// A layout command that gives a legend a width to break its names and labels at (#3854): an
+/// older reader ignores `wrapWidth` and saves the legend again without it, drawing one line each. 0
+/// and `null` ask for what it draws.
+fn command_uses_legend_wrap(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" | "layout.update" => crate::cmd::layout::legend_wrap_width_param(params).is_ok_and(|w| w.flatten().is_some()),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"wrap_width\""], legend_wrap_features),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_wrap)),
+        _ => false,
+    }
+}
+
+/// Whether a layout element is a legend whose names and labels are broken at a width.
+fn legend_wrap_features(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_wrap_features()
 }
 
 /// A layout command that gives a legend its own order of layers (#3279): an older reader ignores
@@ -2824,6 +2959,84 @@ fn command_uses_north_arrow_svg(id: &str, params: &Value) -> bool {
         "layout.update" => params.get("svg").and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty()),
         "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"svg"], north_arrows_with_svg),
         "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_north_arrow_svg)),
+        _ => false,
+    }
+}
+
+fn north_arrows_with_halo(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.north_arrow_uses_halo()
+}
+
+/// A layout command that turns a north arrow's halo on (#3645): an older reader ignores it, and saves
+/// the north arrow again without. A saved `layout.update` isn't told what kind of element it changes (a
+/// text takes one too), so it requires nothing here on purpose: a reader without this refuses it
+/// when the step runs.
+fn command_uses_north_arrow_halo(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => adds_with_halo(params, "northArrow"),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo"], north_arrows_with_halo),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_north_arrow_halo)),
+        _ => false,
+    }
+}
+
+fn scale_bars_with_halo(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.scale_bar_uses_halo()
+}
+
+/// A layout command that turns a scale bar's halo on (#3633): an older reader ignores it, and saves
+/// the scale bar again without. A saved `layout.update` isn't told what kind of element it changes (a
+/// text takes one too), so it requires nothing here on purpose: a reader without this refuses it
+/// when the step runs.
+fn command_uses_scale_bar_halo(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => adds_with_halo(params, "scaleBar"),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo"], scale_bars_with_halo),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_scale_bar_halo)),
+        _ => false,
+    }
+}
+
+fn legends_with_halo(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_uses_halo()
+}
+
+/// A layout command that turns a legend's halo on (#3722): an older reader ignores it, and saves
+/// the legend again without. A saved `layout.update` isn't told what kind of element it changes (a
+/// text takes one too), so it requires nothing here on purpose: a reader without this refuses it
+/// when the step runs.
+fn command_uses_legend_halo(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => adds_with_halo(params, "legend"),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo"], legends_with_halo),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_halo)),
+        _ => false,
+    }
+}
+
+/// A map frame with a grid whose halo has a width of its own, which an older reader would draw as
+/// the usual thin border and save again so.
+fn grids_with_halo_width(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.grid_list().any(|g| g.halo_width > 0.0 || g.second.as_ref().is_some_and(|s| s.halo_width > 0.0))
+}
+
+/// Whether a grid's options give its halo a width.
+fn grid_options_widen_halo(g: &Value) -> bool {
+    g.get("haloWidth").and_then(Value::as_f64).is_some_and(|w| w > 0.0)
+        || g.get("second").and_then(|s| s.get("haloWidth")).and_then(Value::as_f64).is_some_and(|w| w > 0.0)
+}
+
+/// A layout command that gives a grid's halo a width.
+fn command_uses_grid_halo_width(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => {
+            params.get("kind").and_then(Value::as_str).is_some_and(|k| k.trim().eq_ignore_ascii_case("grid"))
+                && grid_options_widen_halo(params)
+                || params.get("grid").is_some_and(grid_options_widen_halo)
+        }
+        "layout.update" | "layout.publication" => params.get("grid").is_some_and(grid_options_widen_halo),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo_width\""], grids_with_halo_width),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_grid_halo_width)),
         _ => false,
     }
 }
@@ -4281,6 +4494,7 @@ fn project_any_saved_crs(project: &Project, pred: impl Fn(rustgis_data::raster::
         removed_shared: _,
         read_notices: _,
         styles_unread: _,
+        class_texts_undrawn: _,
         unread_rasters: _,
         halos_unread: _,
         turns_dropped: _,
@@ -4419,7 +4633,9 @@ pub(crate) fn layout_file_within(layout: &rustgis_map::layout::Layout, maps: &[M
 /// The text of ARutGIS's layout file of `layout` ([`rustgis_map::layout::Layout::to_file`]): of
 /// [`rustgis_map::layout::FILE_FORMAT`] when it uses what ARutGIS 0.8 doesn't know (a capability
 /// past those 0.8 took in from RustGIS 0.8, or a colorbar of a vector layer's classes among its
-/// frames' `maps`, #5197), which 0.8 then refuses rather than reading past it.
+/// frames' `maps`, #5197), which 0.8 then refuses rather than reading past it. That format lists
+/// what it requires too: ARutGIS 0.9 to 0.13 read the format, and each refuses by name what came
+/// after it.
 pub(crate) fn layout_file_text(layout: &rustgis_map::layout::Layout, maps: &[Map]) -> Result<String, String> {
     const ARUTGIS_0_8: &[&str] = &[
         "layout-element-background",
@@ -4433,9 +4649,16 @@ pub(crate) fn layout_file_text(layout: &rustgis_map::layout::Layout, maps: &[Map
         "layout-text-size",
     ];
     let layouts = std::slice::from_ref(layout);
-    let newer = layout_capabilities(layouts).iter().any(|c| !ARUTGIS_0_8.contains(c)) || colorbars_of_classes(layouts, maps);
+    let mut requires = layout_capabilities(layouts);
+    if colorbars_of_classes(layouts, maps) {
+        requires.push(COLORBAR_CLASSES);
+    }
+    let newer = requires.iter().any(|c| !ARUTGIS_0_8.contains(c));
+    if !newer {
+        requires.clear();
+    }
     let format = if newer { rustgis_map::layout::FILE_FORMAT } else { layout.file_format() };
-    layout.to_file_as(format).map_err(|e| e.to_string())
+    layout.to_file_as(format, &requires).map_err(|e| e.to_string())
 }
 
 /// A layout colorbar of a vector layer's Graduated Colors classes (#5197): an older reader takes
@@ -4502,6 +4725,16 @@ fn layout_capabilities(layouts: &[rustgis_map::layout::Layout]) -> Vec<&'static 
         (elements().any(legends_fitting), "layout-legend-fit"),
         (elements().any(legend_labels_classes), "layout-legend-class-labels"),
         (elements().any(legend_hides_classes), "layout-legend-hidden-classes"),
+        (elements().any(legend_has_patches), "layout-legend-patches"),
+        (elements().any(legend_has_headings), "layout-legend-headings"),
+        (elements().any(scale_bar_numbers), "layout-scale-bar-numbers"),
+        (elements().any(north_arrows_with_halo), "layout-north-arrow-halo"),
+        (elements().any(scale_bars_with_halo), "layout-scale-bar-halo"),
+        (elements().any(legends_with_halo), "layout-legend-halo"),
+        (elements().any(grids_with_halo_width), "layout-grid-halo-width"),
+        (elements().any(legend_details_classes), "layout-legend-class-titles"),
+        (elements().any(legend_wrap_features), "layout-legend-wrap"),
+        (elements().any(legend_in_one_row), "layout-legend-one-row"),
         (elements().any(legend_counts_features), "layout-legend-counts"),
         (elements().any(legend_subtitle_features), "layout-legend-subtitle"),
         (elements().any(legend_nested_sizes_features), "layout-legend-nested-sizes"),
@@ -6065,6 +6298,19 @@ mod tests {
             (&["layout-legend-fit"], "layout.update", json!({"element": 1, "fit": "adjustSize"})),
             (&["layout-legend-class-labels"], "layout.update", json!({"element": 1, "classLabels": {"a": {"x": "X"}}})),
             (&["layout-legend-hidden-classes"], "layout.update", json!({"element": 1, "hiddenClasses": {"a": ["x"]}})),
+            (&["layout-legend-patches"], "layout.update", json!({"element": 1, "patches": {"a": {"fill": "#8C8C8C"}}})),
+            (&["layout-legend-patches"], "layout.update", json!({"element": 1, "patches": {"a": {"x": {"outline": "#FFFFFF"}}}})),
+            (&["layout-legend-headings"], "layout.update", json!({"element": 1, "headings": [{"text": "H"}]})),
+            (&["layout-legend-class-titles"], "layout.update", json!({"element": 1, "classDetails": {"a": {"x": {"title": "T"}}}})),
+            (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "divisionsBeforeZero": 1})),
+            (&["layout-scale-bar-numbers"], "layout.addElement", json!({"kind": "scalebar", "decimals": 2})),
+            (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "fit": "adjustDivision"})),
+            (&["layout-scale-bar-numbers"], "layout.addElement", json!({"kind": "scaleBar", "fit": "AdjustWidth"})),
+            (&[], "layout.update", json!({"element": 1, "fit": "adjustDivisionValue"})),
+            (&["layout-chart-look", "layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "decimals": 2})),
+            (&[], "layout.update", json!({"element": 1, "divisionsBeforeZero": 0, "decimals": "auto"})),
+            (&["layout-legend-wrap"], "layout.update", json!({"element": 1, "wrapWidth": 30})),
+            (&["layout-legend-one-row"], "layout.update", json!({"element": 1, "oneRow": true})),
             (&["layout-legend-counts"], "layout.update", json!({"element": 1, "showCounts": true})),
             (&["layout-legend-nested-sizes"], "layout.update", json!({"element": 1, "sizes": "nested"})),
             (&["layout-extent-indicators"], "layout.addElement", json!({"kind": "extentIndicator", "frame": 1, "of": 2})),
@@ -6310,6 +6556,12 @@ mod tests {
                 json!({"kind": "northArrow", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>"}),
             ),
             (&["layout-text-halo"], "layout.addElement", json!({"kind": "text", "halo": true})),
+            (&["layout-north-arrow-halo"], "layout.addElement", json!({"kind": "northArrow", "halo": true})),
+            (&["layout-scale-bar-halo"], "layout.addElement", json!({"kind": "scaleBar", "halo": true})),
+            (&["layout-legend-halo"], "layout.addElement", json!({"kind": "legend", "halo": true})),
+            (&["layout-grid-halo-width"], "layout.addElement", json!({"kind": "grid", "haloWidth": 2})),
+            (&["layout-grid-halo-width"], "layout.update", json!({"element": 1, "grid": {"haloWidth": 2}})),
+            (&[], "layout.update", json!({"element": 1, "grid": {"haloWidth": 0}})),
             (&["layout-text-outline"], "layout.addElement", json!({"kind": "text", "outline": {"width": 1}, "fill": "none"})),
             (&["layout-text-hatch"], "layout.addElement", json!({"kind": "text", "fill": {"hatch": {"angle": 45}}})),
             (&["layout-text-hatch"], "layout.addElement", json!({"kind": "dynamicText", "fill": "hatch"})),
@@ -7581,8 +7833,12 @@ mod tests {
                 let mut document = base.clone();
                 document["tasks"] = value;
                 let saved = serde_json::to_value(Project::from_json(&document.to_string()).unwrap()).unwrap();
-                // (ARutGIS's scale bars take no decimals: an update's are a chart's.)
-                let expected = if required { json!(["layout-chart-look"]) } else { Value::Null };
+                // (An update's decimals may be a scale bar's as well.)
+                let expected = match required {
+                    true if params.get("decimals").is_some() => json!(["layout-chart-look", "layout-scale-bar-numbers"]),
+                    true => json!(["layout-chart-look"]),
+                    false => Value::Null,
+                };
                 assert_eq!(saved.get("requires").cloned().unwrap_or(Value::Null), expected, "{id} {params}");
             }
         }
@@ -7768,7 +8024,11 @@ mod tests {
                 let saved = serde_json::to_value(Project::from_json(&document.to_string()).unwrap()).unwrap();
                 let requires = saved.get("requires").and_then(Value::as_array).cloned().unwrap_or_default();
                 assert_eq!(requires.contains(&json!("layout-legend-fit")), required, "{id} {params}");
-                let others: Vec<&Value> = requires.iter().filter(|r| *r != "layout-legend-fit").collect();
+                // A saved update can't tell its element, so a scale bar's fit in one is the bar's.
+                let bar = params["fit"] == "adjustWidth";
+                assert_eq!(requires.contains(&json!("layout-scale-bar-numbers")), bar, "{id} {params}");
+                let others: Vec<&Value> =
+                    requires.iter().filter(|r| *r != "layout-legend-fit" && *r != "layout-scale-bar-numbers").collect();
                 assert!(others.is_empty(), "{id} {params}: {requires:?}");
             }
         }

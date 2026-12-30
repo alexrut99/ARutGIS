@@ -100,6 +100,10 @@ pub enum ElementKind {
         /// map (#4308); left out when there is none, so layouts saved before keep their bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         svg: Option<std::sync::Arc<str>>,
+        /// The halo behind its letter, as a text's (#3645). Left out until one is set, so layouts saved
+        /// before keep their bytes.
+        #[serde(default, deserialize_with = "de_text_halo", skip_serializing_if = "is_default")]
+        halo: TextHalo,
     },
     ScaleBar {
         frame: u32,
@@ -114,10 +118,22 @@ pub enum ElementKind {
         /// subdivisions.
         #[serde(default, skip_serializing_if = "is_zero_usize")]
         subdivisions: usize,
+        /// Whole divisions drawn left of zero, labelled with negatives, 0 to
+        /// [`MAX_SCALE_BEFORE_ZERO`]; with `divisions`, at most [`MAX_SCALE_DIVISIONS`].
+        #[serde(default, skip_serializing_if = "is_zero_usize")]
+        divisions_before_zero: usize,
+        /// The decimal places its numbers show, fixed, their thousands apart; None: as many as each
+        /// needs, as bars always showed. At most [`MAX_SCALE_DECIMALS`].
+        #[serde(default, deserialize_with = "de_scale_decimals", skip_serializing_if = "Option::is_none")]
+        decimals: Option<u8>,
         /// Each division's length in the bar's units (in metres when they are automatic); 0 picks a
         /// round one that fits the element.
         #[serde(default, skip_serializing_if = "is_zero")]
         division: f64,
+        /// What gives way when the bar doesn't fit its element: the length of a division, their
+        /// number, or the bar's width. Not read when `division` is set.
+        #[serde(default, skip_serializing_if = "ScaleBarFit::is_division_value")]
+        fit: ScaleBarFit,
         /// How the unit is named, and the text typed for it.
         #[serde(default, skip_serializing_if = "is_default")]
         unit_label: UnitLabel,
@@ -146,6 +162,10 @@ pub enum ElementKind {
         /// bytes.
         #[serde(default = "scale_bar_text_pt", skip_serializing_if = "is_scale_bar_text_pt")]
         text_size: f64,
+        /// The halo behind its numbers and unit, as a text's (#3633). Left out until one is set, so layouts saved
+        /// before keep their bytes.
+        #[serde(default, deserialize_with = "de_text_halo", skip_serializing_if = "is_default")]
+        halo: TextHalo,
     },
     Legend {
         frame: u32,
@@ -219,6 +239,26 @@ pub enum ElementKind {
         /// gives them. Left out when empty, so layouts saved before keep their bytes.
         #[serde(default, skip_serializing_if = "HiddenClasses::is_empty")]
         hidden_classes: HiddenClasses,
+        /// Its own patches for layers and classes (#3735), in place of their symbols.
+        #[serde(default, skip_serializing_if = "LegendPatches::is_empty")]
+        patches: LegendPatches,
+        /// Its headings (#5196), each over a block of the layers and classes it names; what none
+        /// names stays before the first. Left out when none, so layouts saved before keep their
+        /// bytes.
+        #[serde(default, skip_serializing_if = "LegendHeadings::is_empty")]
+        headings: LegendHeadings,
+        /// Codes, titles and texts of its layers' classes (#5196). Left out when none, so layouts
+        /// saved before keep their bytes.
+        #[serde(default, skip_serializing_if = "ClassDetails::is_empty")]
+        class_details: ClassDetails,
+        /// Its entries side by side in one row rather than in columns (#3487). Left out when not, so
+        /// layouts saved before keep their bytes.
+        #[serde(default, skip_serializing_if = "is_false")]
+        one_row: bool,
+        /// The widest a name or label is drawn before it goes onto another line, in mm (#3854);
+        /// None: on one line. Left out when None, so layouts saved before keep their bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wrap_width: Option<f64>,
         /// Whether its rows end in the number of features each stands for (#3237). Left out when
         /// not, so layouts saved before keep their bytes.
         #[serde(default, skip_serializing_if = "FeatureCounts::is_hidden")]
@@ -232,6 +272,10 @@ pub enum ElementKind {
         /// before keep their bytes.
         #[serde(default, skip_serializing_if = "LegendSizes::is_rows")]
         sizes: LegendSizes,
+        /// The halo behind its texts, as a text's (#3722). Left out until one is set, so layouts saved
+        /// before keep their bytes.
+        #[serde(default, deserialize_with = "de_text_halo", skip_serializing_if = "is_default")]
+        halo: TextHalo,
     },
     /// The colour scale of a raster layer in a frame's map: a gradient bar for a stretch, steps
     /// for classes, a block per value for unique values and colour tables (#326); or a vector
@@ -813,6 +857,7 @@ impl ElementKind {
             label: north(),
             text: LabelText::arrow(),
             svg: None,
+            halo: TextHalo::default(),
         }
     }
 
@@ -824,7 +869,10 @@ impl ElementKind {
             divisions: divisions(),
             style: ScaleBarStyle::default(),
             subdivisions: 0,
+            divisions_before_zero: 0,
+            decimals: None,
             division: 0.0,
+            fit: ScaleBarFit::default(),
             unit_label: UnitLabel::default(),
             unit_text: String::new(),
             unit_place: UnitPlace::default(),
@@ -834,6 +882,7 @@ impl ElementKind {
             bar_height: 0.0,
             text: LabelText::scale_bar(),
             text_size: SCALE_BAR_TEXT_PT,
+            halo: TextHalo::default(),
         }
     }
 
@@ -885,6 +934,44 @@ impl ElementKind {
     pub fn legend_hides_classes(&self) -> bool {
         let ElementKind::Legend { hidden_classes, .. } = self else { return false };
         hidden_classes.by_layer.values().any(|classes| !classes.is_empty())
+    }
+
+    /// Whether this is a legend with a patch of its own that changes a row's symbol.
+    pub fn legend_has_patches(&self) -> bool {
+        matches!(self, ElementKind::Legend { patches, .. } if patches.changes_any())
+    }
+
+    /// Whether this is a scale bar with divisions left of zero, its decimals fixed, or a fit that
+    /// changes its divisions or width: what a layout file needs a newer reader for.
+    pub fn scale_bar_numbers_features(&self) -> bool {
+        matches!(self, ElementKind::ScaleBar { divisions_before_zero, decimals, fit, .. }
+            if *divisions_before_zero > 0 || decimals.is_some() || !fit.is_division_value())
+    }
+
+    /// Whether this is a legend whose classes were given descriptions, which are kept, not drawn.
+    pub fn legend_has_class_texts(&self) -> bool {
+        matches!(self, ElementKind::Legend { class_details, .. } if class_details.any(ClassDetail::has_text))
+    }
+
+    /// Whether this is a legend with headings (#5196).
+    pub fn legend_has_headings(&self) -> bool {
+        matches!(self, ElementKind::Legend { headings, .. } if !headings.is_empty())
+    }
+
+    /// Whether this is a legend that gives a class a code, title or text (#5196).
+    pub fn legend_details_classes(&self) -> bool {
+        matches!(self, ElementKind::Legend { class_details, .. } if class_details.any(|d| !d.is_blank()))
+    }
+
+    /// Whether this is a legend in one row (#3487).
+    pub fn legend_in_one_row(&self) -> bool {
+        matches!(self, ElementKind::Legend { one_row: true, .. })
+    }
+
+    /// Whether this is a legend whose names and labels are broken at a width: what a layout file
+    /// needs a newer reader for (#3854).
+    pub fn legend_wrap_features(&self) -> bool {
+        matches!(self, ElementKind::Legend { wrap_width: Some(_), .. })
     }
 
     /// Whether this is a legend that shows feature counts: what a layout file needs a newer reader
@@ -1170,9 +1257,28 @@ impl ElementKind {
     /// Its halo to change, when it is of a kind that takes one.
     pub(super) fn halo_mut(&mut self) -> Option<&mut TextHalo> {
         match self {
-            ElementKind::Text { halo, .. } => Some(halo),
+            ElementKind::Text { halo, .. }
+            | ElementKind::NorthArrow { halo, .. }
+            | ElementKind::ScaleBar { halo, .. }
+            | ElementKind::Legend { halo, .. } => Some(halo),
             _ => None,
         }
+    }
+
+    /// Whether this is a north arrow with its halo on (#3645): an older reader would draw it
+    /// without and save it again without.
+    pub fn north_arrow_uses_halo(&self) -> bool {
+        matches!(self, ElementKind::NorthArrow { halo, .. } if halo.on)
+    }
+
+    /// Whether this is a scale bar with its halo on (#3633), as [`ElementKind::north_arrow_uses_halo`].
+    pub fn scale_bar_uses_halo(&self) -> bool {
+        matches!(self, ElementKind::ScaleBar { halo, .. } if halo.on)
+    }
+
+    /// Whether this is a legend with its halo on (#3722), as [`ElementKind::north_arrow_uses_halo`].
+    pub fn legend_uses_halo(&self) -> bool {
+        matches!(self, ElementKind::Legend { halo, .. } if halo.on)
     }
 
     /// A map frame's grids, in drawing order; none for another kind.

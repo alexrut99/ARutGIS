@@ -23,6 +23,7 @@ fn circles(min: f32, max: f32, edge: f32) -> Map {
 fn options(sizes: LegendSizes) -> LegendOptions<'static> {
     static LABELS: BTreeMap<String, String> = BTreeMap::new();
     static CLASSES: std::sync::LazyLock<ClassLabels> = std::sync::LazyLock::new(Default::default);
+    static NO_PATCHES: rustgis_map::layout::LegendPatches = rustgis_map::layout::LegendPatches::NONE;
     static HIDDEN: rustgis_map::layout::HiddenClasses = rustgis_map::layout::HiddenClasses::NONE;
     LegendOptions {
         hide_other: false,
@@ -34,12 +35,16 @@ fn options(sizes: LegendSizes) -> LegendOptions<'static> {
         labels: &LABELS,
         class_labels: &CLASSES,
         hidden_classes: &HIDDEN,
+        patches: &NO_PATCHES,
         counts: None,
         scale: 1e6,
         size: 1.0,
         text_size: rustgis_map::layout::LEGEND_TEXT_PT,
         sizes,
         look: crate::layout::tests::plain(),
+        one_row: false,
+        wrap: None,
+        details: None,
     }
 }
 
@@ -190,7 +195,7 @@ fn stacked_markers_are_measured_by_their_ink() {
     let stroke = LineStroke { color: Some(RED), width: Some(0.0), offset: 3.0, markers: Some(mark), ..LineStroke::default() };
     let mut entry = l.renderer.legend().remove(0);
     entry.strokes = vec![stroke];
-    let LegendRow::Sizes(_, block) = block(l, vec![entry], 1e6) else { panic!() };
+    let LegendRow::Sizes(_, block) = block(l, vec![(entry, Default::default())], 1e6) else { panic!() };
     let ink = block[0].1;
     assert!((ink.height() - 20.5).abs() < 0.1 && (ink.down - 13.25).abs() < 0.1, "{} {}", ink.height(), ink.down);
 }
@@ -241,7 +246,7 @@ fn a_stacked_mark_sized_zero_takes_no_height() {
     let stroke = LineStroke { color: Some(RED), width: Some(0.0), markers: Some(mark), ..LineStroke::default() };
     let mut entry = l.renderer.legend().remove(0);
     (entry.symbol.size, entry.strokes) = (0.0, vec![stroke]);
-    let LegendRow::Sizes(_, block) = block(l, vec![entry], 1e6) else { panic!() };
+    let LegendRow::Sizes(_, block) = block(l, vec![(entry, Default::default())], 1e6) else { panic!() };
     assert_eq!((block[0].1.height(), block[0].1.side), (0.0, 0.0));
 }
 
@@ -287,7 +292,7 @@ fn every_mark_stands_on_the_base_and_its_leader_meets_its_top() {
             let l = &map.layers[0];
             let mut entry = l.renderer.legend().remove(0);
             entry.strokes = strokes.clone();
-            let LegendRow::Sizes(_, block) = block(l, vec![entry], 1e6) else { panic!() };
+            let LegendRow::Sizes(_, block) = block(l, vec![(entry, Default::default())], 1e6) else { panic!() };
             let (base, _, _) = places(&heights(&block), LINE);
             let height = block[0].1.height();
             for opacity in [1.0, 0.5] {
@@ -316,7 +321,7 @@ fn a_hash_marks_ink_is_as_long_as_it_is_drawn() {
     for width in [2.0, 0.0] {
         let mut entry = l.renderer.legend().remove(0);
         entry.strokes = plus(width);
-        let LegendRow::Sizes(_, block) = block(l, vec![entry], 1e6) else { panic!() };
+        let LegendRow::Sizes(_, block) = block(l, vec![(entry, Default::default())], 1e6) else { panic!() };
         let height = block[0].1.height();
         assert!((height - 10.0).abs() < 0.1, "width {width}: {height}");
     }
@@ -380,12 +385,12 @@ fn a_mark_that_does_not_show_gets_no_edge() {
     let mut entry = l.renderer.legend().remove(0);
     entry.strokes = vec![spacer, dot];
     assert_eq!(edged(&entry.symbol, &entry.strokes, 1.0, INK).1[0], spacer);
-    let LegendRow::Sizes(_, stack) = block(l, vec![entry], 1e6) else { panic!() };
+    let LegendRow::Sizes(_, stack) = block(l, vec![(entry, Default::default())], 1e6) else { panic!() };
     assert!((stack[0].1.height() - 10.5).abs() < 0.1, "{}", stack[0].1.height());
     // A plain marker with no fill and no outline: no ink.
     let mut entry = l.renderer.legend().remove(0);
     entry.symbol.fill = Rgba::new(0, 0, 0, 0);
     assert_eq!(edged(&entry.symbol, &[], 1.0, INK).0, entry.symbol);
-    let LegendRow::Sizes(_, plain) = block(l, vec![entry], 1e6) else { panic!() };
+    let LegendRow::Sizes(_, plain) = block(l, vec![(entry, Default::default())], 1e6) else { panic!() };
     assert_eq!(plain[0].1.height(), 0.0);
 }

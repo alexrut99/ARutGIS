@@ -127,6 +127,7 @@ fn unique(classes: Vec<String>, symbol: Symbol, expression: Option<String>) -> R
 const VALUES: [&str; 6] = ["a", "b", "a", "zz", "b", "a"];
 
 static NO_CLASS_LABELS: ClassLabels = ClassLabels::NONE;
+static NO_PATCHES: rustgis_map::layout::LegendPatches = rustgis_map::layout::LegendPatches::NONE;
 static NO_HIDDEN_CLASSES: rustgis_map::layout::HiddenClasses = rustgis_map::layout::HiddenClasses::NONE;
 
 fn asked(all_classes: bool, show_no_data: bool, show_counts: bool) -> LegendAsked<'static> {
@@ -144,23 +145,31 @@ fn asked(all_classes: bool, show_no_data: bool, show_counts: bool) -> LegendAske
         labels: &LABELS,
         class_labels: &NO_CLASS_LABELS,
         hidden_classes: &NO_HIDDEN_CLASSES,
+        patches: &NO_PATCHES,
+        headings: &[],
         show_counts,
         sizes: Default::default(),
+        one_row: false,
+        wrap: None,
+        details: None,
     }
 }
 
 /// The text of each row of the legend `asked`, or `None` when it can't be read.
 fn texts(map: &mut Map, asked: &LegendAsked) -> Option<Vec<String>> {
-    asked_rows(map, 1e6, asked, |rows| {
+    asked_rows(map, 1e6, asked, |rows, _| {
         rows.iter()
             .map(|r| match r {
                 LegendRow::Head(_, n) => n.to_string(),
-                LegendRow::Plain(_, n) => n.to_string(),
+                LegendRow::Plain(_, n, _) => n.to_string(),
                 LegendRow::Class(_, e, _) => e.label.clone(),
                 LegendRow::Picture(..) => "picture".into(),
                 LegendRow::Sizes(..) => "sizes".into(),
                 LegendRow::Break => "break".into(),
                 LegendRow::Heat(..) => "heat".into(),
+                LegendRow::Heading(n) => format!("# {n}"),
+                LegendRow::OneRow => "one row".into(),
+                LegendRow::Under => "under".into(),
             })
             .collect()
     })
@@ -451,6 +460,12 @@ fn counts_page(all_classes: bool) -> rustgis_map::layout::Layout {
             show_layer_names: rustgis_map::layout::LayerNames::Shown,
             class_labels: Default::default(),
             hidden_classes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
             show_counts: rustgis_map::layout::FeatureCounts::from_shown(true),
             subtitle: Default::default(),
             sizes: Default::default(),

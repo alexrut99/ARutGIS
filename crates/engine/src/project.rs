@@ -5,6 +5,7 @@ use std::path::Path;
 use rustgis_data::loss::LossCode;
 use rustgis_data::{Dataset, Features, Field, GeometryType};
 use rustgis_map::Map;
+use rustgis_map::layout::{Converted, RUSTGIS_LAYOUT_CAPABILITIES, reading_rustgis_layouts};
 use serde::{Deserialize, Serialize};
 
 use crate::GpRecord;
@@ -165,6 +166,16 @@ pub const CAPABILITIES: &[&str] = &[
     "layout-legend-fit",
     "layout-legend-class-labels",
     "layout-legend-hidden-classes",
+    "layout-legend-patches",
+    "layout-legend-headings",
+    "layout-scale-bar-numbers",
+    "layout-north-arrow-halo",
+    "layout-scale-bar-halo",
+    "layout-legend-halo",
+    "layout-grid-halo-width",
+    "layout-legend-class-titles",
+    "layout-legend-wrap",
+    "layout-legend-one-row",
     "layout-legend-counts",
     "layout-legend-subtitle",
     "layout-legend-nested-sizes",
@@ -181,9 +192,8 @@ pub const CAPABILITIES: &[&str] = &[
     FIELD_TIME_ZONE,
     LIDAR_CRS_OVERRIDE,
     PARQUET_COLUMNS,
-    // Not "layout-scale-bar-details": ARutGIS draws its own scale bar (its units' names, divisions
-    // of a set length, numbers' and unit's places), and would save one of RustGIS's without its
-    // details, so a project that requires them is refused.
+    // Not "layout-scale-bar-details" and the others of `RUSTGIS_LAYOUT_CAPABILITIES`: ARutGIS keeps
+    // those in a form of its own, and converts them only where it reads layouts.
     PARQUET_CRS_OVERRIDE,
     PARQUET_GEOMETRY_COLUMN,
     "label-guide",
@@ -712,6 +722,10 @@ pub struct Project {
     /// `read_notices` and never saved.
     #[serde(skip)]
     pub(crate) styles_unread: usize,
+    /// Legends a read found with a class's text ([`CLASS_TEXTS_UNDRAWN`]), consumed by
+    /// the session with `read_notices` and never saved.
+    #[serde(skip)]
+    pub(crate) class_texts_undrawn: usize,
     /// Raster layers a read couldn't read, said with the read's notices ([`Project::take_read_notices`])
     /// unless the open takes them first to count them with its own reads; never saved.
     #[serde(skip)]
@@ -1685,6 +1699,23 @@ impl<'de> serde::de::Visitor<'de> for RequiresVisitor {
     other_values!(Requires::NotNames);
 }
 
+/// The capabilities of [`RUSTGIS_LAYOUT_CAPABILITIES`] a document requires: what ARutGIS keeps in a
+/// form of its own, which only a reader that converts it ([`reading_rustgis_layouts`]) takes.
+fn rustgis_layout_names(requires: &Requires) -> Vec<&'static str> {
+    RUSTGIS_LAYOUT_CAPABILITIES.into_iter().filter(|name| requires.has(name)).collect()
+}
+
+/// `requires` without RustGIS's names for what ARutGIS keeps in a form of its own.
+fn without_rustgis_layouts(requires: Requires) -> Requires {
+    match requires {
+        Requires::Names(mut names) => {
+            names.retain(|n| !RUSTGIS_LAYOUT_CAPABILITIES.contains(&n.as_str()));
+            Requires::Names(names)
+        }
+        other => other,
+    }
+}
+
 /// The capabilities a document requires that this RustGIS doesn't know, each once, or why its
 /// `requires` can't be read (`open`: what that refusal says to update RustGIS for).
 fn unknown_capabilities(requires: &Requires, kind: &str, open: &str) -> Result<Vec<String>, String> {
@@ -1778,12 +1809,66 @@ pub(crate) fn check_format_up_to(text: &str, kind: &str, newest: u32) -> Result<
     text_requires(text, kind, newest).map(|_| ())
 }
 
+/// [`check_format`] for a layout file RustGIS wrote, returning what of its layout has to be
+/// converted as it is read ([`reading_rustgis_layouts`]).
+pub(crate) fn check_rustgis_layout(text: &str) -> Result<Vec<&'static str>, String> {
+    let mut convert = Vec::new();
+    check_header_with(text.len() as u64, "layout", READ_FORMAT, Some(&mut convert), || {
+        Ok((!text.trim_start().starts_with('[')).then(|| serde_json::from_str(text)))
+    })?;
+    Ok(convert)
+}
+
+/// Refuses a document of what its elements don't have of the capabilities it requires, as
+/// [`requires_known`] does: something else in it needs them, which wasn't converted.
+pub(crate) fn refuse_unconverted(converted: &Converted, kind: &str) -> Result<(), String> {
+    let names = converted.unmet().into_iter().map(String::from).collect();
+    requires_known(&Requires::Names(names), kind, "open")
+}
+
+/// What reading RustGIS's layouts as ARutGIS's says ([`reading_rustgis_layouts`]): that they were
+/// converted, and how many elements of them look otherwise.
+pub(crate) fn converted_notices(converted: &Converted) -> Vec<ReadNotice> {
+    let mut notices = Vec::new();
+    if converted.elements > 0 {
+        notices.push(
+            NoticeText::format(
+                "{n} layout element(s) RustGIS saved were converted to ARutGIS's form; saving keeps that form, which RustGIS may not open",
+                [("n", converted.elements.to_string().into())],
+            )
+            .into(),
+        );
+    }
+    if converted.approximated > 0 {
+        notices.push(ReadNotice::loss(
+            LossCode::ApproximatedRustgisLayout,
+            NoticeText::format(
+                "{n} layout element(s) RustGIS saved may look slightly different here: check their sizes and text",
+                [("n", converted.approximated.to_string().into())],
+            ),
+        ));
+    }
+    notices
+}
+
 /// [`check_format`] for a document of `len` bytes read up to the format `newest`, checking the size
 /// limit before calling `read_header` to read its header (`None` for a list, a legacy style file).
 fn check_header(
     len: u64,
     kind: &str,
     newest: u32,
+    read_header: impl FnOnce() -> Result<Option<Result<FileFormat, serde_json::Error>>, String>,
+) -> Result<Requires, String> {
+    check_header_with(len, kind, newest, None, read_header)
+}
+
+/// [`check_header`] for a reader that converts RustGIS's layouts, given `convert`: put there is what
+/// the document requires of that.
+fn check_header_with(
+    len: u64,
+    kind: &str,
+    newest: u32,
+    convert: Option<&mut Vec<&'static str>>,
     read_header: impl FnOnce() -> Result<Option<Result<FileFormat, serde_json::Error>>, String>,
 ) -> Result<Requires, String> {
     let max = max_bytes();
@@ -1798,8 +1883,13 @@ fn check_header(
         let detail = format!("this {kind} was saved by a newer RustGIS (format {}). Update RustGIS to open it.", header.format);
         return Err(rustgis_data::error::ErrorCode::UnsupportedDocumentVersion.message(detail));
     }
-    requires_known(&header.requires, kind, "open")?;
-    Ok(header.requires)
+    let mut requires = header.requires;
+    if let Some(convert) = convert {
+        *convert = rustgis_layout_names(&requires);
+        requires = without_rustgis_layouts(requires);
+    }
+    requires_known(&requires, kind, "open")?;
+    Ok(requires)
 }
 
 /// Refuse a document whose `requires` (`None` when it has none) lists a capability this RustGIS
@@ -1870,6 +1960,7 @@ impl Project {
             removed_shared: Vec::new(),
             read_notices: Vec::new(),
             styles_unread: 0,
+            class_texts_undrawn: 0,
             unread_rasters: Tally::default(),
             halos_unread: Vec::new(),
             turns_dropped: Vec::new(),
@@ -2201,6 +2292,8 @@ impl Project {
         for l in &mut self.layouts {
             let r = l.clamp();
             self.styles_unread = self.styles_unread.saturating_add(r.styles_unread);
+            let class_texts = l.elements.iter().filter(|e| e.kind.legend_has_class_texts()).count();
+            self.class_texts_undrawn = self.class_texts_undrawn.saturating_add(class_texts);
             if r.halos_unread > 0 {
                 self.halos_unread.push((l.name.clone(), r.halos_unread));
             }
@@ -2804,10 +2897,13 @@ impl Project {
         // read once for the project, and again for its format only where that can refuse it:
         // the project unread, `requires` there, or a newer format. Either way nothing it holds
         // is repaired or opened before a refusal.
-        let ahead = matches!(doc, Doc::Text(_));
+        let ahead = doc.checked_ahead()?;
         let mut has_parquet_geometry_column = false;
+        // RustGIS's layouts are converted as they are read, but a peer's project is compared with
+        // this one, which its converted form isn't for: refused there.
+        let mut convert = Vec::new();
         if ahead {
-            has_parquet_geometry_column = doc.check_format("project")?.has(PARQUET_GEOMETRY_COLUMN);
+            has_parquet_geometry_column = doc.check_format("project", normalize.then_some(&mut convert))?.has(PARQUET_GEOMETRY_COLUMN);
         }
         let refused = |e: serde_json::Error| {
             let msg = e.to_string();
@@ -2820,11 +2916,21 @@ impl Project {
         // Keys this version doesn't read (a hand-edited file, or one another program wrote) are
         // left out, as before, and now said: counted, a few named (#2639).
         let mut unknown = UnknownKeys::default();
-        let parsed = within_geometry_limit("project", || doc.project(&mut unknown))??;
+        let (parsed, converted) = reading_rustgis_layouts(convert, || within_geometry_limit("project", || doc.project(&mut unknown)));
+        let parsed = parsed??;
         if !ahead && (unknown.requires || parsed.as_ref().is_ok_and(|p| p.format > READ_FORMAT) || parsed.is_err()) {
-            has_parquet_geometry_column = doc.check_format("project")?.has(PARQUET_GEOMETRY_COLUMN);
+            has_parquet_geometry_column = doc.check_format("project", None)?.has(PARQUET_GEOMETRY_COLUMN);
         }
         let mut p = parsed.map_err(refused)?;
+        // A saved step that changes a layout is kept as RustGIS wrote it.
+        let steps = !converted.is_empty() && p.changes_layouts_in_steps();
+        if !steps {
+            refuse_unconverted(&converted, "project")?;
+        }
+        for path in &converted.unread {
+            unknown.add(&format!("layouts.{path}"));
+        }
+        unknown.add_uncounted(converted.unread_count.saturating_sub(converted.unread.len()));
         // Projects saved before `parquet-geometry-column` could store an unused `"layer"` value in
         // `source.table` on a GeoParquet layer while always reading its main column. Clear that
         // legacy value when normalizing an opened project so upgrading preserves the main column
@@ -3003,6 +3109,18 @@ impl Project {
             ));
         }
         p.read_notices.extend(unknown.notices(map_limit).into_iter().map(|(part, notice)| (part, notice.into())));
+        p.read_notices.extend(converted_notices(&converted).into_iter().map(|notice| (ReadPart::Layouts, notice)));
+        if steps {
+            p.read_notices.push((
+                ReadPart::Items,
+                ReadNotice::loss(
+                    LossCode::ApproximatedRustgisLayout,
+                    NoticeText::term(
+                        "saved steps that add or change layout elements were kept as RustGIS wrote them, and may give other results here: check them before running them",
+                    ),
+                ),
+            ));
+        }
         Ok((p, named))
     }
 
@@ -3112,6 +3230,10 @@ impl Project {
     }
 }
 
+/// How much of a large project file is looked at for what it requires before it is read
+/// ([`Doc::checked_ahead`]).
+const HEADER_BYTES: u64 = 64 << 10;
+
 /// The size past which a project file is read a pass at a time from the file ([`FileDoc`])
 /// rather than held whole as text: the largest buffer provenance hashes, so a file it hashes is
 /// still read whole and hashed. Below it the text is small beside what it opens to.
@@ -3169,11 +3291,28 @@ enum Doc<'a, 'b> {
 }
 
 impl Doc<'_, '_> {
-    /// [`check_format`] for the document, returning its `requires` header.
-    fn check_format(&mut self, kind: &str) -> Result<Requires, String> {
+    /// Whether the document is checked for its format before its project is read: text, and a file
+    /// whose beginning, where RustGIS writes what a project requires, names a capability its
+    /// layouts are converted for as they are read. One that names it later is refused.
+    fn checked_ahead(&mut self) -> Result<bool, String> {
+        use std::io::{Read, Seek};
+        let Doc::File(doc) = self else { return Ok(true) };
+        let mut file = doc.file;
+        file.seek(std::io::SeekFrom::Start(0)).map_err(|e| doc.io_error(e))?;
+        let mut head = Vec::new();
+        Read::take(file, HEADER_BYTES).read_to_end(&mut head).map_err(|e| doc.io_error(e))?;
+        let head = String::from_utf8_lossy(&head);
+        Ok(RUSTGIS_LAYOUT_CAPABILITIES.iter().any(|name| head.contains(name)))
+    }
+
+    /// [`check_format`] for the document, returning its `requires` header. With `convert`, see
+    /// [`check_header_with`].
+    fn check_format(&mut self, kind: &str, convert: Option<&mut Vec<&'static str>>) -> Result<Requires, String> {
         match self {
-            Doc::Text(text) => text_requires(text, kind, READ_FORMAT),
-            Doc::File(file) => check_header(file.size, kind, READ_FORMAT, || {
+            Doc::Text(text) => check_header_with(text.len() as u64, kind, READ_FORMAT, convert, || {
+                Ok((!text.trim_start().starts_with('[')).then(|| serde_json::from_str(text)))
+            }),
+            Doc::File(file) => check_header_with(file.size, kind, READ_FORMAT, convert, || {
                 // Only an unread first pass can be a legacy list: a decoded Project is always an
                 // object, so its header must come from the identity-checked pass.
                 if file.identity.is_none() && file.starts_list()? {
@@ -3934,6 +4073,13 @@ impl UnknownKeys {
         *seen += 1;
     }
 
+    /// Counts `n` more keys of the layouts, too many to name.
+    fn add_uncounted(&mut self, n: usize) {
+        if n > 0 {
+            *self.counted.entry((ReadPart::Layouts, None)).or_default() += n;
+        }
+    }
+
     /// One notice for each part with keys left out, leaving out keys in maps past `map_limit`
     /// (an import that doesn't take those maps says nothing of them).
     fn notices(self, map_limit: Option<usize>) -> Vec<(ReadPart, NoticeText)> {
@@ -4372,6 +4518,10 @@ pub(crate) fn shared_files_lost<'a>(maps: impl Iterator<Item = &'a mut Map>) -> 
 pub(crate) const STYLES_UNREAD: &str =
     "{n} legend(s) whose title, layer-name or label weight, colour or size couldn't be read were left unset";
 
+/// The loss said for legends a read found with a class's text (#5196), counted.
+pub(crate) const CLASS_TEXTS_UNDRAWN: &str =
+    "{n} legend(s) give classes a text (classDetails), which is kept but not drawn: a legend draws their codes and titles alone";
+
 /// The loss said for layout elements whose halo a read couldn't take in full (#3722): how many,
 /// and in which of `layouts`, each given with its count. `None` when there are none.
 pub(crate) fn halos_unread_notice(layouts: &[(String, usize)]) -> Option<NoticeText> {
@@ -4509,6 +4659,7 @@ impl Durable for Project {
             removed_shared: _,
             read_notices: _,
             styles_unread: _,
+            class_texts_undrawn: _,
             unread_rasters: _,
             halos_unread: _,
             turns_dropped: _,
@@ -5338,7 +5489,7 @@ fn decoded_file_doc_never_skips_header_check_when_replaced_with_list() {
     std::fs::write(&path, " [] ").unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let mut doc = FileDoc { file: &file, path: &path, size: 4, max: 1 << 20, tee: None, identity: Some((100, 7)), labels: None };
-    let err = Doc::File(&mut doc).check_format("project").unwrap_err();
+    let err = Doc::File(&mut doc).check_format("project", None).unwrap_err();
     assert!(err.contains("changed while it was read"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
 }

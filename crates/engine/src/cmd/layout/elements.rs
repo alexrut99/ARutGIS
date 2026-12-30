@@ -630,8 +630,8 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if legend_names_param(p)?.is_some() && kind != "legend" {
         return Err(ONLY_LEGEND_NAMES.into());
     }
-    // A legend's `fit` (ARutGIS's scale bars take none: they keep their units and divisions).
-    if kind != "legend" && gives(p, "fit") {
+    // Each has fits of its own.
+    if !matches!(kind, "legend" | "scaleBar") && gives(p, "fit") {
         return Err(ONLY_FIT.into());
     }
     // A grid's "labels" is a bool and a legend's an object (read with it); on any other kind, or as
@@ -644,8 +644,23 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if kind != "legend" && gives(p, "classLabels") {
         return Err(ONLY_LEGEND_CLASS_LABELS.into());
     }
+    if kind != "legend" && gives(p, "patches") {
+        return Err(ONLY_LEGEND_PATCHES.into());
+    }
     if kind != "legend" && gives(p, "hiddenClasses") {
         return Err(ONLY_LEGEND_HIDDEN_CLASSES.into());
+    }
+    if kind != "legend" && gives(p, "headings") {
+        return Err(ONLY_LEGEND_HEADINGS.into());
+    }
+    if kind != "legend" && gives(p, "classDetails") {
+        return Err(ONLY_LEGEND_CLASS_DETAILS.into());
+    }
+    if kind != "legend" && gives(p, "wrapWidth") {
+        return Err(ONLY_LEGEND_WRAP_WIDTH.into());
+    }
+    if kind != "legend" && gives(p, "oneRow") {
+        return Err(ONLY_LEGEND_ONE_ROW.into());
     }
     // A family is a text's: refused elsewhere, as a legend's left-out layers are, so a script
     // doesn't take it as applied.
@@ -802,10 +817,20 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 Some(given) => with_class_labels(&ClassLabels::default(), given)?,
                 None => ClassLabels::default(),
             };
+            let patches = match legend_patches(s, (l, frame), &LegendPatches::NONE, p)? {
+                Some(given) => with_patches(&LegendPatches::default(), given)?,
+                None => LegendPatches::default(),
+            };
             let hidden_classes = match legend_hidden_classes(s, (l, frame), &HiddenClasses::NONE, p)? {
                 Some(given) => with_hidden_classes(&HiddenClasses::default(), given)?,
                 None => HiddenClasses::default(),
             };
+            let class_details = match legend_class_details(s, (l, frame), p)? {
+                Some(given) => with_class_details(&ClassDetails::default(), given)?,
+                None => ClassDetails::default(),
+            };
+            titles_beside_labels(p, &class_labels, &class_details)?;
+            let headings = LegendHeadings::new(legend_headings(s, (l, frame), &[], p)?.unwrap_or_default());
             let text_size =
                 text_size_param(p, "textSize", rustgis_map::layout::LEGEND_TEXT_PT)?.unwrap_or(rustgis_map::layout::LEGEND_TEXT_PT);
             let fit = legend_fit_param(p)?.unwrap_or_default();
@@ -813,7 +838,10 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
             let show_counts = legend_counts_param(p)?.map_or(FeatureCounts::Hidden, FeatureCounts::from_shown);
             let subtitle = legend_subtitle_param(p)?.unwrap_or_default();
             let sizes = legend_sizes_param(p)?.unwrap_or_default();
-            columns_set_by_breaks((&column_breaks, true), (columns, true), (fit, true))?;
+            let wrap_width = legend_wrap_width_param(p)?.flatten();
+            let one_row = legend_one_row_param(p)?.unwrap_or(false);
+            columns_set_elsewhere(one_row, (&column_breaks, true), (columns, true), (fit, true))?;
+            headings_beside_breaks(!headings.is_empty(), one_row, &column_breaks)?;
             (
                 "Legend",
                 place(p, l, (pw - 70.0, 45.0, 60.0, 80.0))?,
@@ -835,9 +863,15 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                     show_layer_names,
                     class_labels,
                     hidden_classes,
+                    patches,
+                    headings,
+                    class_details,
+                    one_row,
+                    wrap_width,
                     show_counts,
                     subtitle,
                     sizes,
+                    halo: text_halo(p, TextHalo::default())?,
                 },
             )
         }
@@ -1508,6 +1542,7 @@ pub(in crate::cmd::layout) const GRID_OPTION_KEYS: &[&str] = &[
     "outside",
     "labelFont",
     "halo",
+    "haloWidth",
     "labelOffset",
     "edgeOrientations",
     "emphasis",
@@ -1594,6 +1629,7 @@ pub(in crate::cmd::layout) const ADD_GRID_KEYS: &[&str] = &[
     "labelFont",
     "index",
     "halo",
+    "haloWidth",
     "labelOffset",
     "edgeOrientations",
     "emphasis",
@@ -1649,6 +1685,9 @@ const ADD_NORTH_ARROW_KEYS: &[&str] = &[
     "fallback",
     "svg",
     "path",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a scale bar (#3074).
@@ -1666,7 +1705,10 @@ const ADD_SCALE_BAR_KEYS: &[&str] = &[
     "units",
     "divisions",
     "subdivisions",
+    "divisionsBeforeZero",
+    "decimals",
     "division",
+    "fit",
     "unitLabel",
     "unitText",
     "unitPlace",
@@ -1681,6 +1723,9 @@ const ADD_SCALE_BAR_KEYS: &[&str] = &[
     "color",
     "fill",
     "altColor",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a legend (#3074).
@@ -1706,6 +1751,11 @@ const ADD_LEGEND_KEYS: &[&str] = &[
     "labels",
     "classLabels",
     "hiddenClasses",
+    "patches",
+    "headings",
+    "classDetails",
+    "oneRow",
+    "wrapWidth",
     "textSize",
     "fit",
     "showLayerNames",
@@ -1724,6 +1774,9 @@ const ADD_LEGEND_KEYS: &[&str] = &[
     "layerNames",
     "layerTypes",
     "classTypes",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a colorbar (#3074).
@@ -2253,7 +2306,7 @@ mod tests {
         let err = s.run("layout.addElement", &json!({"kind": "northArrow", "step": 5})).unwrap_err();
         assert_eq!(
             err,
-            "layout.addElement: a north arrow takes no \"step\" (it reads layout, kind, frame, x, y, w, h, background, style, fill, outline, label, textSize, textColor, bold, italic, font, fallback, svg, path)"
+            "layout.addElement: a north arrow takes no \"step\" (it reads layout, kind, frame, x, y, w, h, background, style, fill, outline, label, textSize, textColor, bold, italic, font, fallback, svg, path, halo, haloColor, haloWidth)"
         );
 
         let err = s.run("layout.addElement", &json!({"kind": "rectangle", "angle": 30})).unwrap_err();
@@ -2423,7 +2476,7 @@ mod tests {
         assert_eq!(
             ignores(&s, mark),
             [
-                "layout.update grid ignores 'stpe' (it reads type, crs, step, stepY, short, mgrs, color, width, labels, labelSize, style, tickLength, format, hemisphere, edges, labelOrientation, labelPosition, outside, labelFont, halo, labelOffset, edgeOrientations, emphasis, fullCorners, suffix, minorTicks, labelEvery, decimals, dmsParts, thousands, dash, second, index)"
+                "layout.update grid ignores 'stpe' (it reads type, crs, step, stepY, short, mgrs, color, width, labels, labelSize, style, tickLength, format, hemisphere, edges, labelOrientation, labelPosition, outside, labelFont, halo, haloWidth, labelOffset, edgeOrientations, emphasis, fullCorners, suffix, minorTicks, labelEvery, decimals, dmsParts, thousands, dash, second, index)"
             ]
         );
 

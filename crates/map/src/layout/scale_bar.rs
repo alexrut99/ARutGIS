@@ -190,6 +190,52 @@ impl UnitPlace {
     }
 }
 
+/// What a scale bar gives way on when its length does not fit its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScaleBarFit {
+    /// Keep the number of divisions and the bar's width; the value of a division changes.
+    #[default]
+    AdjustDivisionValue,
+    /// Keep the value of a division and the bar's width; the number of divisions changes.
+    AdjustDivision,
+    /// Keep the value and the number of divisions; the bar's width changes.
+    AdjustWidth,
+}
+
+impl ScaleBarFit {
+    pub const ALL: [ScaleBarFit; 3] = [ScaleBarFit::AdjustDivisionValue, ScaleBarFit::AdjustDivision, ScaleBarFit::AdjustWidth];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            ScaleBarFit::AdjustDivisionValue => "adjustDivisionValue",
+            ScaleBarFit::AdjustDivision => "adjustDivision",
+            ScaleBarFit::AdjustWidth => "adjustWidth",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScaleBarFit::AdjustDivisionValue => "Adjust division value",
+            ScaleBarFit::AdjustDivision => "Adjust number of divisions",
+            ScaleBarFit::AdjustWidth => "Adjust width",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<ScaleBarFit> {
+        ScaleBarFit::ALL.into_iter().find(|v| v.code().eq_ignore_ascii_case(s.trim()))
+    }
+
+    pub fn codes() -> String {
+        or_list(&ScaleBarFit::ALL.map(ScaleBarFit::code))
+    }
+
+    /// Whether it keeps the asked number of divisions and the bar's width, as bars always did.
+    pub fn is_division_value(&self) -> bool {
+        *self == ScaleBarFit::AdjustDivisionValue
+    }
+}
+
 /// Where a scale bar's numbers go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NumberPlace {

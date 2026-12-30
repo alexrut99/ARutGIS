@@ -421,8 +421,12 @@ pub(super) fn scale_bar_item(
     let (divisions, more) = count("numSegments", MAX_SCALE_DIVISIONS, 1);
     let (before, more_before) = count("numSegmentsLeft", MAX_SCALE_BEFORE_ZERO, 0);
     counts.bar_divisions += usize::from(more || more_before);
-    // QGIS's divisions before zero: ARutGIS's bar starts at zero, so they are left out, said.
-    counts.bar_left_split += usize::from(before >= 1);
+    // Those right of zero stay, those left of it as many as the bar's most leave room for, said.
+    let kept_before = before.min(MAX_SCALE_DIVISIONS - divisions);
+    counts.bar_divisions += usize::from(kept_before < before && !more && !more_before);
+    // QGIS splits one division into those before zero; ARutGIS draws each whole, so the bar reaches
+    // further left than QGIS's, said.
+    counts.bar_left_split += usize::from(kept_before > 1);
     // Subdivisions of its divisions: QGIS draws them on its line styles only (a box bar's are
     // drawn as none, as QGIS 4.4 does); left out, said.
     counts.bar_subdivisions += usize::from(line && num(item, "numSubdivisions").is_some_and(|n| n > 1.0));
@@ -463,6 +467,7 @@ pub(super) fn scale_bar_item(
     if let ElementKind::ScaleBar {
         units: u,
         divisions: d,
+        divisions_before_zero,
         style: s,
         color: c,
         fill,
@@ -478,6 +483,7 @@ pub(super) fn scale_bar_item(
         // ARutGIS's bar takes a division's length, or picks a round one that fills its box.
         *division = division_value.unwrap_or(0.0);
         (*u, *d, *s, *c, *fill) = (units, divisions, style, fade(color), fade(light));
+        *divisions_before_zero = kept_before;
         *text_size = size.clamp(*LAYOUT_TEXT_SIZE.start(), *LAYOUT_TEXT_SIZE.end());
         if num(item, "labelVerticalPlacement").is_some_and(|p| p == 1.0) {
             *numbers = NumberPlace::Below;

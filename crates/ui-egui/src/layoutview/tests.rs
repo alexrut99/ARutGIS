@@ -3895,6 +3895,62 @@ fn a_legends_labels_are_set_in_its_boxes() {
     }
 }
 
+/// The Heading box puts its layer under the heading typed, joining one of the same text, renaming
+/// one that held it alone and taking it off when emptied, each in one undo step; a new one stands
+/// where its layer is in the legend.
+#[test]
+fn a_layers_heading_is_set_in_its_box() {
+    let (mut h, li, legend) = countries_open(0, json!({"layerOrder": ["Rivers", "Countries"]}));
+    let headings = |h: &egui_kittest::Harness<'_, RustGisApp>| {
+        let kind = &h.state().session.project.layouts[li].element(legend).unwrap().kind;
+        serde_json::to_value(kind).unwrap()["Legend"]["headings"].clone()
+    };
+    h.state_mut().run("layout.update", json!({"element": legend, "headings": [{"text": "Water", "layers": ["Rivers"]}]})).unwrap();
+    h.run_steps(3);
+    let label = "Heading of Countries";
+    let depth = h.state().session.undo_depth();
+    let give = |h: &mut egui_kittest::Harness<'_, RustGisApp>, text: &str| {
+        type_label(h, label, text);
+        leave_box(h);
+        h.run_steps(3);
+        headings(h)
+    };
+    assert_eq!(give(&mut h, "Land"), json!([{"text": "Water", "layers": ["Rivers"]}, {"text": "Land", "layers": ["Countries"]}]));
+    assert_eq!(h.state().session.undo_depth(), depth + 1);
+    assert_eq!(box_text(&h, label), "Land");
+    assert_eq!(give(&mut h, "Ground"), json!([{"text": "Water", "layers": ["Rivers"]}, {"text": "Ground", "layers": ["Countries"]}]));
+    assert_eq!(give(&mut h, "Water"), json!([{"text": "Water", "layers": ["Rivers", "Countries"]}]));
+    assert_eq!(give(&mut h, ""), json!([{"text": "Water", "layers": ["Rivers"]}]));
+    assert_eq!(box_text(&h, label), "");
+    // First in the legend, its heading is first too.
+    h.state_mut().run("layout.update", json!({"element": legend, "layerOrder": ["Countries", "Rivers"]})).unwrap();
+    h.run_steps(3);
+    assert_eq!(give(&mut h, "Land"), json!([{"text": "Land", "layers": ["Countries"]}, {"text": "Water", "layers": ["Rivers"]}]));
+}
+
+/// A class's Code and Bold title boxes give each alone, one undo step each.
+#[test]
+fn a_classs_code_and_title_are_set_in_their_boxes() {
+    let (mut h, li, legend) = countries_open(0, json!({"layerOrder": ["Countries"]}));
+    let details = |h: &egui_kittest::Harness<'_, RustGisApp>| {
+        let kind = &h.state().session.project.layouts[li].element(legend).unwrap().kind;
+        serde_json::to_value(kind).unwrap()["Legend"]["class_details"]["Countries"]["Africa"].clone()
+    };
+    let depth = h.state().session.undo_depth();
+    for (label, text, saved) in [
+        ("Code of Africa in Countries", "Af", json!({"code": "Af"})),
+        ("Title of Africa in Countries", "The south", json!({"code": "Af", "title": "The south"})),
+        ("Code of Africa in Countries", "", json!({"title": "The south"})),
+        ("Title of Africa in Countries", "", serde_json::Value::Null),
+    ] {
+        type_label(&mut h, label, text);
+        leave_box(&mut h);
+        assert_eq!(details(&h), saved, "{label} {text:?}");
+        assert_eq!(box_text(&h, label), text);
+    }
+    assert_eq!(h.state().session.undo_depth(), depth + 4);
+}
+
 /// Text typed into a label box is saved when the box stops being shown before it loses focus:
 /// another element picked, the pane closed, its row closed or filtered out, a command that draws
 /// the page first (#3436).
@@ -4617,6 +4673,54 @@ fn a_legends_items_and_type_are_set_in_the_format_pane() {
     h.run_steps(3);
     assert_eq!(h.state().session.active_layer, h.state().session.project.maps[0].layers.last().map(|l| l.id));
     assert!(h.state().ui.right_open.contains(&crate::RightPane::Symbology));
+}
+
+/// A legend row's own outline colour, width and form are set in the Format pane, each keeping the
+/// others, and a scale bar's fit is picked from its list.
+#[test]
+fn a_rows_patch_and_a_bars_fit_are_set_in_the_format_pane() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    use rustgis_engine::map::layout::{ElementKind, PatchForm, ScaleBarFit};
+    let (mut h, li, legend) =
+        countries_open(0, json!({"layerOrder": ["Countries"], "patches": {"Countries": {"Africa": {"fill": "#8C8C8C"}}}}));
+    let bar = h.state().session.project.layouts[li].elements.iter().find(|e| e.kind.code() == "scaleBar").unwrap().id;
+    let own = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(legend).unwrap().kind {
+        ElementKind::Legend { patches, .. } => patches.of("Countries").and_then(|p| p.for_row("Africa")).copied().unwrap_or_default(),
+        k => panic!("{k:?}"),
+    };
+    h.get_by_label("Outline colour of Africa in Countries");
+    // A class without a patch shows the rest of it once opened.
+    assert!(h.query_by_label("Outline colour of Asia in Countries").is_none());
+    h.get_by_label("Patch options of Asia in Countries").click();
+    h.run_steps(3);
+    h.get_by_label("Outline colour of Asia in Countries");
+    assert!(h.query_by_label("Patch options of Africa in Countries").is_none(), "always open");
+    h.get_by_role_and_label(Role::ComboBox, "Patch form of Africa in Countries").click();
+    h.run_steps(2);
+    h.get_all_by_label("Line").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(own(&h).shape, Some(PatchForm::Line));
+    assert_eq!(own(&h).fill.map(|c| c.hex()).as_deref(), Some("#8C8C8C"), "kept");
+    // Drawn as a line, its colour button is the line's: no other for an outline.
+    assert!(h.query_by_label("Outline colour of Africa in Countries").is_none());
+    h.get_by_label("Line width of Africa in Countries").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_label("Line width of Africa in Countries").type_text("3");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(own(&h).width, Some(3.0));
+    assert_eq!(own(&h).shape, Some(PatchForm::Line), "kept");
+    h.state_mut().layout.selected = Some(bar);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ComboBox, "Fit").click();
+    h.run_steps(2);
+    h.get_by_label("Adjust number of divisions").click();
+    h.run_steps(3);
+    let kind = &h.state().session.project.layouts[li].element(bar).unwrap().kind;
+    assert!(matches!(kind, ElementKind::ScaleBar { fit: ScaleBarFit::AdjustDivision, .. }), "{kind:?}");
 }
 
 /// A class's label takes a type of its own in Legend items (its Aa button, then the type

@@ -49,6 +49,12 @@ pub(super) fn north_arrow(pm: &mut Canvas, r: Rect, a: &Arrow, ppp: f64, bearing
         shape(pm, &[(cx, cy), end, (rx, ry)], white, outline, sw);
     };
     let quarter = std::f32::consts::FRAC_PI_2;
+    // The letter, its halo first, under the arrow, so a wide one covers none of it.
+    let (nx, ny) = turn((cx, top + label_h / 2.0));
+    let ink = a.text.color.unwrap_or(outline);
+    if let Some(halo) = a.halo.drawn(ink).filter(|_| !label.is_empty()) {
+        label_halo_at(pm, label, (nx, ny), px, label_face(a.text), true, halo, ppp);
+    }
     match style {
         ArrowStyle::Classic => split(pm, tip, base, (r.width() * 0.5).min(r.height() * 0.32)),
         ArrowStyle::Triangle => {
@@ -103,8 +109,7 @@ pub(super) fn north_arrow(pm: &mut Canvas, r: Rect, a: &Arrow, ppp: f64, bearing
         }
     }
     if !label.is_empty() {
-        let (nx, ny) = turn((cx, top + label_h / 2.0));
-        label_at(pm, label, nx, ny, px, a.text.color.unwrap_or(outline), label_face(a.text), true);
+        label_at(pm, label, nx, ny, px, ink, label_face(a.text), true);
     }
 }
 
@@ -114,7 +119,13 @@ pub fn north_arrow_swatch(style: ArrowStyle, w: u32, h: u32) -> Option<Pixmap> {
     let r = Rect::from_xywh(2.0, 2.0, w as f32 - 4.0, h as f32 - 4.0)?;
     let ink = Rgba::rgb(0x22, 0x22, 0x22);
     let text = LabelText::arrow();
-    north_arrow(&mut pm, r, &Arrow { style, fill: ink, outline: ink, label: "N", text: &text }, (h as f64 / 40.0).max(0.5), 0.0);
+    north_arrow(
+        &mut pm,
+        r,
+        &Arrow { style, fill: ink, outline: ink, label: "N", text: &text, halo: TextHalo::default() },
+        (h as f64 / 40.0).max(0.5),
+        0.0,
+    );
     Some(pm.into_pixmap())
 }
 
