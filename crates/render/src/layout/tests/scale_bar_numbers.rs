@@ -66,3 +66,35 @@ fn numbers_take_the_decimals_asked() {
     assert_eq!(bar_number(1.0e300, 1.0, Some(3), false).len(), "1,000,000,000,000,000.000".len());
     assert_ne!(drawn(3, 0, Some(2), ScaleBarStyle::Line).data(), drawn(3, 0, None, ScaleBarStyle::Line).data());
 }
+
+/// What gives way when no division length is set: the bar never passes its room or ten divisions.
+#[test]
+fn a_fit_changes_the_divisions_or_the_width() {
+    use crate::layout::scale_bar::bar_fit;
+    use rustgis_map::layout::ScaleBarFit::{self, AdjustDivision, AdjustDivisionValue, AdjustWidth};
+    let fit = |count, division, fit, room| {
+        let b = bar_fit(ScaleUnits::Kilometers, count, division, fit, room);
+        (b.total, b.divisions)
+    };
+    // 7,300 m of room: 5 km in four, seven of a kilometre, or four of one.
+    assert_eq!(fit((0, 4), 0.0, AdjustDivisionValue, 7300.0), (5.0, 4));
+    assert_eq!(fit((0, 4), 0.0, AdjustDivision, 7300.0), (7.0, 7));
+    assert_eq!(fit((0, 4), 0.0, AdjustWidth, 7300.0), (4.0, 4));
+    // One left of zero takes a division of the room.
+    assert_eq!(fit((1, 4), 0.0, AdjustDivision, 7300.0), (6.0, 6));
+    // A division set is taken as it is.
+    assert_eq!(fit((0, 4), 3.0, AdjustDivision, 7300.0), (12.0, 4));
+    for room in [0.7, 12.0, 999.0, 7300.0, 4.2e6] {
+        for before in 0..=2usize {
+            for asked in 1..=(10 - before) {
+                for f in ScaleBarFit::ALL {
+                    let (total, n) = fit((before, asked), 0.0, f, room);
+                    let whole = total / n as f64 * (n + before) as f64 * 1000.0;
+                    assert!(whole > 0.0 && whole <= room * (1.0 + 1e-6), "{f:?} {before}+{asked} in {room}: {whole}");
+                    assert!(n >= 1 && n + before <= 10, "{f:?} {before}+{asked} in {room}: {n}");
+                }
+            }
+        }
+    }
+    assert!(!bar_fit(ScaleUnits::Auto, (0, 4), 0.0, AdjustDivision, f64::NAN).total.is_normal());
+}

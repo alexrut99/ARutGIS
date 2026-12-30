@@ -630,8 +630,8 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     if legend_names_param(p)?.is_some() && kind != "legend" {
         return Err(ONLY_LEGEND_NAMES.into());
     }
-    // A legend's `fit` (ARutGIS's scale bars take none: they keep their units and divisions).
-    if kind != "legend" && gives(p, "fit") {
+    // Each has fits of its own.
+    if !matches!(kind, "legend" | "scaleBar") && gives(p, "fit") {
         return Err(ONLY_FIT.into());
     }
     // A grid's "labels" is a bool and a legend's an object (read with it); on any other kind, or as
@@ -1708,6 +1708,7 @@ const ADD_SCALE_BAR_KEYS: &[&str] = &[
     "divisionsBeforeZero",
     "decimals",
     "division",
+    "fit",
     "unitLabel",
     "unitText",
     "unitPlace",

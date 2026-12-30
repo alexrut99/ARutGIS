@@ -8722,3 +8722,14 @@ A short code written in the class's patch, such as a map unit's	รหัสส�
 Drawn in bold in place of the class's label	แสดงเป็นตัวหนาแทนป้ายชื่อของชั้นค่า
 Whole divisions drawn left of zero, labelled with negative numbers	ช่องแบ่งเต็มช่องทางซ้ายของศูนย์ กำกับด้วยตัวเลขติดลบ
 The decimal places every number shows, its thousands set apart; Auto shows as many as each needs	จำนวนทศนิยมที่ทุกตัวเลขแสดง พร้อมคั่นหลักพัน อัตโนมัติจะแสดงเท่าที่แต่ละตัวเลขต้องใช้
+Adjust division value	ปรับความยาวของช่อง
+Adjust number of divisions	ปรับจำนวนช่อง
+Adjust width	ปรับความกว้างของแถบ
+The division length set above sets the bar's length	ความยาวช่องที่กำหนดไว้ด้านบนเป็นตัวกำหนดความยาวของแถบ
+{class} in {name}	{class} ใน {name}
+Outline colour of {name}	สีเส้นขอบของ {name}
+Line width of {name}	ความหนาเส้นของ {name}
+Patch form of {name}	รูปแบบช่องสัญลักษณ์ของ {name}
+The colour of its patch's outline in this legend; the map keeps its symbol	สีเส้นขอบของช่องสัญลักษณ์ในคำอธิบายสัญลักษณ์นี้ แผนที่ยังใช้สัญลักษณ์เดิม
+How thick its line or outline is in this legend	ความหนาของเส้นหรือเส้นขอบในคำอธิบายสัญลักษณ์นี้
+Draw its patch as an area or a line; Automatic follows its layer	วาดช่องสัญลักษณ์เป็นพื้นที่หรือเส้น อัตโนมัติจะใช้ตามชั้นข้อมูล

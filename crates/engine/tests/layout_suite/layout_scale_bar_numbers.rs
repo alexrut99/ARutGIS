@@ -48,6 +48,8 @@ fn what_a_bar_cannot_take_is_refused_and_changes_nothing() {
         ("layout.addElement", json!({"kind": "scaleBar", "divisions": 10, "divisionsBeforeZero": 1}), "at most 10 together"),
         ("layout.update", json!({"element": bar, "decimals": 4}), decimals),
         ("layout.update", json!({"element": bar, "decimals": "two"}), decimals),
+        ("layout.update", json!({"element": bar, "fit": "adjustColumns"}), "fit is adjustDivisionValue, adjustDivision or adjustWidth"),
+        ("layout.update", json!({"element": frame, "fit": "adjustWidth"}), "only legends and scale bars take fit"),
         ("layout.update", json!({"element": frame, "divisionsBeforeZero": 1}), "only scale bars take"),
         ("layout.addElement", json!({"kind": "legend", "divisionsBeforeZero": 1}), "only scale bars take"),
     ] {
@@ -80,7 +82,7 @@ fn a_files_values_out_of_range_are_brought_into_it_and_counted() {
 fn a_project_with_either_requires_its_capability() {
     const NUMBERS: &str = "layout-scale-bar-numbers";
     let lists = |v: Value| v["requires"].as_array().is_some_and(|r| r.contains(&json!(NUMBERS)));
-    for set in [json!({"divisionsBeforeZero": 1}), json!({"decimals": 0})] {
+    for set in [json!({"divisionsBeforeZero": 1}), json!({"decimals": 0}), json!({"fit": "adjustWidth"})] {
         let (mut s, bar) = laid_out();
         assert!(!lists(serde_json::to_value(&s.project).unwrap()));
         let mut p = set.clone();
@@ -107,4 +109,24 @@ fn the_page_draws_negative_numbers_with_their_decimals() {
     for text in ["-10.0", "0.0", "10.0"] {
         assert!(svg.contains(&format!(r#"aria-label="{text}""#)), "{text}");
     }
+}
+
+/// What gives way is set, kept beside other settings, taken off with the default, and said to be
+/// unread while a division's length is set.
+#[test]
+fn a_fit_is_set_and_said_to_be_unread_beside_a_division() {
+    let (mut s, bar) = laid_out();
+    let fit =
+        |s: &Session| serde_json::to_value(&s.project.layouts[0].element(bar as u32).unwrap().kind).unwrap()["ScaleBar"]["fit"].clone();
+    s.run("layout.update", &json!({"element": bar, "fit": "AdjustDivision"})).unwrap();
+    assert_eq!(fit(&s), "adjustDivision");
+    s.run("layout.update", &json!({"element": bar, "divisions": 5, "fit": null})).unwrap();
+    assert_eq!(fit(&s), "adjustDivision");
+    let mark = s.notice_mark();
+    let told = |s: &Session| s.notices_since(mark).iter().any(|n| n.text.contains("fit isn't read while division is given"));
+    assert!(!told(&s));
+    s.run("layout.update", &json!({"element": bar, "division": 100, "fit": "adjustWidth"})).unwrap();
+    assert!(told(&s));
+    s.run("layout.update", &json!({"element": bar, "division": 0, "fit": "adjustDivisionValue"})).unwrap();
+    assert_eq!(fit(&s), Value::Null, "the default is left out");
 }

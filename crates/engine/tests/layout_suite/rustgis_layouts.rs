@@ -75,8 +75,8 @@ fn a_rustgis_scale_bar_keeps_its_details() {
     assert_eq!(bar["subdivisions"], 4);
     assert_eq!(bar["divisions_before_zero"], 1);
     assert_eq!(bar["decimals"], 1);
-    // Its fit changes the divisions, which ARutGIS's bar keeps.
-    assert!(said.contains("1 layout element(s) RustGIS saved may look slightly different"), "{said}");
+    assert_eq!(bar["fit"], "adjustDivision");
+    assert!(!said.contains("slightly different"), "{said}");
     let (s, _) = opened(fixture("layout-scale-bar-division-value"));
     assert_eq!(saved(&s, 2)["kind"]["ScaleBar"]["division"], 200.0);
 }

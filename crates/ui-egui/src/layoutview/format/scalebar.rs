@@ -5,8 +5,8 @@ use crate::RustGisApp;
 use crate::widgets::Dragged;
 use egui::Ui;
 use rustgis_engine::map::layout::{
-    Element, ElementKind, MAX_BAR_HEIGHT, MAX_SCALE_BEFORE_ZERO, MAX_SCALE_DECIMALS, MAX_SCALE_DIVISIONS, NumberPlace, ScaleUnits,
-    UnitLabel, UnitPlace,
+    Element, ElementKind, MAX_BAR_HEIGHT, MAX_SCALE_BEFORE_ZERO, MAX_SCALE_DECIMALS, MAX_SCALE_DIVISIONS, NumberPlace, ScaleBarFit,
+    ScaleUnits, UnitLabel, UnitPlace,
 };
 use serde_json::{Value, json};
 
@@ -20,6 +20,7 @@ pub(super) fn scale_bar_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &E
         divisions_before_zero,
         decimals,
         division,
+        fit,
         unit_label,
         unit_text,
         unit_place,
@@ -128,6 +129,23 @@ pub(super) fn scale_bar_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &E
     if drag.settled(ui, &r, &mut v) && (v - division).abs() > 1e-9 {
         update(app, json!({"division": v}));
     }
+    ui.end_row();
+    // What gives way without a division length; with one, nothing does.
+    let input_label = ui.label(tl!("Fit"));
+    ui.add_enabled_ui(*division <= 0.0, |ui| {
+        egui::ComboBox::from_id_salt(("scale_fit", id))
+            .selected_text(tl!(fit.label()))
+            .show_ui(ui, |ui| {
+                for v in ScaleBarFit::ALL {
+                    if ui.selectable_label(*fit == v, tl!(v.label())).clicked() && *fit != v {
+                        update(app, json!({"fit": v.code()}));
+                    }
+                }
+            })
+            .response
+            .on_disabled_hover_text(tl!("The division length set above sets the bar's length"))
+            .labelled_by(input_label.id);
+    });
     ui.end_row();
     combo(
         app,

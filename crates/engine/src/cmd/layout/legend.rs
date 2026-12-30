@@ -12,7 +12,7 @@ pub(in crate::cmd::layout) const ONLY_LEGEND_ORDER: &str = "only legends take la
 pub(in crate::cmd::layout) const ONLY_LEGEND_BREAKS: &str = "only legends take columnBreaks";
 /// A fit given to an element that is neither a legend nor a scale bar, each of which reads `fit`
 /// as its own.
-pub(in crate::cmd::layout) const ONLY_FIT: &str = "only legends take fit";
+pub(in crate::cmd::layout) const ONLY_FIT: &str = "only legends and scale bars take fit";
 /// Refuse the optional no-data key on an element that cannot display it.
 pub(in crate::cmd::layout) const ONLY_LEGEND_NO_DATA: &str = "only legends take showNoData";
 pub(in crate::cmd::layout) const ONLY_LEGEND_LABELS: &str = "only legends label layers";
@@ -462,7 +462,7 @@ fn dropped_rows_said(left_out: &[(String, usize)]) -> String {
 /// gives the default back), its units and divisions, which change what they say, and its details,
 /// which change its rows, its labels and the room they have (`null` included: a unit label given
 /// back is its abbreviation again).
-pub(in crate::cmd::layout) const BAR_FIT_KEYS: [&str; 12] = [
+pub(in crate::cmd::layout) const BAR_FIT_KEYS: [&str; 13] = [
     "textSize",
     "units",
     "divisions",
@@ -470,6 +470,7 @@ pub(in crate::cmd::layout) const BAR_FIT_KEYS: [&str; 12] = [
     "divisionsBeforeZero",
     "decimals",
     "division",
+    "fit",
     "unitLabel",
     "unitText",
     "unitPlace",

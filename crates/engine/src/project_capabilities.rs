@@ -1945,13 +1945,15 @@ fn command_uses_legend_headings(id: &str, params: &Value) -> bool {
     }
 }
 
-/// A layout command that gives a scale bar divisions left of zero or fixed decimals: an older
-/// reader ignores both, and a bar saved with them, drawing it from zero with its own decimals. 0,
-/// `"auto"` and `null` ask for what it draws.
+/// A layout command that gives a scale bar divisions left of zero, fixed decimals or a fit that
+/// changes its divisions or width: an older reader ignores them, and a bar saved with them, drawing
+/// it from zero with its own decimals and divisions. 0, `"auto"` and `null` ask for what it draws.
 fn command_uses_scale_bar_numbers(id: &str, params: &Value) -> bool {
     match id {
         "layout.addElement" | "layout.update" => {
             params.get("divisionsBeforeZero").and_then(Value::as_f64).is_some_and(|n| n > 0.0)
+                // (A legend's fits have other names.)
+                || params.get("fit").and_then(Value::as_str).and_then(rustgis_map::layout::ScaleBarFit::from_name).is_some_and(|f| !f.is_division_value())
                 // A chart and a colorbar have decimals too, since before these. A saved
                 // `layout.update` isn't told what kind of element it changes, so its may be a bar's.
                 || (id == "layout.update"
@@ -1959,14 +1961,14 @@ fn command_uses_scale_bar_numbers(id: &str, params: &Value) -> bool {
                     && params.get("decimals").is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|t| t.trim().eq_ignore_ascii_case("auto")))
         }
         "layout.import" | "report.existingTemplate" => {
-            imported_layout_uses(id, params, &["\"divisions_before_zero\"", "\"decimals\""], scale_bar_numbers)
+            imported_layout_uses(id, params, &["\"divisions_before_zero\"", "\"decimals\"", "\"fit\""], scale_bar_numbers)
         }
         "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_scale_bar_numbers)),
         _ => false,
     }
 }
 
-/// Whether a layout element is a scale bar with divisions left of zero or fixed decimals.
+/// Whether a layout element is a scale bar with divisions left of zero, fixed decimals or a fit.
 fn scale_bar_numbers(e: &rustgis_map::layout::Element) -> bool {
     e.kind.scale_bar_numbers_features()
 }
@@ -6302,6 +6304,9 @@ mod tests {
             (&["layout-legend-class-titles"], "layout.update", json!({"element": 1, "classDetails": {"a": {"x": {"title": "T"}}}})),
             (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "divisionsBeforeZero": 1})),
             (&["layout-scale-bar-numbers"], "layout.addElement", json!({"kind": "scalebar", "decimals": 2})),
+            (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "fit": "adjustDivision"})),
+            (&["layout-scale-bar-numbers"], "layout.addElement", json!({"kind": "scaleBar", "fit": "AdjustWidth"})),
+            (&[], "layout.update", json!({"element": 1, "fit": "adjustDivisionValue"})),
             (&["layout-chart-look", "layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "decimals": 2})),
             (&[], "layout.update", json!({"element": 1, "divisionsBeforeZero": 0, "decimals": "auto"})),
             (&["layout-legend-wrap"], "layout.update", json!({"element": 1, "wrapWidth": 30})),

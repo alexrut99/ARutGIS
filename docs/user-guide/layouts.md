@@ -669,7 +669,10 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   to suit the scale, or kilometres, metres, miles, feet or nautical miles), its **Divisions** (1
   to 10), each labelled where there is room, and **Subdivisions** of the first, **Divisions before zero** (up to 2 whole ones left of zero,
   labelled with negatives; ten divisions in all at most) and a **Division
-  length** (`1` km a division; Auto picks a round one that fits). The unit is named as its **Unit
+  length** (`1` km a division; Auto picks a round one that fits). With Auto, **Fit** says what gives way when the bar doesn't fit its box: the
+  length of a division (the default, the asked divisions at a round length in all), their number
+  (as many round ones as fit, ten at most) or the bar's width (the asked divisions, each a round
+  length): `"fit":"adjustDivision"` or `"adjustWidth"`. The unit is named as its **Unit
   name** says: `km`, `Kilometers`, in Thai `กม.` or `กิโลเมตร`, none, or as typed in **Unit
   text**; **Unit place** puts it after the last number, after the bar, above or below it, and
   **Numbers** go above or below the bar, at its ends only (and at zero), or nowhere, with as many **Decimals** as each needs (Auto) or 0 to
@@ -987,7 +990,9 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
     `{}` every layer's. A layer or class it can't find is refused, and so is a
     shape for a point layer or a patch for a web layer, whose legend is its service's picture. In the
     Format pane, the colour button sets the fill (a line's colour) of a class, or of a layer drawn
-    in one symbol, one undo step a press; **Reset** beside it gives back the symbol. The patches
+    in one symbol, one undo step a press; the row under it sets the outline's colour, the width of
+    the line or outline, and whether the patch is an area or a line (Automatic follows the layer);
+    **Reset** gives back the symbol. The patches
     follow a renamed layer as `"hiddenClasses"` does, and a project or layout file with them lists
     them in its `requires`.
   - **Column breaks** (`"columnBreaks"`): a legend shares its rows out among its columns by

@@ -149,7 +149,7 @@ pub(in crate::cmd::layout) const ONLY_LAYOUT_TEXT_SIZE: &str =
 
 /// What a scale bar's `fit` given alongside a division asked for by length says (#3741): the
 /// divisions take the length asked, so the fit isn't read.
-pub(in crate::cmd::layout) const FIT_UNREAD: &str = "fit isn't read while divisionValue is given: the divisions take the length asked";
+pub(in crate::cmd::layout) const FIT_UNREAD: &str = "fit isn't read while division is given: the divisions take the length asked";
 
 /// Says, once, that the `fit` `p` gives isn't read when scale bar `id` has a division asked for by
 /// length (#3741), rather than storing it without a word.

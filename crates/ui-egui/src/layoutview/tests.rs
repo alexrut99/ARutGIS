@@ -4675,6 +4675,73 @@ fn a_legends_items_and_type_are_set_in_the_format_pane() {
     assert!(h.state().ui.right_open.contains(&crate::RightPane::Symbology));
 }
 
+/// A legend row's own outline colour, width and form are set in the Format pane, each keeping the
+/// others, and a scale bar's fit is picked from its list.
+#[test]
+fn a_rows_patch_and_a_bars_fit_are_set_in_the_format_pane() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    use rustgis_engine::map::layout::{ElementKind, PatchForm, ScaleBarFit};
+    let mut app = RustGisApp::with_sample();
+    app.run("layer.symbology", json!({"layer": "Countries", "type": "unique", "field": "continent"})).unwrap();
+    app.run("layout.new", json!({"name": "Patches"})).unwrap();
+    let li = app.session.active_layout.unwrap();
+    let find = |app: &RustGisApp, kind: &str| app.session.project.layouts[li].elements.iter().find(|e| e.kind.code() == kind).unwrap().id;
+    let (legend, bar) = (find(&app, "legend"), find(&app, "scaleBar"));
+    app.run("layout.update", json!({"element": legend, "patches": {"Countries": {"Africa": {"fill": "#8C8C8C"}}}})).unwrap();
+    app.run("ui.pane.format", json!({})).unwrap();
+    app.layout.selected = Some(legend);
+    let mut fonts = false;
+    let mut h = egui_kittest::Harness::builder().allow_missing_glyphs().with_size(vec2(1200.0, 6000.0)).build_ui_state(
+        move |ui, app: &mut RustGisApp| {
+            if !fonts {
+                crate::theme::install_fonts(ui.ctx(), &[], None);
+                fonts = true;
+                return;
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| with_format(app, ui));
+        },
+        app,
+    );
+    h.run_steps(3);
+    if h.query_by_label("Show the labels of Countries").is_none() {
+        h.get_by_label("Layers").click();
+        h.run_steps(3);
+    }
+    h.get_by_label("Show the labels of Countries").click();
+    h.run_steps(3);
+    let own = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(legend).unwrap().kind {
+        ElementKind::Legend { patches, .. } => patches.of("Countries").and_then(|p| p.for_row("Africa")).copied().unwrap_or_default(),
+        k => panic!("{k:?}"),
+    };
+    h.get_by_label("Outline colour of Africa in Countries");
+    h.get_by_role_and_label(Role::ComboBox, "Patch form of Africa in Countries").click();
+    h.run_steps(2);
+    h.get_all_by_label("Line").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(own(&h).shape, Some(PatchForm::Line));
+    assert_eq!(own(&h).fill.map(|c| c.hex()).as_deref(), Some("#8C8C8C"), "kept");
+    // Drawn as a line, its colour button is the line's: no other for an outline.
+    assert!(h.query_by_label("Outline colour of Africa in Countries").is_none());
+    h.get_by_label("Line width of Africa in Countries").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_label("Line width of Africa in Countries").type_text("3");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(own(&h).width, Some(3.0));
+    assert_eq!(own(&h).shape, Some(PatchForm::Line), "kept");
+    h.state_mut().layout.selected = Some(bar);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ComboBox, "Fit").click();
+    h.run_steps(2);
+    h.get_by_label("Adjust number of divisions").click();
+    h.run_steps(3);
+    let kind = &h.state().session.project.layouts[li].element(bar).unwrap().kind;
+    assert!(matches!(kind, ElementKind::ScaleBar { fit: ScaleBarFit::AdjustDivision, .. }), "{kind:?}");
+}
+
 /// A class's label takes a type of its own in Legend items (its Aa button, then the type
 /// form), and the legend converts to graphics from the pane: grouped texts and patches,
 /// selected where it was.

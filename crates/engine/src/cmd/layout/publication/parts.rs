@@ -173,7 +173,7 @@ pub(super) fn publication_scale_bar(p: &Value, text_pt: f64) -> Result<Option<El
         *text_size = text_pt;
     }
     // Its options as `layout.update` takes them.
-    let keys: Vec<&str> = SCALE_BAR_LOOK_KEYS.iter().chain(&SCALE_BAR_KEYS).copied().collect();
+    let keys: Vec<&str> = SCALE_BAR_LOOK_KEYS.iter().chain(&SCALE_BAR_KEYS).chain(&["fit"]).copied().collect();
     part(p, "scaleBar", &keys, default, |o, base| Ok(restyle(&base, o)?.unwrap_or(base)))
 }
 

@@ -217,6 +217,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             divisions_before_zero,
             decimals,
             division,
+            fit,
             unit_label,
             unit_text,
             unit_place,
@@ -229,7 +230,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             halo,
         } => {
             // The light parts as "fill", or "altColor" as ARutGIS 0.5 named them.
-            const KEYS: [&str; 16] = [
+            const KEYS: [&str; 17] = [
                 "style",
                 "units",
                 "divisions",
@@ -237,6 +238,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 "divisionsBeforeZero",
                 "decimals",
                 "division",
+                "fit",
                 "unitLabel",
                 "unitText",
                 "unitPlace",
@@ -298,6 +300,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 Some(_) => return Err("division is 0 (a round one) or a length".into()),
                 None => *division,
             };
+            let fit = given_choice(p, "fit", ScaleBarFit::from_name, &ScaleBarFit::codes())?.unwrap_or(*fit);
             let unit_text = match p.get("unitText").filter(|v| !v.is_null()) {
                 Some(v) => surround_text(v, "unitText")?,
                 None => unit_text.clone(),
@@ -324,6 +327,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 divisions_before_zero,
                 decimals,
                 division,
+                fit,
                 unit_label,
                 unit_text,
                 unit_place: ps(p, "unitPlace").and_then(UnitPlace::from_name).unwrap_or(*unit_place),
@@ -1015,9 +1019,9 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
     let is_colorbar = kind_of.is_some_and(|k| matches!(k, ElementKind::Colorbar { .. }));
     let new_decimals = if is_colorbar { given_decimals(p, usize::from(MAX_COLORBAR_DECIMALS))? } else { None };
     let sized = is_legend || kind_of.is_some_and(|k| matches!(k, ElementKind::ScaleBar { .. } | ElementKind::NorthArrow { .. }));
-    // A legend's fit (ARutGIS's scale bars take none).
+    // A legend's fit; a scale bar's is read with its other settings.
     let new_fit = if is_legend { legend_fit_param(p)? } else { None };
-    if gives(p, "fit") && !is_legend {
+    if gives(p, "fit") && !is_legend && !kind_of.is_some_and(|k| matches!(k, ElementKind::ScaleBar { .. })) {
         return Err(ONLY_FIT.into());
     }
     if new_names.is_some() && !is_legend {

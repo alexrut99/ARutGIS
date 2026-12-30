@@ -10,8 +10,8 @@ use rustgis_engine::data::GeometryType;
 use rustgis_engine::map::Drawn;
 use rustgis_engine::map::Map;
 use rustgis_engine::map::layout::{
-    AreaPatch, Element, ElementKind, LEGEND_WRAP_RANGE, LayerPatches, Layout, LegendFit, LegendPatch, LegendSizes, LinePatch,
-    MAX_LEGEND_COLUMNS, MAX_LEGEND_SPACING, MAX_PATCH,
+    AreaPatch, Element, ElementKind, LEGEND_PATCH_OUTLINE_MAX_PT, LEGEND_WRAP_RANGE, LayerPatches, Layout, LegendFit, LegendPatch,
+    LegendSizes, LinePatch, MAX_LEGEND_COLUMNS, MAX_LEGEND_SPACING, MAX_PATCH, PatchForm,
 };
 use rustgis_engine::render::layout::{class_row_labels, class_row_symbols, legend_lists, legend_place, legend_wrap_room_mm};
 use serde_json::{Value, json};
@@ -488,6 +488,15 @@ pub(super) fn legend_layers(
                     .and_then(|m| m.layers.iter().find(|l| l.name.eq_ignore_ascii_case(n) && l.heat_map().is_none()))
                     .map(PatchSymbols::of);
                 let mut entry = |ui: &mut Ui, class: Option<&str>, hint: &str, name: String| {
+                    // A patch of its own (#3735): a layer drawn in one symbol's, or a class's.
+                    let patched = symbols.as_ref().filter(|_| class.is_some() || classes.is_empty());
+                    // A class takes its layer's one patch, which its own change spreads.
+                    let own = patches.and_then(|p| match (p, class) {
+                        (LayerPatches::Layer(patch), _) => Some(patch),
+                        (LayerPatches::Classes(c), Some(class)) => c.get(class),
+                        _ => None,
+                    });
+                    let inherited = class.is_some() && matches!(patches, Some(LayerPatches::Layer(_)));
                     let field = Field::Label { layer: layer.clone(), class: class.map(Arc::from) };
                     let current = legend_text(&e.kind, n, class);
                     drawn.insert(field.clone());
@@ -511,17 +520,10 @@ pub(super) fn legend_layers(
                                     texts.push(json!({"hiddenClasses": {&*layer: next}}));
                                 }
                             }
-                            // A patch of its own (#3735): a layer drawn in one symbol's, or a class's.
-                            if let Some(l) = symbols.as_ref().filter(|_| class.is_some() || classes.is_empty()) {
-                                // A class takes its layer's one patch, which its own change spreads.
-                                let own = patches.and_then(|p| match (p, class) {
-                                    (LayerPatches::Layer(patch), _) => Some(patch),
-                                    (LayerPatches::Classes(c), Some(class)) => c.get(class),
-                                    _ => None,
-                                });
-                                if let Some((pick, resp)) = patch_button(ui, l, class, own, n) {
-                                    picked.push((json!({"patches": patch_change(&layer, class, own, pick)}), resp));
-                                }
+                            if let Some(l) = patched
+                                && let Some((patch, resp)) = patch_button(ui, l, class, own, n)
+                            {
+                                picked.push((json!({"patches": patch_change(&layer, class, patch)}), resp));
                             }
                             ui.add(egui::Label::new(class.unwrap_or(tl!("Label"))).truncate());
                         });
@@ -529,6 +531,21 @@ pub(super) fn legend_layers(
                             texts.push(field_change(&key.2, &current, text, None));
                         }
                     });
+                    // The rest of its patch, but for a row without a symbol to start from.
+                    if let Some(l) = patched.filter(|l| l.row(class).is_some()) {
+                        ui.horizontal(|ui| {
+                            let column = vec2(ui.available_width() * CAPTION_WIDTH, ui.spacing().interact_size.y);
+                            ui.allocate_ui_with_layout(column, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.set_min_width(column.x);
+                                let caption = if l.draws_line(own) { tl!("Line") } else { tl!("Outline") };
+                                ui.add(egui::Label::new(egui::RichText::new(caption).weak()).truncate());
+                            });
+                            let drag = egui::Id::unique(("legend_patch_width", li, id, &*layer, class));
+                            if let Some((patch, resp)) = patch_details(ui, l, (class, own, inherited), n, drag) {
+                                picked.push((json!({"patches": patch_change(&layer, class, patch)}), resp));
+                            }
+                        });
+                    }
                     // The heading its layer goes under, or a class's code and title.
                     let more: Vec<(Field, &str, &str, String)> = match class {
                         None => vec![(
@@ -641,18 +658,16 @@ pub(super) fn legend_layers(
     super::super::save_hidden_labels(app, li, id, &drawn);
 }
 
-/// What a legend patch's colour button picks (#3735).
-enum PatchPick {
-    /// This colour for the row's fill, or a line's colour.
-    Colour(&'static str, rustgis_engine::map::Rgba),
-    /// The row's symbol again.
-    Reset,
-}
+/// What a row's patch controls pick (#3735): its whole patch as it is now, or none, its symbol
+/// again. And the control picked in.
+type PatchPick = (Option<LegendPatch>, egui::Response);
 
 /// What a layer's patch colour buttons show without a patch (#3735), read before a button changes
 /// the app: whether it draws lines, its one symbol, and its classes' symbols by label.
 struct PatchSymbols {
     line: bool,
+    /// Whether it draws points, whose markers take no form.
+    point: bool,
     one: rustgis_engine::map::Symbol,
     classes: Vec<(String, rustgis_engine::map::Symbol)>,
 }
@@ -661,8 +676,27 @@ impl PatchSymbols {
     fn of(l: &rustgis_engine::map::Layer) -> PatchSymbols {
         PatchSymbols {
             line: l.geometry_type() == rustgis_engine::data::GeometryType::Polyline,
+            point: !l.is_raster() && l.geometry_type() == GeometryType::Point,
             one: l.renderer.symbol_for(&l.dataset, 0),
             classes: class_row_symbols(l),
+        }
+    }
+
+    /// The symbol of the row of `class` (or of the layer drawn in one, without one). None for a row
+    /// the layer's classes don't hold (its "No data" row).
+    fn row(&self, class: Option<&str>) -> Option<rustgis_engine::map::Symbol> {
+        match class {
+            Some(class) => self.classes.iter().find(|(label, _)| label == class).map(|(_, s)| *s),
+            None => Some(self.one),
+        }
+    }
+
+    /// Whether a row with the patch `own` is drawn as a line, not a box or a marker.
+    fn draws_line(&self, own: Option<&LegendPatch>) -> bool {
+        match own.and_then(|p| p.shape) {
+            Some(PatchForm::Line) => true,
+            Some(PatchForm::Box) => false,
+            None => self.line,
         }
     }
 }
@@ -671,30 +705,13 @@ impl PatchSymbols {
 /// `l` (or the layer drawn in one symbol, without one), showing its `own` patch's colour, else its
 /// symbol's: a fill, or a line's colour. With a patch, a button beside it gives the row its symbol
 /// again. What was picked, and the button picked in.
-fn patch_button(
-    ui: &mut Ui,
-    l: &PatchSymbols,
-    class: Option<&str>,
-    own: Option<&LegendPatch>,
-    name: &str,
-) -> Option<(PatchPick, egui::Response)> {
+fn patch_button(ui: &mut Ui, l: &PatchSymbols, class: Option<&str>, own: Option<&LegendPatch>, name: &str) -> Option<PatchPick> {
     // The colour its patch shows: a line's, unless drawn as a box, or a box's fill.
-    let line = match own.and_then(|p| p.shape) {
-        Some(rustgis_engine::map::layout::PatchForm::Line) => true,
-        Some(rustgis_engine::map::layout::PatchForm::Box) => false,
-        None => l.line,
-    };
-    let symbol = match class {
-        Some(class) => l.classes.iter().find(|(label, _)| label == class).map(|(_, s)| *s),
-        None => Some(l.one),
-    };
-    // A row the layer's classes don't hold (its "No data" row): its patch can only be reset here.
-    let Some(symbol) = symbol else { return own.and_then(|_| reset_button(ui, class, name)) };
-    let (key, shown) = if line {
-        ("outline", own.and_then(|p| p.outline).unwrap_or(symbol.stroke))
-    } else {
-        ("fill", own.and_then(|p| p.fill).unwrap_or(symbol.fill))
-    };
+    let line = l.draws_line(own);
+    // A row without a symbol to start from: its patch can only be reset here.
+    let Some(symbol) = l.row(class) else { return own.and_then(|_| reset_button(ui, class, name)) };
+    let mut patch = own.copied().unwrap_or_default();
+    let shown = if line { patch.outline.unwrap_or(symbol.stroke) } else { patch.fill.unwrap_or(symbol.fill) };
     let named = match class {
         Some(class) => crate::i18n::fmt("Patch colour of {class} in {name}", &[("class", class), ("name", name)]),
         None => crate::i18n::fmt("Patch colour of {name}", &[("name", name)]),
@@ -702,29 +719,105 @@ fn patch_button(
     let (resp, colour) = crate::widgets::rgba_button(ui, shown);
     let resp = resp.on_hover_text(tl!("The colour of its patch in this legend; the map keeps its symbol"));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &named));
-    if let Some(c) = colour {
-        return Some((PatchPick::Colour(key, c), resp));
+    if colour.is_some() {
+        *(if line { &mut patch.outline } else { &mut patch.fill }) = colour;
+        return Some((Some(patch), resp));
     }
     own.and_then(|_| reset_button(ui, class, name))
 }
 
 /// The button that gives the row of `class` (or the layer `name`) its symbol again (#3735).
-fn reset_button(ui: &mut Ui, class: Option<&str>, name: &str) -> Option<(PatchPick, egui::Response)> {
+fn reset_button(ui: &mut Ui, class: Option<&str>, name: &str) -> Option<PatchPick> {
     let reset = ui.small_button(tl!("Reset")).on_hover_text(tl!("Draw its patch with its symbol again"));
     let named = crate::i18n::fmt("Reset the patch of {name}", &[("name", class.unwrap_or(name))]);
     reset.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
-    reset.clicked().then_some((PatchPick::Reset, reset))
+    reset.clicked().then_some((None, reset))
 }
 
-/// The `patches` change for `pick` on the class `class` of `layer` (or the layer's own patch),
-/// whose `own` patch the picked colour joins.
-fn patch_change(layer: &str, class: Option<&str>, own: Option<&LegendPatch>, pick: PatchPick) -> Value {
-    let patch = match pick {
+/// The rest of a row's own patch: its outline's colour (a line's is its colour button) and width,
+/// and, but for a point's marker, the form it is drawn in. `key` names the row for a drag.
+/// `inherited` when `own` is the layer's one patch, whose form a class can change but not let go.
+fn patch_details(
+    ui: &mut Ui,
+    l: &PatchSymbols,
+    (class, own, inherited): (Option<&str>, Option<&LegendPatch>, bool),
+    name: &str,
+    key: egui::Id,
+) -> Option<PatchPick> {
+    let symbol = l.row(class)?;
+    let patch = own.copied().unwrap_or_default();
+    // A patch that changes nothing is none.
+    let kept = |p: LegendPatch| (!p.is_empty()).then_some(p);
+    let row = match class {
+        Some(class) => crate::i18n::fmt("{class} in {name}", &[("class", class), ("name", name)]),
+        None => name.to_string(),
+    };
+    let args = [("name", row.as_str())];
+    let mut picked = None;
+    if !l.draws_line(own) {
+        let (resp, colour) = crate::widgets::rgba_button(ui, patch.outline.unwrap_or(symbol.stroke));
+        let resp = resp.on_hover_text(tl!("The colour of its patch's outline in this legend; the map keeps its symbol"));
+        let named = crate::i18n::fmt("Outline colour of {name}", &args);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &named));
+        if colour.is_some() {
+            picked = Some((kept(LegendPatch { outline: colour, ..patch }), resp));
+        }
+    }
+    let saved = patch.width.unwrap_or(f64::from(symbol.stroke_width));
+    let mut width = saved;
+    let drag = Dragged::lend(ui, key, &mut width);
+    let resp = ui
+        .add(
+            egui::DragValue::new(&mut width)
+                .update_while_editing(false)
+                .range(0.0..=LEGEND_PATCH_OUTLINE_MAX_PT)
+                .speed(0.1)
+                .max_decimals(2)
+                .suffix(" pt"),
+        )
+        .on_hover_text(tl!("How thick its line or outline is in this legend"));
+    let named = crate::i18n::fmt("Line width of {name}", &args);
+    ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
+    if drag.settled(ui, &resp, &mut width) && (width - saved).abs() > 1e-9 {
+        picked = Some((kept(LegendPatch { width: Some(width), ..patch }), resp));
+    }
+    if !l.point {
+        let label = |form: Option<PatchForm>| match form {
+            None => tl!("Automatic"),
+            Some(PatchForm::Box) => tl!("Area"),
+            Some(PatchForm::Line) => tl!("Line"),
+        };
+        let named = crate::i18n::fmt("Patch form of {name}", &args);
+        let combo = egui::ComboBox::from_id_salt("patch_form").width(70.0).selected_text(label(patch.shape)).show_ui(ui, |ui| {
+            let mut chosen = None;
+            for form in [None, Some(PatchForm::Box), Some(PatchForm::Line)] {
+                // A class can't let go of the form its layer's patch gives it.
+                if form.is_none() && inherited && patch.shape.is_some() {
+                    continue;
+                }
+                if ui.selectable_label(patch.shape == form, label(form)).clicked() && patch.shape != form {
+                    chosen = Some(form);
+                }
+            }
+            chosen
+        });
+        let resp = combo.response.on_hover_text(tl!("Draw its patch as an area or a line; Automatic follows its layer"));
+        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
+        if let Some(shape) = combo.inner.flatten() {
+            picked = Some((kept(LegendPatch { shape, ..patch }), resp));
+        }
+    }
+    picked
+}
+
+/// The `patches` change that gives the class `class` of `layer` (or the layer) the patch `patch`, or
+/// its symbol again without one.
+fn patch_change(layer: &str, class: Option<&str>, patch: Option<LegendPatch>) -> Value {
+    let patch = match patch {
         // A class's `{}`, as a class labelled like a patch's key (`fill`) takes it; a layer's `null`.
-        PatchPick::Reset if class.is_some() => json!({}),
-        PatchPick::Reset => Value::Null,
-        PatchPick::Colour(key, c) => {
-            let own = own.copied().unwrap_or_default();
+        None if class.is_some() => json!({}),
+        None => Value::Null,
+        Some(own) => {
             let mut o = serde_json::Map::new();
             for (k, v) in [("fill", own.fill), ("outline", own.outline)] {
                 if let Some(v) = v {
@@ -737,7 +830,6 @@ fn patch_change(layer: &str, class: Option<&str>, own: Option<&LegendPatch>, pic
             if let Some(f) = own.shape {
                 o.insert("shape".into(), json!(f.code()));
             }
-            o.insert(key.into(), json!(c.hex()));
             Value::Object(o)
         }
     };

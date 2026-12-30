@@ -445,7 +445,7 @@ pub(in crate::cmd::layout) fn edges(v: &Value) -> Result<GridEdges, String> {
 pub(in crate::cmd::layout) fn scale_box_width(ground_per_pt: f64, frame_w_mm: f64, bar: &ElementKind, comma: bool, text_mm: f64) -> f64 {
     let (widest, pt_per_mm) = ((frame_w_mm * 0.3).max(25.0), rustgis_map::layout::PT_PER_MM);
     let ElementKind::ScaleBar { units, divisions, text_size, text: numbers, .. } = bar else { return widest };
-    // Divisions left of zero or fixed decimals change the bar's length and its labels' room: the
+    // Divisions left of zero, fixed decimals or a fit change the bar's length and its labels' room: the
     // whole width, which draws what it can hold.
     if bar.scale_bar_numbers_features() {
         return widest;

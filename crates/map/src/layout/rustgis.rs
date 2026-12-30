@@ -210,11 +210,13 @@ impl Change {
             };
             k.insert("unit_place".into(), json!(place));
         }
-        // ARutGIS's bar keeps its divisions and finds a round length that fits, as RustGIS's does
-        // unless another part gives way.
-        if let Some(fit) = k.remove("fit") {
+        // Kept as it is; one this version doesn't know would refuse the whole layout.
+        if let Some(fit) = k.get("fit") {
             given = true;
-            self.approximated |= fit != "adjustDivisionValue" && !k.contains_key("division");
+            if !fit.as_str().is_some_and(|f| super::ScaleBarFit::ALL.iter().any(|known| known.code() == f)) {
+                k.remove("fit");
+                self.approximated = true;
+            }
         }
         if given {
             self.met.push(DETAILS);

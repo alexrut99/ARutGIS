@@ -16,9 +16,10 @@ use rustgis_map::layout::{
     MAX_CHART_OUTLINE_WIDTH, MAX_COLORBAR_DECIMALS, MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LABEL_SIZE, MAX_LEGEND_CODE_CHARS,
     MAX_LEGEND_COLUMNS, MAX_LEGEND_LABEL_CHARS, MAX_LEGEND_LABELS, MAX_LINE_SPACING, MAX_SCALE_BEFORE_ZERO, MAX_SCALE_DECIMALS,
     MAX_SCALE_DIVISIONS, MAX_SECTIONS, MAX_SURROUND_TEXT, MAX_TICK_MM, MIN_ELEMENT_MM, MIN_LINE_SPACING, MapSeries, NumberPlace,
-    Orientation, PAGES, PatchForm, SCALE_BAR_TEXT_PT, ScaleBarStyle, ScaleUnits, Section, SectionLine, Shadow, TABLE_TEXT_PT, TEXT_HALO_PT,
-    TEXT_HATCH_SPACING, TEXT_HATCH_WIDTH, TEXT_OUTLINE_PT, TEXT_OUTLINE_WIDTH, TextAlign, TextCase, TextFill, TextHalo, TextHatch,
-    TextOutline, TextVAlign, TickSide, UnitLabel, UnitPlace, fit_scale, line_angle, line_at_angle, line_length, normalize_rotation,
+    Orientation, PAGES, PatchForm, SCALE_BAR_TEXT_PT, ScaleBarFit, ScaleBarStyle, ScaleUnits, Section, SectionLine, Shadow, TABLE_TEXT_PT,
+    TEXT_HALO_PT, TEXT_HATCH_SPACING, TEXT_HATCH_WIDTH, TEXT_OUTLINE_PT, TEXT_OUTLINE_WIDTH, TextAlign, TextCase, TextFill, TextHalo,
+    TextHatch, TextOutline, TextVAlign, TickSide, UnitLabel, UnitPlace, fit_scale, line_angle, line_at_angle, line_length,
+    normalize_rotation,
 };
 use rustgis_map::report::StatKind;
 use rustgis_map::symbology::{Dash, MAX_DASH_STEP, MAX_DASH_STEPS};
@@ -355,6 +356,7 @@ pub fn commands() -> Vec<C> {
                 r##""subdivisions"?: 0..10 (scaleBar: the first division split), "##,
                 r##""divisionsBeforeZero"?: 0..2 (scaleBar: whole divisions left of zero, labelled with negatives; with divisions at most 10 together; default 0), "##,
                 r##""division"?: each division's length in the units (scaleBar: metres when auto; 0 a round one that fits), "##,
+                r##""fit"?: "adjustDivisionValue"|"adjustDivision"|"adjustWidth" (scaleBar, what gives way when no division is set: the length of a division, the default; their number, as many round ones as fit; or the bar's width, its divisions each a round length), "##,
                 r##""unitLabel"?: "abbreviation" (km) | "name" (Kilometers) | "thaiAbbreviation" (กม.) | "thai" (กิโลเมตร) | "custom" | "none" (scaleBar), "##,
                 r##""unitText"?: the unit as typed (scaleBar; sets unitLabel custom), "##,
                 r##""unitPlace"?: "afterLabel"|"afterBar"|"above"|"below" (scaleBar), "##,
@@ -468,7 +470,7 @@ pub fn commands() -> Vec<C> {
                 r##""numbers"?, "##,
                 r##""altColor"? (as "fill"), "##,
                 r##""barHeight"? (scaleBar, as in layout.addElement; color its dark parts), "##,
-                r##""fit"? (legend, as in layout.addElement; refused for other elements), "##,
+                r##""fit"? (legend or scaleBar, each its own as in layout.addElement; refused for other elements), "##,
                 r##""map"?, "##,
                 r##""scale"?, "##,
                 r##""center"?: [lon, lat], "##,

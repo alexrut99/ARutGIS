@@ -94,6 +94,8 @@ pub struct ScaleLook<'a> {
     /// The decimals its numbers show, fixed; none, as many as each needs.
     pub decimals: Option<u8>,
     pub division: f64,
+    /// What gives way when no `division` is set.
+    pub fit: ScaleBarFit,
     pub unit_label: UnitLabel,
     pub unit_text: &'a str,
     pub unit_place: UnitPlace,
@@ -121,6 +123,7 @@ impl<'a> ScaleLook<'a> {
                 divisions_before_zero,
                 decimals,
                 division,
+                fit,
                 unit_label,
                 unit_text,
                 unit_place,
@@ -140,6 +143,7 @@ impl<'a> ScaleLook<'a> {
                 before_zero: *divisions_before_zero,
                 decimals: *decimals,
                 division: *division,
+                fit: *fit,
                 unit_label: *unit_label,
                 unit_text,
                 unit_place: *unit_place,
@@ -170,49 +174,93 @@ pub fn scale_length(units: ScaleUnits, divisions: usize, division: f64, room_m: 
     (rustgis_geom::nice_distance(room_m / unit_m), unit_m, abbr)
 }
 
+/// How a scale bar divides: its length right of zero in its unit, that unit in metres and its
+/// abbreviation, and its divisions right of zero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BarFit {
+    pub(super) total: f64,
+    pub(super) unit_m: f64,
+    pub(super) abbr: &'static str,
+    pub(super) divisions: usize,
+}
+
+/// A scale bar of `before` divisions left of zero and `divisions` right of it, in the `room_m`
+/// ground metres it has in all, fitted by `fit` (after RustGIS's `bar_fit`): the roundest length
+/// divided as asked, as many round divisions as fit (ten in all at most), or the asked divisions
+/// each a round length. A `division` set is taken as it is.
+pub(super) fn bar_fit(units: ScaleUnits, (before, divisions): (usize, usize), division: f64, fit: ScaleBarFit, room_m: f64) -> BarFit {
+    let count = (before + divisions) as f64;
+    if (division.is_finite() && division > 0.0) || fit.is_division_value() {
+        let (total, unit_m, abbr) = scale_length(units, divisions, division, room_m * (divisions as f64 / count));
+        return BarFit { total, unit_m, abbr, divisions };
+    }
+    let (unit_m, abbr) = units.resolve(rustgis_geom::nice_distance(room_m));
+    let room = room_m / unit_m;
+    let mut value = rustgis_geom::nice_distance(room / count);
+    let mut divisions = divisions;
+    if fit == ScaleBarFit::AdjustDivision {
+        let most = rustgis_map::layout::MAX_SCALE_DIVISIONS.saturating_sub(before).max(1) as f64;
+        let fits = |value: f64| (room / value + 1e-9).floor() - before as f64;
+        // More than ten would fit: the next round length (1, 2, 5, 10 and so on) until ten do.
+        for _ in 0..64 {
+            if !(fits(value) > most && value.is_finite() && value > 0.0) {
+                break;
+            }
+            value = rustgis_geom::nice_distance(value * 2.5);
+        }
+        divisions = fits(value).clamp(1.0, most) as usize;
+    }
+    BarFit { total: value * divisions as f64, unit_m, abbr, divisions }
+}
+
 /// A scale bar across most of the element's width, in its units, with its divisions labelled.
 /// `ground_per_pt` is ground metres per logical point of paper.
 pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook, ppp: f64, comma: bool) {
     if !(ground_per_pt.is_finite() && ground_per_pt > 0.0) {
         return;
     }
-    let divisions = look.divisions.clamp(1, rustgis_map::layout::MAX_SCALE_DIVISIONS);
+    let asked = look.divisions.clamp(1, rustgis_map::layout::MAX_SCALE_DIVISIONS);
     let pt = if look.text.size > 0.0 { look.text.size } else { layout_text_scale(look.text_size, SCALE_BAR_TEXT_PT) * SCALE_BAR_TEXT_PT };
     let px = (pt * 1.33 * ppp) as f32;
     let face = label_face(look.text);
     let (dark, light) = (look.color, look.fill);
     let ink = look.text.color.unwrap_or(dark);
     let gap = 3.0 * ppp as f32;
-    // The divisions left of zero, and the share of the bar's length right of it.
-    let before = look.before_zero.min(rustgis_map::layout::MAX_SCALE_BEFORE_ZERO).min(rustgis_map::layout::MAX_SCALE_DIVISIONS - divisions);
-    let right_share = divisions as f64 / (divisions + before) as f64;
-    let number = |total: f64, i: isize| bar_number(total * i as f64 / divisions as f64, total / divisions as f64, look.decimals, comma);
+    // The divisions left of zero.
+    let before = look.before_zero.min(rustgis_map::layout::MAX_SCALE_BEFORE_ZERO).min(rustgis_map::layout::MAX_SCALE_DIVISIONS - asked);
+    let number = |bar: &BarFit, i: isize| {
+        let n = bar.divisions as f64;
+        bar_number(bar.total * i as f64 / n, bar.total / n, look.decimals, comma)
+    };
+    // The bar that fits `share` of the room.
+    let fitted =
+        |room: f32, share: f64| bar_fit(look.units, (before, asked), look.division, look.fit, ground_per_pt * room as f64 / ppp * share);
     let name_of = |abbr: &str| look.unit_label.name(abbr, look.unit_text.trim());
     // Room along the element; a unit after the bar takes its share.
     let mut room = r.width() - 4.0;
-    let (mut total, mut unit_m, mut abbr) =
-        scale_length(look.units, divisions, look.division, ground_per_pt * room as f64 / ppp * 0.85 * right_share);
+    let mut bar = fitted(room, 0.85);
     // Left of zero the first label is a negative one centred on the bar's end: the bar starts far
     // enough in for it, by half its room at most.
     let mut inset = 0.0f32;
     if before > 0 && look.numbers != NumberPlace::None {
-        inset = (label_width(&number(total, -(before as isize)), px, face) / 2.0 - 2.0).clamp(0.0, (room / 2.0).max(0.0));
+        inset = (label_width(&number(&bar, -(before as isize)), px, face) / 2.0 - 2.0).clamp(0.0, (room / 2.0).max(0.0));
         room -= inset;
-        (total, unit_m, abbr) = scale_length(look.units, divisions, look.division, ground_per_pt * room as f64 / ppp * 0.85 * right_share);
+        bar = fitted(room, 0.85);
     }
     if look.unit_place == UnitPlace::AfterBar && look.division <= 0.0 {
-        let w = label_width(&name_of(abbr), px, face);
+        let w = label_width(&name_of(bar.abbr), px, face);
         if w > 0.0 {
             room = (room - w - gap).max(room * 0.3);
-            (total, unit_m, abbr) = scale_length(look.units, divisions, 0.0, ground_per_pt * room as f64 / ppp * 0.95 * right_share);
+            bar = fitted(room, 0.95);
         }
     }
+    let BarFit { total, unit_m, abbr, divisions } = bar;
     if !(total.is_finite() && total > 0.0) {
         return;
     }
     let name = name_of(abbr);
     // The whole bar, its divisions left of zero with those right of it.
-    let len = (total / right_share * unit_m / ground_per_pt * ppp) as f32;
+    let len = (total * (divisions + before) as f64 / divisions as f64 * unit_m / ground_per_pt * ppp) as f32;
     if !(len.is_finite() && len > 0.5) || len > 1.0e6 {
         return;
     }
@@ -265,7 +313,7 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
         let labels: Vec<(f32, String)> = (first..=end)
             .filter(|i| !ends || *i == first || *i == 0 || *i == end)
             .map(|i| {
-                let v = number(total, i);
+                let v = number(&bar, i);
                 (zero + seg * i as f32, if i == end && with_unit { format!("{v} {name}") } else { v })
             })
             .collect();
@@ -388,6 +436,7 @@ pub fn scale_bar_swatch(style: ScaleBarStyle, w: u32, h: u32) -> Option<Pixmap> 
         before_zero: 0,
         decimals: None,
         division: (w as f64 - 10.0) / 4.0,
+        fit: ScaleBarFit::default(),
         unit_label: UnitLabel::None,
         unit_text: "",
         unit_place: UnitPlace::AfterLabel,

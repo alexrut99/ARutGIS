@@ -130,6 +130,10 @@ pub enum ElementKind {
         /// round one that fits the element.
         #[serde(default, skip_serializing_if = "is_zero")]
         division: f64,
+        /// What gives way when the bar doesn't fit its element: the length of a division, their
+        /// number, or the bar's width. Not read when `division` is set.
+        #[serde(default, skip_serializing_if = "ScaleBarFit::is_division_value")]
+        fit: ScaleBarFit,
         /// How the unit is named, and the text typed for it.
         #[serde(default, skip_serializing_if = "is_default")]
         unit_label: UnitLabel,
@@ -868,6 +872,7 @@ impl ElementKind {
             divisions_before_zero: 0,
             decimals: None,
             division: 0.0,
+            fit: ScaleBarFit::default(),
             unit_label: UnitLabel::default(),
             unit_text: String::new(),
             unit_place: UnitPlace::default(),
@@ -936,10 +941,11 @@ impl ElementKind {
         matches!(self, ElementKind::Legend { patches, .. } if patches.changes_any())
     }
 
-    /// Whether this is a scale bar with divisions left of zero or its decimals fixed: what a layout
-    /// file needs a newer reader for.
+    /// Whether this is a scale bar with divisions left of zero, its decimals fixed, or a fit that
+    /// changes its divisions or width: what a layout file needs a newer reader for.
     pub fn scale_bar_numbers_features(&self) -> bool {
-        matches!(self, ElementKind::ScaleBar { divisions_before_zero, decimals, .. } if *divisions_before_zero > 0 || decimals.is_some())
+        matches!(self, ElementKind::ScaleBar { divisions_before_zero, decimals, fit, .. }
+            if *divisions_before_zero > 0 || decimals.is_some() || !fit.is_division_value())
     }
 
     /// Whether this is a legend whose classes were given descriptions, which are kept, not drawn.

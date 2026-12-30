@@ -844,6 +844,8 @@ too: a saved `layout.update` can't tell whose they are, so a number there requir
 `layout.import` whose `text` has such a bar requires it as well, and a layout file
 (`.rgislayout`) with such a bar lists it in its header, so an older reader refuses the file too.
 A scale bar's text size isn't one of its details: it requires `layout-text-size`, as above.
+ARutGIS saves its own bars' divisions before zero, decimals and fit under
+`layout-scale-bar-numbers` instead, and needs it for a saved command that sets one.
 
 Projects with a layout whose `{date}` reads day first (`day_first_date` on the layout, #3740)
 require `layout-day-first-date`, so an older reader refuses them instead of printing the date year
