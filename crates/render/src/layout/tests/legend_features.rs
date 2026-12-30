@@ -104,13 +104,17 @@ fn a_long_label_is_broken_into_lines_no_wider_than_the_wrap_width() {
     assert!(patches[1].1 > patches[0].1 + 3.0, "{patches:?}");
 }
 
-/// Thai has no spaces between its words: it breaks all the same, and no letter is lost.
+/// Thai has no spaces between its words: it breaks all the same, and no letter is lost. (Measured
+/// in Sarabun, which is built in: a system may have no Thai font.)
 #[test]
 fn a_thai_label_is_broken_without_losing_a_letter() {
     let thai = "พื้นที่ป่าสงวนแห่งชาติและเขตรักษาพันธุ์สัตว์ป่าในภาคเหนือของประเทศไทย";
     let mut map = land(&[thai]);
-    let (texts, _) = pieces(&mut map, 150.0, &Ask { wrap: Some(30.0), ..Default::default() });
+    let mut look = LegendLook::default();
+    look.label.font_name = Some("Sarabun".into());
+    let (texts, _) = pieces(&mut map, 150.0, &Ask { wrap: Some(30.0), look, ..Default::default() });
     assert!(texts.len() > 2, "{texts:?}");
+    assert!(texts.iter().all(|t| t.3 > 0.0 && t.3 <= 30.5), "{texts:?}");
     assert_eq!(texts[1..].iter().map(|t| t.0.as_str()).collect::<String>(), thai);
     // No line starts with a mark that belongs to the letter before it.
     let marks = |c: char| matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}');

@@ -1920,8 +1920,11 @@ fn command_uses_scale_bar_numbers(id: &str, params: &Value) -> bool {
     match id {
         "layout.addElement" | "layout.update" => {
             params.get("divisionsBeforeZero").and_then(Value::as_f64).is_some_and(|n| n > 0.0)
-                // (Only a scale bar's: a chart and a colorbar have decimals too, since before these.)
-                || params.get("kind").and_then(Value::as_str) == Some("scaleBar") && params.get("decimals").is_some_and(Value::is_number)
+                // A chart and a colorbar have decimals too, since before these. A saved
+                // `layout.update` isn't told what kind of element it changes, so its may be a bar's.
+                || (id == "layout.update"
+                    || params.get("kind").and_then(Value::as_str).is_some_and(|k| k.trim().eq_ignore_ascii_case("scaleBar")))
+                    && params.get("decimals").is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|t| t.trim().eq_ignore_ascii_case("auto")))
         }
         "layout.import" | "report.existingTemplate" => {
             imported_layout_uses(id, params, &["\"divisions_before_zero\"", "\"decimals\""], scale_bar_numbers)
@@ -6172,6 +6175,9 @@ mod tests {
             (&["layout-legend-headings"], "layout.update", json!({"element": 1, "headings": [{"text": "H"}]})),
             (&["layout-legend-class-titles"], "layout.update", json!({"element": 1, "classDetails": {"a": {"x": {"title": "T"}}}})),
             (&["layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "divisionsBeforeZero": 1})),
+            (&["layout-scale-bar-numbers"], "layout.addElement", json!({"kind": "scalebar", "decimals": 2})),
+            (&["layout-chart-look", "layout-scale-bar-numbers"], "layout.update", json!({"element": 1, "decimals": 2})),
+            (&[], "layout.update", json!({"element": 1, "divisionsBeforeZero": 0, "decimals": "auto"})),
             (&["layout-legend-wrap"], "layout.update", json!({"element": 1, "wrapWidth": 30})),
             (&["layout-legend-one-row"], "layout.update", json!({"element": 1, "oneRow": true})),
             (&["layout-legend-counts"], "layout.update", json!({"element": 1, "showCounts": true})),
@@ -7690,8 +7696,12 @@ mod tests {
                 let mut document = base.clone();
                 document["tasks"] = value;
                 let saved = serde_json::to_value(Project::from_json(&document.to_string()).unwrap()).unwrap();
-                // (ARutGIS's scale bars take no decimals: an update's are a chart's.)
-                let expected = if required { json!(["layout-chart-look"]) } else { Value::Null };
+                // (An update's decimals may be a scale bar's as well.)
+                let expected = match required {
+                    true if params.get("decimals").is_some() => json!(["layout-chart-look", "layout-scale-bar-numbers"]),
+                    true => json!(["layout-chart-look"]),
+                    false => Value::Null,
+                };
                 assert_eq!(saved.get("requires").cloned().unwrap_or(Value::Null), expected, "{id} {params}");
             }
         }
