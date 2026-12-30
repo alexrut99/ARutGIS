@@ -97,7 +97,6 @@ About	เกี่ยวกับ
 About plugins	เกี่ยวกับปลั๊กอิน
 About RustGIS	เกี่ยวกับ ARutGIS
 About RustGIS.	เกี่ยวกับ ARutGIS
-About {height} m high	สูงประมาณ {height} ม.
 Above	ด้านบน
 Above Left	ด้านบนซ้าย
 Above Right	ด้านบนขวา
@@ -495,7 +494,6 @@ Buffer {distance} Here	บัฟเฟอร์ {distance} ที่นี่
 Build	สร้าง
 Build a surface model and mesh from elevation rasters	สร้างแบบจำลองพื้นผิวและเมชจากแรสเตอร์ความสูง
 Build Mosaic	สร้างโมเสก
-Building Library…	คลังอาคาร 3 มิติ…
 Built in	ในตัว
 Bulge	ความโค้ง
 Bundle the active map and its data.	รวมแผนที่ที่ใช้งานอยู่และข้อมูลของแผนที่เป็นชุดเดียว
@@ -2578,10 +2576,8 @@ Pixel read cancelled	ยกเลิกการอ่านพิกเซล�
 Pixel Size	ขนาดพิกเซล
 Pixel Size (°)	ขนาดพิกเซล (°)
 Pixel type	ชนิดพิกเซล
-Place Where It Stands	วางที่ตั้งจริง
 Place a raster on the map	วางแรสเตอร์บนแผนที่
 Place a raster on the map from control points or the view.	วางแรสเตอร์บนแผนที่จากจุดควบคุมหรือจากมุมมอง
-Place at the Map's Centre	วางกลางแผนที่
 Placement	ตำแหน่งการวาง
 Places	สถานที่
 Places (name, category, address, rating)	สถานที่ (ชื่อ หมวดหมู่ ที่อยู่ คะแนน)
@@ -4623,8 +4619,6 @@ The map at the left; the title, locator, legend, sources and reference in a pane
 The map frame shows no place there: the element is not anchored	กรอบแผนที่ไม่ได้แสดงตำแหน่งตรงนั้น องค์ประกอบจึงไม่ได้ถูกยึด
 Editorial	แบบบทความ
 A large serif title; the note, the locator and the legend in a column at the right.	ชื่อเรื่องตัวใหญ่แบบมีเชิง (serif) หมายเหตุ ตัวระบุตำแหน่ง และคำอธิบายสัญลักษณ์อยู่ในคอลัมน์ทางขวา
-At the real building's place, and shows it.	วางตรงที่ตั้งของอาคารจริง แล้วพาไปดู
-Building Library	คลังอาคาร 3 มิติ
 Modular	แบบโมดูล
 Cards on a light page: the map, the locator and the legend each in one.	การ์ดบนหน้าสีอ่อน: แผนที่ ตัวระบุตำแหน่ง และคำอธิบายสัญลักษณ์ อยู่ในการ์ดของตัวเอง
 Poster	โปสเตอร์
@@ -4633,7 +4627,6 @@ PostGIS Edits	การแก้ไข PostGIS
 PostGIS tables are edited in the desktop app	แก้ไขตาราง PostGIS ได้ในแอปบนเครื่อง
 The page in colour, the title in light text and the map in a light card.	หน้ากระดาษเป็นสี ชื่อเรื่องเป็นตัวอักษรสีอ่อน และแผนที่อยู่ในการ์ดสีอ่อน
 Autosave	บันทึกอัตโนมัติ
-Buildings modelled in 3D, to place on a map as a layer. More are added with new versions.	โมเดลอาคาร 3 มิติสำหรับวางบนแผนที่เป็นชั้นข้อมูล จะมีอาคารเพิ่มในรุ่นต่อ ๆ ไป
 The class these label groups and the Labeling pane edit.	คลาสที่กลุ่มป้ายชื่อเหล่านี้และแผงการติดป้ายชื่อแก้ไข
 {tool} tool active · Esc to stop	เครื่องมือ {tool} ทำงานอยู่ · Esc เพื่อหยุด
 Every {n} min	ทุก {n} นาที
@@ -8677,6 +8670,12 @@ Sign in with ChatGPT	ลงชื่อเข้าใช้ด้วย ChatGPT
 Sign Out of Earth Engine	ออกจากระบบ Earth Engine
 Snap new vertices to nearby vertices, edges, line ends, midpoints, intersections, circle centers and quadrants, and polygon centroids.	สแนปจุดยอดใหม่ไปยังจุดยอด ขอบ ปลายเส้น จุดกึ่งกลาง จุดตัด จุดศูนย์กลางและจุดควอดแรนต์ของวงกลม และเซนทรอยด์ของรูปปิดที่อยู่ใกล้
 Start Points	จุดเริ่มต้น
+RustGIS building model	โมเดลอาคารของ ARutGIS
+Choose a File…	เลือกไฟล์…
+Where the real building stands	ตรงที่ตั้งจริงของอาคาร
+Places a building model file (.rgisbuilding) on the map as a layer.	วางไฟล์โมเดลอาคาร (.rgisbuilding) บนแผนที่เป็นชั้นข้อมูล
+Open 3D Building Model	เปิดโมเดลอาคาร 3 มิติ
+Open 3D Building Model…	เปิดโมเดลอาคาร 3 มิติ…
 Turn clockwise (degrees)	หมุนตามเข็มนาฬิกา (องศา)
 Turn is a number of degrees, such as 90	มุมหมุนต้องเป็นตัวเลขององศา เช่น 90
 the browser couldn't make a request it can stop, so this read, which is held to a time limit, isn't sent	เบราว์เซอร์สร้างคำขอที่หยุดได้ไม่ได้ จึงไม่ได้ส่งการอ่านนี้ซึ่งมีเวลาจำกัด

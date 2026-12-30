@@ -78,6 +78,7 @@ fn is_non_code(file: &str) -> bool {
 fn runtime_reads(reads: &mut BTreeMap<String, BTreeSet<String>>, packages: &[Package]) {
     if packages.iter().any(|p| p.name == "rustgis-engine") {
         reads.entry("schema".into()).or_default().insert("rustgis-engine".into());
+        reads.entry("building-models".into()).or_default().insert("rustgis-engine".into());
     }
 }
 

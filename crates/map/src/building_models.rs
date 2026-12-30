@@ -1,10 +1,10 @@
-//! The building library (ARutGIS): buildings modelled as upright blocks, each with a material, a
-//! bottom and a top, kept in the program to be placed on a map (`building.place`). A placed model
-//! is an ordinary polygon layer raised by its fields, so it is styled, saved, exported and undone
-//! like any other.
+//! 3D building models (ARutGIS): buildings, or a whole quarter, modelled as upright blocks, each with
+//! a material, a bottom and a top, in a file of their own that `building.open` places on a map. A
+//! placed model is an ordinary polygon layer raised by its fields, so it is styled, saved, exported
+//! and undone like any other.
 //!
-//! A model is a JSON file in `building_models/`, listed in [`LIBRARY`]: `place` is where the real
-//! building stands (longitude, latitude of its middle), `pieces` are `[material, bottom, top,
+//! A model is a JSON file named `*.rgisbuilding`; the project's own are in `building-models/`, outside
+//! the program. `place` is where the real building stands (longitude, latitude of its middle), `pieces` are `[material, bottom, top,
 //! [x, y, …]]` in metres, x true east and y true north of that middle. A block's outline is best
 //! convex and no two blocks should share space: a tilted view puts them in order by the planes
 //! between them (`rustgis_render`'s `block_order`).
@@ -15,14 +15,16 @@ use serde::Deserialize;
 
 use crate::Rgba;
 
-/// The models that come with the program.
-const LIBRARY: &[&str] = &[include_str!("building_models/th-dgr-main.json"), include_str!("building_models/th-wat-arun.json")];
 /// The version of the file this program reads.
 const FORMAT: u32 = 1;
 /// The most blocks of one model, corners of one block, and metres from its middle or up.
 const MAX_PIECES: usize = 20_000;
 const MAX_CORNERS: usize = 256;
 const MAX_METRES: f64 = 2_000.0;
+/// The largest file, the most materials, and the longest name or note (characters).
+const MAX_BYTES: usize = 32 << 20;
+const MAX_MATERIALS: usize = 256;
+const MAX_TEXT: usize = 2_000;
 
 /// The fields of a placed model's layer.
 pub const PART: &str = "part";
@@ -73,12 +75,22 @@ pub struct Model {
 impl Model {
     /// Reads a model, refusing one this version can't place whole.
     pub fn parse(text: &str) -> Result<Model, String> {
+        if text.len() > MAX_BYTES {
+            return Err(format!("the building model is larger than {} MB", MAX_BYTES >> 20));
+        }
         let m: Model = serde_json::from_str(text).map_err(|e| format!("not a building model: {e}"))?;
         if m.format != FORMAT {
             return Err(format!("building model format {}: this version reads format {FORMAT}", m.format));
         }
         if m.pieces.is_empty() || m.pieces.len() > MAX_PIECES {
             return Err(format!("a building model has 1 to {MAX_PIECES} pieces, not {}", m.pieces.len()));
+        }
+        if m.materials.len() > MAX_MATERIALS {
+            return Err(format!("a building model has at most {MAX_MATERIALS} materials, not {}", m.materials.len()));
+        }
+        let texts = [&m.name.en, &m.name.th, &m.note.en, &m.note.th].into_iter().chain(m.materials.iter().map(|c| &c.name));
+        if texts.into_iter().any(|t| t.chars().nth(MAX_TEXT).is_some()) {
+            return Err(format!("a name or note of the building model is over {MAX_TEXT} characters"));
         }
         let [lon, lat] = m.place;
         if !((-180.0..=180.0).contains(&lon) && (-85.0..=85.0).contains(&lat)) {
@@ -145,25 +157,9 @@ impl Model {
     }
 }
 
-/// The library's models. One that can't be read is left out; a test reads them all.
-pub fn library() -> &'static [Model] {
-    static MODELS: std::sync::OnceLock<Vec<Model>> = std::sync::OnceLock::new();
-    MODELS.get_or_init(|| LIBRARY.iter().filter_map(|t| Model::parse(t).ok()).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_model_of_the_library_is_read() {
-        for t in LIBRARY {
-            Model::parse(t).unwrap();
-        }
-        let mut ids: Vec<_> = library().iter().map(|m| m.id.as_str()).collect();
-        ids.dedup();
-        assert_eq!(ids.len(), LIBRARY.len());
-    }
 
     fn one(piece: &str) -> String {
         format!(
@@ -186,6 +182,8 @@ mod tests {
             assert!(Model::parse(&one(bad)).is_err(), "{bad}");
         }
         assert!(Model::parse(&one("[0,0,3,[0,0,1,0,1,1]]").replace("\"format\":1", "\"format\":2")).unwrap_err().contains("format 2"));
+        let long = one("[0,0,3,[0,0,1,0,1,1]]").replace("\"en\":\"T\"", &format!("\"en\":\"{}\"", "T".repeat(MAX_TEXT + 1)));
+        assert!(Model::parse(&long).unwrap_err().contains("characters"));
     }
 
     #[test]

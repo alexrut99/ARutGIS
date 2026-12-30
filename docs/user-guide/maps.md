@@ -103,14 +103,16 @@ way they face and darker toward their foot, roofs at their height, with the labe
 features on their roofs. While a tilted map moves, the picture drawn last is laid over the ground
 and the extrusions and markers are moved with it, and the map is drawn again once it settles.
 
-**Building Library** (View › Scene › 3D Buildings) holds buildings modelled in 3D that come with the
-program. Place Where It Stands puts one at the real building's place and shows it; Place at the
-Map's Centre puts it anywhere else, turned by the degrees you give. A placed building is an ordinary
-polygon layer, a polygon for each piece with its material and heights, so it is styled, saved,
-exported and undone like any other. The models are made by eye, not surveyed: each says how true it
-is. Wat Arun comes with its halls, gallery, trees and piers and the houses around it. `building.library` lists them and `building.place` places one
-(`{"model": "th-dgr-main", "lon": 100.5, "lat": 13.8, "rotation": 90}`). They stand on flat ground,
-not on the 3D terrain, and the globe draws them flat.
+**Open 3D Building Model** (View › Scene › 3D Buildings) places a building model file
+(`.rgisbuilding`) where the real building stands, or at the map's centre, turned by the degrees you
+give, and shows it. A model file dropped on the window goes where the real building stands. A placed
+model is an ordinary polygon layer, a polygon for each piece with its material and heights, so it is
+styled, saved, exported and undone like any other. The models aren't part of the program:
+[`building-models`](https://github.com/alexrut99/ARutGIS/tree/main/building-models) has Sathorn, Wat
+Arun and the Department of Groundwater Resources, and describes the format. They are approximate,
+not surveyed: each says how true it is as it opens. `building.open` does the same
+(`{"path": "th-sathorn.rgisbuilding", "lon": 100.5, "lat": 13.8, "rotation": 90}`). Models stand on
+flat ground, not on the 3D terrain, and the globe draws them flat.
 
 `map.setBearing` sets the bearing (`{"bearing": 90}` puts east at the top; `{"by": 15}` turns it
 further), `map.setPitch` the pitch (`{"pitch": 60}`, or `{"by": 10}`), `map.resetNorth` faces north

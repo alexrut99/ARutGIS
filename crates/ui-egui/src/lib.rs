@@ -158,7 +158,7 @@ mod scriptcomplete;
 mod scriptfind;
 mod scriptwindow;
 pub use scriptfind::FindChords;
-mod buildinglibui;
+mod buildingmodelui;
 mod searchbox;
 mod serviceui;
 mod sessionlog;
@@ -528,6 +528,7 @@ pub const ITEM_EXTS: &[&str] = &[
     "rgistemplate",
     "rgistask",
     "rgisbookmarks",
+    "rgisbuilding",
     "rgis",
     "rgisx",
     "qml",
@@ -563,6 +564,7 @@ const OPEN_ITEMS: &[(&str, &str, &[&str], &str, &str)] = &[
     ("template", "project.fromTemplate", &["rgistemplate"], "RustGIS project template", "item"),
     ("task", "task.import", &["rgistask"], "RustGIS task", "item"),
     ("bookmarks", "bookmark.import", &["rgisbookmarks"], "RustGIS bookmarks", "item"),
+    ("building", "building.open", &["rgisbuilding"], "RustGIS building model", "item"),
     ("report", "report.open", &["rgisreport", "rgisrpttemplate"], "RustGIS report or report template", "item"),
     ("presentation", "presentation.import", &["rgispres"], "RustGIS presentation", "item"),
     ("notebook", "notebook.open", &["rgisnb", "ipynb"], "RustGIS or Jupyter notebook", "item"),
@@ -1726,6 +1728,8 @@ pub struct UiState {
     pub layers_view: LayersView,
     /// The command an item picked in the browser opens with (web).
     pub pending_open: Option<&'static str>,
+    /// Where Open 3D Building Model puts the file it asked for (`lon`, `lat`, `rotation`).
+    pub(crate) building_at: Option<Value>,
     /// A QGIS style picked or dropped together with the file being opened (web): its file name and
     /// text, given to that file's Add Data ([`pair_picked_styles`]); taken as it is opened.
     pub style_with_next: Option<(String, String)>,
@@ -2089,6 +2093,7 @@ impl Default for UiState {
             pending_layout_picture_for: None,
             pending_tool_file: None,
             pending_open: None,
+            building_at: None,
             style_with_next: None,
             web_file: None,
             opening_file: false,
@@ -4073,6 +4078,7 @@ impl RustGisApp {
             (".rgistemplate", "project.fromTemplate"),
             (".rgistask", "task.import"),
             (".rgisbookmarks", "bookmark.import"),
+            (".rgisbuilding", "building.open"),
             (".rgisshortcuts", "ui.shortcuts.import"),
             (".rgisreport", "report.open"),
             (".rgisrpttemplate", "report.open"),
@@ -4101,12 +4107,16 @@ impl RustGisApp {
             self.ui.pending_open = None;
             return self.run(cmd, json!({"image": base64::engine::general_purpose::STANDARD.encode(bytes)}));
         }
-        if let Some(cmd) = self.ui.pending_open.take().or(item) {
+        let asked = self.ui.pending_open.take();
+        if let Some(cmd) = asked.or(item) {
             if cmd == "ui.shortcuts.import" {
                 return shortcutfile::picked(self, bytes);
             }
             use base64::Engine;
             let mut p = json!({"data": base64::engine::general_purpose::STANDARD.encode(bytes)});
+            if cmd == "building.open" {
+                return buildingmodelui::open(self, p, asked.is_some());
+            }
             // A colour ramp file's name tells its format and names its ramp.
             if cmd == "ramp.add" {
                 p["file"] = json!(name);
@@ -4412,6 +4422,9 @@ impl RustGisApp {
                 if cmd == "model.import" {
                     modeldesigner::import_path(self, path);
                     return Ok(Value::Null);
+                }
+                if cmd == "building.open" {
+                    return buildingmodelui::open(self, json!({"path": path}), true);
                 }
                 let r = self.run_by_user(cmd, json!({"path": path}));
                 self.map.invalidate();
@@ -8415,6 +8428,9 @@ impl RustGisApp {
                     }
                     open(purpose);
                 } else if let Some(path) = dialogs::pick_open(exts, tl!(label)) {
+                    if cmd == "building.open" {
+                        return buildingmodelui::open(self, json!({"path": path}), true);
+                    }
                     let r = self.run_by_user(cmd, json!({"path": path}));
                     self.map.invalidate();
                     return r;
@@ -11601,6 +11617,10 @@ impl RustGisApp {
                         Ok(bytes) => pluginsui::received(self, bytes, None),
                         Err(e) => self.session.notify(format!("{p}: {e}"), true),
                     }
+                    continue;
+                }
+                if p.to_ascii_lowercase().ends_with(".rgisbuilding") {
+                    let _ = buildingmodelui::open(self, json!({"path": p}), false);
                     continue;
                 }
                 // A project is read on its own thread; the files dropped with it wait for it and go

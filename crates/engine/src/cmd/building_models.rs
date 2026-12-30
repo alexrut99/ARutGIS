@@ -1,51 +1,34 @@
-//! The building library (ARutGIS, `rustgis_map::building_models`): its models listed, and one placed on
-//! the map as a polygon layer raised by its fields, where the real building stands or anywhere else.
+//! 3D building models (ARutGIS, `rustgis_map::building_models`): a `.rgisbuilding` file placed on the map
+//! as a polygon layer raised by its fields, where the real building stands or anywhere else.
 
 use rustgis_geom::Coord;
-use rustgis_map::building_models::{BASE, HEIGHT, Model, PART, library};
+use rustgis_map::building_models::{BASE, HEIGHT, Model, PART};
 use rustgis_map::{Renderer, Rgba};
 use serde_json::{Value, json};
 
 use super::{f, ps};
-use crate::policy::Effects;
+use crate::policy::{Effect, Effects};
 use crate::{CmdResult, CommandSpec as C, Session};
 
 pub fn commands() -> Vec<C> {
-    vec![
-        C::new("building.library", "Building Library", "View › Scene", list).roles(&[]).effects(Effects::NONE).view().params(
-            r#"{} (the 3D building models that come with the program: id, name, note on how true each is, height in metres, and lon and lat where the real building stands)"#,
-        ),
-        C::new("building.place", "Place Library Building", "View › Scene", place).roles(&[]).effects(Effects::NONE).params(
-            r#"{"model": "an id from building.library", "lon"?: number, "lat"?: number (WGS 84, the building's middle; default where the real building stands), "rotation"?: degrees clockwise from how the real building stands, "name"?: text} (adds a polygon layer raised by its fields; it stands up on a tilted map)"#,
-        ),
-    ]
+    vec![C::new("building.open", "Open 3D Building Model", "View › Scene", open).roles(&[]).effects(Effects::NONE.with(Effect::Files)).params(
+        r#"{"path"?: "*.rgisbuilding", "text"?: the model's JSON, "data"?: base64 file, "lon"?: number, "lat"?: number (WGS 84, the model's middle; default where the real building stands), "rotation"?: degrees clockwise from how the real building stands, "name"?: text, "language"?: en|th (of the layer's name without "name"; default en)} (adds a polygon layer raised by its fields; it stands up on a tilted map)"#,
+    )]
 }
 
-fn list(_: &mut Session, _: &Value) -> CmdResult {
-    let models: Vec<Value> = library()
-        .iter()
-        .map(|m| {
-            json!({"id": m.id, "name": m.name.en, "nameTh": m.name.th, "note": m.note.en, "height": m.height(), "pieces": m.pieces(), "lon": m.place[0], "lat": m.place[1]})
-        })
-        .collect();
-    Ok(json!({"models": models}))
-}
-
-fn model(p: &Value) -> Result<&'static Model, String> {
-    let id = ps(p, "model").ok_or("model is required: an id from building.library")?;
-    library().iter().find(|m| m.id == id).ok_or_else(|| {
-        let ids: Vec<&str> = library().iter().map(|m| m.id.as_str()).collect();
-        format!("the building library has no '{id}': it has {}", ids.join(", "))
-    })
-}
-
-fn place(s: &mut Session, p: &Value) -> CmdResult {
-    let m = model(p)?;
+/// Runs where it is called: a model is at most 20,000 blocks, placed in well under a second.
+fn open(s: &mut Session, p: &Value) -> CmdResult {
     let number = |k: &str| match p.get(k) {
         None | Some(Value::Null) => Ok(None),
         Some(_) => f(p, k).filter(|v| v.is_finite()).map(Some).ok_or(format!("{k} is a number")),
     };
-    let at = match (number("lon")?, number("lat")?) {
+    let (lon, lat, rotation) = (number("lon")?, number("lat")?, number("rotation")?.unwrap_or(0.0).rem_euclid(360.0));
+    let language = ps(p, "language").unwrap_or("en");
+    if !["en", "th"].contains(&language) {
+        return Err("language is en or th".into());
+    }
+    let m = Model::parse(&super::items::read_text(p)?)?;
+    let at = match (lon, lat) {
         (Some(lon), Some(lat)) => Coord::new(lon, lat),
         (None, None) => Coord::new(m.place[0], m.place[1]),
         _ => return Err("give both lon and lat, or neither (where the real building stands)".into()),
@@ -53,8 +36,7 @@ fn place(s: &mut Session, p: &Value) -> CmdResult {
     if !(-180.0..=180.0).contains(&at.x) || !(-85.0..=85.0).contains(&at.y) {
         return Err("lon is -180 to 180 and lat -85 to 85".into());
     }
-    let rotation = number("rotation")?.unwrap_or(0.0).rem_euclid(360.0);
-    let name = ps(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&m.name.en);
+    let name = ps(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(m.name.in_language(language));
     let id = super::layer::add_dataset(s, m.place(name, at, rotation));
     s.run("layer.symbology", &json!({"layer": id, "type": "unique", "field": PART}))?;
     if let Some(Renderer::Unique { classes, .. }) = s.map_mut().layer_mut(id).map(|l| &mut l.renderer) {
@@ -70,7 +52,7 @@ fn place(s: &mut Session, p: &Value) -> CmdResult {
     s.run("layer.extrusionBase", &json!({"layer": id, "field": BASE}))?;
     s.run("layer.lightShadow", &json!({"layer": id, "lighting": true, "shadows": true}))?;
     let name = s.map().layer(id).map(|l| l.name.clone()).unwrap_or_default();
-    s.notify(format!("{name}: {}", m.note.en), false);
+    s.notify(format!("{name}: {}", m.note.in_language(language)), false);
     Ok(
         json!({"layer": id, "name": name, "pieces": m.pieces(), "height": m.height(), "lon": at.x, "lat": at.y, "rotation": rotation, "bearing": (m.bearing + rotation).rem_euclid(360.0), "reach": m.reach()}),
     )
@@ -80,17 +62,22 @@ fn place(s: &mut Session, p: &Value) -> CmdResult {
 mod tests {
     use super::*;
 
+    fn small() -> String {
+        json!({"format": 1, "id": "t", "name": {"en": "House", "th": "บ้าน"}, "note": {"en": "By eye", "th": "ประมาณ"}, "place": [100.5, 13.8], "bearing": 30,
+            "materials": [{"name": "wall", "color": "#FFFFFF"}, {"name": "brick", "color": "#8C3B2E"}],
+            "pieces": [[0, 0, 3, [0, 0, 8, 0, 8, 6, 0, 6]], [1, 3, 5, [0, 0, 8, 0, 8, 6, 0, 6]]]})
+        .to_string()
+    }
+
     #[test]
-    fn a_library_building_is_placed_undone_and_reopened() {
+    fn a_model_file_is_placed_undone_and_reopened() {
         let mut s = Session::new(crate::Project::default());
-        let models = s.run("building.library", &json!({})).unwrap();
-        let first = &models["models"][0];
         let before = s.map().layers.len();
-        let v = s.run("building.place", &json!({"model": first["id"], "name": "ตึก"})).unwrap();
-        assert_eq!((v["lon"].as_f64(), v["name"].as_str()), (first["lon"].as_f64(), Some("ตึก")));
+        let v = s.run("building.open", &json!({"text": small(), "language": "th"})).unwrap();
+        assert_eq!((v["lon"].as_f64(), v["name"].as_str(), v["pieces"].as_u64()), (Some(100.5), Some("บ้าน"), Some(2)));
         let check = |s: &Session| {
-            let l = s.map().layer_by_name("ตึก").unwrap();
-            assert_eq!(l.dataset.features.len() as u64, first["pieces"].as_u64().unwrap());
+            let l = s.map().layer_by_name("บ้าน").unwrap();
+            assert_eq!(l.dataset.features.len(), 2);
             let x = l.extrusion.as_ref().unwrap();
             assert_eq!((x.field.as_deref(), x.base_field.as_deref()), (Some(HEIGHT), Some(BASE)));
             let Renderer::Unique { classes, .. } = &l.renderer else { panic!("a class a material") };
@@ -103,19 +90,39 @@ mod tests {
         check(&Session::new(crate::Project::from_json(&text).unwrap()));
     }
 
+    /// The project's own models, which are files beside the program.
     #[test]
-    fn a_place_that_is_not_one_is_refused() {
+    fn every_model_of_the_project_opens() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../building-models");
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.extension().is_some_and(|x| x == "rgisbuilding") {
+                let mut s = Session::new(crate::Project::default());
+                let v = s.run("building.open", &json!({"path": path.to_string_lossy()})).unwrap();
+                assert!(v["height"].as_f64().unwrap() > 10.0, "{path:?}");
+                n += 1;
+            }
+        }
+        assert!(n >= 3, "{n}");
+    }
+
+    #[test]
+    fn a_file_or_place_that_is_not_one_is_refused() {
         let mut s = Session::new(crate::Project::default());
-        let id = library()[0].id.as_str();
+        let before = s.map().layers.len();
+        let text = small();
         for bad in [
             json!({}),
-            json!({"model": "nope"}),
-            json!({"model": id, "lon": 100.5}),
-            json!({"model": id, "lon": 100.5, "lat": 95}),
-            json!({"model": id, "rotation": "x"}),
+            json!({"text": "{}"}),
+            json!({"text": "no"}),
+            json!({"text": text, "lon": 100.5}),
+            json!({"text": text, "lon": 100.5, "lat": 95}),
+            json!({"text": text, "rotation": "x"}),
+            json!({"text": text, "language": "xx"}),
         ] {
-            assert!(s.run("building.place", &bad).is_err(), "{bad}");
+            assert!(s.run("building.open", &bad).is_err(), "{bad}");
         }
-        assert!(s.map().layer_by_name(&library()[0].name.en).is_none());
+        assert_eq!(s.map().layers.len(), before);
     }
 }

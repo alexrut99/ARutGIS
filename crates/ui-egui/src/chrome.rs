@@ -2097,7 +2097,7 @@ fn search_action(id: &str) -> Option<SearchAction> {
         "scene.exportOrbit" => Command("ui.sceneOrbit"),
         "map.findPlace" => Dialog("findPlace"),
         "map.thaiSheet" | "map.goToThaiSheet" | "layer.thaiSheetGrid" => Dialog("thaiSheets"),
-        "building.library" | "building.place" => Dialog("buildingLibrary"),
+        "building.open" => Dialog("buildingModel"),
         "map.camera" | "map.setScale" => Dialog("camera"),
         "map.basemap" => Dialog("basemap"),
         "map.body" => Dialog("body"),
