@@ -2717,6 +2717,7 @@ RustGIS saves pieces of a project as files you can share and reuse:
 | Results package (geoprocessing history and outputs) | `.rgisgpk` | Publish › Package › Results | any zip tool |
 | Task (guided command steps) | `.rgistask` | Analyze › Task, Publish › Save As › Task Item | Analyze › Task › Import Task |
 | Bookmarks (as longitude, latitude and scale) | `.rgisbookmarks` | Home › Navigate › Bookmarks › Export Bookmarks | Home › Navigate › Bookmarks › Import Bookmarks |
+| [3D building model](maps.md) | `.rgisbuilding` | by hand or with a script | View › 3D Buildings › Open 3D Building Model, or drop it on the window |
 | Layout | `.rgislayout` | Publish › Save Layout File | Home › New Layout › Import Layout |
 
 A style file whose styles use something an older RustGIS would apply them without (picture or

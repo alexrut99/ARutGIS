@@ -10,6 +10,7 @@ mod approximations;
 mod area_labels;
 mod bands;
 mod block;
+mod block_order;
 pub mod cancel;
 mod canvas;
 mod chart_pixels;
@@ -4838,6 +4839,7 @@ fn extruded_shapes_with(map: &mut Map, view: &View, standing: &Standing, env: &E
     out
 }
 
+pub use block_order::{Block, block_order};
 pub use effects::LIGHT as EXTRUSION_LIGHT;
 pub use effects::{TiltedWall, base_within, clip_near, shadow_shift, tilted_shadow_quads, tilted_shadow_sides, tilted_walls};
 

@@ -45,6 +45,10 @@ const CELLS: usize = 16;
 /// frame's is finer, `render::terrain::settled_grid`).
 const TERRAIN_CELLS: usize = render::terrain::CELLS;
 
+/// The most features off the ground that cast shadows in the moving view; past it only those on the ground
+/// do, until the map settles.
+const MAX_RAISED_CASTERS: usize = 64;
+
 struct Drape {
     key: DrapeKey,
     ppp: f32,
@@ -1305,11 +1309,11 @@ fn extrusion_mesh(
             order.push((cam.ground_px(s.center).1, depth, i));
         }
     }
-    order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     type Rings = Vec<Vec<(f64, f64)>>;
     let to_ground = |rings: &[Vec<Coord>]| -> Rings { rings.iter().map(|r| r.iter().map(|c| cam.ground_px(*c)).collect()).collect() };
     let mut placed: Vec<(&ExtrudedShape, f64, f64, f64, Rings, Rings)> = Vec::with_capacity(order.len());
-    for (n, &(_, depth, i)) in order.iter().enumerate() {
+    let mut downs: Vec<f64> = Vec::with_capacity(order.len());
+    for (n, &(down, depth, i)) in order.iter().enumerate() {
         if stopped(n) {
             return None;
         }
@@ -1317,10 +1321,20 @@ fn extrusion_mesh(
         let foot = render::base_within(s.base_height / cam.res.max(1e-9), 1e7);
         let up = (s.height / cam.res.max(1e-9)).clamp(0.0, 1e7 - foot);
         placed.push((s, depth, foot, up, to_ground(&s.rings), to_ground(&s.holes)));
+        downs.push(down);
     }
+    let blocks: Vec<render::Block> =
+        placed.iter().zip(&downs).map(|(p, depth)| render::Block { rings: &p.4, base: p.2, top: p.2 + p.3, depth: *depth }).collect();
+    let order = render::block_order(cam, w, h, &blocks, &|| stop.load(Ordering::Relaxed))?;
+    drop(blocks);
+    let mut waiting: Vec<_> = placed.into_iter().map(Some).collect();
+    let placed: Vec<_> = order.into_iter().filter_map(|i| waiting.get_mut(i).and_then(Option::take)).collect();
     let mut out = Placeable { placing, ..Default::default() };
+    // A building modelled in pieces casts from those on the ground while the map moves: laid here one
+    // over another, not as one shadow, the hundreds stacked on them would darken it to stripes.
+    let stacked = placed.iter().filter(|x| x.0.shadows && x.2 > 0.0).count() > MAX_RAISED_CASTERS;
     // Shadows on the ground first, under every feature.
-    for (n, (s, _, foot, up, rings, holes)) in placed.iter().filter(|x| x.0.shadows).enumerate() {
+    for (n, (s, _, foot, up, rings, holes)) in placed.iter().filter(|x| x.0.shadows && !(stacked && x.2 > 0.0)).enumerate() {
         if stopped(n) {
             return None;
         }

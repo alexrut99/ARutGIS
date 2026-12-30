@@ -8670,6 +8670,14 @@ Sign in with ChatGPT	ลงชื่อเข้าใช้ด้วย ChatGPT
 Sign Out of Earth Engine	ออกจากระบบ Earth Engine
 Snap new vertices to nearby vertices, edges, line ends, midpoints, intersections, circle centers and quadrants, and polygon centroids.	สแนปจุดยอดใหม่ไปยังจุดยอด ขอบ ปลายเส้น จุดกึ่งกลาง จุดตัด จุดศูนย์กลางและจุดควอดแรนต์ของวงกลม และเซนทรอยด์ของรูปปิดที่อยู่ใกล้
 Start Points	จุดเริ่มต้น
+RustGIS building model	โมเดลอาคารของ ARutGIS
+Choose a File…	เลือกไฟล์…
+Where the real building stands	ตรงที่ตั้งจริงของอาคาร
+Places a building model file (.rgisbuilding) on the map as a layer.	วางไฟล์โมเดลอาคาร (.rgisbuilding) บนแผนที่เป็นชั้นข้อมูล
+Open 3D Building Model	เปิดโมเดลอาคาร 3 มิติ
+Open 3D Building Model…	เปิดโมเดลอาคาร 3 มิติ…
+Turn clockwise (degrees)	หมุนตามเข็มนาฬิกา (องศา)
+Turn is a number of degrees, such as 90	มุมหมุนต้องเป็นตัวเลขององศา เช่น 90
 the browser couldn't make a request it can stop, so this read, which is held to a time limit, isn't sent	เบราว์เซอร์สร้างคำขอที่หยุดได้ไม่ได้ จึงไม่ได้ส่งการอ่านนี้ซึ่งมีเวลาจำกัด
 the export dialog	หน้าต่างส่งออก
 the layer	ชั้นข้อมูล

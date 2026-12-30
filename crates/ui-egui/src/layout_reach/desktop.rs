@@ -113,6 +113,7 @@ const DIALOGS: &[&str] = &[
     "publicationWizard",
     "opendata",
     "sourcecoop",
+    "buildingModel",
 ];
 
 /// The start page's pages tested.
