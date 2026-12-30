@@ -4521,7 +4521,9 @@ pub(crate) fn layout_file_within(layout: &rustgis_map::layout::Layout, maps: &[M
 /// The text of ARutGIS's layout file of `layout` ([`rustgis_map::layout::Layout::to_file`]): of
 /// [`rustgis_map::layout::FILE_FORMAT`] when it uses what ARutGIS 0.8 doesn't know (a capability
 /// past those 0.8 took in from RustGIS 0.8, or a colorbar of a vector layer's classes among its
-/// frames' `maps`, #5197), which 0.8 then refuses rather than reading past it.
+/// frames' `maps`, #5197), which 0.8 then refuses rather than reading past it. That format lists
+/// what it requires too: ARutGIS 0.9 to 0.13 read the format, and each refuses by name what came
+/// after it.
 pub(crate) fn layout_file_text(layout: &rustgis_map::layout::Layout, maps: &[Map]) -> Result<String, String> {
     const ARUTGIS_0_8: &[&str] = &[
         "layout-element-background",
@@ -4535,9 +4537,16 @@ pub(crate) fn layout_file_text(layout: &rustgis_map::layout::Layout, maps: &[Map
         "layout-text-size",
     ];
     let layouts = std::slice::from_ref(layout);
-    let newer = layout_capabilities(layouts).iter().any(|c| !ARUTGIS_0_8.contains(c)) || colorbars_of_classes(layouts, maps);
+    let mut requires = layout_capabilities(layouts);
+    if colorbars_of_classes(layouts, maps) {
+        requires.push(COLORBAR_CLASSES);
+    }
+    let newer = requires.iter().any(|c| !ARUTGIS_0_8.contains(c));
+    if !newer {
+        requires.clear();
+    }
     let format = if newer { rustgis_map::layout::FILE_FORMAT } else { layout.file_format() };
-    layout.to_file_as(format).map_err(|e| e.to_string())
+    layout.to_file_as(format, &requires).map_err(|e| e.to_string())
 }
 
 /// A layout colorbar of a vector layer's Graduated Colors classes (#5197): an older reader takes

@@ -1043,20 +1043,24 @@ impl Layout {
     /// again without what it didn't know. Written this way it finds no layout at the top and
     /// refuses the file, giving `width` (a sentence where it expects a number) as its reason.
     pub fn to_file(&self) -> serde_json::Result<String> {
-        self.to_file_as(self.file_format())
+        self.to_file_as(self.file_format(), &[])
     }
 
     /// [`Layout::to_file`] of the given `format`: a newer one than [`Layout::file_format`] for a
     /// layout holding what only the engine tells apart (what RustGIS 0.9 brought, written as
-    /// [`FILE_FORMAT`]).
-    pub fn to_file_as(&self, format: u32) -> serde_json::Result<String> {
+    /// [`FILE_FORMAT`]), with what it `requires` of its reader by name (the project capabilities),
+    /// so a version that reads the format but not one of them refuses the file rather than reading
+    /// past it.
+    pub fn to_file_as(&self, format: u32, requires: &[&str]) -> serde_json::Result<String> {
         #[derive(Serialize)]
         struct Nested<'a> {
             format: u32,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            requires: &'a [&'a str],
             layout: &'a Layout,
             width: &'static str,
         }
-        serde_json::to_string_pretty(&Nested { format, layout: self, width: NEEDS_NEWER })
+        serde_json::to_string_pretty(&Nested { format, requires, layout: self, width: NEEDS_NEWER })
     }
 
     /// The format its layout file is written as, of what this crate tells apart:
