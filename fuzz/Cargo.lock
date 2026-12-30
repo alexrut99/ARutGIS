@@ -2827,7 +2827,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-analysis"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "a5",
  "foldhash 0.2.0",
@@ -2844,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-data"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-engine"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -2941,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-geom"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "geographiclib-rs",
  "serde",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-map"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-plugins"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "base64 0.23.1",
  "log",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-render"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "ab_glyph",
  "base64 0.23.1",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "rustgis-tiles"
-version = "0.13.2"
+version = "0.13.1"
 dependencies = [
  "base64 0.23.1",
  "brotli-decompressor",
