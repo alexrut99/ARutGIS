@@ -3909,7 +3909,7 @@ fn a_layers_heading_is_set_in_its_box() {
     h.run_steps(3);
     let label = "Heading of Countries";
     let depth = h.state().session.undo_depth();
-    let mut give = |h: &mut egui_kittest::Harness<'_, RustGisApp>, text: &str| {
+    let give = |h: &mut egui_kittest::Harness<'_, RustGisApp>, text: &str| {
         type_label(h, label, text);
         leave_box(h);
         h.run_steps(3);

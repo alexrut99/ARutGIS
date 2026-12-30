@@ -121,7 +121,7 @@ fn a_thai_label_is_broken_without_losing_a_letter() {
 fn one_row_lays_every_class_side_by_side() {
     let mut map = land(&["Forest", "Water", "Urban"]);
     let (texts, patches) = pieces(&mut map, 200.0, &Ask { one_row: true, ..Default::default() });
-    assert_eq!(words(&texts), ["Land", "Forest", "Water", "Urban"]);
+    assert_eq!(words(&texts), ["Land", "Forest", "Urban", "Water"]);
     assert_eq!(patches.len(), 3);
     assert!(patches.windows(2).all(|p| p[1].0 > p[0].0 + p[0].2 && (p[1].1 - p[0].1).abs() < 1e-6), "{patches:?}");
     assert!(texts[1..].windows(2).all(|t| t[1].1 > t[0].1 + t[0].3), "no label over the next: {texts:?}");

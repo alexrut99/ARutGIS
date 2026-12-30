@@ -271,15 +271,15 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
     match look.style {
         ScaleBarStyle::Alternating => {
             for (i, (a, b)) in parts.iter().enumerate() {
-                fill(pm, *a, y0, b - a, bar_h, if (i + before) % 2 == 0 { dark } else { light });
+                fill(pm, *a, y0, b - a, bar_h, if (i + before).is_multiple_of(2) { dark } else { light });
             }
             frame(pm, x0, y0, len, bar_h);
         }
         ScaleBarStyle::DoubleAlternating => {
             let half = bar_h / 2.0;
             for (i, (a, b)) in parts.iter().enumerate() {
-                fill(pm, *a, y0, b - a, half, if (i + before) % 2 == 0 { dark } else { light });
-                fill(pm, *a, y0 + half, b - a, half, if (i + before) % 2 == 0 { light } else { dark });
+                fill(pm, *a, y0, b - a, half, if (i + before).is_multiple_of(2) { dark } else { light });
+                fill(pm, *a, y0 + half, b - a, half, if (i + before).is_multiple_of(2) { light } else { dark });
             }
             frame(pm, x0, y0, len, bar_h);
             polyline(pm, &[(x0, y0 + half), (x0 + len, y0 + half)], dark, thin.width, false);
@@ -293,7 +293,7 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
         ScaleBarStyle::Stepped => {
             let mut pts = vec![(x0, y0 + bar_h)];
             for (i, (a, b)) in parts.iter().enumerate() {
-                let y = if (i + before) % 2 == 0 { y0 } else { y0 + bar_h };
+                let y = if (i + before).is_multiple_of(2) { y0 } else { y0 + bar_h };
                 pts.extend([(*a, y), (*b, y)]);
             }
             pts.push((x0 + len, y0 + bar_h));
