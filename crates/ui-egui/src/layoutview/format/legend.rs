@@ -538,7 +538,7 @@ pub(super) fn legend_layers(
                                 }
                             } else if patched.is_some_and(|l| l.row(class).is_some()) {
                                 let more = ui.small_button("…").on_hover_text(tl!("Outline, width and form of its patch"));
-                                let row = class.map_or_else(|| n.to_string(), |class| patch_row_name(class, n));
+                                let row = patch_row(class, n);
                                 let named = crate::i18n::fmt("Patch options of {name}", &[("name", row.as_str())]);
                                 more.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, details_open, &named));
                                 if more.clicked() {
@@ -552,18 +552,26 @@ pub(super) fn legend_layers(
                     });
                     // The rest of its patch, but for a row without a symbol to start from.
                     if let Some(l) = patched.filter(|l| (own.is_some() || details_open) && l.row(class).is_some()) {
-                        ui.horizontal(|ui| {
-                            let column = vec2(ui.available_width() * CAPTION_WIDTH, ui.spacing().interact_size.y);
-                            ui.allocate_ui_with_layout(column, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.set_min_width(column.x);
-                                let caption = if l.draws_line(own) { tl!("Line") } else { tl!("Outline") };
-                                ui.add(egui::Label::new(egui::RichText::new(caption).weak()).truncate());
-                            });
-                            let drag = egui::Id::unique(("legend_patch_width", li, id, &*layer, class));
-                            if let Some((patch, resp)) = patch_details(ui, l, (class, own, inherited), n, drag) {
-                                picked.push((json!({"patches": patch_change(&layer, class, patch)}), resp));
+                        let drag = egui::Id::unique(("legend_patch_width", li, id, &*layer, class));
+                        let line = if l.draws_line(own) { tl!("Line") } else { tl!("Outline") };
+                        // Its form in a row of its own, which a point's marker has none of.
+                        for (caption, form) in [(line, false), (tl!("Shape"), true)] {
+                            if form && l.point {
+                                continue;
                             }
-                        });
+                            ui.horizontal(|ui| {
+                                let column = vec2(ui.available_width() * CAPTION_WIDTH, ui.spacing().interact_size.y);
+                                ui.allocate_ui_with_layout(column, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.set_min_width(column.x);
+                                    ui.add(egui::Label::new(egui::RichText::new(caption).weak()).truncate());
+                                });
+                                let of = (class, own, inherited);
+                                let pick = if form { patch_form(ui, of, n) } else { patch_outline(ui, l, of, n, drag) };
+                                if let Some((patch, resp)) = pick {
+                                    picked.push((json!({"patches": patch_change(&layer, class, patch)}), resp));
+                                }
+                            });
+                        }
                     }
                     // The heading its layer goes under, or a class's code and title.
                     let more: Vec<(Field, &str, &str, String)> = match class {
@@ -755,24 +763,26 @@ fn patch_row_name(class: &str, name: &str) -> String {
     crate::i18n::fmt("{class} in {name}", &[("class", class), ("name", name)])
 }
 
-/// The rest of a row's own patch: its outline's colour (a line's is its colour button) and width,
-/// and, but for a point's marker, the form it is drawn in. `key` names the row for a drag.
-/// `inherited` when `own` is the layer's one patch, whose form a class can change but not let go.
-fn patch_details(
-    ui: &mut Ui,
-    l: &PatchSymbols,
-    (class, own, inherited): (Option<&str>, Option<&LegendPatch>, bool),
-    name: &str,
-    key: egui::Id,
-) -> Option<PatchPick> {
+/// A row a patch may be given: its class (none for a layer drawn in one symbol), its own patch, and
+/// whether that is its layer's one patch.
+type PatchedRow<'a> = (Option<&'a str>, Option<&'a LegendPatch>, bool);
+
+/// `patch` unless it changes nothing: then none.
+fn kept_patch(patch: LegendPatch) -> Option<LegendPatch> {
+    (!patch.is_empty()).then_some(patch)
+}
+
+/// The name of a row, as its patch's controls are named.
+fn patch_row(class: Option<&str>, name: &str) -> String {
+    class.map_or_else(|| name.to_string(), |class| patch_row_name(class, name))
+}
+
+/// A row's own outline: its colour (a line's is its colour button) and width. `key` names the row
+/// for a drag.
+fn patch_outline(ui: &mut Ui, l: &PatchSymbols, (class, own, _): PatchedRow, name: &str, key: egui::Id) -> Option<PatchPick> {
     let symbol = l.row(class)?;
     let patch = own.copied().unwrap_or_default();
-    // A patch that changes nothing is none.
-    let kept = |p: LegendPatch| (!p.is_empty()).then_some(p);
-    let row = match class {
-        Some(class) => patch_row_name(class, name),
-        None => name.to_string(),
-    };
+    let row = patch_row(class, name);
     let args = [("name", row.as_str())];
     let mut picked = None;
     if !l.draws_line(own) {
@@ -781,7 +791,7 @@ fn patch_details(
         let named = crate::i18n::fmt("Outline colour of {name}", &args);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &named));
         if colour.is_some() {
-            picked = Some((kept(LegendPatch { outline: colour, ..patch }), resp));
+            picked = Some((kept_patch(LegendPatch { outline: colour, ..patch }), resp));
         }
     }
     let saved = patch.width.unwrap_or(f64::from(symbol.stroke_width));
@@ -800,39 +810,43 @@ fn patch_details(
     let named = crate::i18n::fmt("Line width of {name}", &args);
     ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
     if drag.settled(ui, &resp, &mut width) && (width - saved).abs() > 1e-9 {
-        picked = Some((kept(LegendPatch { width: Some(width), ..patch }), resp));
-    }
-    if !l.point {
-        let label = |form: Option<PatchForm>| match form {
-            None => tl!("Automatic"),
-            Some(PatchForm::Box) => tl!("Area"),
-            Some(PatchForm::Line) => tl!("Line"),
-        };
-        let named = crate::i18n::fmt("Patch form of {name}", &args);
-        let combo = egui::ComboBox::from_id_salt("patch_form")
-            .width(crate::widgets::fit(ui, 70.0))
-            .truncate()
-            .selected_text(label(patch.shape))
-            .show_ui(ui, |ui| {
-                let mut chosen = None;
-                for form in [None, Some(PatchForm::Box), Some(PatchForm::Line)] {
-                    // A class can't let go of the form its layer's patch gives it.
-                    if form.is_none() && inherited && patch.shape.is_some() {
-                        continue;
-                    }
-                    if ui.selectable_label(patch.shape == form, label(form)).clicked() && patch.shape != form {
-                        chosen = Some(form);
-                    }
-                }
-                chosen
-            });
-        let resp = combo.response.on_hover_text(tl!("Draw its patch as an area or a line; Automatic follows its layer"));
-        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
-        if let Some(shape) = combo.inner.flatten() {
-            picked = Some((kept(LegendPatch { shape, ..patch }), resp));
-        }
+        picked = Some((kept_patch(LegendPatch { width: Some(width), ..patch }), resp));
     }
     picked
+}
+
+/// The form a row's patch is drawn in. A class whose patch is its layer's can change its form but
+/// not let go of it.
+fn patch_form(ui: &mut Ui, (class, own, inherited): PatchedRow, name: &str) -> Option<PatchPick> {
+    let patch = own.copied().unwrap_or_default();
+    let row = patch_row(class, name);
+    let args = [("name", row.as_str())];
+    let label = |form: Option<PatchForm>| match form {
+        None => tl!("Automatic"),
+        Some(PatchForm::Box) => tl!("Area"),
+        Some(PatchForm::Line) => tl!("Line"),
+    };
+    let named = crate::i18n::fmt("Patch form of {name}", &args);
+    let combo = egui::ComboBox::from_id_salt("patch_form")
+        .width(crate::widgets::fit(ui, 70.0))
+        .truncate()
+        .selected_text(label(patch.shape))
+        .show_ui(ui, |ui| {
+            let mut chosen = None;
+            for form in [None, Some(PatchForm::Box), Some(PatchForm::Line)] {
+                // A class can't let go of the form its layer's patch gives it.
+                if form.is_none() && inherited && patch.shape.is_some() {
+                    continue;
+                }
+                if ui.selectable_label(patch.shape == form, label(form)).clicked() && patch.shape != form {
+                    chosen = Some(form);
+                }
+            }
+            chosen
+        });
+    let resp = combo.response.on_hover_text(tl!("Draw its patch as an area or a line; Automatic follows its layer"));
+    ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
+    combo.inner.flatten().map(|shape| (kept_patch(LegendPatch { shape, ..patch }), resp))
 }
 
 /// The `patches` change that gives the class `class` of `layer` (or the layer) the patch `patch`, or
