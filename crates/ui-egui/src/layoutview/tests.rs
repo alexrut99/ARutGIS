@@ -4682,39 +4682,20 @@ fn a_rows_patch_and_a_bars_fit_are_set_in_the_format_pane() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::Queryable;
     use rustgis_engine::map::layout::{ElementKind, PatchForm, ScaleBarFit};
-    let mut app = RustGisApp::with_sample();
-    app.run("layer.symbology", json!({"layer": "Countries", "type": "unique", "field": "continent"})).unwrap();
-    app.run("layout.new", json!({"name": "Patches"})).unwrap();
-    let li = app.session.active_layout.unwrap();
-    let find = |app: &RustGisApp, kind: &str| app.session.project.layouts[li].elements.iter().find(|e| e.kind.code() == kind).unwrap().id;
-    let (legend, bar) = (find(&app, "legend"), find(&app, "scaleBar"));
-    app.run("layout.update", json!({"element": legend, "patches": {"Countries": {"Africa": {"fill": "#8C8C8C"}}}})).unwrap();
-    app.run("ui.pane.format", json!({})).unwrap();
-    app.layout.selected = Some(legend);
-    let mut fonts = false;
-    let mut h = egui_kittest::Harness::builder().allow_missing_glyphs().with_size(vec2(1200.0, 6000.0)).build_ui_state(
-        move |ui, app: &mut RustGisApp| {
-            if !fonts {
-                crate::theme::install_fonts(ui.ctx(), &[], None);
-                fonts = true;
-                return;
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| with_format(app, ui));
-        },
-        app,
-    );
-    h.run_steps(3);
-    if h.query_by_label("Show the labels of Countries").is_none() {
-        h.get_by_label("Layers").click();
-        h.run_steps(3);
-    }
-    h.get_by_label("Show the labels of Countries").click();
-    h.run_steps(3);
+    let (mut h, li, legend) =
+        countries_open(0, json!({"layerOrder": ["Countries"], "patches": {"Countries": {"Africa": {"fill": "#8C8C8C"}}}}));
+    let bar = h.state().session.project.layouts[li].elements.iter().find(|e| e.kind.code() == "scaleBar").unwrap().id;
     let own = |h: &egui_kittest::Harness<'_, RustGisApp>| match &h.state().session.project.layouts[li].element(legend).unwrap().kind {
         ElementKind::Legend { patches, .. } => patches.of("Countries").and_then(|p| p.for_row("Africa")).copied().unwrap_or_default(),
         k => panic!("{k:?}"),
     };
     h.get_by_label("Outline colour of Africa in Countries");
+    // A class without a patch shows the rest of it once opened.
+    assert!(h.query_by_label("Outline colour of Asia in Countries").is_none());
+    h.get_by_label("Patch options of Asia in Countries").click();
+    h.run_steps(3);
+    h.get_by_label("Outline colour of Asia in Countries");
+    assert!(h.query_by_label("Patch options of Africa in Countries").is_none(), "always open");
     h.get_by_role_and_label(Role::ComboBox, "Patch form of Africa in Countries").click();
     h.run_steps(2);
     h.get_all_by_label("Line").last().unwrap().click();

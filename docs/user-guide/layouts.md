@@ -990,7 +990,7 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
     `{}` every layer's. A layer or class it can't find is refused, and so is a
     shape for a point layer or a patch for a web layer, whose legend is its service's picture. In the
     Format pane, the colour button sets the fill (a line's colour) of a class, or of a layer drawn
-    in one symbol, one undo step a press; the row under it sets the outline's colour, the width of
+    in one symbol, one undo step a press; the row under it (**…** opens it for a row without a patch) sets the outline's colour, the width of
     the line or outline, and whether the patch is an area or a line (Automatic follows the layer);
     **Reset** gives back the symbol. The patches
     follow a renamed layer as `"hiddenClasses"` does, and a project or layout file with them lists

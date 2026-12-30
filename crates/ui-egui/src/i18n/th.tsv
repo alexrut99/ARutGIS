@@ -8733,3 +8733,5 @@ Patch form of {name}	รูปแบบช่องสัญลักษณ์�
 The colour of its patch's outline in this legend; the map keeps its symbol	สีเส้นขอบของช่องสัญลักษณ์ในคำอธิบายสัญลักษณ์นี้ แผนที่ยังใช้สัญลักษณ์เดิม
 How thick its line or outline is in this legend	ความหนาของเส้นหรือเส้นขอบในคำอธิบายสัญลักษณ์นี้
 Draw its patch as an area or a line; Automatic follows its layer	วาดช่องสัญลักษณ์เป็นพื้นที่หรือเส้น อัตโนมัติจะใช้ตามชั้นข้อมูล
+Outline, width and form of its patch	เส้นขอบ ความหนา และรูปแบบของช่องสัญลักษณ์
+Patch options of {name}	ตัวเลือกช่องสัญลักษณ์ของ {name}

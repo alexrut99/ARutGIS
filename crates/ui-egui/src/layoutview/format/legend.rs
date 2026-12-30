@@ -497,6 +497,8 @@ pub(super) fn legend_layers(
                         _ => None,
                     });
                     let inherited = class.is_some() && matches!(patches, Some(LayerPatches::Layer(_)));
+                    let details_id = egui::Id::unique(("legend_patch_details", li, id, &*layer, class));
+                    let details_open = ui.data(|d| d.get_temp::<bool>(details_id)).unwrap_or(false);
                     let field = Field::Label { layer: layer.clone(), class: class.map(Arc::from) };
                     let current = legend_text(&e.kind, n, class);
                     drawn.insert(field.clone());
@@ -527,12 +529,29 @@ pub(super) fn legend_layers(
                             }
                             ui.add(egui::Label::new(class.unwrap_or(tl!("Label"))).truncate());
                         });
-                        if let Some(text) = label_box(app, ui, &key, &current, hint, &name) {
-                            texts.push(field_change(&key.2, &current, text, None));
-                        }
+                        // The box, and past it the button that gives a row its symbol again, or
+                        // opens the rest of the patch of a row without one, so a long list stays short.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if patched.is_some() && own.is_some() {
+                                if let Some(resp) = reset_button(ui, class, n) {
+                                    picked.push((json!({"patches": patch_change(&layer, class, None)}), resp));
+                                }
+                            } else if patched.is_some_and(|l| l.row(class).is_some()) {
+                                let more = ui.small_button("…").on_hover_text(tl!("Outline, width and form of its patch"));
+                                let row = class.map_or_else(|| n.to_string(), |class| patch_row_name(class, n));
+                                let named = crate::i18n::fmt("Patch options of {name}", &[("name", row.as_str())]);
+                                more.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, details_open, &named));
+                                if more.clicked() {
+                                    ui.data_mut(|d| d.insert_temp(details_id, !details_open));
+                                }
+                            }
+                            if let Some(text) = label_box(app, ui, &key, &current, hint, &name) {
+                                texts.push(field_change(&key.2, &current, text, None));
+                            }
+                        });
                     });
                     // The rest of its patch, but for a row without a symbol to start from.
-                    if let Some(l) = patched.filter(|l| l.row(class).is_some()) {
+                    if let Some(l) = patched.filter(|l| (own.is_some() || details_open) && l.row(class).is_some()) {
                         ui.horizontal(|ui| {
                             let column = vec2(ui.available_width() * CAPTION_WIDTH, ui.spacing().interact_size.y);
                             ui.allocate_ui_with_layout(column, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -703,13 +722,12 @@ impl PatchSymbols {
 
 /// A legend row's patch colour button (#3735), for the class `class` of a layer whose symbols are
 /// `l` (or the layer drawn in one symbol, without one), showing its `own` patch's colour, else its
-/// symbol's: a fill, or a line's colour. With a patch, a button beside it gives the row its symbol
-/// again. What was picked, and the button picked in.
+/// symbol's: a fill, or a line's colour. What was picked, and the button picked in.
 fn patch_button(ui: &mut Ui, l: &PatchSymbols, class: Option<&str>, own: Option<&LegendPatch>, name: &str) -> Option<PatchPick> {
     // The colour its patch shows: a line's, unless drawn as a box, or a box's fill.
     let line = l.draws_line(own);
-    // A row without a symbol to start from: its patch can only be reset here.
-    let Some(symbol) = l.row(class) else { return own.and_then(|_| reset_button(ui, class, name)) };
+    // A row without a symbol to start from: its patch can only be reset.
+    let Some(symbol) = l.row(class) else { return None };
     let mut patch = own.copied().unwrap_or_default();
     let shown = if line { patch.outline.unwrap_or(symbol.stroke) } else { patch.fill.unwrap_or(symbol.fill) };
     let named = match class {
@@ -719,19 +737,22 @@ fn patch_button(ui: &mut Ui, l: &PatchSymbols, class: Option<&str>, own: Option<
     let (resp, colour) = crate::widgets::rgba_button(ui, shown);
     let resp = resp.on_hover_text(tl!("The colour of its patch in this legend; the map keeps its symbol"));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &named));
-    if colour.is_some() {
-        *(if line { &mut patch.outline } else { &mut patch.fill }) = colour;
-        return Some((Some(patch), resp));
-    }
-    own.and_then(|_| reset_button(ui, class, name))
+    colour?;
+    *(if line { &mut patch.outline } else { &mut patch.fill }) = colour;
+    Some((Some(patch), resp))
 }
 
 /// The button that gives the row of `class` (or the layer `name`) its symbol again (#3735).
-fn reset_button(ui: &mut Ui, class: Option<&str>, name: &str) -> Option<PatchPick> {
+fn reset_button(ui: &mut Ui, class: Option<&str>, name: &str) -> Option<egui::Response> {
     let reset = ui.small_button(tl!("Reset")).on_hover_text(tl!("Draw its patch with its symbol again"));
     let named = crate::i18n::fmt("Reset the patch of {name}", &[("name", class.unwrap_or(name))]);
     reset.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
-    reset.clicked().then_some((None, reset))
+    reset.clicked().then_some(reset)
+}
+
+/// The row of `class` in the layer `name`, as its patch's controls are named.
+fn patch_row_name(class: &str, name: &str) -> String {
+    crate::i18n::fmt("{class} in {name}", &[("class", class), ("name", name)])
 }
 
 /// The rest of a row's own patch: its outline's colour (a line's is its colour button) and width,
@@ -749,7 +770,7 @@ fn patch_details(
     // A patch that changes nothing is none.
     let kept = |p: LegendPatch| (!p.is_empty()).then_some(p);
     let row = match class {
-        Some(class) => crate::i18n::fmt("{class} in {name}", &[("class", class), ("name", name)]),
+        Some(class) => patch_row_name(class, name),
         None => name.to_string(),
     };
     let args = [("name", row.as_str())];
@@ -788,19 +809,23 @@ fn patch_details(
             Some(PatchForm::Line) => tl!("Line"),
         };
         let named = crate::i18n::fmt("Patch form of {name}", &args);
-        let combo = egui::ComboBox::from_id_salt("patch_form").width(70.0).selected_text(label(patch.shape)).show_ui(ui, |ui| {
-            let mut chosen = None;
-            for form in [None, Some(PatchForm::Box), Some(PatchForm::Line)] {
-                // A class can't let go of the form its layer's patch gives it.
-                if form.is_none() && inherited && patch.shape.is_some() {
-                    continue;
+        let combo = egui::ComboBox::from_id_salt("patch_form")
+            .width(crate::widgets::fit(ui, 70.0))
+            .truncate()
+            .selected_text(label(patch.shape))
+            .show_ui(ui, |ui| {
+                let mut chosen = None;
+                for form in [None, Some(PatchForm::Box), Some(PatchForm::Line)] {
+                    // A class can't let go of the form its layer's patch gives it.
+                    if form.is_none() && inherited && patch.shape.is_some() {
+                        continue;
+                    }
+                    if ui.selectable_label(patch.shape == form, label(form)).clicked() && patch.shape != form {
+                        chosen = Some(form);
+                    }
                 }
-                if ui.selectable_label(patch.shape == form, label(form)).clicked() && patch.shape != form {
-                    chosen = Some(form);
-                }
-            }
-            chosen
-        });
+                chosen
+            });
         let resp = combo.response.on_hover_text(tl!("Draw its patch as an area or a line; Automatic follows its layer"));
         ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
         if let Some(shape) = combo.inner.flatten() {
