@@ -735,7 +735,7 @@ fn patch_button(ui: &mut Ui, l: &PatchSymbols, class: Option<&str>, own: Option<
     // The colour its patch shows: a line's, unless drawn as a box, or a box's fill.
     let line = l.draws_line(own);
     // A row without a symbol to start from: its patch can only be reset.
-    let Some(symbol) = l.row(class) else { return None };
+    let symbol = l.row(class)?;
     let mut patch = own.copied().unwrap_or_default();
     let shown = if line { patch.outline.unwrap_or(symbol.stroke) } else { patch.fill.unwrap_or(symbol.fill) };
     let named = match class {
