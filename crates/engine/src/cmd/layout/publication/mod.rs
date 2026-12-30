@@ -2578,6 +2578,7 @@ fn publication_inner(
                     class_details: Default::default(),
                     one_row: false,
                     wrap_width: None,
+                    halo: Default::default(),
                     show_counts: Default::default(),
                     subtitle: Default::default(),
                     sizes: Default::default(),

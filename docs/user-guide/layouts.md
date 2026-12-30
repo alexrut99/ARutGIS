@@ -596,7 +596,8 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
 - **Grid labels and lines**: **Grid label type** sets the labels' font, size, colour, bold and
   italic (`"labelFont": {"size": 9, "color": "#1F2937", "font": "Tahoma"}`); **Halo** is
   **Auto** (white inside the frame, none outside it, as before), **None** or a colour
-  (`"halo": "#FFFFFFCC"`, `false`, `"auto"`); **Label offset** moves them further off the
+  (`"halo": "#FFFFFFCC"`, `false`, `"auto"`), as wide as its **Halo width** (`"haloWidth"`, 0 to 10
+  points; 0, the default, a thin border); **Label offset** moves them further off the
   frame's edge, in mm; and each labelled edge's labels are **Horizontal** or **Vertical**
   (turned to read upward) on their own (`"edgeOrientations": {"top": "vertical"}`; null
   follows `labelOrientation` again). **Line style** is solid, dashed or dotted (the edge
@@ -1287,7 +1288,8 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   automatic (white behind dark text, dark behind light) unless picked, and its **Halo width** is
   how far it reaches beyond the letters (0 to 10 points, 1 by default). Every line gets it, turned
   with the text. From a command, `"halo":true`, `"haloColor"` and `"haloWidth"`; turned off, the
-  colour and width are kept. PDF keeps the halo as a copy of the text, and SVG as a stroked copy
+  colour and width are kept. A north arrow's letter,
+  a scale bar's numbers and a legend's texts take a halo in the same way. PDF keeps the halo as a copy of the text, and SVG as a stroked copy
   under the text, which stays editable.
   Tick **Outline** to draw a line along the edge of each letter, centred on it with round joins:
   its **Outline color** starts as the text's own colour, and its **Outline width** is 0.1 to 5

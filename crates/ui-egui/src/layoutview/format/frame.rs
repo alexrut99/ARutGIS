@@ -597,6 +597,31 @@ fn halo_row(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, id: u32, set: &dyn Fn(&
         }
     });
     ui.end_row();
+    // Its width: the thin border labels always had, or points of its own.
+    if g.halo.is_some_and(|c| c.a() == 0) {
+        return;
+    }
+    let input_label = ui.label(tl!("Halo width"));
+    let mut width = g.halo_width;
+    let drag = crate::widgets::Dragged::lend(ui, egui::Id::unique(("grid_halo_width", id)), &mut width);
+    let auto = tl!("Auto");
+    let r = ui
+        .add(
+            egui::DragValue::new(&mut width)
+                .update_while_editing(false)
+                .range(rustgis_engine::map::symbology::HALO_WIDTH)
+                .speed(0.05)
+                .custom_formatter(move |v, _| if v <= 0.0 { auto.to_string() } else { format!("{} pt", (v * 100.0).round() / 100.0) })
+                .custom_parser(|t| {
+                    let t: String = t.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+                    Some(t.parse::<f64>().unwrap_or(0.0))
+                }),
+        )
+        .labelled_by(input_label.id);
+    if drag.settled(ui, &r, &mut width) && (width - g.halo_width).abs() > 1e-6 {
+        set(app, json!({"haloWidth": width}));
+    }
+    ui.end_row();
 }
 
 /// A measured grid's coordinate system, typed (EPSG:25832, WKT or a PROJ string) and set when the

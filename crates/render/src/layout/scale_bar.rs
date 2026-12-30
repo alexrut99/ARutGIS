@@ -105,6 +105,8 @@ pub struct ScaleLook<'a> {
     pub text: &'a LabelText,
     /// Its numbers' size when their type leaves it (0), in points (RustGIS's text size, #2581).
     pub text_size: f64,
+    /// The halo behind its numbers and unit.
+    pub halo: TextHalo,
 }
 
 impl<'a> ScaleLook<'a> {
@@ -128,6 +130,7 @@ impl<'a> ScaleLook<'a> {
                 bar_height,
                 text,
                 text_size,
+                halo,
                 ..
             } => Some(ScaleLook {
                 units: *units,
@@ -146,6 +149,7 @@ impl<'a> ScaleLook<'a> {
                 bar_height: *bar_height,
                 text,
                 text_size: *text_size,
+                halo: *halo,
             }),
             _ => None,
         }
@@ -250,6 +254,48 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
         cuts.push((zero + seg * i as f32, if i == divisions { 2 } else { 1 }));
     }
     let parts: Vec<(f32, f32)> = cuts.windows(2).map(|w| (w[0].0, w[1].0)).collect();
+    // Its texts: each one's left (or middle, when centred) and middle down.
+    let mut texts: Vec<(String, f32, f32, bool)> = Vec::new();
+    // The numbers at the divisions, the last with the unit when it goes there; one that would touch
+    // its neighbour is left out (never the ends).
+    if let Some(ty) = numbers_above_y.or(numbers_below_y) {
+        let ends = look.numbers == NumberPlace::Ends;
+        let with_unit = look.unit_place == UnitPlace::AfterLabel && !name.is_empty();
+        let (first, end) = (-(before as isize), divisions as isize);
+        let labels: Vec<(f32, String)> = (first..=end)
+            .filter(|i| !ends || *i == first || *i == 0 || *i == end)
+            .map(|i| {
+                let v = number(total, i);
+                (zero + seg * i as f32, if i == end && with_unit { format!("{v} {name}") } else { v })
+            })
+            .collect();
+        let half = |s: &str| label_width(s, px, face) / 2.0;
+        let n = labels.len();
+        let last = labels.last().map(|(x, s)| x - half(s)).unwrap_or(f32::MAX);
+        let mut right = f32::MIN;
+        for (i, (x, s)) in labels.iter().enumerate() {
+            let end = i + 1 == n;
+            if !end && i != 0 && (x - half(s) < right + gap || x + half(s) + gap > last) {
+                continue;
+            }
+            // The last number with its unit is centred on its number, as a plain one is.
+            let shift = if end && with_unit { half(s) - half(s.rsplit_once(' ').map_or(s.as_str(), |(v, _)| v)) } else { 0.0 };
+            texts.push((s.clone(), x + shift, ty, true));
+            right = x + shift + half(s);
+        }
+    }
+    if look.unit_place == UnitPlace::AfterBar && !name.is_empty() {
+        texts.push((name.clone(), x0 + len + gap, y0 + bar_h / 2.0, false));
+    }
+    for uy in [unit_above_y, unit_below_y].into_iter().flatten() {
+        texts.push((name.clone(), x0 + len / 2.0, uy, true));
+    }
+    // Their halos first, under the bar and every letter, so a wide one covers none of it.
+    if let Some(halo) = look.halo.drawn(ink) {
+        for (s, x, y, centred) in &texts {
+            label_halo_at(pm, s, (*x, *y), px, face, *centred, halo, ppp);
+        }
+    }
     let thin = Stroke { width: 0.6 * ppp as f32, ..Stroke::default() };
     let line_w = 1.0 * ppp as f32;
     let fill = |pm: &mut Canvas, x: f32, y: f32, w: f32, h: f32, c: Rgba| {
@@ -324,39 +370,8 @@ pub fn scale_bar(pm: &mut Canvas, r: Rect, ground_per_pt: f64, look: &ScaleLook,
             }
         }
     }
-    // The numbers at the divisions, the last with the unit when it goes there; one that would touch
-    // its neighbour is left out (never the ends).
-    if let Some(ty) = numbers_above_y.or(numbers_below_y) {
-        let ends = look.numbers == NumberPlace::Ends;
-        let with_unit = look.unit_place == UnitPlace::AfterLabel && !name.is_empty();
-        let (first, end) = (-(before as isize), divisions as isize);
-        let labels: Vec<(f32, String)> = (first..=end)
-            .filter(|i| !ends || *i == first || *i == 0 || *i == end)
-            .map(|i| {
-                let v = number(total, i);
-                (zero + seg * i as f32, if i == end && with_unit { format!("{v} {name}") } else { v })
-            })
-            .collect();
-        let half = |s: &str| label_width(s, px, face) / 2.0;
-        let n = labels.len();
-        let last = labels.last().map(|(x, s)| x - half(s)).unwrap_or(f32::MAX);
-        let mut right = f32::MIN;
-        for (i, (x, s)) in labels.iter().enumerate() {
-            let end = i + 1 == n;
-            if !end && i != 0 && (x - half(s) < right + gap || x + half(s) + gap > last) {
-                continue;
-            }
-            // The last number with its unit is centred on its number, as a plain one is.
-            let shift = if end && with_unit { half(s) - half(s.rsplit_once(' ').map_or(s.as_str(), |(v, _)| v)) } else { 0.0 };
-            label_at(pm, s, x + shift, ty, px, ink, face, true);
-            right = x + shift + half(s);
-        }
-    }
-    if look.unit_place == UnitPlace::AfterBar && !name.is_empty() {
-        label_at(pm, &name, x0 + len + gap, y0 + bar_h / 2.0, px, ink, face, false);
-    }
-    for uy in [unit_above_y, unit_below_y].into_iter().flatten() {
-        label_at(pm, &name, x0 + len / 2.0, uy, px, ink, face, true);
+    for (s, x, y, centred) in &texts {
+        label_at(pm, s, *x, *y, px, ink, face, *centred);
     }
 }
 
@@ -382,6 +397,7 @@ pub fn scale_bar_swatch(style: ScaleBarStyle, w: u32, h: u32) -> Option<Pixmap> 
         bar_height: h as f64 * 0.45,
         text: &text,
         text_size: SCALE_BAR_TEXT_PT,
+        halo: TextHalo::default(),
     };
     scale_bar(&mut pm, r, 1.0, &look, 1.0, false);
     Some(pm.into_pixmap())

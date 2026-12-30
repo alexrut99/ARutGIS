@@ -27,6 +27,8 @@ pub(super) fn scale_bar_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &E
         color,
         fill,
         bar_height,
+        text,
+        halo,
         ..
     } = &e.kind
     else {
@@ -219,4 +221,5 @@ pub(super) fn scale_bar_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &E
         }
         ui.end_row();
     }
+    crate::textform::halo_rows(app, ui, egui::Id::unique(("scale_halo", id)), halo, text.color.unwrap_or(*color), update);
 }

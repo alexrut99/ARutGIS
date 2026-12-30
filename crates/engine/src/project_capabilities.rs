@@ -935,6 +935,10 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layout-legend-hidden-classes", command_uses_legend_hidden_classes),
     ("layout-legend-headings", command_uses_legend_headings),
     ("layout-scale-bar-numbers", command_uses_scale_bar_numbers),
+    ("layout-north-arrow-halo", command_uses_north_arrow_halo),
+    ("layout-scale-bar-halo", command_uses_scale_bar_halo),
+    ("layout-legend-halo", command_uses_legend_halo),
+    ("layout-grid-halo-width", command_uses_grid_halo_width),
     ("layout-legend-class-titles", command_uses_legend_class_titles),
     ("layout-legend-wrap", command_uses_legend_wrap),
     ("layout-legend-one-row", command_uses_legend_one_row),
@@ -2929,6 +2933,84 @@ fn command_uses_north_arrow_svg(id: &str, params: &Value) -> bool {
     }
 }
 
+fn north_arrows_with_halo(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.north_arrow_uses_halo()
+}
+
+/// A layout command that turns a north arrow's halo on (#3645): an older reader ignores it, and saves
+/// the north arrow again without. A saved `layout.update` isn't told what kind of element it changes (a
+/// text takes one too), so it requires nothing here on purpose: a reader without this refuses it
+/// when the step runs.
+fn command_uses_north_arrow_halo(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => adds_with_halo(params, "northArrow"),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo"], north_arrows_with_halo),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_north_arrow_halo)),
+        _ => false,
+    }
+}
+
+fn scale_bars_with_halo(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.scale_bar_uses_halo()
+}
+
+/// A layout command that turns a scale bar's halo on (#3633): an older reader ignores it, and saves
+/// the scale bar again without. A saved `layout.update` isn't told what kind of element it changes (a
+/// text takes one too), so it requires nothing here on purpose: a reader without this refuses it
+/// when the step runs.
+fn command_uses_scale_bar_halo(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => adds_with_halo(params, "scaleBar"),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo"], scale_bars_with_halo),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_scale_bar_halo)),
+        _ => false,
+    }
+}
+
+fn legends_with_halo(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.legend_uses_halo()
+}
+
+/// A layout command that turns a legend's halo on (#3722): an older reader ignores it, and saves
+/// the legend again without. A saved `layout.update` isn't told what kind of element it changes (a
+/// text takes one too), so it requires nothing here on purpose: a reader without this refuses it
+/// when the step runs.
+fn command_uses_legend_halo(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => adds_with_halo(params, "legend"),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo"], legends_with_halo),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_legend_halo)),
+        _ => false,
+    }
+}
+
+/// A map frame with a grid whose halo has a width of its own, which an older reader would draw as
+/// the usual thin border and save again so.
+fn grids_with_halo_width(e: &rustgis_map::layout::Element) -> bool {
+    e.kind.grid_list().any(|g| g.halo_width > 0.0 || g.second.as_ref().is_some_and(|s| s.halo_width > 0.0))
+}
+
+/// Whether a grid's options give its halo a width.
+fn grid_options_widen_halo(g: &Value) -> bool {
+    g.get("haloWidth").and_then(Value::as_f64).is_some_and(|w| w > 0.0)
+        || g.get("second").and_then(|s| s.get("haloWidth")).and_then(Value::as_f64).is_some_and(|w| w > 0.0)
+}
+
+/// A layout command that gives a grid's halo a width.
+fn command_uses_grid_halo_width(id: &str, params: &Value) -> bool {
+    match id {
+        "layout.addElement" => {
+            params.get("kind").and_then(Value::as_str).is_some_and(|k| k.trim().eq_ignore_ascii_case("grid"))
+                && grid_options_widen_halo(params)
+                || params.get("grid").is_some_and(grid_options_widen_halo)
+        }
+        "layout.update" | "layout.publication" => params.get("grid").is_some_and(grid_options_widen_halo),
+        "layout.import" | "report.existingTemplate" => imported_layout_uses(id, params, &["\"halo_width\""], grids_with_halo_width),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_grid_halo_width)),
+        _ => false,
+    }
+}
+
 fn texts_with_halo(e: &rustgis_map::layout::Element) -> bool {
     e.kind.text_uses_halo()
 }
@@ -4521,7 +4603,9 @@ pub(crate) fn layout_file_within(layout: &rustgis_map::layout::Layout, maps: &[M
 /// The text of ARutGIS's layout file of `layout` ([`rustgis_map::layout::Layout::to_file`]): of
 /// [`rustgis_map::layout::FILE_FORMAT`] when it uses what ARutGIS 0.8 doesn't know (a capability
 /// past those 0.8 took in from RustGIS 0.8, or a colorbar of a vector layer's classes among its
-/// frames' `maps`, #5197), which 0.8 then refuses rather than reading past it.
+/// frames' `maps`, #5197), which 0.8 then refuses rather than reading past it. That format lists
+/// what it requires too: ARutGIS 0.9 to 0.13 read the format, and each refuses by name what came
+/// after it.
 pub(crate) fn layout_file_text(layout: &rustgis_map::layout::Layout, maps: &[Map]) -> Result<String, String> {
     const ARUTGIS_0_8: &[&str] = &[
         "layout-element-background",
@@ -4535,9 +4619,16 @@ pub(crate) fn layout_file_text(layout: &rustgis_map::layout::Layout, maps: &[Map
         "layout-text-size",
     ];
     let layouts = std::slice::from_ref(layout);
-    let newer = layout_capabilities(layouts).iter().any(|c| !ARUTGIS_0_8.contains(c)) || colorbars_of_classes(layouts, maps);
+    let mut requires = layout_capabilities(layouts);
+    if colorbars_of_classes(layouts, maps) {
+        requires.push(COLORBAR_CLASSES);
+    }
+    let newer = requires.iter().any(|c| !ARUTGIS_0_8.contains(c));
+    if !newer {
+        requires.clear();
+    }
     let format = if newer { rustgis_map::layout::FILE_FORMAT } else { layout.file_format() };
-    layout.to_file_as(format).map_err(|e| e.to_string())
+    layout.to_file_as(format, &requires).map_err(|e| e.to_string())
 }
 
 /// A layout colorbar of a vector layer's Graduated Colors classes (#5197): an older reader takes
@@ -4606,6 +4697,10 @@ fn layout_capabilities(layouts: &[rustgis_map::layout::Layout]) -> Vec<&'static 
         (elements().any(legend_hides_classes), "layout-legend-hidden-classes"),
         (elements().any(legend_has_headings), "layout-legend-headings"),
         (elements().any(scale_bar_numbers), "layout-scale-bar-numbers"),
+        (elements().any(north_arrows_with_halo), "layout-north-arrow-halo"),
+        (elements().any(scale_bars_with_halo), "layout-scale-bar-halo"),
+        (elements().any(legends_with_halo), "layout-legend-halo"),
+        (elements().any(grids_with_halo_width), "layout-grid-halo-width"),
         (elements().any(legend_details_classes), "layout-legend-class-titles"),
         (elements().any(legend_wrap_features), "layout-legend-wrap"),
         (elements().any(legend_in_one_row), "layout-legend-one-row"),
@@ -6425,6 +6520,12 @@ mod tests {
                 json!({"kind": "northArrow", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>"}),
             ),
             (&["layout-text-halo"], "layout.addElement", json!({"kind": "text", "halo": true})),
+            (&["layout-north-arrow-halo"], "layout.addElement", json!({"kind": "northArrow", "halo": true})),
+            (&["layout-scale-bar-halo"], "layout.addElement", json!({"kind": "scaleBar", "halo": true})),
+            (&["layout-legend-halo"], "layout.addElement", json!({"kind": "legend", "halo": true})),
+            (&["layout-grid-halo-width"], "layout.addElement", json!({"kind": "grid", "haloWidth": 2})),
+            (&["layout-grid-halo-width"], "layout.update", json!({"element": 1, "grid": {"haloWidth": 2}})),
+            (&[], "layout.update", json!({"element": 1, "grid": {"haloWidth": 0}})),
             (&["layout-text-outline"], "layout.addElement", json!({"kind": "text", "outline": {"width": 1}, "fill": "none"})),
             (&["layout-text-hatch"], "layout.addElement", json!({"kind": "text", "fill": {"hatch": {"angle": 45}}})),
             (&["layout-text-hatch"], "layout.addElement", json!({"kind": "dynamicText", "fill": "hatch"})),

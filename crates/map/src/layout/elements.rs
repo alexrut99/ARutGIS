@@ -100,6 +100,10 @@ pub enum ElementKind {
         /// map (#4308); left out when there is none, so layouts saved before keep their bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         svg: Option<std::sync::Arc<str>>,
+        /// The halo behind its letter, as a text's (#3645). Left out until one is set, so layouts saved
+        /// before keep their bytes.
+        #[serde(default, deserialize_with = "de_text_halo", skip_serializing_if = "is_default")]
+        halo: TextHalo,
     },
     ScaleBar {
         frame: u32,
@@ -154,6 +158,10 @@ pub enum ElementKind {
         /// bytes.
         #[serde(default = "scale_bar_text_pt", skip_serializing_if = "is_scale_bar_text_pt")]
         text_size: f64,
+        /// The halo behind its numbers and unit, as a text's (#3633). Left out until one is set, so layouts saved
+        /// before keep their bytes.
+        #[serde(default, deserialize_with = "de_text_halo", skip_serializing_if = "is_default")]
+        halo: TextHalo,
     },
     Legend {
         frame: u32,
@@ -257,6 +265,10 @@ pub enum ElementKind {
         /// before keep their bytes.
         #[serde(default, skip_serializing_if = "LegendSizes::is_rows")]
         sizes: LegendSizes,
+        /// The halo behind its texts, as a text's (#3722). Left out until one is set, so layouts saved
+        /// before keep their bytes.
+        #[serde(default, deserialize_with = "de_text_halo", skip_serializing_if = "is_default")]
+        halo: TextHalo,
     },
     /// The colour scale of a raster layer in a frame's map: a gradient bar for a stretch, steps
     /// for classes, a block per value for unique values and colour tables (#326); or a vector
@@ -838,6 +850,7 @@ impl ElementKind {
             label: north(),
             text: LabelText::arrow(),
             svg: None,
+            halo: TextHalo::default(),
         }
     }
 
@@ -861,6 +874,7 @@ impl ElementKind {
             bar_height: 0.0,
             text: LabelText::scale_bar(),
             text_size: SCALE_BAR_TEXT_PT,
+            halo: TextHalo::default(),
         }
     }
 
@@ -1229,9 +1243,28 @@ impl ElementKind {
     /// Its halo to change, when it is of a kind that takes one.
     pub(super) fn halo_mut(&mut self) -> Option<&mut TextHalo> {
         match self {
-            ElementKind::Text { halo, .. } => Some(halo),
+            ElementKind::Text { halo, .. }
+            | ElementKind::NorthArrow { halo, .. }
+            | ElementKind::ScaleBar { halo, .. }
+            | ElementKind::Legend { halo, .. } => Some(halo),
             _ => None,
         }
+    }
+
+    /// Whether this is a north arrow with its halo on (#3645): an older reader would draw it
+    /// without and save it again without.
+    pub fn north_arrow_uses_halo(&self) -> bool {
+        matches!(self, ElementKind::NorthArrow { halo, .. } if halo.on)
+    }
+
+    /// Whether this is a scale bar with its halo on (#3633), as [`ElementKind::north_arrow_uses_halo`].
+    pub fn scale_bar_uses_halo(&self) -> bool {
+        matches!(self, ElementKind::ScaleBar { halo, .. } if halo.on)
+    }
+
+    /// Whether this is a legend with its halo on (#3722), as [`ElementKind::north_arrow_uses_halo`].
+    pub fn legend_uses_halo(&self) -> bool {
+        matches!(self, ElementKind::Legend { halo, .. } if halo.on)
     }
 
     /// A map frame's grids, in drawing order; none for another kind.

@@ -2024,7 +2024,7 @@ pub(super) fn legend_headed(
     head_fit: ((&str, &str), usize, LegendFit, &[LegendHeading]),
     drawn: Option<&[(u32, Vec<LegendEntry>)]>,
     opts: LegendOptions,
-    (ink, paper): (Rgba, Rgba),
+    (ink, paper, halo): (Rgba, Rgba, TextHalo),
     ppp: f64,
     comma: bool,
 ) -> (bool, Fitted) {
@@ -2032,6 +2032,24 @@ pub(super) fn legend_headed(
     let (look, scale) = (opts.look, opts.scale);
     let (pieces, missing, fitted) = legend_pieces(r, map, head_fit, drawn, opts, ppp, comma);
     let mut undrawn = details::Undrawn::default();
+    // Every halo first (#3722), under all the patches and letters, so a wide one covers none.
+    if halo.on {
+        for piece in &pieces {
+            match piece {
+                Piece::Text { s, x, cy, pt, t } => {
+                    if let Some(h) = halo.drawn(t.color.unwrap_or(ink)) {
+                        legend_text_halo(pm, s, (*x, *cy), *pt, t, h, ppp);
+                    }
+                }
+                Piece::Sizes { y, block, size, text_x, .. } => {
+                    if let Some(h) = halo.drawn(ink) {
+                        nested::draw_halos(pm, *y, block, (*size, ppp), *text_x, h);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     for piece in pieces {
         match piece {
             Piece::Text { s, x, cy, pt, t } => legend_text(pm, &s, x, cy, pt, &t, ink, ppp),
@@ -2080,7 +2098,7 @@ pub(super) fn legend_missing(
     ppp: f64,
     comma: bool,
 ) -> (bool, Fitted) {
-    legend_headed(pm, r, map, (head, columns, fit, &[]), drawn, opts, (ink, Rgba::rgb(0xFF, 0xFF, 0xFF)), ppp, comma)
+    legend_headed(pm, r, map, (head, columns, fit, &[]), drawn, opts, (ink, Rgba::rgb(0xFF, 0xFF, 0xFF), TextHalo::default()), ppp, comma)
 }
 
 /// [`legend_missing`], for a legend drawn at its own size: whether a picture of its rows was still
@@ -2653,6 +2671,17 @@ pub(super) fn legend_text(pm: &mut Canvas, s: &str, x: f32, cy: f32, pt: f32, t:
         text::text_at(pm, s, x, cy, pt * 1.33 * ppp, color, t.bold, text::Align::Left, false);
     } else {
         label_at(pm, s, x, cy, pt * 1.33 * ppp, color, label_face(t), false);
+    }
+}
+
+/// The halo behind what [`legend_text`] writes, alone.
+fn legend_text_halo(pm: &mut Canvas, s: &str, (x, cy): (f32, f32), pt: f32, t: &LabelText, halo: (Rgba, f64), ppp: f32) {
+    let px = pt * 1.33 * ppp;
+    if plain_type(t) {
+        // From the pen, as [`text::text_at`] starts it.
+        text::styled_halo_at(pm, s, x, cy, px, text::Face { bold: t.bold, ..text::Face::default() }, 0.0, halo, ppp);
+    } else {
+        label_halo_at(pm, s, (x, cy), px, label_face(t), false, halo, f64::from(ppp));
     }
 }
 

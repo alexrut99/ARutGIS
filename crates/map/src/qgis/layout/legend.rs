@@ -360,6 +360,7 @@ pub(super) fn legend_item(
         class_details: Default::default(),
         one_row: false,
         wrap_width: None,
+        halo: Default::default(),
         show_counts: Default::default(),
         subtitle: String::new(),
         sizes: Default::default(),

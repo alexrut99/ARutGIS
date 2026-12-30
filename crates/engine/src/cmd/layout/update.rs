@@ -176,12 +176,13 @@ fn north_svg_given(
 /// or when `p` has none. A bad value is an error, leaving nothing changed.
 pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<Option<ElementKind>, String> {
     match kind {
-        ElementKind::NorthArrow { frame, style, fill, outline, label, text, svg } => {
+        ElementKind::NorthArrow { frame, style, fill, outline, label, text, svg, halo } => {
             // The mistake the call says, before a `path` is read.
             if gives(p, "image") {
                 return Err(NORTH_NO_IMAGE.into());
             }
-            if !["style", "fill", "outline", "label", "svg", "path"].iter().chain(LABEL_KEYS).any(|k| p.get(*k).is_some()) {
+            if !["style", "fill", "outline", "label", "svg", "path"].iter().chain(LABEL_KEYS).chain(&HALO_KEYS).any(|k| p.get(*k).is_some())
+            {
                 return Ok(None);
             }
             // A style of the wrong type is refused, not ignored (RustGIS #3161).
@@ -196,7 +197,16 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             let was = (*fill, *outline);
             let (fill, outline) = (color(p, "fill", *fill)?, color(p, "outline", *outline)?);
             let svg = north_svg_given(p, svg.as_ref(), was, fill, outline)?;
-            Ok(Some(ElementKind::NorthArrow { frame: *frame, style, fill, outline, label, text: label_text(p, text)?, svg }))
+            Ok(Some(ElementKind::NorthArrow {
+                frame: *frame,
+                style,
+                fill,
+                outline,
+                label,
+                text: label_text(p, text)?,
+                svg,
+                halo: text_halo(p, *halo)?,
+            }))
         }
         ElementKind::ScaleBar {
             frame,
@@ -216,6 +226,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
             bar_height,
             text,
             text_size,
+            halo,
         } => {
             // The light parts as "fill", or "altColor" as ARutGIS 0.5 named them.
             const KEYS: [&str; 16] = [
@@ -236,7 +247,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 "barHeight",
                 "label",
             ];
-            if !KEYS.iter().chain(LABEL_KEYS).any(|k| p.get(*k).is_some()) {
+            if !KEYS.iter().chain(LABEL_KEYS).chain(&HALO_KEYS).any(|k| p.get(*k).is_some()) {
                 return Ok(None);
             }
             if p.get("label").is_some_and(|v| !v.is_null()) {
@@ -322,6 +333,7 @@ pub(in crate::cmd::layout) fn restyle(kind: &ElementKind, p: &Value) -> Result<O
                 bar_height,
                 text: label_text(p, text)?,
                 text_size: *text_size,
+                halo: text_halo(p, *halo)?,
             }))
         }
         ElementKind::Rectangle { fill, outline, width, dash, .. } | ElementKind::Ellipse { fill, outline, width, dash } => {
@@ -768,14 +780,17 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
         _ if gives_text_block(p) => return Err(ONLY_TEXT_BLOCK.into()),
         _ => None,
     };
-    // Only a text takes a halo here; a grid's is in its own options.
-    let takes_halo = matches!(kind_now, Some(ElementKind::Text { .. }));
+    // A grid's is in its own options.
+    let takes_halo = matches!(
+        kind_now,
+        Some(ElementKind::Text { .. } | ElementKind::NorthArrow { .. } | ElementKind::ScaleBar { .. } | ElementKind::Legend { .. })
+    );
     if !takes_halo && HALO_KEYS.iter().any(|k| gives(p, k)) {
         return Err(ONLY_HALO.into());
     }
-    // A text's halo, checked before anything changes.
+    // A text's or legend's halo, checked before anything changes.
     let new_halo = match kind_now {
-        Some(ElementKind::Text { halo, .. }) => Some(text_halo(p, *halo)?),
+        Some(ElementKind::Text { halo, .. } | ElementKind::Legend { halo, .. }) => Some(text_halo(p, *halo)?),
         _ => None,
     };
     // "unitLabel": null too, since it means something on a scale bar.
@@ -1304,8 +1319,12 @@ fn update_element(s: &mut Session, p: &Value) -> CmdResult {
             subtitle,
             sizes,
             look,
+            halo,
             ..
         } => {
+            if let Some(h) = new_halo {
+                *halo = h;
+            }
             if let Some(lk) = new_look {
                 **look = lk;
             }

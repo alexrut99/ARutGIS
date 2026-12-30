@@ -37,6 +37,8 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
         headings,
         one_row,
         wrap_width,
+        color,
+        halo,
         ..
     } = &e.kind
     else {
@@ -284,6 +286,7 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
     if let Some(pt) = text_size_row(ui, tl!("Text size"), drag_key("textSize"), *text_size) {
         update(app, json!({"textSize": pt}));
     }
+    crate::textform::halo_rows(app, ui, egui::Id::unique(("legend_halo", id)), halo, color.unwrap_or(INK), update);
 }
 
 /// The layers of its frame's map a legend can list, once each and as it draws them: each vector

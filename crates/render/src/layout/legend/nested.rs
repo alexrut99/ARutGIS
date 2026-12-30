@@ -185,5 +185,14 @@ pub(super) fn draw(
     }
 }
 
+/// The halo behind each label of a block [`draw`] draws from `y` down, alone.
+pub(super) fn draw_halos(pm: &mut Canvas, y: f32, block: &[(LegendEntry, Ink)], (size, ppp): (f32, f32), text_x: f32, halo: (Rgba, f64)) {
+    let (_, middles, _) = places(&heights(block), LINE * size);
+    for ((en, _), middle) in block.iter().zip(middles) {
+        let px = LEGEND_LABEL_PT * size * 1.33 * ppp;
+        text::styled_halo_at(pm, &en.label, text_x, y + middle * ppp, px, text::Face::default(), 0.0, halo, ppp);
+    }
+}
+
 #[cfg(test)]
 mod tests;

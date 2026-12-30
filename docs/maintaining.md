@@ -586,7 +586,12 @@ saved `layout.import` or `report.existingTemplate` carrying such a text and a sa
 `project.openText` whose project needs it. A saved `layout.update` doesn't: it names no element
 kind, and an older reader refuses a halo on a text when the step runs. A halo turned off keeps its
 colour and width without requiring it: an older reader draws the same text and, saving it again,
-forgets only those.
+forgets only those. A north arrow's, scale bar's and legend's halo require `layout-north-arrow-halo`
+(#3645), `layout-scale-bar-halo` (#3633) and `layout-legend-halo` (#3722) in the same way.
+
+Projects with a map frame whose grid's halo has a width (`halo_width` on a grid or its second)
+require `layout-grid-halo-width`, ARutGIS's own, and so do saved commands giving a grid a
+`haloWidth` over 0: an older ARutGIS draws the usual thin border and saves the grid without it.
 
 Projects with a layout text that has an outline or a fill other than solid (`outline`, or `fill`
 `"none"`, on a text) require `layout-text-outline`, so an older reader refuses them instead of

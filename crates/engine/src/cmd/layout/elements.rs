@@ -863,6 +863,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                     show_counts,
                     subtitle,
                     sizes,
+                    halo: text_halo(p, TextHalo::default())?,
                 },
             )
         }
@@ -1533,6 +1534,7 @@ pub(in crate::cmd::layout) const GRID_OPTION_KEYS: &[&str] = &[
     "outside",
     "labelFont",
     "halo",
+    "haloWidth",
     "labelOffset",
     "edgeOrientations",
     "emphasis",
@@ -1619,6 +1621,7 @@ pub(in crate::cmd::layout) const ADD_GRID_KEYS: &[&str] = &[
     "labelFont",
     "index",
     "halo",
+    "haloWidth",
     "labelOffset",
     "edgeOrientations",
     "emphasis",
@@ -1674,6 +1677,9 @@ const ADD_NORTH_ARROW_KEYS: &[&str] = &[
     "fallback",
     "svg",
     "path",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a scale bar (#3074).
@@ -1708,6 +1714,9 @@ const ADD_SCALE_BAR_KEYS: &[&str] = &[
     "color",
     "fill",
     "altColor",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a legend (#3074).
@@ -1755,6 +1764,9 @@ const ADD_LEGEND_KEYS: &[&str] = &[
     "layerNames",
     "layerTypes",
     "classTypes",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a colorbar (#3074).

@@ -2131,7 +2131,6 @@ fn spread_halo(pm: &mut Canvas, bounds: [f32; 4], px: f32, r: f32, color: Rgba, 
 /// `width` points beyond the letters, `ppp` pixels a logical point (a point is 1.33); kept as
 /// text on a recording, as a label's is.
 #[expect(clippy::too_many_arguments, reason = "the text's place, size, face and spacing, and its halo")]
-#[cfg(test)]
 pub fn styled_halo_at(pm: &mut Canvas, text: &str, left: f32, cy: f32, px: f32, face: Face, spacing: f32, halo: (Rgba, f64), ppp: f32) {
     line_halo_at(pm, &[(text, left, cy, face)], px, spacing, halo, ppp);
 }

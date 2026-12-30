@@ -3,6 +3,7 @@ use super::*;
 pub(crate) mod bivariate;
 mod colorbar_classes;
 mod colorbar_labels;
+mod element_halos;
 mod element_shadow_kinds;
 mod extent_fill;
 mod frame_shape_layer;
@@ -1154,6 +1155,7 @@ fn layout_text_clipping_uses_ink_and_visibility() {
             class_details: Default::default(),
             one_row: false,
             wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -1242,6 +1244,7 @@ fn legend_page(url: &str) -> (Layout, Vec<Map>) {
             class_details: Default::default(),
             one_row: false,
             wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -1363,6 +1366,7 @@ fn an_svg_export_gives_up_on_held_legends_at_one_deadline() {
             class_details: Default::default(),
             one_row: false,
             wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -3035,6 +3039,7 @@ fn fit_page(map: Map, (w, h): (f64, f64), (columns, fit): (usize, LegendFit), (t
             class_details: Default::default(),
             one_row: false,
             wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
@@ -7981,7 +7986,7 @@ fn north_arrow_styles_differ_and_take_their_colours() {
         let mut pm = Pixmap::new(80, 120).unwrap();
         pm.fill(tiny_skia::Color::WHITE);
         let text = LabelText::arrow();
-        let a = Arrow { style, fill, outline: Rgba::rgb(0x22, 0x22, 0x22), label: "N", text: &text };
+        let a = Arrow { style, fill, outline: Rgba::rgb(0x22, 0x22, 0x22), label: "N", text: &text, halo: TextHalo::default() };
         crate::canvas::with_canvas(&mut pm, |c| north_arrow(c, Rect::from_xywh(0.0, 0.0, 80.0, 120.0).unwrap(), &a, 1.0, 0.0));
         pm
     };
@@ -8011,6 +8016,7 @@ fn a_north_arrow_turns_with_its_frame() {
             outline: Rgba::rgb(0x22, 0x22, 0x22),
             label: "N",
             text: &text,
+            halo: TextHalo::default(),
         };
         crate::canvas::with_canvas(&mut pm, |c| north_arrow(c, r, &a, 1.0, bearing));
         let pts: Vec<(f64, f64)> = (0..120)
@@ -8117,7 +8123,13 @@ fn surrounds_sheet() {
     for (i, style) in ArrowStyle::ALL.into_iter().enumerate() {
         let t = LabelText::arrow();
         let r = Rect::from_xywh(20.0 + i as f32 * 125.0, 10.0, 70.0, 110.0).unwrap();
-        north_arrow(&mut pm, r, &Arrow { style, fill: ink, outline: ink, label: if i == 9 { "น" } else { "N" }, text: &t }, 1.5, 0.0);
+        north_arrow(
+            &mut pm,
+            r,
+            &Arrow { style, fill: ink, outline: ink, label: if i == 9 { "น" } else { "N" }, text: &t, halo: TextHalo::default() },
+            1.5,
+            0.0,
+        );
     }
     let looks: Vec<ElementKind> = ScaleBarStyle::ALL
         .into_iter()
@@ -8197,7 +8209,7 @@ fn north_arrows_take_a_typed_letter_or_none() {
         let mut pm = Pixmap::new(80, 120).unwrap();
         pm.fill(tiny_skia::Color::WHITE);
         let ink = Rgba::rgb(0x22, 0x22, 0x22);
-        let a = Arrow { style: ArrowStyle::Triangle, fill: ink, outline: ink, label, text };
+        let a = Arrow { style: ArrowStyle::Triangle, fill: ink, outline: ink, label, text, halo: TextHalo::default() };
         crate::canvas::with_canvas(&mut pm, |c| north_arrow(c, Rect::from_xywh(0.0, 0.0, 80.0, 120.0).unwrap(), &a, 1.0, 0.0));
         pm
     };

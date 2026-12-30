@@ -424,23 +424,30 @@ pub(super) struct GridInk {
     px: f32,
     color: Rgba,
     halo: Option<Rgba>,
+    /// How far (pixels) a halo given a width reaches; 0 for the usual thin border, or none.
+    reach: f32,
+    /// Pixels a point.
+    ppp: f32,
 }
 
 impl GridInk {
     /// `g`'s labels at `ppp` pixels a point, inside the frame (`inside`) or past it, upright or
     /// turned (`turned`).
     fn of(g: &Grid, ppp: f32, inside: bool, turned: bool) -> GridInk {
+        let halo = g.halo_color(inside, turned);
         GridInk {
             t: g.text.clone(),
             px: g.label_pt() as f32 * 1.33 * ppp,
             color: g.text.color.unwrap_or(GRID_LABEL),
-            halo: g.halo_color(inside, turned),
+            halo,
+            reach: if halo.is_some() { text::halo_reach_px(g.halo_width as f32, ppp) } else { 0.0 },
+            ppp,
         }
     }
 
     /// Drawn as grid labels always were: the sans, one piece, a white halo or none.
     fn plain(&self, runs: &[(String, f32)]) -> bool {
-        plain_type(&self.t) && runs.len() == 1 && self.halo.is_none_or(|h| h == rustgis_map::layout::DEFAULT_GRID_HALO)
+        plain_type(&self.t) && runs.len() == 1 && self.reach <= 0.0 && self.halo.is_none_or(|h| h == rustgis_map::layout::DEFAULT_GRID_HALO)
     }
 
     /// How wide `s` is at `k` times the size.
@@ -475,7 +482,21 @@ impl GridInk {
         }
         let raised = |k: f32| cy - (self.px - self.px * k) * 0.45;
         let left = cx - self.runs_width(runs) / 2.0;
-        if let Some(h) = self.halo {
+        if let Some(h) = self.halo.filter(|_| self.reach > 0.0) {
+            // Its own width: all round the letters, as a text's.
+            let mut x = left;
+            for (s, k) in runs {
+                let (px, at) = (self.px * k, (x, raised(*k)));
+                let halo = (h, f64::from(self.reach / (1.33 * self.ppp)));
+                if plain_type(&self.t) {
+                    let face = text::Face { bold: self.t.bold, ..text::Face::default() };
+                    text::styled_halo_at(pm, s, at.0, at.1, px, face, 0.0, halo, self.ppp);
+                } else {
+                    label_halo_at(pm, s, at, px, label_face(&self.t), false, halo, f64::from(self.ppp));
+                }
+                x += self.width(s, *k);
+            }
+        } else if let Some(h) = self.halo {
             let r = (self.px * 0.09).max(1.0);
             let mut x = left;
             for (s, k) in runs {
@@ -496,8 +517,8 @@ impl GridInk {
     /// Kept as glyphs turned when `pm` records, else drawn upright and turned as pixels.
     fn draw_turned(&self, pm: &mut Canvas, runs: &[(String, f32)], cx: f32, cy: f32) {
         // Whole pixels throughout, so the quarter turn moves pixels without resampling them.
-        let tw = (self.runs_width(runs) + self.px * 0.4).ceil().max(1.0);
-        let th = (self.px * 1.6).ceil().max(1.0);
+        let tw = (self.runs_width(runs) + self.px * 0.4 + 2.0 * self.reach).ceil().max(1.0);
+        let th = (self.px * 1.6 + 2.0 * self.reach).ceil().max(1.0);
         let (x, y) = ((cx - th / 2.0).round(), (cy + tw / 2.0).round());
         let t = Transform::from_row(0.0, -1.0, 1.0, 0.0, x, y);
         if pm.is_recording() {
@@ -519,10 +540,11 @@ impl GridInk {
     /// The pieces `runs` across an `edge`'s line (turned when `turned`): how far they reach
     /// from it, and how long they are along it.
     fn extent(&self, edge: Edge, runs: &[(String, f32)], turned: bool) -> (f32, f32) {
-        let w = self.runs_width(runs);
+        // A wide halo's room is the label's.
+        let (w, h) = (self.runs_width(runs) + 2.0 * self.reach, self.px + 2.0 * self.reach);
         let side = matches!(edge, Edge::Left | Edge::Right);
         // Along a side upright, or along the top or bottom turned: a line high along the edge.
-        if side != turned { (w, self.px) } else { (self.px, w) }
+        if side != turned { (w, h) } else { (h, w) }
     }
 
     /// The pieces `runs` beside `edge`, `gap` pixels from its line at `line` (inside the frame
@@ -545,9 +567,9 @@ impl GridInk {
         let half = if side != turned {
             depth / 2.0
         } else if inward {
-            self.px * 0.4
+            self.px * 0.4 + self.reach
         } else {
-            self.px * 0.45
+            self.px * 0.45 + self.reach
         };
         let out = gap + half;
         // Away from the frame's middle: outward from the top and left edges is up and left.
@@ -842,7 +864,7 @@ pub const OUTSIDE_LABEL_MM: f64 = rustgis_map::layout::MIN_OUTSIDE_REACH;
 /// (`x0`, `y0`), `w` × `h` page pixels.
 pub(super) fn outside_labels(pm: &mut Canvas, labels: Vec<OutsideLabel>, (x0, y0, w, h): (f32, f32, f32, f32), up: f32, ppp: f32) {
     for l in labels {
-        let ink = GridInk { px: l.ink.px * ppp, ..l.ink };
+        let ink = GridInk { px: l.ink.px * ppp, reach: l.ink.reach * ppp, ppp, ..l.ink };
         let gap = (1.5 + l.offset) as f32 * PT_PER_MM as f32 * ppp;
         let (line, at) = match l.edge {
             Edge::Top => (y0, x0 + l.at * up),

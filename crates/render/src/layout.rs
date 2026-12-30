@@ -1047,7 +1047,7 @@ fn draw_page(
                     outside_labels(target, outside, (x0, y0, ew.max(1.0), eh.max(1.0)), up, ppp as f32);
                 }
             }
-            ElementKind::NorthArrow { frame: f, style, fill, outline, label, text, svg } => {
+            ElementKind::NorthArrow { frame: f, style, fill, outline, label, text, svg, halo } => {
                 // Turned with its frame's map.
                 let bearing = frame(*f).map_or(0.0, |fr| fr.2.bearing);
                 // The user's own SVG replaces the whole box, the `N` too; one that can't be drawn
@@ -1065,7 +1065,13 @@ fn draw_page(
                     }
                     draw_north_svg(target, r, &img, bearing);
                 } else {
-                    north_arrow(target, r, &Arrow { style: *style, fill: *fill, outline: *outline, label, text }, ppp, bearing);
+                    north_arrow(
+                        target,
+                        r,
+                        &Arrow { style: *style, fill: *fill, outline: *outline, label, text, halo: *halo },
+                        ppp,
+                        bearing,
+                    );
                 }
             }
             ElementKind::ScaleBar { frame: f, .. } => {
@@ -1101,6 +1107,7 @@ fn draw_page(
                 show_counts,
                 subtitle,
                 sizes,
+                halo,
             } => {
                 if let Some(&(_, mi, cam, ..)) = frame(*f)
                     && let Some(map) = maps.get(mi)
@@ -1160,7 +1167,7 @@ fn draw_page(
                         ((title, subtitle), *columns, *fit, &headings.list),
                         drawn,
                         opts,
-                        (ink, paper_under(layout, e)),
+                        (ink, paper_under(layout, e), *halo),
                         ppp,
                         layout.decimal_comma,
                     );
@@ -1887,6 +1894,8 @@ pub struct Arrow<'a> {
     /// The letter over it (`N`); empty for none.
     pub label: &'a str,
     pub text: &'a LabelText,
+    /// The halo behind that letter.
+    pub halo: TextHalo,
 }
 
 /// The face a north arrow's letter or a scale bar's numbers are drawn in.
@@ -1902,6 +1911,14 @@ fn label_at(pm: &mut Canvas, s: &str, x: f32, cy: f32, px: f32, color: Rgba, fac
     let left = if centred { x - (lo + hi) / 2.0 } else { x - lo };
     text::styled_at(pm, s, left, cy, px, color, face, 0.0);
     hi - lo
+}
+
+/// The halo (its colour and width in points) behind what [`label_at`] writes there, alone.
+#[expect(clippy::too_many_arguments, reason = "label_at's, with the halo and the page's scale")]
+fn label_halo_at(pm: &mut Canvas, s: &str, (x, cy): (f32, f32), px: f32, face: text::Face, centred: bool, halo: (Rgba, f64), ppp: f64) {
+    let (lo, hi) = text::styled_extent(s, px, face, 0.0);
+    let left = if centred { x - (lo + hi) / 2.0 } else { x - lo };
+    text::styled_halo_at(pm, s, left, cy, px, face, 0.0, halo, ppp as f32);
 }
 
 /// How wide `s`'s ink is in `face` at `px`.
@@ -2110,6 +2127,7 @@ pub(crate) fn legend_pin_pages() -> Vec<(Layout, Vec<Map>)> {
             class_details: Default::default(),
             one_row: false,
             wrap_width: None,
+            halo: Default::default(),
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),

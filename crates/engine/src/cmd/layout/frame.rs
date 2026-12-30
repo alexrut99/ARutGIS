@@ -331,6 +331,13 @@ fn grid_label_params(p: &Value, g: &mut Grid) -> Result<(), String> {
         }
         Some(_) => return Err("halo must be true, false, \"auto\", #RRGGBB or #RRGGBBAA".into()),
     }
+    // Its reach past the letters in points; null or 0 for the thin border labels always had.
+    if p.get("haloWidth").is_some_and(Value::is_null) {
+        g.halo_width = 0.0;
+    } else if let Some(v) = given_num(p, "haloWidth", "a number of points, or null")? {
+        let range = rustgis_map::symbology::HALO_WIDTH;
+        g.halo_width = v.clamp(*range.start(), *range.end());
+    }
     if let Some(v) = given_num(p, "labelOffset", "a number of mm")? {
         g.label_offset = v.clamp(0.0, rustgis_map::layout::MAX_LABEL_OFFSET);
     }

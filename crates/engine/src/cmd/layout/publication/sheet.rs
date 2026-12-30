@@ -175,6 +175,7 @@ pub(crate) fn thai_standard(s: &mut Session, p: &Value, l: &mut Layout) -> Resul
                 class_details: Default::default(),
                 one_row: false,
                 wrap_width: None,
+                halo: Default::default(),
                 show_counts: Default::default(),
                 subtitle: Default::default(),
                 sizes: Default::default(),

@@ -462,6 +462,7 @@ fn counts_page(all_classes: bool) -> rustgis_map::layout::Layout {
             class_details: Default::default(),
             one_row: false,
             wrap_width: None,
+            halo: Default::default(),
             show_counts: rustgis_map::layout::FeatureCounts::from_shown(true),
             subtitle: Default::default(),
             sizes: Default::default(),

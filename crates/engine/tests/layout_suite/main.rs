@@ -15,6 +15,7 @@ mod layout_files;
 mod layout_grid_step;
 mod layout_grid_step_y;
 mod layout_grid_type_steps;
+mod layout_halos;
 mod layout_import_reads;
 mod layout_legend_counts;
 mod layout_legend_row;

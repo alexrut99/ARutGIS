@@ -2027,6 +2027,7 @@ fn legends_keep_their_look_and_texts() {
         class_details: Default::default(),
         one_row: false,
         wrap_width: None,
+        halo: Default::default(),
         frame: 3,
         title: "L".into(),
         all_classes: false,
