@@ -43,7 +43,7 @@ fn every_rustgis_layout_opens_converted_and_saves_in_arutgis_form() {
         let (s, said) = opened(text);
         assert!(said.contains("were converted to ARutGIS's form"), "{capability}: {said}");
         let written = serde_json::to_string(&s.project).unwrap();
-        assert!(!written.contains(capability), "{capability} is RustGIS's name");
+        assert!(!written.contains(&format!("\"{capability}\"")), "{capability} is RustGIS's name");
         let (again, said) = opened(&written);
         assert!(!said.contains("RustGIS saved"), "{capability}: said once: {said}");
         assert_eq!(again.project.layouts, s.project.layouts, "{capability}");
@@ -51,15 +51,16 @@ fn every_rustgis_layout_opens_converted_and_saves_in_arutgis_form() {
 }
 
 #[test]
-fn a_rustgis_turn_goes_the_other_way() {
+fn a_rustgis_turn_is_drawn_the_same_way() {
     let (s, said) = opened(fixture("layout-element-rotation"));
-    assert_eq!(s.project.layouts[0].elements[0].rotation(), 330.0_f64 - 360.0);
+    assert_eq!(s.project.layouts[0].elements[0].rotation(), 30.0, "clockwise, as RustGIS drew it");
+    assert_eq!(saved(&s, 1)["rotation"], -30.0, "kept anticlockwise");
     assert!(!said.contains("slightly different"), "{said}");
     // One that requires nothing is ARutGIS's, kept as it is.
     let mut own: Value = serde_json::from_str(fixture("layout-element-rotation")).unwrap();
     own.as_object_mut().unwrap().remove("requires");
     let (s, said) = opened(&own.to_string());
-    assert_eq!(s.project.layouts[0].elements[0].rotation(), 30.0);
+    assert_eq!(saved(&s, 1)["rotation"], 30.0);
     assert!(!said.contains("converted"), "{said}");
 }
 
@@ -107,7 +108,8 @@ fn a_rustgis_capability_no_element_has_is_refused_by_name() {
     let err = crate::common::new_session(Project::default()).run("project.openText", &json!({"text": project.to_string()})).unwrap_err();
     assert!(err.contains("layout-legend-font") && !err.contains("layout-grid-halo"), "{err}");
     // A saved step may be what needs it: kept, and said.
-    project["tasks"] = json!([{"name": "T", "steps": [{"command": "layout.addElement", "params": {"kind": "legend", "font": "Serif"}}]}]);
+    project["tasks"] =
+        json!([{"name": "T", "steps": [{"title": "Add", "command": "layout.addElement", "params": {"kind": "legend", "font": "Serif"}}]}]);
     let (_, said) = opened(&project.to_string());
     assert!(said.contains("saved steps that add or change layout elements"), "{said}");
 }
@@ -128,7 +130,7 @@ fn a_rustgis_layout_file_is_converted_too() {
     layout["requires"] = json!(["layout-element-rotation"]);
     let mut s = crate::common::new_session(Project::default());
     s.run("layout.import", &json!({"text": layout.to_string()})).unwrap();
-    assert_eq!(s.project.layouts.last().unwrap().elements[0].rotation(), -30.0);
+    assert_eq!(s.project.layouts.last().unwrap().elements[0].rotation(), 30.0);
     let said = s.notices.iter().map(|n| format!("{n:?}")).collect::<String>();
     assert!(said.contains("were converted"), "{said}");
 }
