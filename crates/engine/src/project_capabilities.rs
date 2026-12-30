@@ -8024,7 +8024,11 @@ mod tests {
                 let saved = serde_json::to_value(Project::from_json(&document.to_string()).unwrap()).unwrap();
                 let requires = saved.get("requires").and_then(Value::as_array).cloned().unwrap_or_default();
                 assert_eq!(requires.contains(&json!("layout-legend-fit")), required, "{id} {params}");
-                let others: Vec<&Value> = requires.iter().filter(|r| *r != "layout-legend-fit").collect();
+                // A saved update can't tell its element, so a scale bar's fit in one is the bar's.
+                let bar = params["fit"] == "adjustWidth";
+                assert_eq!(requires.contains(&json!("layout-scale-bar-numbers")), bar, "{id} {params}");
+                let others: Vec<&Value> =
+                    requires.iter().filter(|r| *r != "layout-legend-fit" && *r != "layout-scale-bar-numbers").collect();
                 assert!(others.is_empty(), "{id} {params}: {requires:?}");
             }
         }

@@ -4,6 +4,7 @@ use super::checklist::{Details, Mark, Pick, Row, Spec, checklist};
 use super::legend_breaks::{break_change, break_mark, one_row_change};
 use super::*;
 use crate::RustGisApp;
+use crate::points::Unit;
 use crate::widgets::Dragged;
 use egui::{Ui, vec2};
 use rustgis_engine::data::GeometryType;
@@ -797,16 +798,10 @@ fn patch_outline(ui: &mut Ui, l: &PatchSymbols, (class, own, _): PatchedRow, nam
     let saved = patch.width.unwrap_or(f64::from(symbol.stroke_width));
     let mut width = saved;
     let drag = Dragged::lend(ui, key, &mut width);
-    let resp = ui
-        .add(
-            egui::DragValue::new(&mut width)
-                .update_while_editing(false)
-                .range(0.0..=LEGEND_PATCH_OUTLINE_MAX_PT)
-                .speed(0.1)
-                .max_decimals(2)
-                .suffix(" pt"),
-        )
-        .on_hover_text(tl!("How thick its line or outline is in this legend"));
+    let number =
+        egui::DragValue::new(&mut width).update_while_editing(false).range(0.0..=LEGEND_PATCH_OUTLINE_MAX_PT).speed(0.1).max_decimals(2);
+    // As its symbol's width, in symbol points.
+    let resp = Unit::SymbolPt.add_with(ui, number, Some(tl!("How thick its line or outline is in this legend")));
     let named = crate::i18n::fmt("Line width of {name}", &args);
     ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(named));
     if drag.settled(ui, &resp, &mut width) && (width - saved).abs() > 1e-9 {
