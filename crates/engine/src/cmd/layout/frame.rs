@@ -221,6 +221,14 @@ pub(in crate::cmd::layout) fn grid_params(p: &Value, base: Grid) -> Result<Grid,
     if let Some(v) = b(p, "short") {
         g.short = v;
     }
+    // RustGIS's name for the same option (#3847).
+    if let Some(v) = crate::cmd::layout::chart::given_name(p, "labelPosition", "inside or outside")? {
+        g.outside = match v.to_ascii_lowercase().as_str() {
+            "inside" => false,
+            "outside" => true,
+            _ => return Err(format!("unknown labelPosition '{v}' (inside or outside)")),
+        };
+    }
     if let Some(v) = b(p, "outside") {
         g.outside = v;
     }
@@ -323,6 +331,13 @@ fn grid_label_params(p: &Value, g: &mut Grid) -> Result<(), String> {
         }
         Some(_) => return Err("halo must be true, false, \"auto\", #RRGGBB or #RRGGBBAA".into()),
     }
+    // Its reach past the letters in points; null or 0 for the thin border labels always had.
+    if p.get("haloWidth").is_some_and(Value::is_null) {
+        g.halo_width = 0.0;
+    } else if let Some(v) = given_num(p, "haloWidth", "a number of points, or null")? {
+        let range = rustgis_map::symbology::HALO_WIDTH;
+        g.halo_width = v.clamp(*range.start(), *range.end());
+    }
     if let Some(v) = given_num(p, "labelOffset", "a number of mm")? {
         g.label_offset = v.clamp(0.0, rustgis_map::layout::MAX_LABEL_OFFSET);
     }
@@ -424,26 +439,22 @@ pub(in crate::cmd::layout) fn edges(v: &Value) -> Result<GridEdges, String> {
 /// `scale` and `ground_per_pt` ground metres a point: the bar a box 30 % of the frame's width (25
 /// mm at least) would draw sets its length and divisions, and the box is the narrowest that draws
 /// that same bar (at least its length over the 85 % of a box the renderer gives a bar), its last
-/// label included at the bar's text size ([`crate::render::layout::scale_bar_width_pt`]), and holds
-/// the text written under it:
-/// `text` (its `{scale}` filled), in `text_pt` points, bold or not.
-pub(in crate::cmd::layout) fn scale_box_width(
-    ground_per_pt: f64,
-    scale: f64,
-    frame_w_mm: f64,
-    bar: &ElementKind,
-    comma: bool,
-    text: (&str, f64, bool),
-) -> f64 {
-    let (text, text_pt, bold) = text;
+/// label included at the bar's text size, with every setting the bar has, as the renderer draws it
+/// ([`crate::render::layout::scale_bar_box_width_pt`]), and holds the text written under it, which
+/// takes `text_mm` ([`scale_text_mm`]).
+pub(in crate::cmd::layout) fn scale_box_width(ground_per_pt: f64, frame_w_mm: f64, bar: &ElementKind, comma: bool, text_mm: f64) -> f64 {
     let (widest, pt_per_mm) = ((frame_w_mm * 0.3).max(25.0), rustgis_map::layout::PT_PER_MM);
     let ElementKind::ScaleBar { units, divisions, text_size, text: numbers, .. } = bar else { return widest };
+    // Divisions left of zero, fixed decimals or a fit change the bar's length and its labels' room: the
+    // whole width, which draws what it can hold.
+    if bar.scale_bar_numbers_features() {
+        return widest;
+    }
     // Measured at the size its numbers are drawn: ARutGIS's own, else the one RustGIS saved.
     let bar = (*units, *divisions, if numbers.size > 0.0 { numbers.size } else { *text_size });
     let bar_w = crate::render::layout::scale_bar_width_pt(ground_per_pt, widest * pt_per_mm, bar, comma, 1.5 * pt_per_mm)
         .map_or(widest, |w| w / pt_per_mm);
-    let written = text.replace("{scale}", &crate::render::layout::scale_ratio_text(scale, comma));
-    bar_w.max(scale_text_mm(&written, text_pt, bold)).min(widest)
+    bar_w.max(text_mm).min(widest)
 }
 
 /// The width (mm) a scale bar box gives the text under its bar, its tokens filled: its longest
@@ -533,7 +544,7 @@ fn placed_over_map(l: &Layout, e: &rustgis_map::layout::Element) -> Option<Strin
 
 /// What a publication's scale bar box is measured from: its frame (id, map, centre, scale, width),
 /// its bar (id, and the bar as it is set: every setting changes its labels or their room) and the
-/// text under the bar (id, text, size, boldness, case).
+/// text under the bar (id, text, whether its marks are read, size, boldness, case).
 #[derive(Clone)]
 pub(in crate::cmd::layout) struct BoxBasis {
     pub(in crate::cmd::layout) frame: u32,
@@ -545,26 +556,44 @@ pub(in crate::cmd::layout) struct BoxBasis {
     pub(in crate::cmd::layout) bar: ElementKind,
     pub(in crate::cmd::layout) text_id: u32,
     pub(in crate::cmd::layout) text: String,
+    pub(in crate::cmd::layout) markup: bool,
     pub(in crate::cmd::layout) size: f64,
     pub(in crate::cmd::layout) bold: bool,
     pub(in crate::cmd::layout) case: TextCase,
 }
 
-/// The text under a publication's scale bar as the page draws it from `b`: `{scale}` filled as
-/// `layout.publication` fills it, the other tokens from the frame's map, then in its case.
-pub(in crate::cmd::layout) fn basis_text(l: &Layout, m: &rustgis_map::Map, b: &BoxBasis) -> String {
+/// The width (mm) the box gives the text under a publication's scale bar ([`scale_text_mm`]) as the
+/// page draws it from `b`: `{scale}` filled as `layout.publication` fills it, the other tokens from
+/// the frame's map, then in its case; of one whose marks are read (#5198), each part in its weight.
+fn basis_text_mm(l: &Layout, m: &rustgis_map::Map, b: &BoxBasis) -> f64 {
     let info = crate::render::layout::PageInfo { page: 1, pages: 1, page_name: String::new() };
     let cam = rustgis_map::layout::frame_camera(m, b.center, b.scale, 0.0, 0.0);
-    let text = b.text.replace("{scale}", &crate::render::layout::scale_ratio_text(b.scale, l.decimal_comma));
-    b.case.kept().apply(crate::render::layout::expand(&text, l, &info, Some((m, cam))))
+    let ratio = crate::render::layout::scale_ratio_text(b.scale, l.decimal_comma);
+    let filled = |t: &str| crate::render::layout::expand(&t.replace("{scale}", &ratio), l, &info, Some((m, cam)));
+    if !b.markup {
+        return scale_text_mm(&b.case.kept().apply(filled(&b.text)), b.size, b.bold);
+    }
+    // The parts as the page fills them in, in one pass over a layer's figures.
+    let mut lines = vec![0.0];
+    for part in crate::render::layout::filled_parts(&b.text, filled) {
+        for (i, line) in b.case.kept().apply(part.text).split('\n').enumerate() {
+            if i > 0 {
+                lines.push(0.0);
+            }
+            let wide = crate::render::report::width_mm(line.trim_end_matches('\r'), b.size as f32, b.bold || part.look.bold);
+            if let Some(last) = lines.last_mut() {
+                *last += wide;
+            }
+        }
+    }
+    lines.into_iter().fold(0.0, f64::max) + 2.0
 }
 
 /// The automatic width (mm) of a publication's scale bar box measured from `b`: the one
 /// `layout.publication` gives it for that frame, bar and text.
 pub(in crate::cmd::layout) fn basis_width(l: &Layout, m: &rustgis_map::Map, b: &BoxBasis) -> f64 {
     let ground_per_pt = m.ground_res_at(&rustgis_map::layout::frame_camera(m, b.center, b.scale, 0.0, 0.0));
-    let filled = basis_text(l, m, b);
-    scale_box_width(ground_per_pt, b.scale, b.frame_w, &b.bar, l.decimal_comma, (&filled, b.size, b.bold))
+    scale_box_width(ground_per_pt, b.frame_w, &b.bar, l.decimal_comma, basis_text_mm(l, m, b))
 }
 
 /// The automatic width (mm) of layout `li`'s publication scale bar box as things are now.
@@ -582,7 +611,7 @@ pub(in crate::cmd::layout) fn scale_box_basis(s: &Session, li: usize) -> Option<
     let l = s.project.layouts.get(li)?;
     let named = |name: &str| l.elements.iter().find(|e| e.name == name);
     let (bar, written) = (named("Scale Bar")?, named("Scale")?);
-    let (ElementKind::ScaleBar { frame, .. }, ElementKind::Text { text, size, bold, case, .. }) = (&bar.kind, &written.kind) else {
+    let (ElementKind::ScaleBar { frame, .. }, ElementKind::Text { text, size, bold, case, markup, .. }) = (&bar.kind, &written.kind) else {
         return None;
     };
     let fr = l.element(*frame)?;
@@ -597,6 +626,7 @@ pub(in crate::cmd::layout) fn scale_box_basis(s: &Session, li: usize) -> Option<
         bar: bar.kind.clone(),
         text_id: written.id,
         text: text.clone(),
+        markup: *markup,
         size: *size,
         bold: *bold,
         case: *case,
@@ -662,14 +692,12 @@ pub(in crate::cmd::layout) fn refit_scale_box(s: &mut Session, li: usize, before
     {
         return;
     }
-    // Its tokens filled as the page draws them.
-    let filled = basis_text(l, m, &now);
     let together = [bar, text].iter().all(|e| (e.x - boxed.x).abs() < 1e-6 && (e.w - boxed.w).abs() < 1e-6 && !e.locked);
     if *of != frame || !together || boxed.locked {
         return;
     }
     // A text longer than the widest box a publication gives: a width set by hand for it is kept.
-    if scale_text_mm(&filled, now.size, now.bold) > (fr.w * 0.3).max(25.0) {
+    if basis_text_mm(l, m, &now) > (fr.w * 0.3).max(25.0) {
         return;
     }
     // The width the box had from its basis before the change: another one was set by hand.

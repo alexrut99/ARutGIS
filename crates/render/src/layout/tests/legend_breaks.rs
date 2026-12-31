@@ -48,7 +48,7 @@ fn columns_of(map: &Map, opts: &LegendOptions, columns: usize) -> Vec<Vec<String
         .map(|part| {
             part.iter()
                 .filter_map(|r| match r {
-                    LegendRow::Head(_, n) | LegendRow::Plain(_, n) => Some(n.to_string()),
+                    LegendRow::Head(_, n) | LegendRow::Plain(_, n, _) => Some(n.to_string()),
                     LegendRow::Class(_, e, _) => Some(e.label.clone()),
                     _ => None,
                 })
@@ -169,7 +169,7 @@ fn a_broken_legend_draws_its_columns_side_by_side() {
         let opts = LegendOptions { column_breaks: breaks, hide_other: true, ..opts(true) };
         crate::canvas::with_canvas(&mut pm, |c| {
             let r = Rect::from_xywh(0.0, 0.0, 280.0, 280.0).unwrap();
-            legend_missing(c, r, &map, (("", ""), 1, LegendFit::Manual), None, opts, INK, 1.0);
+            legend_missing(c, r, &map, (("", ""), 1, LegendFit::Manual), None, opts, INK, 1.0, false);
         });
         let inked: Vec<(u32, u32)> = (0..300)
             .flat_map(|x| (0..300).map(move |y| (x, y)))

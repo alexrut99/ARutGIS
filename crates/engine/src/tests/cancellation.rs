@@ -114,6 +114,10 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     s.run("share.exportLayer", &json!({"layer": "Cities", "path": out("towns.shp")})).unwrap();
     s.run("layer.addData", &json!({"path": out("towns.shp"), "name": "towns"})).unwrap();
     s.run("edit.setValue", &json!({"layer": "towns", "row": 0, "field": "name", "value": "Renamed"})).unwrap();
+    // And one copied from a GeoParquet.
+    s.run("share.exportLayer", &json!({"layer": "Cities", "path": out("towns.parquet")})).unwrap();
+    s.run("layer.addData", &json!({"path": out("towns.parquet"), "name": "parquet towns", "stream": false})).unwrap();
+    s.run("edit.setValue", &json!({"layer": "parquet towns", "row": 0, "field": "name", "value": "Renamed"})).unwrap();
 
     let rasters = [
         ("analysis.viewshed", json!({"layer": dem, "lon": 10.0055, "lat": 45.0395, "height": 2})),
@@ -131,6 +135,7 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("raster.change", json!({"before": dem, "after": "dem_later", "method": "difference"})),
         ("raster.index", json!({"layer": dem, "index": "ndvi", "nir": 1, "red": 1})),
         ("raster.process", json!({"layer": dem, "operation": "resample", "factor": 4})),
+        ("raster.process", json!({"layer": dem, "operation": "clip", "polygon": "Squares"})),
         ("imagery.mosaic", json!({"name": "Valley"})),
         ("raster.rasterize", json!({"layer": "Squares", "field": "name", "cellSize": 0.0005, "path": out("burned.tif")})),
         ("raster.mosaic", json!({"inputs": ["dem_later", out("tile.tif"), dem], "path": out("mosaic.tif")})),
@@ -187,7 +192,11 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         .into_iter()
         .filter_map(|spec| matches!(spec.off_the_window, crate::OffTheWindow::Raster { .. }).then_some(spec.id))
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(listed(&rasters), registered, "add a new background raster command here");
+    assert_eq!(
+        listed(&rasters),
+        registered,
+        "match the rasters list to the .raster(...) registry and give new commands a cancellable fixture"
+    );
     for (command, p) in &rasters {
         // Embeddings and STAC bands read from the network beyond their first check. Keep the
         // first-check coverage, but never run their boundary sweep or retry against the network.
@@ -204,6 +213,8 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("share.exportLayer", json!({"layer": "Cities", "path": out("cities.geojson")})),
         // CSV is written to its staged file as it goes, as are KML and GPX.
         ("share.exportLayer", json!({"layer": "Cities", "path": out("cities.csv")})),
+        // GeoParquet 2.0 reorders the rows by location before writing them.
+        ("share.exportLayer", json!({"layer": "Cities", "path": out("cities.parquet"), "geoparquet": "2.0"})),
         (
             "share.exportTable",
             json!({"table": "ranks", "path": out("ranks.csv"), "sort": [{"field": "score", "descending": true}], "limit": 1}),
@@ -220,6 +231,7 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("layout.export", json!({"path": out("layout.pdf"), "dpi": 36})),
         ("report.export", json!({"path": out("report.pdf"), "dpi": 36})),
         ("source.publish", json!({"layer": "towns"})),
+        ("source.publish", json!({"layer": "parquet towns"})),
         ("offline.package", json!({"path": out("crew.rgisfield")})),
         ("stac.download", json!({"items": [{"url": format!("{stac}/a.json")}, {"url": format!("{stac}/b.json")}], "folder": out("stac")})),
         ("project.save", json!({"path": out("saved.rgis")})),
@@ -261,7 +273,10 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         .filter_map(|spec| matches!(spec.off_the_window, crate::OffTheWindow::Export { .. }).then_some(spec.id))
         .collect::<std::collections::BTreeSet<_>>();
     let known = listed(&exports).into_iter().chain(exempt.iter().map(|(c, _)| *c)).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(known, registered, "add a new background export here, or exempt it with the reason it isn't run");
+    assert_eq!(
+        known, registered,
+        "match the exports list to the .export(...) registry. Add a fixture for each new export, or explain why it cannot run here"
+    );
     // Reuse the same origin and generation on every retry (each package's own identity is new, and
     // `comparable` blanks it). The open area includes a real streamed layer to exercise
     // cancellation during its source traversal as well as the write.
@@ -396,19 +411,54 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         let before = contents(&shapes.project);
         let control = Control::cancelled_once_started();
         let result = Kind::Read.run(&mut shapes, "edit.previewShapeConversion", &json!({"layer":id,"row":0,"kind":"rotatedBox"}), &control);
-        assert!(result.as_ref().is_err_and(|e| e.contains("cancelled")), "edit.previewShapeConversion ran on after Cancel: {result:?}");
-        assert!(control.looked() > 0, "edit.previewShapeConversion never looks at Cancel");
+        assert!(
+            result.as_ref().is_err_and(|e| e.contains("cancelled")),
+            "edit.previewShapeConversion ran on after Cancel: {result:?}. Propagate the cancellation error before publishing the result"
+        );
+        assert!(
+            control.looked() > 0,
+            "edit.previewShapeConversion never looks at Cancel: check the existing Control between items of long work"
+        );
         assert!(contents(&shapes.project) == before, "edit.previewShapeConversion changed the project after Cancel");
     }
     // A vector area read by address (`layer.addUrl` with a box) grows with the features in the
     // box. It is no read-ahead: the desktop reads it as a download, whose Cancel stops it, and
     // the command line waits for it here under the caller's progress. Network-bound, so it keeps
-    // first-check coverage only.
+    // first-check coverage only. A box of a GrADS grid by its `.ctl` address (#3888), which reads
+    // by a route of its own, is small enough for every check.
     if !boundaries && shard == 0 {
         use rustgis_data::{Coord, Dataset, Geometry, GeometryType};
         let mut rows = Dataset::new("points", GeometryType::Point, Vec::new());
         rows.push(Some(Geometry::Point(Coord::new(1.0, 1.0))), Vec::new());
         let (base, _) = serve_ranges(rustgis_data::source::fgb::write(&rows).unwrap());
+        let (ctl, data) = super::grads_url::boxed(false);
+        let (grads, _) = super::serve_ranged_files(vec![("/G.ctl".into(), ctl), ("/G.bin".into(), data)]);
+        // Cancelled at each of its looks in turn, the last one after the box's GeoTIFF is written.
+        let grads = format!("{grads}/G.ctl");
+        let mut looks = 0;
+        loop {
+            let mut area = Session::new(Project::default());
+            let before = contents(&area.project);
+            let control = Control::cancelled_at_look(looks + 1);
+            let result = {
+                let _progress = rustgis_data::progress::install(Some(control.clone()));
+                area.run("layer.addUrl", &json!({"url": grads, "bbox": [12, 21, 14, 23], "name": "Area"}))
+            };
+            if control.looked() <= looks {
+                result.unwrap();
+                break;
+            }
+            looks += 1;
+            assert!(looks < 256, "a GrADS box looks at Cancel 256 times or more");
+            assert!(
+                result.as_ref().is_err_and(|e| e.contains("cancelled")),
+                "a GrADS box ran on after a Cancel at look {looks}: {result:?}"
+            );
+            assert!(contents(&area.project) == before, "a GrADS box cancelled at look {looks} changed the project");
+        }
+        // Its looks, each one pinned: the rows read and then, before and after the GeoTIFF is written,
+        // its own and the command's. One taken away (the last, say) leaves 5.
+        assert_eq!(looks, 6, "a GrADS box looks at Cancel {looks} times");
         let mut area = Session::new(Project::default());
         let before = contents(&area.project);
         let control = Control::cancelled_at_look(1);
@@ -416,8 +466,11 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
             let _progress = rustgis_data::progress::install(Some(control.clone()));
             area.run("layer.addUrl", &json!({"url": format!("{base}/points.fgb"), "bbox": [0, 0, 2, 2], "name": "Area"}))
         };
-        assert!(result.as_ref().is_err_and(|e| e.contains("cancelled")), "a vector area read ran on after Cancel: {result:?}");
-        assert!(control.looked() > 0, "a vector area read never looks at Cancel");
+        assert!(
+            result.as_ref().is_err_and(|e| e.contains("cancelled")),
+            "a vector area read ran on after Cancel: {result:?}. Propagate the cancellation error before publishing the result"
+        );
+        assert!(control.looked() > 0, "a vector area read never looks at Cancel: check the existing Control between items of long work");
         assert!(contents(&area.project) == before, "a vector area read changed the project after Cancel");
     }
     // A Shapefile and a GeoJSON file read in place are opened on the same queue: the Shapefile's
@@ -531,7 +584,7 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         let raster = layer.raster.as_mut().unwrap();
         raster.in_place = true;
         raster.path = Some(out("tile.tif"));
-        let r = raster.data.as_ref().unwrap();
+        let r = raster.preview_ok("test fixture").unwrap();
         let at = r.crs.transformer().unwrap().to_lonlat(r.transform.to_world(0.5, 0.5)).unwrap();
         read(&point, "identify", &json!({"lon": at.x, "lat": at.y, "mode": "visible"}));
         read(&point, "raster.spectral", &json!({"layer":id,"points":[[at.x,at.y],[at.x,at.y]]}));
@@ -568,7 +621,7 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
             vec![rustgis_data::Field::new("n", rustgis_data::FieldType::Integer)],
         );
         for i in 0..64 {
-            table.features.push_row(rustgis_data::Feature { id: i + 1, geometry: None, attrs: vec![rustgis_data::Value::Int(i as i64)] });
+            table.features.push_row(rustgis_data::Feature::new(i + 1, None, vec![rustgis_data::Value::Int(i as i64)]));
         }
         let data = base64::engine::general_purpose::STANDARD.encode(rustgis_data::source::parquet::write(&table).unwrap());
         read(&s, "layer.addDataBytes", &json!({"fileName": "t.parquet", "data": data}));
@@ -625,6 +678,8 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     read(&s, "info.chart", &json!({"layer": "Cities", "group": "adm0name", "statistic": "sum", "field": "pop_max", "scope": "view"}));
     // The whole layer, with no rows to mark: it looks at Cancel as it tallies them.
     read(&s, "info.chart", &json!({"layer": "Cities", "group": "adm0name"}));
+    read(&s, "data.profile", &json!({"layer": "Cities"}));
+    read(&s, "data.explore", &json!({"layer": "Cities"}));
     read(&s, "data.similar", &json!({"layer": "Cities", "row": 0, "fields": ["pop_max"], "count": 2}));
     // Network routing builds the graph and searches off the UI thread, checking Cancel throughout.
     let river_ends = s
@@ -641,6 +696,9 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         "analysis.route",
         &json!({"layer": "Rivers", "from": [river_ends.0.x, river_ends.0.y], "to": [river_ends.1.x, river_ends.1.y]}),
     );
+    // Simulation tries random places polygon by polygon: a fixed number, and one from a field.
+    read(&s, "analysis.simulate", &json!({"layer": "Countries", "count": 2}));
+    read(&s, "analysis.simulate", &json!({"layer": "Countries", "field": "pop_est", "rate": 0.0000001}));
     // The topology worker evaluates the primary query before its geometric check.
     {
         let id = s.map().layer_by_name("Cities").unwrap().id;
@@ -678,8 +736,11 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         } else {
             let control = Control::cancelled_once_started();
             let (result, _) = run.run(&control);
-            assert!(result.as_ref().is_err_and(|e| e.contains("cancelled")), "zarr.series ran on after Cancel: {result:?}");
-            assert!(control.looked() > 0, "zarr.series never looks at Cancel");
+            assert!(
+                result.as_ref().is_err_and(|e| e.contains("cancelled")),
+                "zarr.series ran on after Cancel: {result:?}. Propagate the cancellation error before publishing the result"
+            );
+            assert!(control.looked() > 0, "zarr.series never looks at Cancel: check the existing Control between items of long work");
         }
         assert!(contents(&s.project) == before, "zarr.series changed the project");
         let _ = std::fs::remove_dir_all(store);
@@ -689,6 +750,24 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     read(&s, "layer.sizeBy", &json!({"layer": "Cities", "field": "pop_max"}));
     // Selecting by radius measures the drawn features of every selectable layer on that queue too.
     read(&s, "select.byRadius", &json!({"lon": 10.0, "lat": 45.0, "radius": 100_000}));
+    // Attribute selection and filtered Select All / Switch Selection evaluate queries and display
+    // filters off the window thread too (#5847).
+    {
+        let mut filtered = Session::new(s.project.clone());
+        let id = filtered.map().layer_by_name("Cities").unwrap().id;
+        let l = filtered.map_mut().layer_mut(id).unwrap();
+        l.definition_query = Some("pop_max >= 0".into());
+        l.display_filters = vec![rustgis_map::effects::DisplayFilter {
+            name: "Populous".into(),
+            min_scale: None,
+            max_scale: None,
+            where_: "pop_max >= 0".into(),
+        }];
+        l.selection = vec![0];
+        read(&filtered, "select.all", &json!({"layer": "Cities"}));
+        read(&filtered, "select.switch", &json!({"layer": "Cities"}));
+        read(&filtered, "select.byAttributes", &json!({"layer": "Cities", "where": "pop_max >= 0", "mode": "add"}));
+    }
     // A QGIS style's raster image marker: the image is read on that queue, Cancel looked at before it
     // (the style file's one read and its XML's one parse don't look; #2620).
     image::RgbImage::from_pixel(4, 4, image::Rgb([200, 30, 30])).save(out("pin.png")).unwrap();
@@ -737,7 +816,11 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         .into_iter()
         .filter_map(|spec| matches!(spec.off_the_window, crate::OffTheWindow::TableEdit { .. }).then_some(spec.id))
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(listed(&edits), table_edits, "add a new table worker here");
+    assert_eq!(
+        listed(&edits),
+        table_edits,
+        "match the edits list to the .table_edit(...) registry and give new commands a cancellable fixture"
+    );
     for (command, p) in edits {
         read(&s, command, &p);
         let script = json!({"script": format!("{command} {p}")});
@@ -752,6 +835,10 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     .unwrap();
     let params = json!({"layer":"dated", "field":"day", "type":"date", "format":"%m/%d/%Y"});
     read(&s, "edit.convertField", &params);
+    // Setting a time zone checks every clock time of the field against it (#1994).
+    s.run("layer.addDataText", &json!({"fileName": "seen.csv", "text": "seen\n2024-01-02T03:04:05\n2024-01-02T04:04:05\n"})).unwrap();
+    s.run("edit.convertField", &json!({"table": "seen", "field": "seen", "type": "datetime", "format": "%Y-%m-%dT%H:%M:%S"})).unwrap();
+    read(&s, "edit.fieldTimeZone", &json!({"table": "seen", "field": "seen", "zone": "America/Chicago"}));
     // Calculate Geometry measures the layer's features on the worker (#4568).
     read(
         &s,
@@ -795,11 +882,17 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("countPoints", json!({"polygons": "Countries", "points": "Cities"})),
         // Case fields alone: no statistic, so only the group loop looks at Cancel.
         ("summaryStatistics", json!({"input": "Cities", "case": "featurecla"})),
+        // A point layer: the branch that measures one row after another on its own thread (#5612).
+        ("calculateGeometry", json!({"input": "Cities"})),
         ("convexHull", json!({"input": "Countries", "group": "None", "output": "Hulls_each"})),
         ("convexHull", json!({"input": "Countries", "group": "All", "output": "Hulls_all"})),
         ("kernelDensity", json!({"input": "Cities", "crs": "EPSG:3857", "pixelSize": if boundaries { 2000 } else { 1000000 }})),
         ("idwInterpolation", json!({"input": "Cities", "field": "pop_max", "pixelSize": if boundaries { 0.01 } else { 1.0 }})),
         ("kriging", json!({"input": "Cities", "field": "pop_max", "pixelSize": if boundaries { 0.01 } else { 1.0 }})),
+        ("getisOrdGiStar", json!({"input": "Cities", "field": "pop_max", "neighbors": 2})),
+        // The distance band takes its own path: 1.2 km holds each of the four local points of the
+        // boundaries pass and the next one along, but not all of them.
+        ("getisOrdGiStar", json!({"input": "Cities", "field": "pop_max", "neighborhood": "Distance band", "distance": 1.2})),
         ("tabulateArea", json!({"raster": dem, "zones": "Countries"})),
         ("checkDem", json!({"input": dem})),
         ("flowpathCharacteristics", json!({"flowpath": "Rivers", "input": dem, "basins": "Countries"})),
@@ -833,11 +926,13 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ("a5Aggregate", json!({"system": "H3", "input": "Cities", "resolution": 3})),
         ("a5Grid", json!({"system": "H3", "resolution": 3, "area": "Input Layer", "input": "Countries"})),
         ("joinField", json!({"target": "Cities", "joinTable": "ranks", "targetField": "name", "joinField": "name"})),
+        ("setValuesToNull", json!({"input": "Cities", "values": "1"})),
         ("merge", json!({"inputs": ["Countries", "Squares"], "attributes": true})),
         ("polygonToLine", json!({"input": "Countries"})),
         ("featureEnvelopeToPolygon", json!({"input": "Countries"})),
         ("splitLineAtVertices", json!({"input": "Rivers"})),
         ("unsplitLine", json!({"input": "Rivers"})),
+        ("bendLines", json!({"input": "Rivers"})),
         ("exportFeatures", json!({"input": "Cities", "where": "pop_max > 0"})),
         ("checkGeometry", json!({"input": "Countries"})),
         ("repairGeometry", json!({"input": "Countries"})),
@@ -859,6 +954,19 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     read(&s, "labels.report", &json!({"layer": "Cities"}));
     s.run("labels.enable", &json!({"layer": "Cities", "on": false})).unwrap();
     read(&s, "layer.reloadData", &json!({"layer": "towns in place"}));
+    // A raster read again in its other units (#3954).
+    {
+        use rustgis_data::raster::{ColorHint, Crs, GeoTransform, Raster, geotiff};
+        let gt = GeoTransform { origin_x: 10.0, origin_y: 45.1, pixel_width: 0.05, pixel_height: -0.05 };
+        let cells = vec![vec![28.0, 30.0, 46.0, 3.0]];
+        let r = Raster::new("units", 2, 2, cells, gt, Crs::LonLat, None, ColorHint::Gray, "Int16").unwrap();
+        std::fs::write(out("units.tif"), geotiff::write(&r, 0).unwrap()).unwrap();
+        let scale = r#"<PAMDataset><PAMRasterBand band="1"><Scale>0.1</Scale></PAMRasterBand></PAMDataset>"#;
+        std::fs::write(out("units.tif.aux.xml"), scale).unwrap();
+        let mut units = world();
+        units.run("layer.addData", &json!({"path": out("units.tif")})).unwrap();
+        read(&units, "raster.scaled", &json!({"layer": "units"}));
+    }
     read(&s, "source.syncState", &json!({"layer": "towns"}));
     let graph = json!({"nodes": [
         {"id": "squares", "kind": "input", "layer": "Squares"},
@@ -935,7 +1043,12 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
         ),
         (
             "ee.add",
-            "its read ahead makes up to four sequential HTTP requests (token renewal, map POST, and one 401 retry), or with bbox one getPixels request per part of the box, with Cancel checks (rustgis_data::progress::check) between them, while each blocking request itself has no check inside it and is bounded by its timeout (30 s for a map, 2 minutes for a part of a box); the sweep's cases would each need a signed-in session and a mock Earth Engine, which its shared fixtures don't hold (cmd::ee, ee_maps and ee_pixels tests cover it, including Cancel between requests)",
+            "its read ahead makes up to four sequential HTTP requests (token renewal, map POST, and one 401 retry), or with bbox one getPixels or computePixels request per part of the box, with Cancel checks (rustgis_data::progress::check) between them, while each blocking request itself has no check inside it and is bounded by its timeout (30 s for a map, 2 minutes for a part of a box, 6 for a computed one); the sweep's cases would each need a signed-in session and a mock Earth Engine, which its shared fixtures don't hold (cmd::ee, ee_maps and ee_pixels tests cover it, including Cancel between requests)",
+        ),
+        ("ee.composite", "its read ahead is ee.add's, with the same requests, Cancel checks and timeouts (cmd::ee tests cover it)"),
+        (
+            "ee.renew",
+            "its read ahead makes the map request ee.add does, with the same Cancel checks and timeout, and would need the same signed-in session and mock (cmd::ee and ee_maps tests cover it)",
         ),
         (
             "ee.signIn",
@@ -955,7 +1068,10 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     // The boundary sweep leaves out the reads that keep first-check coverage only, so the first-check
     // run is the one that must reach every read.
     if !boundaries {
-        assert_eq!(known, registered, "a declared read-ahead command is run here, or exempted with the reason it isn't");
+        assert_eq!(
+            known, registered,
+            "match the read-ahead cases to the .read_ahead(...) registry. Add a fixture for each new command, or explain why it cannot run here"
+        );
     }
 }
 
@@ -1017,8 +1133,12 @@ impl Kind {
 pub(super) fn contents(project: &Project) -> Contents {
     // Kept as they are and compared as bits (see `Pixels`), not as a JSON number each: the sweep
     // takes these several times at each check, and a raster's numbers were most of its time.
-    let pixels: Vec<_> =
-        project.maps.iter().flat_map(|m| &m.layers).map(|l| l.raster.as_ref().and_then(|r| r.data.clone()).map(Pixels)).collect();
+    let pixels: Vec<_> = project
+        .maps
+        .iter()
+        .flat_map(|m| &m.layers)
+        .map(|l| l.raster.as_ref().and_then(|r| r.preview_ok("test fixture").cloned()).map(Pixels))
+        .collect();
     let windows: Vec<_> =
         project.maps.iter().flat_map(|m| &m.layers).map(|l| l.dataset.windowed.then(|| json!(&l.dataset.features))).collect();
     let mut saved = serde_json::to_value(project).unwrap();
@@ -1112,7 +1232,7 @@ fn session(fixture: &Session) -> Session {
             && let (Some(path), Some(data)) = (&raster.path, &mut raster.data)
             && let Some(revision) = rustgis_data::raster::FileRevision::of(std::path::Path::new(path))
         {
-            std::sync::Arc::make_mut(data).set_embedded_source_revision(revision);
+            data.update("pairing the test overview with its source", |raster| raster.set_embedded_source_revision(revision));
         }
     }
     s.active_layout = fixture.active_layout;
@@ -1223,12 +1343,14 @@ fn exercise(fixture: &Session, command: &str, p: &Value, kind: Kind, dir: &std::
             let stages = files(root).into_iter().filter(|(path, _)| path.to_string_lossy().contains(".unpacking-"));
             found.extend(stages.map(|(path, bytes)| (std::path::Path::new("packages").join(path), bytes)));
         }
-        if command == "source.publish"
-            && let Some(lock) = found.remove(std::path::Path::new(".towns.shp.rustgis-lock"))
-        {
-            // publish::source_lock deliberately keeps its empty sidecar: unlinking a lock
-            // could let concurrent publishers lock different inodes. It contains no data.
-            assert_eq!(lock, Some(Vec::new()), "the persistent publisher lock must be empty");
+        for name in [".towns.shp.rustgis-lock", ".towns.parquet.rustgis-lock"] {
+            if command == "source.publish"
+                && let Some(lock) = found.remove(std::path::Path::new(name))
+            {
+                // publish::source_lock deliberately keeps its empty sidecar: unlinking a lock
+                // could let concurrent publishers lock different inodes. It contains no data.
+                assert_eq!(lock, Some(Vec::new()), "the persistent publisher lock must be empty");
+            }
         }
         found
     };
@@ -1239,7 +1361,7 @@ fn exercise(fixture: &Session, command: &str, p: &Value, kind: Kind, dir: &std::
     let expected = if boundaries {
         let count = Control::cancelled_at_look(u64::MAX);
         kind.run(&mut normal, command, p, &count).unwrap_or_else(|e| panic!("{command} {p}: normal run: {e}"));
-        assert!(count.looked() > 0, "{command} {p}: never looks at Cancel");
+        assert!(count.looked() > 0, "{command} {p}: never looks at Cancel: check the existing Control between items of long work");
         // Kept from scratch, a keep looks between rows, not only once.
         assert!(bases.is_none() || count.looked() > 2, "{command} {p}: looked {} times; it kept nothing", count.looked());
         assert!(count.looked() < MAX_CHECKS, "{command} {p}: {} checks; shrink the fixture to fit the cap", count.looked());
@@ -1260,11 +1382,20 @@ fn exercise(fixture: &Session, command: &str, p: &Value, kind: Kind, dir: &std::
         let result = kind.run(&mut s, command, p, &control);
         let what = format!("{command} {p}, check {n} (looked {})", control.looked());
         if let Err(error) = &result {
-            assert!(error.contains("cancelled"), "{what}: {result:?}");
-            assert!(control.is_cancelled() && control.looked() >= n, "{what}: didn't reach Cancel");
-            assert!(contents(&s.project) == before, "{what}: project changed after Cancel");
-            assert!(history(&s) == undo, "{what}: history changed after Cancel");
-            assert!(files() == before_files, "{what}: partial output or changed input after Cancel");
+            assert!(error.contains("cancelled"), "{what}: {result:?}. Propagate the cancellation error from the interrupted work");
+            assert!(
+                control.is_cancelled() && control.looked() >= n,
+                "{what}: didn't reach Cancel. Check that the worker uses the supplied Control through completion"
+            );
+            assert!(
+                contents(&s.project) == before,
+                "{what}: project changed after Cancel. Stage changes until the work succeeds or restore the project on cancellation"
+            );
+            assert!(history(&s) == undo, "{what}: history changed after Cancel. Preserve both Undo and Redo until completion");
+            assert!(
+                files() == before_files,
+                "{what}: partial output or changed input after Cancel. Stage writes until completion and clean up on cancellation"
+            );
             if !boundaries {
                 return;
             }
@@ -1273,9 +1404,10 @@ fn exercise(fixture: &Session, command: &str, p: &Value, kind: Kind, dir: &std::
                 // opened again: the retry opens it again.
                 s.project.given.clone_from(&fixture.project.given);
             }
-            kind.run(&mut s, command, p, &Control::new()).unwrap_or_else(|e| panic!("{what}: retry: {e}"));
+            kind.run(&mut s, command, p, &Control::new())
+                .unwrap_or_else(|e| panic!("{what}: retry failed: {e}. Release resources and discard partial work when cancelling"));
         } else {
-            assert!(boundaries, "{what}: ran on after Cancel");
+            assert!(boundaries, "{what}: ran on after Cancel. Check Cancel during the work and propagate the cancellation error");
         }
         let (expected, complete_files) = expected.as_ref().unwrap();
         assert!(&contents(&s.project) == expected, "{what}: completion differs from normal run");

@@ -73,7 +73,8 @@ fn dem_box(map: &Map, name: &str) -> Result<[f64; 4], String> {
         .and_then(|l| l.raster.as_ref())
         .and_then(|r| r.data.clone())
         .ok_or_else(|| format!("'{name}' isn't a raster layer in the map (a DEM of heights in metres)"))?;
-    rustgis_render::terrain::raster_box(&r).ok_or_else(|| format!("{name}: its extent can't be placed on the map"))
+    rustgis_render::terrain::raster_box(r.preview_ok("only its extent is read"))
+        .ok_or_else(|| format!("{name}: its extent can't be placed on the map"))
 }
 
 /// A box of four numbers.
@@ -90,7 +91,8 @@ fn four(v: &Value, what: &str) -> Result<[f64; 4], String> {
 fn layer_box(map: &Map, name: &str) -> Result<[f64; 4], String> {
     let l = map.layer_by_name(name).ok_or_else(|| format!("'{name}' isn't a layer of the map"))?;
     if let Some(r) = l.raster.as_ref().and_then(|r| r.data.clone()) {
-        return rustgis_render::terrain::raster_box(&r).ok_or_else(|| format!("{name}: its extent can't be placed on the map"));
+        return rustgis_render::terrain::raster_box(r.preview_ok("only its extent is read"))
+            .ok_or_else(|| format!("{name}: its extent can't be placed on the map"));
     }
     // A streamed layer's whole extent, not only the part read.
     let e = l.extent();

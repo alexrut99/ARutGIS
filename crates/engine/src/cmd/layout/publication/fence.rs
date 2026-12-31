@@ -292,6 +292,12 @@ pub(super) fn legend(frame: u32, names: &[(String, String)], exclude: Vec<String
         show_counts: Default::default(),
         subtitle: Default::default(),
         sizes: Default::default(),
+        patches: Default::default(),
+        headings: Default::default(),
+        class_details: Default::default(),
+        one_row: false,
+        wrap_width: None,
+        halo: Default::default(),
     }
 }
 

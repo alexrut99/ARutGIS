@@ -241,11 +241,10 @@ pub(super) fn grid_rows(
             .labelled_by(input_label.id);
         ui.end_row();
         ui.label(tl!("Color"));
-        let mut c = crate::theme::c32(g.color);
-        let resp = crate::widgets::color_button(ui, &mut c);
-        if resp.changed() {
+        let (resp, picked) = crate::widgets::rgba_button(ui, g.color);
+        if let Some(c) = picked {
             crate::widgets::one_step_per_press(app, &resp);
-            set(app, json!({"color": crate::theme::rgba(c).hex()}));
+            set(app, json!({"color": c.hex()}));
         }
         ui.end_row();
         let input_label = ui.label(tl!("Line width"));
@@ -598,6 +597,31 @@ fn halo_row(app: &mut RustGisApp, ui: &mut Ui, g: &Grid, id: u32, set: &dyn Fn(&
         }
     });
     ui.end_row();
+    // Its width: the thin border labels always had, or points of its own.
+    if g.halo.is_some_and(|c| c.a() == 0) {
+        return;
+    }
+    let input_label = ui.label(tl!("Halo width"));
+    let mut width = g.halo_width;
+    let drag = crate::widgets::Dragged::lend(ui, egui::Id::unique(("grid_halo_width", id)), &mut width);
+    let auto = tl!("Auto");
+    let r = ui
+        .add(
+            egui::DragValue::new(&mut width)
+                .update_while_editing(false)
+                .range(rustgis_engine::map::symbology::HALO_WIDTH)
+                .speed(0.05)
+                .custom_formatter(move |v, _| if v <= 0.0 { auto.to_string() } else { format!("{} pt", (v * 100.0).round() / 100.0) })
+                .custom_parser(|t| {
+                    let t: String = t.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+                    Some(t.parse::<f64>().unwrap_or(0.0))
+                }),
+        )
+        .labelled_by(input_label.id);
+    if drag.settled(ui, &r, &mut width) && (width - g.halo_width).abs() > 1e-6 {
+        set(app, json!({"haloWidth": width}));
+    }
+    ui.end_row();
 }
 
 /// A measured grid's coordinate system, typed (EPSG:25832, WKT or a PROJ string) and set when the
@@ -641,10 +665,10 @@ pub(super) fn frame_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Eleme
     let input_label = ui.label(tl!("Map"));
     let maps: Vec<String> = app.session.project.maps.iter().map(|m| m.name.clone()).collect();
     egui::ComboBox::from_id_salt(("frame_map", id))
-        .selected_text(map.as_str())
+        .selected_text(crate::i18n::shaped(map))
         .show_ui(ui, |ui| {
             for m in maps {
-                if ui.selectable_label(m == *map, m.as_str()).clicked() {
+                if ui.selectable_label(m == *map, crate::i18n::shaped(&m)).clicked() {
                     update(app, json!({"map": m}));
                 }
             }

@@ -37,6 +37,9 @@ pub mod pam;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 pub mod planetary;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod read_by_gdal;
 pub mod reproject;
 pub mod texture;
 pub mod wkt;
@@ -44,6 +47,7 @@ pub mod world;
 pub mod zarr;
 
 use std::path::Path;
+use std::sync::Arc;
 
 pub use cogwrite::{ExportOptions, ExportSummary, PixelType};
 pub use crs::{Crs, Transformer};
@@ -1121,6 +1125,132 @@ impl ColorHint {
     }
 }
 
+/// The cells a layer holds, at either source resolution or a reduced resolution.
+/// Cloning shares the original allocation in both cases.
+#[derive(Clone, Debug)]
+pub struct LayerPixels(PixelResolution);
+
+#[derive(Clone, Debug)]
+enum PixelResolution {
+    Whole(Arc<Raster>),
+    Preview(RasterPreview),
+}
+
+/// Reduced-resolution pixels held in place of the original raster.
+#[derive(Clone, Debug)]
+struct RasterPreview(Arc<Raster>);
+
+impl LayerPixels {
+    /// Stores the reader's raster at its reported resolution without copying cells.
+    pub fn new(raster: Arc<Raster>) -> Self {
+        if raster.overview.is_some() { Self(PixelResolution::Preview(RasterPreview(raster))) } else { Self(PixelResolution::Whole(raster)) }
+    }
+
+    /// Returns the pixels only if they were read at source resolution.
+    pub fn whole(&self) -> Option<&Arc<Raster>> {
+        match &self.0 {
+            PixelResolution::Whole(raster) => Some(raster),
+            PixelResolution::Preview(_) => None,
+        }
+    }
+
+    /// Returns the resident pixels when the caller can use a reduced-resolution preview.
+    pub fn preview_ok(&self, _reason: &'static str) -> &Arc<Raster> {
+        match &self.0 {
+            PixelResolution::Whole(raster) | PixelResolution::Preview(RasterPreview(raster)) => raster,
+        }
+    }
+
+    /// Updates metadata and gives the raster an allocation of its own, so what is keyed by its address (tiles, textures) is
+    /// made again. The bands are shared, not copied ([`Bands`]): they move when nothing else holds the raster, and the new
+    /// raster shares them with the one something else (an Undo step) holds until one of them writes a cell.
+    pub fn updated_anew<T>(self, _reason: &'static str, update: impl FnOnce(&mut Raster) -> T) -> (Self, T) {
+        let Self(PixelResolution::Whole(held) | PixelResolution::Preview(RasterPreview(held))) = self;
+        // A weak handle keeps the old allocation (and so its address) until the new one exists, when nothing else held it.
+        let old_allocation = Arc::downgrade(&held);
+        let mut raster = Arc::try_unwrap(held).unwrap_or_else(|shared| (*shared).clone());
+        let result = update(&mut raster);
+        let anew = Self::new(Arc::new(raster));
+        drop(old_allocation);
+        (anew, result)
+    }
+
+    /// Updates metadata on either resolution, preserving sharing until the edit needs a copy.
+    pub fn update<T>(&mut self, _reason: &'static str, update: impl FnOnce(&mut Raster) -> T) -> T {
+        let raster = match &mut self.0 {
+            PixelResolution::Whole(raster) | PixelResolution::Preview(RasterPreview(raster)) => raster,
+        };
+        let was_preview = raster.overview.is_some();
+        let result = update(Arc::make_mut(raster));
+        if raster.overview.is_some() != was_preview {
+            *self = Self::new(raster.clone());
+        }
+        result
+    }
+}
+
+/// A raster's bands, shared between copies of the raster until one is written (copy on write): a copy that changes only
+/// what describes the pixels (where the scan lies, its name) costs no pixels. Reads see a `Vec<Band>`; the first write
+/// through `DerefMut` copies the bands when another copy still holds them.
+#[derive(Clone, Default)]
+pub struct Bands(Arc<Vec<Band>>);
+
+impl Bands {
+    /// The identity of the allocation the cells live in, equal for copies that share them: what memory accounting counts once.
+    pub fn allocation(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+}
+
+impl std::ops::Deref for Bands {
+    type Target = Vec<Band>;
+    fn deref(&self) -> &Vec<Band> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Bands {
+    fn deref_mut(&mut self) -> &mut Vec<Band> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Vec<Band>> for Bands {
+    fn from(bands: Vec<Band>) -> Self {
+        Self(Arc::new(bands))
+    }
+}
+
+impl FromIterator<Band> for Bands {
+    fn from_iter<I: IntoIterator<Item = Band>>(iter: I) -> Self {
+        Self(Arc::new(iter.into_iter().collect()))
+    }
+}
+
+impl<'a> IntoIterator for &'a Bands {
+    type Item = &'a Band;
+    type IntoIter = std::slice::Iter<'a, Band>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Bands {
+    type Item = &'a mut Band;
+    type IntoIter = std::slice::IterMut<'a, Band>;
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::make_mut(&mut self.0).iter_mut()
+    }
+}
+
+impl IntoIterator for Bands {
+    type Item = Band;
+    type IntoIter = std::vec::IntoIter<Band>;
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::try_unwrap(self.0).unwrap_or_else(|shared| (*shared).clone()).into_iter()
+    }
+}
+
 /// A raster on a grid: georeferenced, unless `georeferenced` is false (a scan, whose transform
 /// is only a stand-in).
 #[derive(Clone)]
@@ -1128,7 +1258,7 @@ pub struct Raster {
     pub name: String,
     pub width: u32,
     pub height: u32,
-    pub bands: Vec<Band>,
+    pub bands: Bands,
     pub transform: GeoTransform,
     pub crs: Crs,
     pub nodata: Option<f64>,
@@ -1623,6 +1753,26 @@ impl Raster {
         &self.scales
     }
 
+    /// What [`Raster::to_physical`] would apply now, by band, without applying it: none for a
+    /// band it would leave as stored.
+    pub fn applicable_scales(&self) -> Vec<Option<pam::Scaling>> {
+        let palette = matches!(self.color, ColorHint::Palette(_));
+        let alpha = self.color.alpha(self.bands.len()).is_some();
+        let taken = |band: &Band, s: &pam::Scaling| unscaled_because(palette, !band.classes.is_empty(), alpha, s).is_none();
+        self.bands.iter().zip(&self.scales).map(|(band, given)| given.as_ref().map(|(s, _)| *s).filter(|s| taken(band, s))).collect()
+    }
+
+    /// Whether [`Raster::to_physical`] would change a value: some band has a pending scale that is not left as
+    /// stored (a colour table, named classes, an alpha band or a scale that can't be applied).
+    pub fn has_applicable_scale(&self) -> bool {
+        let palette = matches!(self.color, ColorHint::Palette(_));
+        let alpha = self.color.alpha(self.bands.len()).is_some();
+        self.scales.iter().enumerate().any(|(i, given)| {
+            let classes = self.bands.get(i).is_some_and(|b| !b.classes.is_empty());
+            given.as_ref().is_some_and(|(scaling, _)| unscaled_because(palette, classes, alpha, scaling).is_none())
+        })
+    }
+
     /// Applies the scales and offsets [`Raster::apply_pam`] found, in place: each valid value `v`
     /// of such a band becomes `v × scale + offset`, so the values are in the units the file says
     /// they mean, and the raster is `Float32`. No-data is compared before scaling, as GDAL defines
@@ -1771,6 +1921,13 @@ impl Raster {
         Ok(self)
     }
 
+    /// The size of the whole file in its own pixels: what an `overview` read stands for (or the pixels held), with the
+    /// sides swapped for a scan turned by its EXIF orientation, which is drawn the other way round.
+    pub fn file_size(&self) -> (u32, u32) {
+        let (w, h) = self.overview.unwrap_or((self.width, self.height));
+        oriented_size(self.scan_orientation.unwrap_or(Orientation::NoTransforms), w, h)
+    }
+
     /// Maps control points in file order to the samples held in display order.
     pub fn file_grid(&self) -> SampleGrid {
         SampleGrid { width: self.width, height: self.height, orientation: self.scan_orientation.unwrap_or(Orientation::NoTransforms) }
@@ -1790,6 +1947,15 @@ impl Raster {
         let (sx, sy) = self.file_pixels();
         let (ox, oy) = self.file_origin();
         (x * sx + ox, y * sy + oy)
+    }
+
+    /// The displayed column and row of a point given in the original file's pixels: the way back of
+    /// [`Raster::file_position`], for drawing a control point on the image.
+    pub fn display_position(&self, file_col: f64, file_row: f64) -> (f64, f64) {
+        let (sx, sy) = self.file_pixels();
+        let (ox, oy) = self.file_origin();
+        let (x, y) = ((file_col - ox) / sx, (file_row - oy) / sy);
+        from_stored(self.file_grid().orientation, f64::from(self.width), f64::from(self.height), x, y)
     }
 
     /// Whether this scan's box is for the EXIF-oriented pixels (#5100).
@@ -2691,6 +2857,7 @@ pub fn stored_sample_bits(path: &Path) -> Option<u16> {
 /// capture the sidecar revision is an error.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_path_part(path: &Path, part: Part, max: usize, same_as: Option<&Raster>) -> Result<Option<PartRead>> {
+    // Not a GeoTIFF: nothing to read by part, and no world file looked for.
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !matches!(ext.as_str(), "tif" | "tiff") {
         return Ok(None);
@@ -2701,6 +2868,53 @@ pub fn read_path_part(path: &Path, part: Part, max: usize, same_as: Option<&Rast
     // A world file is compared with the file's whole grid as it is read: read whole.
     if world::beside(path).is_some() {
         return Ok(None);
+    }
+    read_path_part_by_tags(path, part, max, same_as)
+}
+
+/// [`read_path_part`] of a mosaic's tile (#4763): one with a world file beside it is read by part
+/// too, placed by its own tags, with the world file compared as a whole read compares it
+/// ([`apply_world_file`]): a notice when it places the tile differently. A tile placed only by its
+/// world file is refused, as a mosaic places its tiles by their tags.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_tile_part(path: &Path, list: &Path, part: Part, max: usize) -> Result<Option<PartRead>> {
+    // What is read beside the tile (its world file, its `.prj`, its sidecars) is checked as the list
+    // is, as the guard binds the list and not the files beside its tiles.
+    crate::open_guard::with_named_by(list, || {
+        let Some(mut read) = read_path_part_by_tags(path, part, max, None)? else { return Ok(None) };
+        if let Some((found, wf)) = world::beside(path) {
+            // One the guard refuses stops the read, saying why, as a whole read does.
+            if wf.is_err() {
+                crate::open_guard::check(&found)?;
+            }
+            if !read.raster.georeferenced {
+                return Err(DataError::Format(
+                    "it is placed only by the world file beside it, which a mosaic doesn't read: give it coordinates of its own".into(),
+                ));
+            }
+            // Named by its place, not its file name, so the tiles it is true of are said once with the names they have.
+            read.raster = place_by_world_file(
+                "beside it",
+                wf,
+                read.raster,
+                || sidecar_crs(path),
+                "put a .prj next to it",
+                crate::loss::LossCode::DroppedPlacement,
+            )?;
+        }
+        Ok(Some(read))
+    })
+}
+
+/// [`read_path_part`] without its look for a world file.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_path_part_by_tags(path: &Path, part: Part, max: usize, same_as: Option<&Raster>) -> Result<Option<PartRead>> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "tif" | "tiff") {
+        return Ok(None);
+    }
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(DataError::Format(format!("{} is not a regular file", path.display())));
     }
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
     let snapshot = if let Some(original) = same_as {
@@ -2878,8 +3092,15 @@ fn read_path_with_placing_in(path: &Path, subdataset: Option<&str>, crs: Option<
     // A STAC ItemCollection of GeoTIFF tiles on this computer, read as one raster (#4543): the
     // asset taken from each item is the layer's `subdataset`.
     if is_mosaic_list(path) {
+        // The asset's key as given: ` red ` isn't the `red` asset (#4766).
         #[cfg(not(target_arch = "wasm32"))]
-        return mosaic::read(path, subdataset.map(str::trim).filter(|s| !s.is_empty()));
+        {
+            let mut r = mosaic::read(path, subdataset.filter(|s| !s.trim().is_empty()))?;
+            if crs.is_some_and(|c| !c.trim().is_empty()) {
+                r.lost.push(crate::loss::Note::plain("crs was ignored: a mosaic's tiles give their coordinate system"));
+            }
+            return Ok(r);
+        }
         #[cfg(target_arch = "wasm32")]
         return Err(DataError::Unsupported(MOSAIC_DESKTOP_ONLY.into()));
     }
@@ -3067,8 +3288,9 @@ pub(crate) fn unreferenced(w: u32, h: u32) -> GeoTransform {
     }
 }
 
-/// Applying or undoing a quarter turn swaps the two axes.
-fn oriented_size(orientation: Orientation, w: u32, h: u32) -> (u32, u32) {
+/// The size `w` × `h` pixels are once turned as `orientation` says (applying or undoing a quarter
+/// turn swaps the two axes).
+pub fn oriented_size(orientation: Orientation, w: u32, h: u32) -> (u32, u32) {
     match orientation {
         Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH => (h, w),
         _ => (w, h),
@@ -3090,6 +3312,20 @@ fn to_stored<T: Copy + std::ops::Sub<Output = T>>(orientation: Orientation, righ
     }
 }
 
+/// The displayed coordinates of a point on the stored grid: [`to_stored`] undone.
+fn from_stored(orientation: Orientation, right: f64, bottom: f64, x: f64, y: f64) -> (f64, f64) {
+    match orientation {
+        Orientation::NoTransforms => (x, y),
+        Orientation::FlipHorizontal => (right - x, y),
+        Orientation::Rotate180 => (right - x, bottom - y),
+        Orientation::FlipVertical => (x, bottom - y),
+        Orientation::Rotate90FlipH => (y, x),
+        Orientation::Rotate90 => (right - y, x),
+        Orientation::Rotate270FlipH => (right - y, bottom - x),
+        Orientation::Rotate270 => (y, bottom - x),
+    }
+}
+
 /// The mapping back to a scan's file pixels when an extent placement embeds
 /// a GeoTIFF of the displayed pixels. The TIFF itself has no JPEG orientation.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -3098,6 +3334,18 @@ pub struct ScanExif {
     /// Full display width, height and sampling step of a reduced scan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reduction: Option<(u32, u32, u32)>,
+}
+
+impl ScanExif {
+    /// The file-order dimensions for a scan whose displayed pixels are `width` × `height`.
+    pub fn file_size(self, width: u64, height: u64) -> (u64, u64) {
+        match Orientation::from_exif(self.orientation) {
+            Some(Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH) => {
+                (height, width)
+            }
+            _ => (width, height),
+        }
+    }
 }
 
 /// A grid of samples seen in file order (control points), or in display order
@@ -3151,21 +3399,40 @@ fn deinterleave<T: Copy + Into<f32>>(raw: &[T], w: u32, h: u32, ch: usize, k: u3
     Ok(bands)
 }
 
-struct Picture<D> {
-    decoder: D,
-    jpeg_orientation: Option<Orientation>,
+/// What [`picture_decoder`] read of a picture's headers, and the decoder to read its pixels with.
+pub struct Picture<D> {
+    pub decoder: D,
+    /// A JPEG's EXIF orientation ([`oriented_size`] gives its upright size); `None` for another format.
+    pub jpeg_orientation: Option<Orientation>,
     exif: Option<Vec<u8>>,
 }
 
-/// Scans and ground overlays both orient a JPEG before placing it in a box.
+/// Scans, ground overlays and drawn pictures all orient a JPEG.
 /// Read the headers from the bounded decoder, regardless of the file name.
-fn picture_decoder<'a, R: std::io::BufRead + std::io::Seek + 'a>(
+pub fn picture_decoder<'a, R: std::io::BufRead + std::io::Seek + 'a>(
+    reader: image::ImageReader<R>,
+    limits: image::Limits,
+) -> image::ImageResult<Picture<impl image::ImageDecoder + 'a>> {
+    picture_decoder_sharing(reader, limits, None)
+}
+
+/// [`picture_decoder`], a PNG decoder's own allocations (its chunks and its inflated colour
+/// profile, which it keeps while the pixels are read) held to `decoder` bytes taken out of
+/// `limits`, rather than counted apart from the pixels against all of it. (The PNG decoder skips a
+/// profile past its allowance and decodes the pixels all the same.)
+fn picture_decoder_sharing<'a, R: std::io::BufRead + std::io::Seek + 'a>(
     mut reader: image::ImageReader<R>,
     mut limits: image::Limits,
+    decoder: Option<u64>,
 ) -> image::ImageResult<Picture<impl image::ImageDecoder + 'a>> {
     use image::ImageDecoder as _;
     let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
-    reader.limits(limits.clone());
+    let mut own = limits.clone();
+    if let Some(bytes) = decoder.filter(|_| reader.format() == Some(image::ImageFormat::Png)) {
+        own.max_alloc = Some(bytes);
+        limits.max_alloc = limits.max_alloc.map(|max| max.saturating_sub(bytes));
+    }
+    reader.limits(own);
     let mut decoder = reader.into_decoder()?;
     // Charge the picture's own buffer as ImageReader::decode does.
     limits.reserve(decoder.total_bytes())?;
@@ -3261,6 +3528,16 @@ fn read_scan_limited<R: std::io::BufRead + std::io::Seek>(name: &str, mut source
 /// overlay is. Pictures are at most 4096 pixels a side. After rotation the limits
 /// are 16,384 pixels a side and 32 million pixels in all.
 pub fn from_image(name: &str, bytes: &[u8], bbox: [f64; 4], rotation: f64) -> Result<Raster> {
+    match from_image_within(name, bytes, bbox, rotation, None)? {
+        Some(raster) => Ok(raster),
+        None => Err(DataError::Format(format!("{name}: the picture is too large to decode"))),
+    }
+}
+
+/// [`from_image`], bounded by `max_bytes` when given: decoder header/profile allocations and the
+/// peak decoded RGBA pixels plus output float bands (using the actual rotated grid dimensions)
+/// must fit within `max_bytes`, returning `Ok(None)` before decoding when they do not.
+pub fn from_image_within(name: &str, bytes: &[u8], bbox: [f64; 4], rotation: f64, max_bytes: Option<usize>) -> Result<Option<Raster>> {
     use image::ImageDecoder as _;
     let [w, s, e, n] = bbox;
     if !(w < e && s < n) {
@@ -3272,21 +3549,42 @@ pub fn from_image(name: &str, bytes: &[u8], bbox: [f64; 4], rotation: f64) -> Re
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(4096);
     limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(128 << 20);
+    let max = max_bytes.map_or(128 << 20, |m| (128 << 20).min(m as u64));
+    limits.max_alloc = Some(max);
+    // Within a budget, an eighth of it for a PNG decoder's own allocations, the rest for the pixels.
+    // Other formats (such as JPEG) keep the full allowance.
+    let share = max_bytes.filter(|_| reader.format() == Some(image::ImageFormat::Png)).map(|_| max / 8);
+    let max_bytes = max_bytes.map(|m| m.saturating_sub(usize::try_from(share.unwrap_or(0)).unwrap_or(usize::MAX)));
     let fail = |e: image::ImageError| DataError::Format(format!("{name}: {e}"));
-    let Picture { decoder, jpeg_orientation, .. } = picture_decoder(reader, limits).map_err(fail)?;
+    let over_budget = |e: &image::ImageError| {
+        max_bytes.is_some() && matches!(e, image::ImageError::Limits(l) if l.kind() == image::error::LimitErrorKind::InsufficientMemory)
+    };
+    let Picture { decoder, jpeg_orientation, .. } = match picture_decoder_sharing(reader, limits, share) {
+        Ok(picture) => picture,
+        Err(e) if over_budget(&e) => return Ok(None),
+        Err(e) => return Err(fail(e)),
+    };
     let orientation = jpeg_orientation.unwrap_or(Orientation::NoTransforms);
     let (w0, h0) = decoder.dimensions();
     let (width, height) = oriented_size(orientation, w0, h0);
     let transform =
         GeoTransform { origin_x: w, origin_y: n, pixel_width: (e - w) / f64::from(width), pixel_height: -(n - s) / f64::from(height) };
-    let decode = || image::DynamicImage::from_decoder(decoder).map(|img| img.into_rgba8()).map_err(fail);
+    let decode = || match image::DynamicImage::from_decoder(decoder) {
+        Ok(img) => Ok(Some(img.into_rgba8())),
+        Err(e) if over_budget(&e) => Ok(None),
+        Err(e) => Err(fail(e)),
+    };
     let color = ColorHint::Rgb { alpha: true };
+    let rgba_bytes = u64::from(w0).saturating_mul(u64::from(h0)).saturating_mul(4);
     if !rotation.is_finite() || rotation.abs() < 1e-9 {
-        let img = decode()?;
+        let out_bytes = u64::from(width).saturating_mul(u64::from(height)).saturating_mul(16);
+        if max_bytes.is_some_and(|max| rgba_bytes.saturating_add(out_bytes) > max as u64) {
+            return Ok(None);
+        }
+        let Some(img) = decode()? else { return Ok(None) };
         let bands = deinterleave(img.as_raw(), w0, h0, 4, 1, orientation)?;
         drop(img);
-        return Raster::new(name, width, height, bands, transform, Crs::LonLat, None, color, "UInt8");
+        return Raster::new(name, width, height, bands, transform, Crs::LonLat, None, color, "UInt8").map(Some);
     }
     // Check the turned box before decoding. Sample the original RGBA pixels
     // directly so a rotated overlay never holds two sets of float bands.
@@ -3307,7 +3605,11 @@ pub fn from_image(name: &str, bytes: &[u8], bbox: [f64; 4], rotation: f64) -> Re
     if ow > 16384 || oh > 16384 || u64::from(ow) * u64::from(oh) > 32 << 20 {
         return Err(DataError::Format(format!("{name}: the turned picture is too large ({ow} × {oh} pixels)")));
     }
-    let img = decode()?;
+    let out_bytes = u64::from(ow).saturating_mul(u64::from(oh)).saturating_mul(16);
+    if max_bytes.is_some_and(|max| rgba_bytes.saturating_add(out_bytes) > max as u64) {
+        return Ok(None);
+    }
+    let Some(img) = decode()? else { return Ok(None) };
     let mut bands = (0..4).map(|_| filled(ow as usize, oh as usize, 0.0f32)).collect::<Result<Vec<_>>>()?;
     for row in 0..oh {
         crate::progress::check()?;
@@ -3332,7 +3634,7 @@ pub fn from_image(name: &str, bytes: &[u8], bbox: [f64; 4], rotation: f64) -> Re
     }
     drop(img);
     let transform = GeoTransform { origin_x: cx + min_x, origin_y: cy + max_y, pixel_width: px, pixel_height: -py };
-    Raster::new(name, ow, oh, bands, transform, Crs::LonLat, None, color, "UInt8")
+    Raster::new(name, ow, oh, bands, transform, Crs::LonLat, None, color, "UInt8").map(Some)
 }
 
 /// The size, in cells of a pixel's area, of the north-up box around `w`×`h` pixels placed by
@@ -3357,15 +3659,9 @@ fn north_up<B: AsRef<[f32]>>(bands: &[B], w: u32, h: u32, affine: [f64; 6], max:
     north_up_from(bands, SampleGrid { width: w, height: h, orientation: Orientation::NoTransforms }, affine, max)
 }
 
-/// A rotated world file already resamples its input. Look up each stored pixel
-/// in the oriented bands so failure still hands back the original scan.
-fn north_up_from<B: AsRef<[f32]>>(
-    bands: &[B],
-    grid: SampleGrid,
-    affine: [f64; 6],
-    max: usize,
-) -> Result<(Vec<Vec<f32>>, u32, u32, GeoTransform)> {
-    let (w, h) = grid.size();
+/// Dimensions and grid origin for resampling a `w × h` raster with `nbands` bands and an affine
+/// transform into a north-up grid within `max` samples: returns `(ow, oh, cell, min_x, max_y)`.
+pub(crate) fn north_up_size(w: u32, h: u32, nbands: usize, affine: [f64; 6], max: usize) -> Result<(u32, u32, f64, f64, f64)> {
     let [x0, xc, xr, y0, yc, yr] = affine;
     let det = xc * yr - xr * yc;
     if !affine.iter().all(|v| v.is_finite()) || !det.is_normal() {
@@ -3375,7 +3671,7 @@ fn north_up_from<B: AsRef<[f32]>>(
     let corners = [(0.0, 0.0), (fw, 0.0), (0.0, fh), (fw, fh)].map(|(c, r)| (x0 + c * xc + r * xr, y0 + c * yc + r * yr));
     let (min_x, max_x) = corners.iter().fold((f64::MAX, f64::MIN), |(a, b), (x, _)| (a.min(*x), b.max(*x)));
     let (min_y, max_y) = corners.iter().fold((f64::MAX, f64::MIN), |(a, b), (_, y)| (a.min(*y), b.max(*y)));
-    let nbands = bands.len().max(1);
+    let nbands = nbands.max(1);
     let mut cell = det.abs().sqrt();
     let size = |cell: f64| (((max_x - min_x) / cell).ceil().max(1.0), ((max_y - min_y) / cell).ceil().max(1.0));
     let (mut ow, mut oh) = size(cell);
@@ -3392,7 +3688,22 @@ fn north_up_from<B: AsRef<[f32]>>(
     if ow * oh * nbands as f64 > max as f64 {
         return Err(DataError::Format(format!("{w} × {h} pixels turned is too large to open")));
     }
-    let (ow, oh) = (ow as u32, oh as u32);
+    Ok((ow as u32, oh as u32, cell, min_x, max_y))
+}
+
+/// A rotated world file already resamples its input. Look up each stored pixel
+/// in the oriented bands so failure still hands back the original scan.
+fn north_up_from<B: AsRef<[f32]>>(
+    bands: &[B],
+    grid: SampleGrid,
+    affine: [f64; 6],
+    max: usize,
+) -> Result<(Vec<Vec<f32>>, u32, u32, GeoTransform)> {
+    let (w, h) = grid.size();
+    let [x0, xc, xr, y0, yc, yr] = affine;
+    let det = xc * yr - xr * yc;
+    let (fw, fh) = (f64::from(w), f64::from(h));
+    let (ow, oh, cell, min_x, max_y) = north_up_size(w, h, bands.len(), affine, max)?;
     let mut out = (0..bands.len()).map(|_| filled(ow as usize, oh as usize, f32::NAN)).collect::<Result<Vec<_>>>()?;
     for row in 0..oh {
         let y = max_y - (f64::from(row) + 0.5) * cell - y0;
@@ -3864,6 +4175,90 @@ fn extent_of(transform: &GeoTransform, transformer: &Transformer, width: u32, he
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// #5876: `updated_anew` gives the pixels an allocation of their own, whether something else holds them or not, and
+    /// leaves what held them as it was.
+    #[test]
+    fn updated_anew_makes_a_new_allocation_and_leaves_the_old_pixels() {
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 1.0, pixel_width: 1.0, pixel_height: -1.0 };
+        let raster = Raster::new("t", 2, 2, vec![vec![1.0, 2.0, 3.0, 4.0]], gt, Crs::LonLat, None, ColorHint::Gray, "Float32").unwrap();
+        for held_elsewhere in [false, true] {
+            let pixels = LayerPixels::new(Arc::new(raster.clone()));
+            let other = held_elsewhere.then(|| pixels.clone());
+            let before = Arc::as_ptr(pixels.preview_ok("test"));
+            let cells = pixels.preview_ok("test").bands[0].data.as_ptr();
+            let (anew, answer) = pixels.updated_anew("test", |r| {
+                r.transform.origin_x = 5.0;
+                7
+            });
+            let now = anew.preview_ok("test");
+            assert_eq!(answer, 7);
+            assert_ne!(Arc::as_ptr(now), before, "held elsewhere: {held_elsewhere}");
+            assert_eq!(now.transform.origin_x, 5.0);
+            assert_eq!(now.bands[0].data, [1.0, 2.0, 3.0, 4.0]);
+            assert_eq!(now.bands[0].data.as_ptr(), cells, "no cell was copied (held elsewhere: {held_elsewhere})");
+            if let Some(other) = other {
+                assert_eq!(other.preview_ok("test").transform.origin_x, 0.0, "what held the old pixels still sees them");
+            }
+        }
+    }
+
+    /// #5876: a copy of a raster shares its bands until one of them is written, and the write leaves the other as it was.
+    #[test]
+    fn a_copy_of_a_raster_shares_its_bands_until_one_is_written() {
+        let gt = GeoTransform { origin_x: 0.0, origin_y: 1.0, pixel_width: 1.0, pixel_height: -1.0 };
+        let one = Raster::new("t", 2, 2, vec![vec![1.0, 2.0, 3.0, 4.0]], gt, Crs::LonLat, None, ColorHint::Gray, "Float32").unwrap();
+        let mut two = one.clone();
+        assert_eq!(one.bands[0].data.as_ptr(), two.bands[0].data.as_ptr(), "shared");
+        two.bands[0].data[0] = 9.0;
+        assert_eq!(one.bands[0].data[0], 1.0, "the other copy is as it was");
+        assert_eq!(two.bands[0].data[0], 9.0);
+        assert_ne!(one.bands[0].data.as_ptr(), two.bands[0].data.as_ptr(), "the write copied");
+        let mut three = one.clone();
+        three.bands.push(one.bands[0].clone());
+        assert_eq!((one.bands.len(), three.bands.len()), (1, 2));
+    }
+
+    /// A PNG overlay drawn within a budget gives its decoder only a share of it: a large colour
+    /// profile (small compressed) past that share isn't kept beside the pixels, which still decode.
+    #[test]
+    fn a_png_profile_shares_the_overlay_budget() {
+        use image::{ImageDecoder as _, ImageEncoder as _};
+        let mut png = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+        encoder.set_icc_profile(vec![0; 4 << 20]).unwrap();
+        encoder.write_image(&[255; 64 * 64 * 4], 64, 64, image::ExtendedColorType::Rgba8).unwrap();
+        assert!(png.len() < 64 << 10, "{}", png.len());
+        let profile = |share: Option<u64>| {
+            let reader = image::ImageReader::new(std::io::Cursor::new(&png)).with_guessed_format().unwrap();
+            let mut picture = picture_decoder_sharing(reader, image::Limits::default(), share).unwrap();
+            picture.decoder.icc_profile().unwrap().map(|p| p.len())
+        };
+        assert_eq!(profile(None), Some(4 << 20), "kept with the whole allowance");
+        assert_eq!(profile(Some(1 << 20)), None, "past the decoder's share: not kept");
+        let drawn = from_image_within("o", &png, [0.0, 0.0, 1.0, 1.0], 0.0, Some(2 << 20)).unwrap();
+        assert!(drawn.is_some_and(|r| (r.width, r.height) == (64, 64)));
+        // A JPEG keeps the full budget rather than losing the PNG decoder's share.
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg).write_image(&[255; 64 * 64 * 3], 64, 64, image::ExtendedColorType::Rgb8).unwrap();
+        let exact = 64 * 64 * 20;
+        let drawn = from_image_within("o.jpg", &jpeg, [0.0, 0.0, 1.0, 1.0], 0.0, Some(exact)).unwrap();
+        assert!(drawn.is_some_and(|r| (r.width, r.height) == (64, 64)));
+    }
+
+    /// A scan names its file's own size: the overview's for a reduced read, with the sides swapped when the file is
+    /// stored turned (what is drawn is the other way round), the pixels held otherwise.
+    #[test]
+    fn a_scans_file_size_is_in_the_files_own_pixels() {
+        let mut r = Raster::new("s", 5, 3, vec![vec![0.0; 15]], unreferenced(5, 3), Crs::LonLat, None, ColorHint::Gray, "Float32").unwrap();
+        assert_eq!(r.file_size(), (5, 3));
+        r.overview = Some((10, 6));
+        assert_eq!(r.file_size(), (10, 6));
+        r.scan_orientation = Some(Orientation::Rotate90);
+        assert_eq!(r.file_size(), (6, 10));
+        r.scan_orientation = Some(Orientation::Rotate180);
+        assert_eq!(r.file_size(), (10, 6));
+    }
 
     /// A part given in whole pixels of the full image is those pixels at the full size, whatever
     /// its fractions round to: blocks of a file next to each other share no pixel (#2865). A part
@@ -5337,6 +5732,25 @@ mod scan_tests {
         }
     }
 
+    /// The way back from a control point's file pixels to the displayed image, for drawing it (#5324).
+    #[test]
+    fn scan_display_positions_undo_file_positions() {
+        let sizes = [None, Some(1000)];
+        for limit in sizes {
+            for tag in 1..=8 {
+                let scan = match limit {
+                    None => read_bytes("portrait.jpg", &oriented_jpeg(tag)).unwrap(),
+                    Some(l) => read_scan_limited("scan", Cursor::new(oriented_jpeg(tag)), l).unwrap(),
+                };
+                for (col, row) in [(1.25, 2.5), (0.5, 0.5), (3.0, 7.75)] {
+                    let (fc, fr) = scan.file_position(col, row);
+                    let (c, r) = scan.display_position(fc, fr);
+                    assert!((c - col).abs() < 1e-9 && (r - row).abs() < 1e-9, "EXIF {tag} limit {limit:?}: ({col}, {row}) -> ({c}, {r})");
+                }
+            }
+        }
+    }
+
     #[test]
     fn scan_file_order_can_be_cancelled_without_returning_a_partial_permutation() {
         use crate::progress::{self, tests::Counted};
@@ -5610,6 +6024,15 @@ mod scan_tests {
         }
         assert_eq!(counts, ScaleCounts { rounded, ..ScaleCounts::default() });
         assert!(threaded.iter().zip(&one).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+    #[test]
+    fn scan_exif_file_size_swaps_axes_for_quarter_turns() {
+        for tag in 1..=4 {
+            assert_eq!(ScanExif { orientation: tag, reduction: None }.file_size(20, 40), (20, 40), "EXIF {tag}");
+        }
+        for tag in 5..=8 {
+            assert_eq!(ScanExif { orientation: tag, reduction: None }.file_size(20, 40), (40, 20), "EXIF {tag}");
+        }
     }
 }
 

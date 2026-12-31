@@ -5,6 +5,7 @@
 
 use super::gpkg_blob::{field_type, is_empty_blob, is_whole_empty_blob, split_blob};
 use super::{Batch, FeatureSource, Reproject, Request, Sampler, SourceInfo, clamp_limit, stride};
+use crate::file_crs::FileCrs;
 use crate::raster::Crs;
 use crate::{DataError, Feature, Field, FieldType, GeometryType, Result, Value, wkb};
 use rusqlite::types::ValueRef;
@@ -336,9 +337,9 @@ impl GpkgSource {
     }
 
     /// Opens a feature table (`layer`, else the first) on an open database from its metadata,
-    /// noting what reading changes: an unknown coordinate system, other tables, Z or M values
-    /// dropped. `id` identifies the file for later traversals. On-disk sources capture it before
-    /// opening; an upload identifies its private copy.
+    /// noting what reading changes: an unknown coordinate system, other tables. `id` identifies the
+    /// file for later traversals. On-disk sources capture it before opening; an upload identifies
+    /// its private copy.
     /// `path` is the file as the caller named it, made absolute. SQLite's own name for it resolves symbolic links
     /// (macOS's temporary folder `/var` is `/private/var`), so it isn't the path to record.
     fn open_conn(conn: Connection, path: &Path, layer: Option<&str>, id: Option<(u64, u64)>) -> Result<Self> {
@@ -424,31 +425,12 @@ impl GpkgSource {
                 && rtree.as_ref().is_some_and(|rt| has_rtree_keys(&conn, rt))
         });
         let extent = native.map(|e| reproject.extent_to_lonlat(&e)).unwrap_or(Extent::EMPTY);
-        // Z and M are 0 (none), 1 (every geometry) or 2 (optional: looked for in the first rows).
-        let zm: Option<(i64, i64)> = conn
-            .query_row("SELECT z, m FROM gpkg_geometry_columns WHERE table_name = ?1 AND column_name = ?2", [&table, &geom], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .ok();
         // Rows: the count GDAL keeps ([`kept_count`]), so a large table isn't scanned to count it
-        // (#2849), else counted. With Z or M declared for every geometry, also the rows with one
-        // (what the note on them counts), in the same scan. Counting geometries reads every blob,
-        // so only then.
-        let mandatory = zm.is_some_and(|(z, m)| z == 1 || m == 1);
-        let counted = if mandatory { format!("COUNT({})", quote(&geom)) } else { "0".into() };
-        let kept = if mandatory { None } else { kept_count(&conn, &table) };
-        // The rows, and the geometries when `mandatory`.
-        let counts: Option<(i64, Option<i64>)> = match kept {
-            Some(n) => Some((n, None)),
-            None => conn
-                .query_row(&format!("SELECT COUNT(*), {counted} FROM {}", quote(&table)), [], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-                })
-                .ok()
-                .map(|(n, g)| (n, mandatory.then_some(g))),
-        };
-        let count = counts.and_then(|(n, _)| u64::try_from(n).ok());
-        let geometries = counts.and_then(|(_, g)| g).and_then(|g| u64::try_from(g).ok());
+        // (#2849), else counted.
+        let kept = kept_count(&conn, &table);
+        let count = kept
+            .or_else(|| conn.query_row(&format!("SELECT COUNT(*) FROM {}", quote(&table)), [], |r| r.get::<_, i64>(0)).ok())
+            .and_then(|n| u64::try_from(n).ok());
         let geometry_type = match geom_type.to_ascii_uppercase().as_str() {
             "POINT" | "MULTIPOINT" => GeometryType::Point,
             "LINESTRING" | "MULTILINESTRING" | "CURVE" | "MULTICURVE" => GeometryType::Polyline,
@@ -468,6 +450,7 @@ impl GpkgSource {
             indexed: rtree.is_some() && !matches!(row_order, RowOrder::Scan),
             notes,
             zm_dropped: false,
+            crs_block: reproject.vertical(),
         };
         info.note_columns(
             &left_out,
@@ -493,35 +476,7 @@ impl GpkgSource {
         if src.info.geometry_type == GeometryType::None {
             src.info.geometry_type = src.peek_kind();
         }
-        match zm {
-            // Every geometry has them.
-            Some((z, m)) if z == 1 || m == 1 => src.info.drop_zm(geometries),
-            Some((z, m)) if z == 2 || m == 2 => match src.peek_zm() {
-                Some(true) => src.info.drop_zm(None),
-                Some(false) => {}
-                None => src.info.notes.push("couldn't tell whether it has Z or M values, which RustGIS doesn't keep"),
-            },
-            _ => {}
-        }
         Ok(src)
-    }
-
-    /// Whether any of the first few geometries has Z or M values (a query that stops there);
-    /// `None` when they can't be read.
-    fn peek_zm(&self) -> Option<bool> {
-        let guard = self.conn.lock().ok()?;
-        let conn = guard.as_ref()?;
-        let sql = format!("SELECT {g} FROM {t} WHERE {g} IS NOT NULL LIMIT 16", g = quote(&self.geom), t = quote(&self.table));
-        let mut st = conn.prepare(&sql).ok()?;
-        let mut rows = st.query([]).ok()?;
-        while let Some(r) = rows.next().ok()? {
-            if let Ok(ValueRef::Blob(b)) = r.get_ref(0)
-                && split_blob(b).is_some_and(|(_, body)| wkb::has_zm(body))
-            {
-                return Some(true);
-            }
-        }
-        Some(false)
     }
 
     /// The geometry type of a table declared as plain `GEOMETRY`, from its first few rows (a
@@ -595,7 +550,8 @@ impl GpkgSource {
         let area_too_large = || DataError::Format(format!("GeoPackage: {}; use a smaller {}", super::AREA_OVER_BUDGET, super::CLIP_AREA));
         let too_many = |limit| {
             DataError::Format(format!(
-                "GeoPackage: the requested area exceeds the {limit} feature read limit; use a smaller {}",
+                "GeoPackage: the requested area exceeds the {limit} {}; use a smaller {}",
+                super::FEATURE_READ_LIMIT,
                 super::CLIP_AREA
             ))
         };
@@ -634,8 +590,11 @@ impl GpkgSource {
         // refusal says so instead of asking for a smaller area, which wouldn't help.
         // Which cap they reach: the read budget's (which a larger budget lifts) or the feature limit.
         let unlocated_too_many = |budget_cap: bool| {
-            let cap =
-                if budget_cap { super::AREA_OVER_BUDGET.to_string() } else { format!("reach the {} feature read limit", super::MAX_LIMIT) };
+            let cap = if budget_cap {
+                super::AREA_OVER_BUDGET.to_string()
+            } else {
+                format!("reach the {} {}", super::MAX_LIMIT, super::FEATURE_READ_LIMIT)
+            };
             DataError::Format(format!(
                 "GeoPackage: with the rows without a location, which Clip keeps whatever its area, {cap}; filter the layer first"
             ))
@@ -775,7 +734,7 @@ impl GpkgSource {
                 if piecewise {
                     pending_progress = pending_progress.saturating_add(1);
                 }
-                let (cells, decoded) = feature_workspace(r, fields);
+                let (cells, decoded) = feature_workspace(r, fields, true);
                 if cells.saturating_add(decoded) > left {
                     return Err(area_too_large());
                 }
@@ -925,7 +884,7 @@ impl GpkgSource {
             ValueRef::Blob(b) if !is_whole_empty_blob(b) => b,
             // An unlocated row (NULL, or an empty geometry) matches no view extent.
             ValueRef::Null | ValueRef::Blob(_) if keep_unlocated || req.extent.is_none() => {
-                return Ok(Row::Feature(Feature { id, geometry: None, attrs: attrs()? }, false));
+                return Ok(Row::Feature(Feature::new(id, None, attrs()?), false));
             }
             ValueRef::Null | ValueRef::Blob(_) => return Ok(Row::Skip),
             _ => return Ok(Row::Bad),
@@ -941,7 +900,15 @@ impl GpkgSource {
             return Ok(Row::Skip);
         }
         let part = keep_geometry && wkb::drops_members(body, &placed.geometry);
-        Ok(Row::Feature(Feature { id, geometry: keep_geometry.then_some(placed.geometry), attrs: attrs()? }, part))
+        let shape = if keep_geometry {
+            // Its places are kept as the file has them, so each vertex keeps its height and measure.
+            let (shape, infinite) = wkb::shape(placed.geometry, body)?;
+            out.notes.count_infinite_zm(infinite.into());
+            Some(shape)
+        } else {
+            None
+        };
+        Ok(Row::Feature(Feature::with_shape(id, shape, attrs()?), part))
     }
 }
 
@@ -952,6 +919,15 @@ enum Row {
     Skip,
     /// Unreadable.
     Bad,
+}
+
+impl GpkgSource {
+    /// Whether the table has a row past the first `n`, as `conn` sees it: SQLite steps over `n` rows
+    /// to answer. One that can't answer is taken to.
+    fn has_rows_past(&self, conn: &Connection, n: u64) -> bool {
+        let sql = format!("SELECT EXISTS(SELECT 1 FROM {} LIMIT 1 OFFSET ?1)", quote(&self.table));
+        i64::try_from(n).ok().and_then(|n| conn.query_row(&sql, [n], |r| r.get(0)).ok()).unwrap_or(true)
+    }
 }
 
 impl FeatureSource for GpkgSource {
@@ -975,12 +951,14 @@ impl FeatureSource for GpkgSource {
         if !self.count_kept {
             return None;
         }
-        let sql = format!("SELECT EXISTS(SELECT 1 FROM {} LIMIT 1 OFFSET ?1)", quote(&self.table));
-        let asked = |offset: i64| {
-            let guard = self.conn.lock().ok()?;
-            guard.as_ref()?.query_row(&sql, [offset], |r| r.get(0)).ok()
-        };
-        Some(i64::try_from(n).ok().and_then(asked).unwrap_or(true))
+        let guard = self.conn.lock().ok();
+        Some(guard.and_then(|conn| Some(self.has_rows_past(conn.as_ref()?, n))).unwrap_or(true))
+    }
+
+    /// A read of an area gives its rows in a whole read's order ([`Self::order_by`]), so one that
+    /// gave every row, as the read itself found ([`Batch::every_row`]), numbers them.
+    fn window_row_order(&self, batch: &Batch) -> Option<super::WindowRowOrder> {
+        (batch.complete && batch.every_row == Some(true)).then_some(super::WindowRowOrder::WholeLayer)
     }
 
     /// Its own system, in which it gives its features as the file holds them.
@@ -1025,15 +1003,16 @@ impl FeatureSource for GpkgSource {
         if limit == 0 && req.extent.is_some() && native.is_none() {
             return Err(super::unbounded_count());
         }
+        // One read, so a write between picking the ids and fetching them (and, for a key apart from
+        // the rowid, between looking up their rowids and fetching by them) can't hand back a row
+        // that wasn't picked, and whether they are every row is asked of the table they came from.
+        // A read rolls nothing back.
+        let _read = req.extent.filter(|_| conn.is_autocommit()).map(|_| conn.unchecked_transaction().map_err(err)).transpose()?;
         let mut out = Batch::default();
         let mut part_kept = 0usize;
         match (native, &self.rtree, &self.pk) {
             // A count alone (`limit` 0) fetches no rows, so it needs no order: the index counts it.
             (Some(e), Some(rt), Some(pk)) if limit == 0 || !matches!(self.row_order, RowOrder::Scan) => {
-                // One read, so a write between picking the ids and fetching them (and, for a key
-                // apart from the rowid, between looking up their rowids and fetching by them)
-                // can't hand back a row that wasn't picked. A read rolls nothing back.
-                let _read = conn.unchecked_transaction().map_err(err)?;
                 // The index gives the matching ids; an evenly spread sample of them is fetched.
                 // Counted first, then streamed keeping every `step`-th, so a huge match never sits
                 // in memory as a list of ids.
@@ -1131,6 +1110,9 @@ impl FeatureSource for GpkgSource {
             }
         }
         out.notes.extend(super::part_kept_note(part_kept));
+        if req.extent.is_some() && out.complete {
+            out.every_row = Some(!self.has_rows_past(conn, out.features.len() as u64));
+        }
         Ok(out)
     }
 
@@ -1208,7 +1190,7 @@ impl FeatureSource for GpkgSource {
         parts: &mut dyn FnMut(crate::columns::BuiltRows, usize) -> Result<()>,
     ) -> Option<Result<Batch>> {
         let split = parallel::Split::auto(self.info.count);
-        Some(self.visit_whole_in_parts(check_workspace, workspace_left, visit, parts, split))
+        Some(self.visit_whole_in_parts(check_workspace, workspace_left, visit, parts, None, split))
     }
 
     /// Only where the read names its order ([`GpkgSource::order_by`]): without an ORDER BY, SQLite
@@ -1238,6 +1220,23 @@ impl FeatureSource for GpkgSource {
             Some(workspace_left),
             Some(&fields),
         ))
+    }
+
+    /// On several threads where it can, as a whole read is ([`GpkgSource::visit_whole_in_parts`]).
+    fn visit_whole_fields_in_parts(
+        &self,
+        keep: &[usize],
+        check_workspace: &dyn Fn(usize) -> Result<()>,
+        workspace_left: &dyn Fn() -> usize,
+        visit: &mut dyn FnMut(Feature, usize) -> Result<()>,
+        parts: &mut dyn FnMut(crate::columns::BuiltRows, usize) -> Result<()>,
+    ) -> Option<Result<Batch>> {
+        if !self.reads_fields_alone() {
+            return None;
+        }
+        let fields: Vec<Field> = keep.iter().filter_map(|&k| self.info.fields.get(k).cloned()).collect();
+        let split = parallel::Split::auto(self.info.count);
+        Some(self.visit_whole_in_parts(check_workspace, workspace_left, visit, parts, Some(&fields), split))
     }
 }
 
@@ -1436,7 +1435,7 @@ impl GpkgSource {
             crate::progress::step(1)?;
             let decoder = if let Some(check) = workspace {
                 let st = r.as_ref();
-                let (cells, decoded) = feature_workspace(r, fields);
+                let (cells, decoded) = feature_workspace(r, fields, keep_geometry);
                 let rest = cache_bytes.saturating_add(cells).saturating_add(counts).saturating_add(lengths);
                 let statement = if guarded {
                     prepared_bytes
@@ -1468,7 +1467,7 @@ impl GpkgSource {
                         Ok(ValueRef::Blob(blob)) if part => split_blob(blob).map(|(_, body)| body),
                         _ => None,
                     };
-                    part_kept += usize::from(super::split::push(sink, f, part, body, decoder)?);
+                    part_kept += usize::from(super::split::push(sink, f, part, body, decoder, true)?);
                 }
                 Row::Skip => {}
                 Row::Bad => out.skipped += 1,
@@ -1479,8 +1478,9 @@ impl GpkgSource {
     }
 }
 
-/// SQLite's row buffers and the Rust allocations needed to decode them.
-fn feature_workspace(r: &rusqlite::Row<'_>, fields: &[Field]) -> (usize, usize) {
+/// SQLite's row buffers and the Rust allocations needed to decode them, with the heights and
+/// measures only when the geometry is kept.
+fn feature_workspace(r: &rusqlite::Row<'_>, fields: &[Field], keep_geometry: bool) -> (usize, usize) {
     use crate::memory::allocation_block as block;
     let st = r.as_ref();
     let cells = (0..st.column_count()).fold(0usize, |bytes, col| {
@@ -1491,7 +1491,10 @@ fn feature_workspace(r: &rusqlite::Row<'_>, fields: &[Field]) -> (usize, usize) 
         bytes.saturating_add(held)
     });
     let geometry = match r.get_ref(1) {
-        Ok(ValueRef::Blob(blob)) if !is_whole_empty_blob(blob) => split_blob(blob).map_or(0, |(_, body)| wkb::decode_workspace(body)),
+        Ok(ValueRef::Blob(blob)) if !is_whole_empty_blob(blob) => {
+            let workspace = if keep_geometry { wkb::shape_workspace } else { wkb::decode_workspace };
+            split_blob(blob).map_or(0, |(_, body)| workspace(body))
+        }
         _ => 0,
     };
     let text = fields.iter().enumerate().filter_map(|(k, f)| match r.get_ref(k + 2) {
@@ -1684,14 +1687,14 @@ fn file_identity(path: &Path) -> Option<(u64, u64)> {
 const WGS84_WKT: &str = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4326\"]]";
 
 /// A geometry as a GeoPackage blob: the `GP` header (little-endian, WGS 84, an XY envelope) and
-/// the WKB. Points of a multipoint layer are written as one-point multipoints. `extent` is the
-/// geometry's box.
-fn blob(g: &crate::Geometry, extent: &Extent, multi_points: bool, srs_id: i32) -> Vec<u8> {
+/// the WKB, with the heights and measures `zm` of its vertices. Points of a multipoint layer are
+/// written as one-point multipoints. `extent` is the geometry's box.
+fn blob(g: &crate::Geometry, zm: Option<&crate::Zm>, extent: &Extent, multi_points: bool, srs_id: i32) -> Vec<u8> {
     let g = match g {
         crate::Geometry::Point(c) if multi_points => &crate::Geometry::MultiPoint(vec![*c]),
         g => g,
     };
-    header_blob(&wkb::encode(g), extent, srs_id)
+    header_blob(&wkb::encode_with(g, zm), extent, srs_id)
 }
 
 fn header_blob(wkb: &[u8], e: &Extent, srs_id: i32) -> Vec<u8> {
@@ -1732,6 +1735,7 @@ pub fn write_in(ds: &crate::Dataset, path: &Path, crs: Crs) -> Result<()> {
 pub fn write_table_in(ds: &crate::Dataset, path: &Path, crs: Crs, target: &GpkgTable) -> Result<GpkgWritten> {
     let name = target.name.as_deref().unwrap_or(&ds.name);
     let pinned = pinned_time()?;
+    let crs = &FileCrs::of(ds, crs);
     if let Some(replace) = into_existing(path, target)? {
         return add::write_features(path, name, table_kind(ds), &ds.fields, crs, replace, pinned, &mut |put| {
             ds.features.visit_row_chunks(put)
@@ -1742,7 +1746,7 @@ pub fn write_table_in(ds: &crate::Dataset, path: &Path, crs: Crs, target: &GpkgT
     let conn = Connection::open(&tmp).map_err(err)?;
     let table = build(&conn, ds, name, crs, pinned)?;
     install(conn, tmp, path)?;
-    Ok(GpkgWritten { table, replaced: false, dependents: Vec::new(), declaration_changes: Default::default() })
+    Ok(GpkgWritten { table, replaced: false, dependents: Vec::new(), declaration_changes: Default::default(), dropped: Default::default() })
 }
 
 /// The kind of geometry a GeoPackage table of `ds` is made for: its type or, for a layer that
@@ -1751,7 +1755,7 @@ pub fn write_table_in(ds: &crate::Dataset, path: &Path, crs: Crs, target: &GpkgT
 /// GEOMETRY column, which holds any kind ([`Redo::Mixed`]).
 fn table_kind(ds: &crate::Dataset) -> GeometryType {
     match ds.geometry_type {
-        GeometryType::None => ds.features.rows().find_map(|f| f.geometry()).map_or(GeometryType::None, crate::Geometry::kind),
+        GeometryType::None => ds.features.rows().find_map(crate::RowRef::kind).unwrap_or(GeometryType::None),
         t => t,
     }
 }
@@ -1760,7 +1764,7 @@ fn table_kind(ds: &crate::Dataset) -> GeometryType {
 /// needs a GEOMETRY column: a feature of another kind (a mixed layer's, as a GeoJSON of points
 /// and polygons is). One without geometry fits any table.
 fn other_kind(f: crate::RowRef<'_>, kind: GeometryType) -> bool {
-    kind != GeometryType::None && f.geometry().is_some_and(|g| g.kind() != kind)
+    kind != GeometryType::None && f.kind().is_some_and(|k| k != kind)
 }
 
 /// Whether an export goes into the existing GeoPackage at `path` (anything there, which opening
@@ -1787,7 +1791,7 @@ pub(crate) fn write_features_in(
     geometry_type: GeometryType,
     fields: &[Field],
     path: &Path,
-    crs: Crs,
+    crs: &FileCrs,
     target: &GpkgTable,
     feed: &mut dyn FnMut(&mut dyn FnMut(&[crate::Feature]) -> Result<()>) -> Result<()>,
 ) -> Result<GpkgWritten> {
@@ -1810,14 +1814,15 @@ pub(crate) fn write_features_in(
             Err(Redo::MultiPoints) => multi_points = Some(true),
             Err(Redo::Mixed) => mixed = true,
             Err(Redo::Renumber) => keep_ids = false,
-            Ok((layout, extent)) => {
-                finish(&conn, &layout, extent, pinned)?;
+            Ok((layout, held)) => {
+                finish(&conn, &layout, &held, pinned)?;
                 install(conn, tmp, path)?;
                 return Ok(GpkgWritten {
                     table: layout.table,
                     replaced: false,
                     dependents: Vec::new(),
                     declaration_changes: Default::default(),
+                    dropped: Default::default(),
                 });
             }
         }
@@ -1827,7 +1832,7 @@ pub(crate) fn write_features_in(
 
 /// Feeds the features into the table `make` creates on `conn`, made once the first run shows
 /// whether a point layer holds multipoints (unless `multi_points` already says), its column one
-/// for any kind of geometry when `mixed`: the table and the extent of what went in, or what the
+/// for any kind of geometry when `mixed`: the table and what went in, or what the
 /// export must start again for. With `keep_ids` each feature keeps its id.
 fn fill(
     conn: &Connection,
@@ -1836,8 +1841,8 @@ fn fill(
     keep_ids: bool,
     make: &mut dyn FnMut(bool, bool, &[crate::Feature]) -> Result<Layout>,
     feed: &mut dyn FnMut(&mut dyn FnMut(&[crate::Feature]) -> Result<()>) -> Result<()>,
-) -> Result<std::result::Result<(Layout, Extent), Redo>> {
-    let (mut layout, mut extent, mut redo) = (None, Extent::EMPTY, None);
+) -> Result<std::result::Result<(Layout, Held), Redo>> {
+    let (mut layout, mut held, mut redo) = (None, Held::default(), None);
     let mut boxes = Vec::new();
     let fed = feed(&mut |features| {
         // An empty run (a chunk a definition query emptied) says nothing about the rows to come:
@@ -1847,12 +1852,11 @@ fn fill(
             return Ok(());
         }
         if layout.is_none() {
-            let multi = multi_points
-                .unwrap_or_else(|| features.iter().any(|f| matches!(f.as_row().geometry(), Some(crate::Geometry::MultiPoint(_)))));
+            let multi = multi_points.unwrap_or_else(|| features.iter().any(|f| f.as_row().is_multi_point()));
             layout = Some(make(multi, mixed, features)?);
         }
         let Some(l) = layout.as_ref() else { return Err(DataError::Format("GeoPackage: no table to write".into())) };
-        redo = insert(conn, l, features.iter().map(crate::Feature::as_row), keep_ids, &mut boxes, &mut extent)?;
+        redo = insert(conn, l, features.iter().map(crate::Feature::as_row), keep_ids, &mut boxes, &mut held)?;
         match redo {
             // Stops the traversal; the export starts again.
             Some(_) => Err(DataError::Format("GeoPackage: starting again".into())),
@@ -1868,7 +1872,7 @@ fn fill(
                 None => make(multi_points.unwrap_or(false), mixed, &[])?,
             };
             fill_index(conn, &layout, &mut boxes)?;
-            Ok(Ok((layout, extent)))
+            Ok(Ok((layout, held)))
         }
     }
 }
@@ -1934,8 +1938,8 @@ fn destination_error(path: &Path, error: std::io::Error) -> DataError {
 
 /// Builds a whole layer's GeoPackage on `conn`, its table `name` chosen from all its features;
 /// returns the table's name as written.
-fn build(conn: &Connection, ds: &crate::Dataset, name: &str, crs: Crs, pinned: Option<i64>) -> Result<String> {
-    let multi_points = ds.features.rows().any(|f| matches!(f.geometry(), Some(crate::Geometry::MultiPoint(_))));
+fn build(conn: &Connection, ds: &crate::Dataset, name: &str, crs: &FileCrs, pinned: Option<i64>) -> Result<String> {
+    let multi_points = ds.features.rows().any(crate::RowRef::is_multi_point);
     let kind = table_kind(ds);
     let mixed = ds.features.rows().any(|f| other_kind(f, kind));
     let first: Vec<crate::RowRef<'_>> = ds.features.rows().take(PAGE_SAMPLE).collect();
@@ -1945,13 +1949,42 @@ fn build(conn: &Connection, ds: &crate::Dataset, name: &str, crs: Crs, pinned: O
     let keep_ids = ds.features.rows().all(|f| i64::try_from(f.id()).is_ok() && seen.insert(f.id()));
     // The table is made for the whole layer, so nothing should need doing again; should a
     // feature not fit after all, the export fails rather than leave it out.
-    let (mut boxes, mut extent) = (Vec::new(), Extent::EMPTY);
-    if insert(conn, &layout, ds.features.rows(), keep_ids, &mut boxes, &mut extent)?.is_some() {
+    let (mut boxes, mut held) = (Vec::new(), Held::default());
+    if insert(conn, &layout, ds.features.rows(), keep_ids, &mut boxes, &mut held)?.is_some() {
         return Err(DataError::Format("GeoPackage: a feature doesn't fit the table chosen for the layer".into()));
     }
     fill_index(conn, &layout, &mut boxes)?;
-    finish(conn, &layout, extent, pinned)?;
+    finish(conn, &layout, &held, pinned)?;
     Ok(layout.table)
+}
+
+/// What the rows written to a feature table hold: what its records say of it.
+#[derive(Default)]
+struct Held {
+    extent: Extent,
+    /// Rows with a geometry, and how many of those have heights and measures.
+    geometries: u64,
+    z: u64,
+    m: u64,
+}
+
+impl Held {
+    fn add(&mut self, f: crate::RowRef<'_>, zm: Option<&crate::Zm>, extent: &Extent) {
+        self.extent = self.extent.union(extent);
+        self.geometries += u64::from(f.has_geometry());
+        self.z += u64::from(zm.is_some_and(|zm| zm.z().is_some()));
+        self.m += u64::from(zm.is_some_and(|zm| zm.m().is_some()));
+    }
+
+    /// The `z` and `m` of `gpkg_geometry_columns`: 0 when no geometry has them, 1 when every one
+    /// does, 2 when some do.
+    fn declared(&self) -> [i64; 2] {
+        [self.z, self.m].map(|n| match n {
+            0 => 0,
+            n if n == self.geometries => 1,
+            _ => 2,
+        })
+    }
 }
 
 /// A feature table being written: its names, and what its rows hold.
@@ -2014,7 +2047,7 @@ fn page_size(fields: &[Field], first: &[crate::RowRef<'_>]) -> Option<usize> {
         .take(PAGE_SAMPLE)
         .map(|f| {
             // The geometry with its blob header, and about what each value takes.
-            let geometry = f.geometry().map_or(0, |g| 40 + wkb::wkb_size(g));
+            let geometry = f.geometry().map_or(0, |g| 40 + wkb::wkb_size(g, f.zm()));
             let values = f.values().take(fields.len()).map(|v| match v {
                 crate::ValueRef::Null => 1,
                 crate::ValueRef::Text(s) => 2 + s.len(),
@@ -2061,7 +2094,7 @@ fn create(
     name: &str,
     geometry_type: GeometryType,
     fields: &[Field],
-    crs: Crs,
+    crs: &FileCrs,
     multi_points: bool,
     mixed: bool,
     first: &[crate::RowRef<'_>],
@@ -2096,7 +2129,7 @@ fn create(
         // GeoPackage readers take an EPSG system by its code; a custom one has only its WKT
         // (`undefined` when it has none).
         let org = if crs.epsg() > 0 { "EPSG" } else { "NONE" };
-        let wkt = crate::raster::wkt::to_wkt(crs);
+        let wkt = crs.wkt();
         conn.execute(
             "INSERT INTO gpkg_spatial_ref_sys VALUES (?1, ?2, ?3, ?2, ?4, '')",
             rusqlite::params![crs.label(), srs_id, org, wkt.as_deref().unwrap_or("undefined")],
@@ -2191,7 +2224,7 @@ enum Redo {
     Renumber,
 }
 
-/// Inserts features into the table [`create`] made, grows `extent` to hold their geometry, and
+/// Inserts features into the table [`create`] made, adds them to `held`, and
 /// puts the box of each one with a place in `boxes` for [`fill_index`] to load, loading them
 /// whenever [`INDEX_BATCH`] are waiting; the caller loads the rest at the end. With `keep_ids`
 /// each keeps its id; otherwise SQLite numbers it. Stops at the first feature the table as made
@@ -2203,7 +2236,7 @@ fn insert<'a>(
     features: impl IntoIterator<Item = crate::RowRef<'a>>,
     keep_ids: bool,
     boxes: &mut Vec<IndexBox>,
-    extent: &mut Extent,
+    held: &mut Held,
 ) -> Result<Option<Redo>> {
     use rusqlite::types::Value as Sql;
     let Layout { columns, fields, has_geom, multi_points, srs_id, table_q: t, geom_q: g, fid_q: i, .. } = layout;
@@ -2219,7 +2252,7 @@ fn insert<'a>(
         if has_geom && !layout.mixed && other_kind(f, layout.kind) {
             return Ok(Some(Redo::Mixed));
         }
-        if has_geom && !multi_points && matches!(f.geometry(), Some(crate::Geometry::MultiPoint(_))) && layout.geom_type == "POINT" {
+        if has_geom && !multi_points && f.is_multi_point() && layout.geom_type == "POINT" {
             return Ok(Some(Redo::MultiPoints));
         }
         let id = if keep_ids {
@@ -2233,10 +2266,13 @@ fn insert<'a>(
         let mut row: Vec<Sql> = Vec::with_capacity(names.len());
         row.push(id);
         // The geometry's box, for its blob, the table's extent and the index.
-        let e = f.geometry().map_or(Extent::EMPTY, crate::Geometry::extent);
-        *extent = extent.union(&e);
+        let e = f.extent();
+        // A list with no value in it isn't written: read back as none, it would leave the table
+        // needing what the row lacks.
+        let zm = f.zm().map(crate::Zm::valued).transpose().map_err(|_| wkb::no_memory_for_zm())?.flatten();
+        held.add(f, zm.as_deref(), &e);
         if has_geom {
-            row.push(f.geometry().map(|x| Sql::Blob(blob(x, &e, multi_points, srs_id))).unwrap_or(Sql::Null));
+            row.push(f.geometry().map(|x| Sql::Blob(blob(x, zm.as_deref(), &e, multi_points, srs_id))).unwrap_or(Sql::Null));
         }
         for (k, fd) in fields.iter().enumerate() {
             row.push(sql_value(f.value(k), fd.ty));
@@ -2282,26 +2318,6 @@ const INDEX_CHECK_EVERY: usize = 8192;
 /// (1,000 in this crate's tests, so they reach a second load.)
 const INDEX_BATCH: usize = if cfg!(test) { 1000 } else { 1 << 21 };
 
-/// The distance along a Hilbert curve of 2^16 by 2^16 cells at which the cell `(x, y)` lies.
-fn hilbert(mut x: u32, mut y: u32) -> u64 {
-    const SIDE: u32 = 1 << 16;
-    let mut d = 0u64;
-    let mut s = SIDE >> 1;
-    while s > 0 {
-        let (rx, ry) = (u32::from(x & s != 0), u32::from(y & s != 0));
-        d += u64::from(s) * u64::from(s) * u64::from((3 * rx) ^ ry);
-        if ry == 0 {
-            if rx == 1 {
-                x = SIDE - 1 - x;
-                y = SIDE - 1 - y;
-            }
-            std::mem::swap(&mut x, &mut y);
-        }
-        s >>= 1;
-    }
-    d
-}
-
 /// Fills the table's spatial index with `boxes`, one entry for each, in Hilbert order of their
 /// centres. SQLite's R-tree picks a leaf for each entry by walking down from the root, which costs
 /// far more when consecutive entries lie all over the map than when neighbours arrive together.
@@ -2312,24 +2328,14 @@ fn fill_index(conn: &Connection, layout: &Layout, boxes: &mut Vec<IndexBox>) -> 
     if !layout.has_geom || boxes.is_empty() {
         return Ok(());
     }
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    let mut grid = crate::hilbert::Grid::EMPTY;
     for b in boxes.iter() {
-        for (axis, (a, z)) in [(0, 1), (2, 3)].into_iter().enumerate() {
-            let centre = (b.bounds[a] + b.bounds[z]) / 2.0;
-            if centre.is_finite() {
-                lo[axis] = lo[axis].min(centre);
-                hi[axis] = hi[axis].max(centre);
-            }
-        }
+        let [x0, x1, y0, y1] = b.bounds;
+        grid.add((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     }
-    let cell = |v: f64, axis: usize| {
-        let span = hi[axis] - lo[axis];
-        // A NaN or an empty span lands in the first cell.
-        if span > 0.0 { (((v - lo[axis]) / span) * 65535.0).clamp(0.0, 65535.0) as u32 } else { 0 }
-    };
     for b in boxes.iter_mut() {
         let [x0, x1, y0, y1] = b.bounds;
-        b.key = hilbert(cell((x0 + x1) / 2.0, 0), cell((y0 + y1) / 2.0, 1));
+        b.key = grid.key((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     }
     crate::progress::check()?;
     boxes.sort_unstable_by_key(|b| (b.key, b.id));
@@ -2346,19 +2352,19 @@ fn fill_index(conn: &Connection, layout: &Layout, boxes: &mut Vec<IndexBox>) -> 
 }
 
 /// [`register`]s the table, in a new file, and commits.
-fn finish(conn: &Connection, layout: &Layout, extent: Extent, pinned: Option<i64>) -> Result<()> {
-    register(conn, layout, extent, pinned, None)?;
+fn finish(conn: &Connection, layout: &Layout, held: &Held, pinned: Option<i64>) -> Result<()> {
+    register(conn, layout, held, pinned, None)?;
     conn.execute_batch("COMMIT;").map_err(err)
 }
 
-/// Records the table in the GeoPackage's contents with its `extent` (identified by its table
+/// Records the table in the GeoPackage's contents with what it `held` (identified by its table
 /// name, numbered if another table already has that identifier) and adds the triggers that keep its
 /// spatial index in step with edits. Its `last_change` is the `pinned` time ([`pinned_time`]) or
 /// now, and past the `last_change` of the table it `replaced`, if any.
-fn register(conn: &Connection, layout: &Layout, extent: Extent, pinned: Option<i64>, replaced: Option<&str>) -> Result<()> {
+fn register(conn: &Connection, layout: &Layout, held: &Held, pinned: Option<i64>, replaced: Option<&str>) -> Result<()> {
     let Layout { table, geom, has_geom, geom_type, srs_id, table_q: t, geom_q: g, fid_q: i, rtree_q: rt, .. } = layout;
     let (has_geom, srs_id) = (*has_geom, *srs_id);
-    let e = extent;
+    let e = held.extent;
     let bounds: [Option<f64>; 4] = if e.is_empty() { [None; 4] } else { [Some(e.min_x), Some(e.min_y), Some(e.max_x), Some(e.max_y)] };
     let srs: Option<i64> = has_geom.then_some(i64::from(srs_id));
     // The table's name, numbered when another table of an existing GeoPackage has it as its
@@ -2400,9 +2406,10 @@ fn register(conn: &Connection, layout: &Layout, extent: Extent, pinned: Option<i
     )
     .map_err(err)?;
     if has_geom {
+        let [z, m] = held.declared();
         conn.execute(
-            "INSERT INTO gpkg_geometry_columns (table_name, column_name, geometry_type_name, srs_id, z, m) VALUES (?1, ?2, ?3, ?4, 0, 0)",
-            rusqlite::params![table, geom, geom_type, srs_id],
+            "INSERT INTO gpkg_geometry_columns (table_name, column_name, geometry_type_name, srs_id, z, m) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![table, geom, geom_type, srs_id, z, m],
         )
         .map_err(err)?;
         // The GeoPackage 1.4 triggers that keep the index in step with edits.
@@ -2619,6 +2626,9 @@ fn not_gpkg(e: rusqlite::Error) -> DataError {
 }
 
 #[cfg(test)]
+mod zm_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn gpkg_clip_area_keeps_unlocated_rows_and_row_diagnostics() {
@@ -2674,6 +2684,36 @@ mod tests {
         db.execute("UPDATE points SET label = CAST(zeroblob(2000000) AS TEXT) WHERE fid = 1", []).unwrap();
         let err = src.read_clip_area(&req, 1 << 20, None).unwrap_err().to_string();
         assert!(err.contains("read budget") && err.contains("use a smaller clip area"), "{err}");
+    }
+
+    /// An area holding every row numbers them as a whole read does; one missing a row can't (#1998).
+    #[test]
+    fn an_area_of_every_row_numbers_them() {
+        use super::*;
+        use crate::{Dataset, Geometry};
+        use rustgis_geom::Coord;
+        let mut ds = Dataset::new("sites", GeometryType::Point, vec![]);
+        for x in [20.0, 0.0, 10.0] {
+            ds.push_next(Some(Geometry::Point(Coord::new(x, 0.0))), vec![]);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sites.gpkg");
+        write(&ds, &path).unwrap();
+        let src = GpkgSource::open(&path, None).unwrap();
+        let read = |max_x| src.read(&Request { extent: Some(Extent::new(-1.0, -1.0, max_x, 1.0)), ..Request::all() }).unwrap();
+        let all = read(21.0);
+        assert_eq!(all.features, src.read(&Request::all()).unwrap().features);
+        assert!(matches!(src.window_row_order(&all), Some(crate::source::WindowRowOrder::WholeLayer)));
+        assert!(src.window_row_order(&read(11.0)).is_none());
+        // Another program adds a row outside the view: the three read are no longer every row.
+        let sql = "DROP TRIGGER rtree_sites_geom_insert; INSERT INTO sites (fid) VALUES (100);";
+        rusqlite::Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        let then = read(21.0);
+        assert!(src.window_row_order(&then).is_none());
+        // Then deletes it again: the table now holds just the rows read, but when they were read it
+        // held more, so their places then stay unknown.
+        rusqlite::Connection::open(&path).unwrap().execute("DELETE FROM sites WHERE fid = 100", []).unwrap();
+        assert!(src.window_row_order(&then).is_none());
     }
 
     /// Rows fetched together that hold more than the budget leaves for features: read whole they
@@ -3122,6 +3162,37 @@ mod tests {
         let source = super::GpkgSource::open(&path, Some("points")).unwrap();
         let small = super::super::materialize_up_to(&source, budget, "row budget").map(|(ds, _)| ds.features.len());
         assert_eq!(small.map_err(|e| e.to_string()), Ok(1), "a small value refused where the large one was: {refused:?}");
+    }
+
+    /// A wide table whose values pack small is read whole within a budget its values alone would
+    /// pass: a full part counts what it keeps, not each value at its size as a value. A budget
+    /// below what it keeps still refuses it.
+    #[test]
+    fn a_wide_packed_table_is_read_within_what_it_keeps() {
+        use crate::{Field, FieldType, Value};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.gpkg");
+        let (width, rows) = (24, 12 * crate::columns::PART);
+        let fields = (0..width).map(|i| Field::new(format!("f{i}"), if i % 2 == 0 { FieldType::Integer } else { FieldType::Text }));
+        let mut wide = crate::Dataset::new("wide", crate::GeometryType::Point, fields.collect());
+        for r in 0..rows {
+            let attrs = (0..width).map(|i| if i % 2 == 0 { Value::Int((r % 7) as i64) } else { Value::Text(format!("kind {}", r % 5)) });
+            wide.push_next(Some(crate::Geometry::Point(rustgis_geom::Coord::new(r as f64, 0.0))), attrs.collect());
+        }
+        super::write(&wide, &path).unwrap();
+        drop(wide);
+
+        let source = super::GpkgSource::open(&path, Some("wide")).unwrap();
+        // Half of what the values take as values, before their text.
+        let budget = (rows * width * size_of::<Value>() / 2) as u64;
+        let (loaded, _) = super::super::materialize_up_to(&source, budget, "wide budget").unwrap();
+        assert_eq!(loaded.features.len(), rows);
+        let kept = loaded.features.held_bytes() as u64;
+        assert!(kept < budget / 2, "the layer keeps {kept} bytes");
+        let refused = super::super::materialize_up_to(&source, kept - 1, "wide budget").map(|_| ()).map_err(|e| e.to_string());
+        // Its own refusal, then what reading it whole needs (#4678 B7).
+        let said = crate::DataError::Format("wide budget Read whole, it needs ".into()).to_string();
+        assert!(refused.as_ref().is_err_and(|e| e.starts_with(&said)), "{refused:?}");
     }
 
     /// Inspection, opening and later traversal all retain the one uploaded database.

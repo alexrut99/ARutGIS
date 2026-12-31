@@ -705,6 +705,12 @@ pub(crate) fn section_sheet(s: &mut Session, id: u32, p: &Value) -> CmdResult {
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
         },
     );
     let mut notes = vec![

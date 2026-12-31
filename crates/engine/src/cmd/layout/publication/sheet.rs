@@ -9,6 +9,7 @@ pub const THAI_FONT: &str = "Sarabun";
 pub(super) fn thai_text(text: impl Into<String>, size: f64, bold: bool, align: TextAlign) -> ElementKind {
     ElementKind::Text {
         text: text.into(),
+        markup: false,
         size,
         color: Rgba::rgb(0x1A, 0x1A, 0x1A),
         bold,
@@ -170,6 +171,12 @@ pub(crate) fn thai_standard(s: &mut Session, p: &Value, l: &mut Layout) -> Resul
                 show_layer_names: LayerNames::Shown,
                 class_labels: Default::default(),
                 hidden_classes: Default::default(),
+                patches: Default::default(),
+                headings: Default::default(),
+                class_details: Default::default(),
+                one_row: false,
+                wrap_width: None,
+                halo: Default::default(),
                 show_counts: Default::default(),
                 subtitle: Default::default(),
                 sizes: Default::default(),

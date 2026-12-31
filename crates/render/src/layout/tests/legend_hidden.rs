@@ -56,6 +56,7 @@ fn a_hidden_class_is_not_measured() {
     let map = rows_map(5);
     let height = |hidden: &HiddenClasses| {
         let asked = LegendAsked {
+            patches: &rustgis_map::layout::LegendPatches::NONE,
             all_classes: false,
             hide_other: false,
             show_no_data: false,
@@ -67,9 +68,13 @@ fn a_hidden_class_is_not_measured() {
             labels: &NO_LABELS,
             class_labels: &NO_CLASS_LABELS,
             hidden_classes: hidden,
+            headings: &[],
             show_counts: false,
             sizes: Default::default(),
             look: plain(),
+            one_row: false,
+            wrap: None,
+            details: None,
         };
         legend_sizes_asked_mm(&mut map.clone(), 1e6, &asked).map(|sizes| sizes[0].1).unwrap()
     };

@@ -157,8 +157,8 @@ The clean file serves both pairs. This tests separate dimension flags, not renam
 | `feature-xym.pbf` | 121 | `bf2bb92583b29a78993694e108260d86b9bebcb00b474c4a175e8a8524fe437e` |
 
 The corpus checks exact geometry, feature ID, field names/types and attributes through
-`esripbf::read` and `layer.addData`, with no skipped features. The native and command
-messages must be exactly the one-feature Z/M drop message for XYZ/XYM and absent for XY.
+`esripbf::read` and `layer.addData`, with no skipped features. XYZ and XYM
+keep the 37 as the point's height and as its measure, and none of the three says anything.
 Other geometry and attribute losses and network paging are outside these fixtures.
 
 ## XML partial-geometry notices
@@ -204,12 +204,12 @@ but not covered here, not necessarily a known bug. CRS assumptions remain separa
 | Standalone DBF | Invalid date read as Null | Other types/names/encoding; geometry and Z/M inapplicable |
 | KML/KMZ | Z, missing geometry, bad coordinate/hole/part, excess point coordinates | Other parts, attributes |
 | GPX | Bad waypoint, short track segment | Elevation attributes, other parts, attributes |
-| GeoRSS (RSS/Atom/GeoRSS, sniffed XML) | Unreadable place/hole, excess coordinate pairs | GML dimensions, other members, attributes |
-| LandXML (including sniffed XML) | Unreadable point, parcel without geometry | Elevations, curves/parts, attributes |
+| GeoRSS (RSS/Atom/GeoRSS, sniffed XML) | Unreadable place/hole, excess coordinate pairs, an element not read | GML dimensions, other members, attributes |
+| LandXML (including sniffed XML) | Unreadable point, parcel without geometry, elevations and unreadable point of an irregular line | Other elevations, curves/parts, attributes |
 | GML | Z, M (4-D, with Z) | members/holes/curves, attributes |
 | CityGML / CityJSON (distinct parsers) | Varying line Z in each | Other dimensions, surfaces/members/holes, attributes |
 | DXF | Varying line Z, unreadable entity/vertex | Other entities/curves/parts, attributes |
-| MapInfo MIF/MID | Unreadable object, arc, short part/ring | Other geometry and attribute conversion |
+| MapInfo MIF/MID | Unreadable object, arc, short part/ring, a character set that is missing or unknown, a byte outside it | Other geometry and attribute conversion |
 | OSM PBF | Missing member/node, unclosed/outside inner ring | Other relations, attributes; native coordinates are XY |
 | Feature-service PBF (distinct sniffed PBF parser) | Point Z and M, separately | Other geometries/dimensions, geometry members, attributes |
 | GeoPackage / FlatGeobuf / GeoParquet / FileGDB (distinct readers) | Z in each | M, members/parts/curves where supported, attributes |

@@ -114,7 +114,7 @@ Other workspace tasks:
 | `cargo xtask changed [--list] [base]` | Run the `cargo xtask ci` checks on only the packages your branch changes and those that depend on them: a quicker check while you work. A file outside every package that no package includes, such as `Cargo.lock`, checks the whole workspace. `--list` prints the packages without checking them |
 | `cargo xtask layers` | Check crate dependency direction (target-specific dependencies included) and keep UI dependencies out of lower layers; a new crate under `crates/` needs a layer in `LAYERS` |
 | `cargo xtask test-hygiene` | Check tests for documented timer waits (`// test-wait:`), `#[ignore = "..."]` reasons and tautological assertions |
-| `cargo xtask attribution` | Check that every image and font file has a row in `ATTRIBUTION.md` (its path, a directory above it or a pattern in backticks; a bare name covers a file at the repository root) |
+| `cargo xtask attribution` | Check that every image, font, data and test file has a row in `ATTRIBUTION.md` (its full path, a directory above it or a pattern in backticks; a bare name covers a file at the repository root) |
 | `cargo xtask rows [--update]` | Check that direct `Feature` row accesses outside `rustgis-data` stay within `xtask/row-uses.txt`; `--update` writes a lower count |
 | `cargo xtask memory` | Measure peak memory of representative CLI workflows against `xtask/memory-limits.txt` (Linux); `--formats` only reports what each file format takes once read, as a multiple of its size on disk |
 | `cargo xtask commands` | Refresh `crates/engine/command-surface.txt` after adding, removing or renaming a registered command or parameter |
@@ -290,6 +290,15 @@ is reorganised, is an interim exception: record it in the issue that tracks the 
 - Put everyday actions and quick adjustments on the ribbon; keep deeper, less frequent options
   in a pane. A pane holds the full set of settings; its ribbon controls are shortcuts to the
   same settings and selected layer or class, not separate state.
+- A pick closes a menu only when the whole menu sets that one thing. If the menu holds other
+  settings too, a pick leaves it open, as a check box or slider does, and a click outside closes
+  it. A button that runs a command closes the menu in either kind, with `ui.close()`. Say that a
+  menu holds several settings where it is opened (`widgets::holds_settings`), and close on a pick
+  with `widgets::picked`.
+- Mark a menu's current choice by what a pick does. Where picking closes the menu, put a dot
+  before the current choice (`widgets::choice_row`) and don't fill its row, so a filled choice
+  there means the pointer or the keyboard. Where picking leaves the menu open, use radio buttons.
+  A gallery of tiles highlights the current tile. Dropdowns (`ComboBox`) keep their own look.
 - Use a split button only when there is a clear everyday default. The main action stays fixed;
   choosing an alternative never changes it to “last used”. The arrow opens related alternatives.
   Without an obvious default, use a plain dropdown. For example, Select's main action is click

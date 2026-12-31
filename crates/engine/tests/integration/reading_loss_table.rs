@@ -13,7 +13,7 @@
 //! The codes a reader can report are the `LossCode::` names in its code ([`SOURCES`]): the files
 //! only its read path uses, whole, and the functions of shared files it calls. A new loss said in
 //! those needs a row; one said in a shared function not listed here goes unseen until it is.
-use super::never_silent_reading::{Case, Expect, cases, check, read, read_keeping, rows};
+use super::never_silent_reading::{Case, Expect, cases, check, raised, read, read_keeping, rows};
 use super::read_routes::crash_text;
 use super::reading_loss_gdal;
 use rustgis_engine::data::loss::LossCode::{self, *};
@@ -42,7 +42,7 @@ enum Check {
 use Check::{Cases, Gdal, Unchecked};
 
 /// Rows still without a case.
-const UNCHECKED: usize = 17;
+const UNCHECKED: usize = 18;
 
 /// Why rows have no case yet.
 const PARQUET: &str = "needs a binary fixture: RustGIS doesn't write it, and the GDAL CI installs has no Parquet driver";
@@ -51,6 +51,7 @@ const LARGE: &str = "needs a fixture past the limit";
 const ZIP_LAYERS: &str = "a case would pass the 32 layers a ZIP reads, so `read_routes.rs` would fail it";
 const AREA: &str = "only a read of an area loses it, and `layer.addData` reads the whole file";
 const CASE: &str = "needs a file system that tells upper from lower case, which Windows' and macOS's don't";
+const IN_PLACE: &str = "only a read in place counts it: `layer.addData` reads these files whole, and leaves the feature out";
 
 /// (reader, what its format can hold, what reading does, the cases that show it).
 #[rustfmt::skip]
@@ -66,6 +67,7 @@ const TABLE: &[(&str, &str, Does, Check)] = &[
     ("Shapefile", "a .cpg or code page RustGIS doesn't read", Loses(AssumedEncoding), Gdal(&["Shapefile: a .cpg RustGIS doesn't read"])),
     ("Shapefile", "dates that aren't dates", Loses(DroppedValue), Gdal(&["Shapefile: a date that isn't one"])),
     ("Shapefile", "numbers that aren't finite", Loses(DroppedValue), Gdal(&["Shapefile: a number that isn't finite"])),
+    ("Shapefile", "text in a number field that isn't a number, in a read in place", Loses(DroppedValue), Unchecked(IN_PLACE)),
     ("Shapefile", "text written as Null", Loses(AssumedNullMarker), Gdal(&["Shapefile: text written as Null"])),
     ("Shapefile", "shapes that can't be read", Loses(DroppedFeature), Gdal(&["Shapefile: a shape that can't be read"])),
     ("Shapefile", "shapes past the .dbf's records, or records past the shapes", Loses(DroppedFeature), Gdal(&["Shapefile: more shapes than the .dbf has records"])),
@@ -74,6 +76,7 @@ const TABLE: &[(&str, &str, Does, Check)] = &[
     ("Shapefile", "a .prj RustGIS can't read, or none, with coordinates that aren't longitude/latitude", Loses(AssumedCrs), Gdal(&["Shapefile: projected coordinates without a .prj"])),
     ("Shapefile", "a companion file under two spellings", Loses(DroppedShapefileCompanion), Unchecked(CASE)),
     ("Shapefile", "shapes with no place in longitude/latitude", Loses(DroppedGeometry), Gdal(&["Shapefile: a shape with no place in longitude/latitude"])),
+    ("Shapefile", "a .shx that can't be followed, so shapes are paired with rows in file order", Loses(AssumedShapefileOrder), Gdal(&["Shapefile: a .shx that isn't one"])),
     ("FileGDB", "heights or measures", Loses(DroppedZm), Cases(&["FileGDB: a height"])),
     ("FileGDB", "curved segments", Loses(ApproximatedCurve), Gdal(&["FileGDB: a curved segment"])),
     ("FileGDB", "multipatches", Loses(ApproximatedMultipatch), Gdal(&["FileGDB: a multipatch"])),
@@ -87,8 +90,9 @@ const TABLE: &[(&str, &str, Does, Check)] = &[
     ("FileGDB", "date-times past the microsecond", Loses(ChangedRounded), Unchecked(INVALID)),
     ("FileGDB", "a vertical coordinate system", Loses(DroppedVerticalCrs), Gdal(&["FileGDB: a vertical coordinate system"])),
     ("FileGDB", "features with no place in longitude/latitude", Loses(DroppedGeometry), Gdal(&["FileGDB: a feature with no place in longitude/latitude"])),
-    ("GeoParquet", "heights or measures", Loses(DroppedZm), Cases(&["GeoParquet: a height"])),
+    ("GeoParquet", "heights or measures", Keeps, Cases(&["GeoParquet: a height"])),
     ("GeoParquet", "edges that follow the Earth's curve", Loses(ApproximatedCurve), Unchecked(PARQUET)),
+    ("GeoParquet", "a vertical coordinate system RustGIS can't read", Loses(DroppedVerticalCrs), Cases(&["GeoParquet: a vertical system it can't read"])),
     ("GeoParquet", "a coordinate epoch", Loses(DroppedEpoch), Unchecked(PARQUET)),
     ("GeoParquet", "a coordinate system RustGIS can't read, or none known", Loses(AssumedCrs), Unchecked(PARQUET)),
     ("GeoParquet", "decimals past 2^53", Loses(ChangedRounded), Unchecked(PARQUET)),
@@ -99,7 +103,8 @@ const TABLE: &[(&str, &str, Does, Check)] = &[
     ("GeoParquet", "date-times past the microsecond", Loses(ChangedRounded), Unchecked(PARQUET)),
     ("GeoParquet", "geometry in GeoArrow's native encodings, or Brotli compression", Refuses, Unchecked(PARQUET)),
     ("GeoParquet", "rows without geometry", Keeps, Cases(&["GeoParquet: a row without geometry"])),
-    ("GeoPackage", "heights or measures", Loses(DroppedZm), Cases(&["GeoPackage: a height"])),
+    ("GeoPackage", "heights or measures", Keeps, Cases(&["GeoPackage: a height"])),
+    ("GeoPackage", "infinite heights or measures", Loses(DroppedZm), Gdal(&["GeoPackage: an infinite height"])),
     ("GeoPackage", "parts of geometries that can't be read, such as a line of one point", Loses(DroppedGeometry), Gdal(&["GeoPackage: a part that can't be read"])),
     ("GeoPackage", "a coordinate epoch", Loses(DroppedEpoch), Gdal(&["GeoPackage: a coordinate epoch"])),
     ("GeoPackage", "a coordinate system RustGIS can't use", Loses(AssumedCrs), Gdal(&["GeoPackage: a coordinate system RustGIS can't use"])),
@@ -143,31 +148,37 @@ macro_rules! data_src {
 #[rustfmt::skip]
 const SOURCES: &[(&str, (&str, &str), &[&str])] = &[
     ("Shapefile", data_src!("source/shp.rs"), &[]),
+    ("Shapefile", data_src!("source/shp/index.rs"), &[]),
     ("Shapefile", data_src!("dbf.rs"), &[]),
     ("Shapefile", data_src!("io.rs"), &["read_shapefile_readers_with_encoding", "shapefile_crs", "kept_unplaced_note", "nonfinite_note"]),
     ("Shapefile", data_src!("lib.rs"), &["drop_zm"]),
     ("Shapefile", data_src!("source/mod.rs"), &["drop_zm", "unread_dates_note", "null_text_note", "not_utf8_note"]),
-    ("Shapefile", data_src!("sidecar.rs"), &["duplicates_read_note"]),
+    ("Shapefile", data_src!("sidecar.rs"), &["duplicates_read_note", "record_order_note"]),
     ("FileGDB", data_src!("filegdb.rs"), &[]),
     ("FileGDB", data_src!("lib.rs"), &["drop_zm"]),
     ("FileGDB", data_src!("source/mod.rs"), &["columns_note", "unread_dates_note", "rounded_note"]),
     ("FileGDB", data_src!("io.rs"), &["kept_unplaced_note"]),
-    ("FileGDB", data_src!("raster/wkt.rs"), &["vertical_note"]),
+    ("FileGDB", data_src!("raster/wkt.rs"), &["vertical_dropped"]),
     ("GeoParquet", data_src!("source/parquet/declared.rs"), &[]),
-    ("GeoParquet", data_src!("source/parquet.rs"), &["new", "rounded_decimals_note"]),
-    ("GeoParquet", data_src!("source/mod.rs"), &["drop_zm", "columns_note", "part_kept_note", "unlocated_area_note", "from_epsg", "from_crs", "unread_dates_note", "rounded_note"]),
+    ("GeoParquet", data_src!("source/parquet.rs"), &["new_chosen", "rounded_decimals_note"]),
+    ("GeoParquet", data_src!("source/mod.rs"), &["columns_note", "part_kept_note", "unlocated_area_note", "epsg_system", "from_crs", "unread_dates_note", "rounded_note"]),
     ("GeoParquet", data_src!("source/split.rs"), &["lost_note"]),
     ("GeoPackage", data_src!("source/gpkg_mem.rs"), &[]),
-    ("GeoPackage", data_src!("source/mod.rs"), &["drop_zm", "gpkg_reproject", "part_kept_note", "columns_note", "unread_dates_note", "rounded_note", "not_utf8_note"]),
+    ("GeoPackage", data_src!("source/mod.rs"), &["gpkg_reproject", "part_kept_note", "columns_note", "unread_dates_note", "rounded_note", "not_utf8_note"]),
     ("GeoPackage", data_src!("source/split.rs"), &["lost_note"]),
+    ("GeoPackage", data_src!("loss.rs"), &["count_infinite_zm"]),
     ("GML", data_src!("gml.rs"), &[]),
     ("GML", data_src!("source/mod.rs"), &["null_text_note"]),
     ("GML", data_src!("io.rs"), &["kept_unplaced_note"]),
 ];
 
 /// The values a case of a row that keeps something must read back.
-const KEPT: &[(&str, fn() -> rustgis_engine::data::Dataset)] =
-    &[("GeoPackage: a row without geometry", || rows(true)), ("GeoParquet: a row without geometry", || rows(true))];
+const KEPT: &[(&str, fn() -> rustgis_engine::data::Dataset)] = &[
+    ("GeoPackage: a height", raised),
+    ("GeoPackage: a row without geometry", || rows(true)),
+    ("GeoParquet: a height", raised),
+    ("GeoParquet: a row without geometry", || rows(true)),
+];
 
 /// A file's code without its test modules written in it (`#[cfg(test)] mod … {` to the `}` that
 /// closes it).
@@ -263,7 +274,11 @@ fn check_row(dir: &std::path::Path, row: &str, does: Does, c: &Case) -> Vec<Stri
                     let want = value();
                     let fields = |ds: &rustgis_engine::data::Dataset| ds.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
                     let held = |ds: &rustgis_engine::data::Dataset| {
-                        ds.features.rows().map(|r| r.to_feature().into_parts()).map(|(_, g, a)| (g, a)).collect::<Vec<_>>()
+                        ds.features
+                            .rows()
+                            .map(|r| (r.zm().cloned(), r.to_feature().into_parts()))
+                            .map(|(zm, (_, g, a))| (g, zm, a))
+                            .collect::<Vec<_>>()
                     };
                     if fields(&ds) != fields(&want) || held(&ds) != held(&want) {
                         failures.push(format!("{row}: said kept, but read back changed: {:?}", held(&ds)));
@@ -273,7 +288,9 @@ fn check_row(dir: &std::path::Path, row: &str, does: Does, c: &Case) -> Vec<Stri
                 (_, None) => failures.push(format!("{row}: reading didn't add exactly one layer")),
             }
         }
-        (_, other) => failures.push(format!("{row}: reading didn't do what the row says: {other:?}")),
+        (_, other) => failures.push(format!(
+            "{row}: reading differed from the row: {other:?}. Fix the reader or update the case and row to match the intended behavior"
+        )),
     }
     failures
 }
@@ -296,7 +313,7 @@ fn the_reading_loss_table_is_checked() {
         .collect();
     if unchecked.len() != UNCHECKED {
         failures.push(format!(
-            "{} rows have no case, but UNCHECKED says {UNCHECKED}: set it to the count. They are:\n{}",
+            "{} rows have no case, but UNCHECKED says {UNCHECKED}: Add cases for uncovered rows where possible, then set UNCHECKED to the remaining count:\n{}",
             unchecked.len(),
             unchecked.join("\n")
         ));
@@ -314,7 +331,7 @@ fn the_reading_loss_table_is_checked() {
     for (name, gdal) in all.iter().map(|c| (c.name, false)).chain(reading_loss_gdal::NAMES.iter().map(|n| (*n, true))) {
         let reader = name.split(':').next().unwrap_or_default();
         if readers.contains(reader) && !named(gdal).contains(&name) {
-            failures.push(format!("{name}: no row names this case as {}", if gdal { "Gdal" } else { "Cases" }));
+            failures.push(format!("{name}: list this case in its TABLE row under {}", if gdal { "Gdal" } else { "Cases" }));
         }
     }
     let mut gdal_rows = 0;
@@ -325,20 +342,20 @@ fn the_reading_loss_table_is_checked() {
             Unchecked(_) => continue,
         };
         if names.is_empty() {
-            failures.push(format!("{reader}, {holds}: no case; say why with Unchecked"));
+            failures.push(format!("{reader}, {holds}: add a case, or give the reason it has none with Unchecked"));
         }
         for name in *names {
             let row = format!("{reader}, {holds} ({name})");
             if !name.starts_with(&format!("{reader}:")) {
-                failures.push(format!("{row}: the case is another reader's"));
+                failures.push(format!("{row}: use a case named for this reader"));
             } else if gdal && !reading_loss_gdal::NAMES.contains(name) {
-                failures.push(format!("{row}: no such case in reading_loss_gdal.rs"));
+                failures.push(format!("{row}: add the case to reading_loss_gdal.rs or correct its name"));
             } else if gdal {
                 gdal_rows += 1;
             } else if let Some(c) = all.iter().find(|c| c.name == *name) {
                 failures.extend(check_row(&dir, &row, *does, c));
             } else {
-                failures.push(format!("{row}: no such case in never_silent_reading.rs"));
+                failures.push(format!("{row}: add the case to never_silent_reading.rs or correct its name"));
             }
         }
     }
@@ -356,21 +373,23 @@ fn the_reading_loss_table_is_checked() {
                 let found = functions(&code, name);
                 let codes: BTreeSet<String> = found.iter().flat_map(|f| codes_in(f)).collect();
                 if codes.is_empty() {
-                    failures.push(format!("{reader}: {path} has no function {name} that names a loss code; take it out of SOURCES"));
+                    failures.push(format!("{reader}: {path} has no function {name} that names a loss code; update SOURCES if the reporting function moved, or remove the entry if it no longer reports loss"));
                 }
                 reported.extend(codes);
             }
         }
         if reported.is_empty() {
-            failures.push(format!("{reader}: SOURCES finds no code it reports"));
+            failures.push(format!("{reader}: update SOURCES to point to the reader code that reports the loss"));
         }
         for name in reported {
             let Some(code) = LossCode::ALL.iter().find(|c| format!("{c:?}") == name) else {
-                failures.push(format!("{reader}: LossCode::{name} isn't a code"));
+                failures.push(format!(
+                    "{reader}: LossCode::{name} isn't a code: use a registered LossCode or add the new code to LossCode::ALL"
+                ));
                 continue;
             };
             if !TABLE.iter().any(|row| row.0 == *reader && row.2 == Loses(*code)) {
-                failures.push(format!("{reader}: its code can report {name}, but no row says what it loses with it"));
+                failures.push(format!("{reader}: add a TABLE row for LossCode::{name} with a case in never_silent_reading.rs or reading_loss_gdal.rs, or explain why it has no case"));
             }
         }
     }

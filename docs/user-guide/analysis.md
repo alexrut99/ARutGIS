@@ -26,10 +26,15 @@ a display filter hiding a feature keeps it out, and a click picks the feature dr
 selectable layers. **Select By Attributes** takes a SQL clause and checks it as you type and shows how many rows
 match, saying "Counting matching rows…" until the desktop app has the number (buttons
 add a field or an operator, and the **Functions** and **Variables** menus add the language's
-functions and variables); **Select By Location** picks features that touch another layer's features or lie
+functions and variables); layers that share a name are numbered under **Input Rows** from the
+top of the drawing order, as in *Roads (1 of 2)*;
+**Select By Location** picks features that touch another layer's features or lie
 within a search distance of them (or, inverted, those that don't). Selected features draw in
-cyan and are highlighted in the attribute table, and the selection is synced both ways. Switch,
-clear or zoom to the selection, or make a new layer from it (**Make Layer From Selected
+cyan and are highlighted in the attribute table, and the selection is synced both ways. **All** and
+**Switch** on the Data tab also leave out features hidden by a definition query, time window or
+display filter, so **Delete** after them removes none of those (they still act on the active layer
+when the layer itself is hidden or not selectable). Clear or zoom to the selection, or make a new
+layer from it (**Make Layer From Selected
 Features**, `select.layerFromSelection`).
 
 **Standalone tables.** `select.byAttributes` and `layer.definitionQuery` also take a standalone
@@ -54,10 +59,22 @@ a table's selection or definition query yet.
 Click a column header to sort by it (a second click reverses the order, a third unsorts; Thai text is in the order of a Thai dictionary), click a row to select it (++ctrl++ or
 ++shift++ toggles it without clearing the other rows), and double-click a cell to change its value. **Selected only**
 keeps to the selected rows and **Filter rows…** keeps rows where any value contains the text typed,
-ignoring letter case. The toolbar opens Select By Attributes and zooms to, switches, clears or
-deletes the selection, adds or calculates a field, and calculates geometry attributes.
+ignoring letter case and accents. While **Selected only** is on or **Filter rows…** has text, the toolbar says
+how many rows are shown (**3 of 24 rows shown**); if none are left, **No rows to show** appears under
+the column names. The toolbar opens Select By Attributes and zooms to, switches or clears the
+selection, deletes the table's selected rows, adds or calculates a field, and calculates geometry
+attributes. Its Delete, and the ++delete++ key while the table is in use, delete only this table's
+rows: features selected in other layers are kept, no longer selected. **Delete** on the ribbon
+deletes those too.
 The first column, **Feature ID**, shows each feature's identifier, not its current row position
 after sorting or filtering. It is not a dataset field: do not use it as a geoprocessing field name.
+
+With the rows sorted by a column, **Shift-click** another column header to sort within the first:
+rows with the same value in the first column are ordered by the next one, and a third column works
+the same way. A column is added ascending, Shift-clicking it again reverses it, and a third
+Shift-click takes it out of the sort. With several columns sorted, each arrow has its number in the
+order (**↑1**, **↓2**), and a plain click on any field's header sorts by that column alone,
+ascending.
 
 The cell last clicked is the current cell, shown with an outline. After a click or a scroll in the
 table, the **arrow keys** move it: up and down through the rows as the table sorts and filters them,
@@ -69,6 +86,17 @@ table is in use the arrow keys don't pan, turn or tilt the map or nudge a layout
 scroll the map or layout and they do again. While you type in a cell or in **Filter rows…**, the
 keys are the text box's. A shortcut you give an arrow key or Enter still runs its command.
 
+While you type in a cell, **Tab** keeps the value and opens the next cell to the right, and
+**Shift+Tab** the next one to the left, with its value selected so that typing replaces it. They go
+by the columns as shown, passing over **Feature ID**, pictures and a column whose name is also
+another's. At the end of the row the editor closes and the outline stays on the cell. If the value
+can't be saved (letters in a number column, say), it says why and the editor stays where it is until
+you correct it or press Escape. A row the value moves in a sorted table is scrolled to; one the
+filter now hides ends the editing. On the desktop, a standalone table's values are saved in the
+background: one typed while the last is still being saved isn't written, it says so, and Tab leaves
+the editor on its cell with it, to press Tab or Enter again once the save has finished. A value
+refused only as it is saved (by a data rule, say) is said after the editor has moved on.
+
 **Detach**, at the end of the table's toolbar, moves the table to a window of its own, for a
 second monitor: a system window on the desktop, a window inside the app in the browser. There it
 fills the window rather than a strip under the map, with the same layer or table, sorting, filter,
@@ -78,7 +106,7 @@ the map, and `ui.table.window` does either (`{"detached": true}` or `{"detached"
 of the two without it; with no table open, it only puts the window back). Closing the table (**×**)
 closes its window too, and the next table opened (++ctrl+t++) opens in a window again until it is
 attached. In the desktop window the shortcuts with Ctrl (⌘) work as in the app, acting on the
-table (++ctrl+a++ selects all its rows), the arrow keys and Enter move and open the current cell,
+table (++ctrl+a++ selects all the rows it shows), the arrow keys and Enter move and open the current cell,
 and other keys stay in the window. A modal dialog, a question or the command search comes up in
 the main window, which comes forward; the table waits,
 greyed, and says why. Whether the table is in its window, and where the desktop window was and how
@@ -100,8 +128,9 @@ Value and Delete act on its own selection.
 Right-click a column header for **Hide Column**, **Move Left**, **Move Right** and **Show All
 Columns**. A hidden column is only left out of the table: export, selection, expressions and the
 map are unchanged. The toolbar says how many columns are hidden, and clicking it shows them all.
-Hiding the column the rows are sorted by clears the sort. The order and hidden columns are kept
-per table until another project is opened, and are not saved in the project.
+Hiding a sorted column takes it out of the sort; the other sorted columns stay. The order, widths
+and hidden columns, like the text in **Filter rows…** and **Selected only**, are kept per table until
+another project is opened, and are not saved in the project.
 
 **Rename Column…** in the same menu opens the column's name for typing: press Enter to show the
 column by the new name, or click elsewhere (including Close Table) to keep it. Escape cancels the
@@ -110,6 +139,39 @@ Expressions, symbology, labels and data exports use the field's own name, which 
 tooltip gives. Clear the alias and press Enter to show the field's name again. A
 renamed column is saved with the project and kept when Reload Data reads the layer again, and
 Undo takes the rename back. Scripts and the Assistant rename a column with `edit.fieldAlias`.
+
+<a id="time-zones"></a>
+
+**Time Zone** in the menu of a date-time column says where its values without a zone were recorded,
+such as `America/Chicago`. Layer Properties › Time has the same list with a search box, and a button
+for this computer's time zone. The values stay as written, in the table, labels, sorting and
+exports to files. The zone is read only where a date-time has to be one moment:
+
+- comparing it with a date-time that has a zone, in a query, an expression or a join;
+- on the time slider, so layers from different zones line up;
+- in statistics, grouping and dissolving, when the field has values both with and without a zone;
+- saving to a PostGIS `timestamptz` column. The layer then shows the moment saved, in UTC, so another
+  zone set later doesn't move it.
+
+With none set, such values are taken as UTC. The zone is stored by name in the project, and its rules
+come with RustGIS, so a project gives the same answer on every computer. Where the clocks change,
+a time they skip is the later moment and a time they show twice the earlier one. In joins, grouping,
+statistics and dissolving, a skipped time equals only the same skipped time, not that moment written
+another way. A notice counts such times by field, when you set the zone and when you save to PostGIS.
+Projects with a time zone set need a version of RustGIS that knows it. Undo takes it back. Scripts use `edit.fieldTimeZone`:
+
+```json
+{"layer":"Sightings","field":"seen","zone":"America/Chicago"}
+```
+
+A `zone` of `null` clears it.
+
+**Delete Field** in the same menu removes the field and its values from the layer, with editing on
+or off. A notice says when labels, symbology, a diagram or attribute rules lose it. It is refused
+while the definition query, a display filter or the time slider uses the field. It is greyed on a
+layer read in place from its file (**Load All Features** first) and on a column that shares its
+name with an earlier one but for case. Undo brings it all back. The file or database table the
+layer came from keeps the field.
 
 **Statistics…** in the same menu shows the count, sum, mean, minimum, maximum and standard
 deviation of a number column in a small window, without making a table. With **Selected only** on
@@ -136,6 +198,8 @@ A text column's menu also has **Convert to Date** and **Convert to Date and Time
 (`edit.convertField`, `"type"`: `date` or `datetime`). A dialog lists only presets that read
 every non-empty value, with a few rows showing the result for each format. Choose a format and
 click **Convert**: `03/05/2026` means March 5 with **MM/DD/YYYY**, May 3 with **DD/MM/YYYY**.
+Formats that separate the year, month and day also read them without leading zeros, so
+**MM/DD/YYYY** reads `6/3/2021` too; formats without separators, such as **YYYYMMDD**, need both digits.
 No format is selected for you. Checking the column and converting run in the background on the
 desktop, with progress and **Cancel**. Changing the column while its dialog is open closes the
 dialog, so an old preview can't convert new text.
@@ -162,10 +226,29 @@ The dialog offers **M/D/YYYY h:MM:SS AM/PM** for text such as `6/23/2021 5:00:00
 {"layer":"Permits","field":"issued","type":"datetime","format":"%-m/%-d/%Y %I:%M:%S %p"}
 ```
 
+To run a conversion from **Analyze › Script**, paste a complete command line such as:
+
+```text
+edit.convertField {"layer":"Permits","field":"issued","type":"date","format":"%-m/%-d/%Y"}
+```
+
+Put `"table"` in place of `"layer"` for a standalone table. The pattern `%-m/%-d/%Y`
+reads month first; use `%-d/%-m/%Y` for day first.
+
 `%y` requires `pivotYear`, the first year of a 100-year window (1 to 9900). For example,
 `"format":"%d/%m/%y","pivotYear":1926` maps `26` to 1926 and `25` to 2025. The dialog's
 **Include two-digit years** reveals this window for its presets. Month names and other
 language-dependent formats aren't supported.
+
+Dates in Taiwan's ROC calendar, written as seven digits (YYYMMDD), use `"format":"roc"`, the
+dialog's **YYYMMDD (ROC calendar)**. The year is the Gregorian year minus 1911, so `1091123` is
+2020-11-23 and `0900611` is 2001-06-11. Only seven digits are read: `691125`, `109/11/23`, year
+`000` and a day that doesn't exist, such as `1140229`, don't match. A column of whole numbers has
+no Convert to Date: with editing on, add a text field, fill it in Calculate Field and convert that
+field. Plain `to_string(d)` works only when every number already has seven digits; if years before
+100 lost their leading zeros (such as `900611`), pad positive values below 1000000 with
+`if(d > 0 AND d < 1000000, right('0000000' || to_string(d), 7), to_string(d))` so shorter ROC dates
+are padded to seven digits without cutting longer numbers.
 
 Spreadsheet day numbers use `"format":"excel1900"` or `"format":"excel1904"`. The 1900
 system's day 1 is 1900-01-01; day 60 is invalid (1900-02-29 never existed); day 61 is
@@ -185,7 +268,8 @@ it belongs to the first of them.
 
 A standalone table opens from its right-click menu in Layers and is edited as a layer is:
 double-click a cell to change it, and use the toolbar to add a row, add a field or calculate a
-field over every row; a column's menu converts its field or deletes it (**Delete Field**).
+field over the selected rows, or every row when none is selected; a column's menu converts its
+field or deletes it (**Delete Field**).
 Cells, new rows and Calculate Field need editing on (**Edit › Edit**); adding, converting and
 deleting fields don't, as for a layer. Each edit is one undo step. On the desktop, table writes
 run in the background with progress or a busy indicator and **Cancel**. Queued edits run in
@@ -209,9 +293,12 @@ Calculate Field lists only columns reachable by name; a later column whose name 
 by case cannot be changed there.
 
 The `edit.*` commands take the table as `"table"` (its name or id) instead of `"layer"`:
-`edit.setValue`, `edit.addField`, `edit.deleteField`, `edit.convertField`, `edit.calculateField`,
+`edit.setValue`, `edit.addField`, `edit.deleteField`, `edit.convertField`, `edit.fieldTimeZone`, `edit.calculateField`,
 `edit.addFeature` with `"attributes"` and no geometry, which adds a row, and `edit.delete` with
-`"rows"`, which deletes them. As for a layer, a notice says when a field can't hold a value whole
+`"rows"`, which deletes them. `edit.calculateField` also accepts optional `"rows"` in that same
+number-and-run form; omitted or null `"rows"` calculates every row. The attribute-table dialog
+sends its view's selected rows explicitly, or omits `"rows"` when none are selected. As for a
+layer, a notice says when a field can't hold a value whole
 (a fraction in a whole-number field), and when an attribute names no field. A new row's
 attributes match exact field names first, then a unique match ignoring case; an ambiguous name is
 refused. When two keys reach the same field, a notice names the key left out.
@@ -222,7 +309,7 @@ to a file: right-click the table in the Layers pane, or search for it in Command
 use `share.exportTable`).
 
 Select a standalone table's rows as a layer's: click a row, Ctrl-click (⌘-click) to add or take
-one away, or press Ctrl+A (⌘A) for them all; **Selected only** then shows just those. While
+one away, or press Ctrl+A (⌘A) for all the rows shown; **Selected only** then shows just those. While
 editing is on, **Delete selected rows** in the toolbar, **Delete** in a row's menu or the Delete
 key deletes them, and Undo brings them back. A table's selection belongs to its view: it isn't
 saved with the project, selecting isn't an Undo step, and it is forgotten whenever the table's
@@ -282,8 +369,8 @@ Line, Split Line At Vertices, Feature Envelope To Polygon, Unsplit Line, Feature
 Points, Check Geometry, Repair Geometry and Compare Repairs; the overlays Clip, Erase, Intersect, Identity, Union,
 Symmetrical Difference, Update, Split and Dissolve; Minimum Bounding Geometry (convex hull),
 Feature To Point and Summarize Within; Select Layer By Location and Spatial Join; Buffer,
-Simplify, Points Along Lines and Near; and IDW Interpolation, Kriging, Kernel Density, Zonal
-Statistics and Tabulate Area (the last five as said below). Their other vector inputs are converted
+Simplify, Bend Lines, Points Along Lines and Near; Hot Spot Analysis (Getis-Ord Gi\*); and IDW Interpolation,
+Kriging, Kernel Density, Zonal Statistics and Tabulate Area (the last five as said below). Their other vector inputs are converted
 into that system for the run, and their new layers are kept in it, so the coordinates of what they
 copy stay exactly as they were. An overlay there takes each edge as straight in that system, not in
 Web Mercator as it does in longitude/latitude, so where an edge crosses another can differ from the
@@ -537,6 +624,7 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Minimum Bounding Geometry | `convexHull` | Data Management › Features |
 | Feature To Point | `featureToPoint` | Data Management › Features |
 | Merge | `merge` | Data Management › General |
+| Set Values To Null | `setValuesToNull` | Data Management › General |
 | Feature Vertices To Points | `featureVerticesToPoints` | Data Management › Features |
 | Points Along Lines | `pointsAlongLines` | Data Management › Features |
 | Polygon To Line | `polygonToLine` | Data Management › Features |
@@ -549,6 +637,7 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | XY Table To Point | `xyTableToPoint` | Data Management › Features |
 | Calculate Geometry Attributes | `calculateGeometry` | Data Management › Features |
 | Simplify | `simplify` | Cartography › Generalization |
+| Bend Lines | `bendLines` | Cartography › Flow Maps |
 | Tissot's Indicatrix | `tissot` | Cartography › Projections |
 | Generate Tessellation | `a5Grid` | Analysis › DGGS |
 | Aggregate Points to Grid | `a5Aggregate` | Analysis › DGGS |
@@ -558,6 +647,7 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Summary Statistics | `summaryStatistics` | Analysis › Statistics |
 | Pivot Table | `pivotTable` | Analysis › Statistics |
 | Tabulate Intersection | `tabulateIntersection` | Analysis › Statistics |
+| Hot Spot Analysis (Getis-Ord Gi*) | `getisOrdGiStar` | Analysis › Statistics |
 | Export Features | `exportFeatures` | Conversion |
 | Vector to PMTiles | `vectorToPmtiles` | Analyze › Tools |
 | Raster to PMTiles | `rasterToPmtiles` | Analyze › Tools |
@@ -580,6 +670,33 @@ Use these ids in `gp.run`'s `tool` parameter (`gp.tools` lists the available too
 | Log Curves | `logCurves` | Analysis › Groundwater |
 | Groundwater Flow | `groundwaterFlow` | Analysis › Groundwater |
 | Kernel Density | `kernelDensity` | Analysis › Density |
+
+**Heights and measures.** What a tool does with the Z and M values of the features it reads
+(`gp.tools` gives it as `heights`):
+
+- *Keeps them*: Export Features, Set Values To Null, Join Field, Calculate Geometry Attributes,
+  Near, Spatial Join (the target's), Summarize Within (the polygons'), Zonal Statistics, Hot Spot
+  Analysis, Polygon To Line, Split Line At Vertices, Feature Vertices To Points, Simplify and
+  Unsplit Line. Simplify keeps those of the vertices it keeps, and chooses them by x and y alone,
+  so a rise or dip along a straight stretch can go. A line Unsplit Line makes has heights when
+  every line in it had them; where two ends that meet have different ones, it keeps the first
+  line's, with a notice.
+- *Keeps them where every input has them*: Merge. When a layer merged has none, those of the others
+  are dropped, with a notice. Minimum Bounding Geometry gives a hull the values of the vertices it
+  runs through (where several are at one place, the first's), and the one hull of a whole layer has
+  them when every feature in it does.
+- *Keeps those of the features it leaves unchanged*: Repair Geometry, Check Geometry, Clip, Erase
+  and Bend Lines. A repaired, cut or bent feature has none, nor has one written without its
+  geometry, with a notice.
+- *Interpolates them along the edge*: Points Along Lines, with a notice. Between a vertex with a
+  height and one without, a point has none.
+- *Drops them*, with a notice: every other tool that makes features from its input's, such as
+  Buffer, Intersect and Dissolve, which work in x and y.
+
+No tool makes up a height, and one the data doesn't give is never written as 0. A result's heights
+are recorded in the vertical system of the layer they came from. Heights are not converted: when
+a tool such as Merge reads heights in different ones, the result's vertical system is unknown, with
+a notice.
 
 **Raster to PMTiles** (`rasterToPmtiles`) writes Web Mercator PNG tiles using the raster's current
 bands, colors, mask and resampling. Set the minimum and maximum zoom from 0 to 16 and choose a
@@ -679,6 +796,24 @@ feature too intricate to simplify whole within the work allowed keeps more verti
 part of it (a run you can cancel takes no limit, looking at Cancel within each feature). The tool
 says how many of each.
 
+**Bend Lines** (`bendLines`) turns each line into an arc from its first vertex to its last, to the
+left of the direction of travel, so a flow from A to B and one from B to A become two separate
+arcs. `bulge` is the arc's height as a share of the straight distance between the ends (default
+0.2, above 0 and at most 1), and `vertices` is how many each arc has, its ends among them (default
+24, from 3 to 1000). The arc is real geometry, so it exports and takes labels like any line. It is
+made in the layer's own system when that is a projected one the tool works in (see above), and
+otherwise in the plane of Web Mercator. There, ends more than 180° of longitude apart are joined
+the short way round, across the antimeridian, even where the input line is drawn the other way, and
+the arc's longitudes continue past ±180°. A line with more than two vertices is bent between its
+ends, and the tool says how many were (`dropped.bent-vertices`). Copied as they are, with a count,
+are lines with no length between their ends (closed ones included), and lines with a missing or
+infinite end or whose arc would pass a pole or be too large to compute. Each part of a multipart
+line is bent on its own.
+
+```text
+gp.run={"tool":"bendLines","params":{"input":"flows","bulge":0.2}}
+```
+
 **Kernel Density** (`kernelDensity`) calculates a continuous magnitude-per-unit-area raster
 surface from point features using a Quartic (biweight, default) or Gaussian kernel (truncated at 3σ and
 renormalised to integrate to 1).
@@ -770,6 +905,12 @@ polygons lie on the left of their rings, where reversing a ring takes its other 
 `point_x` and `point_y`: longitude and latitude, or x and y in the projected system the layer is
 held in (see above). A feature with a place that can't be given in longitude/latitude, or lies
 beyond the poles (a latitude past ±90°), isn't measured, and a notice counts them.
+A feature with nothing to measure gets empty values too, not 0, which a mean or a minimum would
+take for a measure, and the notice counts it (`dropped.calculation-result`): a feature with no
+geometry or an empty one, a polygon with no outer ring (or with a hole on an empty outer ring),
+and in a polygon or line layer a feature of another kind (a line in a polygon layer, say). In a
+point layer a feature of another kind gets its label point, and one that has none is counted the
+same way; a layer with no geometry type takes that branch, so every row of it is counted.
 A ring through both poles can wind beyond one whole surface and bound no single
 region, and a ring looping around a pole whose two sides are each within 1% of half the Earth, or
 that winds around it more than 16 times, has no side to take. Calculate Geometry Attributes refuses such input, with the numbers of affected rings
@@ -915,7 +1056,9 @@ with no geometry, or whose field isn't a finite number, and coordinates that are
 are left out and said, once for each kind with its count (`dropped.feature`, `dropped.geometry`);
 when fewer than two points are left, the error says how many were left out. The
 **Geostatistical Wizard** is a separate IDW workflow, with its coordinate system from Environments
-(below): it uses 12 nearest neighbours by default (`neighbors`), rather than every point.
+(below): it uses 12 nearest neighbours by default (`neighbors`), rather than every point. It uses a
+layer's selected features, or all of them when none is selected, less those the definition query
+hides. Of a streamed layer it reads only the features held for the current view.
 
 **Ordinary Kriging** fits its variogram to the points when `nugget`, `sill` or `range` is left
 empty (`fit`, on by default): it takes the empirical semivariogram over `lags` lags (12 by
@@ -934,6 +1077,12 @@ and predicted values, the error, the standard error and the standardized error),
 mean error, RMS, mean and RMS standardized error and average standard error. The points are the
 ones kriging takes: points at one place are one, with their values averaged. It counts as
 kriging's work, and a run too large for it is refused before the rasters are made.
+
+A cell whose kriging equations can't be solved, as can happen without a nugget when points lie
+almost at one place, or with the Gaussian model and a range much longer than the distance between
+points, takes the inverse distance weighting of its nearest points instead, and the sill as its
+variance, which there is not a measured uncertainty. So does a point of the cross-validation. One
+notice counts the cells and the points, each on their own (`approximated.kriging-fallback`).
 
 IDW Interpolation and Ordinary Kriging make their raster in the projected coordinate system given
 as `crs` (such as `EPSG:32616` for UTM zone 16N, or a State Plane code), and then take the
@@ -1246,6 +1395,24 @@ into a `target` table or layer based on matching key values:
 gp.run={"tool":"joinField","params":{"target":"parcels","targetField":"owner_id","joinTable":"owners","fields":["name","phone"],"duplicates":"First"}}
 ```
 
+**Set Values To Null** (`setValuesToNull`) copies a layer or standalone table with the numbers that
+stand for a missing value, such as -99997, made null, so means, sums and class breaks leave them
+out. `values` gives them: a number, text with numbers separated by commas (`"-99997, -99995"`) or a
+list, up to 100. A whole number past 2^53 (about 9 quadrillion) is matched exactly when given as
+text or as a JSON integer, and a decimal field matches it only where it holds that very number. A
+JSON number written with a point or an exponent, or one outside the 64-bit integer range, is rounded
+to a double before the tool reads it, so it can match a neighbouring number. `fields` names the
+numeric fields to change (a name or a list); without it, every numeric field changes. With a
+selection, the output holds the selected features, and with a **Definition Query** those the query
+keeps. The message says how many values became null, gives the count for each of the first five
+fields changed and says how many more changed. The input stays as it was: a standalone table's
+output can't take the table's own name. For one column of a layer you want to change in place, use
+Calculate Field with `nullif(population, -99997)`.
+
+```text
+gp.run={"tool":"setValuesToNull","params":{"input":"areas","values":"-99997, -99995"}}
+```
+
 **Summary Statistics** (`summaryStatistics`) makes a standalone table of statistics: one row for
 the whole table (none for an empty one), or one for each combination of values of the `case`
 fields (one field, or several as a list such as `["county", "year"]`). Rows are sorted by those
@@ -1307,7 +1474,10 @@ get no notice. Without `statistics`, `field` gives that field's `COUNT`, `SUM`, 
 Numeric sentinels are real values to these statistics: for example, a FEMA vector field's
 `STATIC_BFE = -9999` is included in `MEAN`, `MIN` and `COUNT`, not treated as empty. Check the
 dataset's field definitions and exclude its sentinel first: set a **Definition Query** such as
-`STATIC_BFE IS NOT NULL AND STATIC_BFE <> -9999` before running Summary Statistics.
+`STATIC_BFE IS NOT NULL AND STATIC_BFE <> -9999` before running Summary Statistics. That leaves out
+the whole row. To leave out only the value, clear that query (the tool reads only the rows a query
+keeps), run **Set Values To Null** (`setValuesToNull`) with `"values": -9999` and
+`"fields": "STATIC_BFE"`, and run the statistics on its output.
 
 **Count records by month.** To count permits by issue month, start with `issue_date` as a Date/Date-time field or ISO text
 (`YYYY-MM-DD`, optionally followed by a time). Convert other date spellings, such as
@@ -1594,12 +1764,22 @@ instead.
 - **Generate Tessellation** makes the cells at a resolution over the map's extent, an input
   layer's polygons (or the extent of its points and lines), or the whole world. **Cells:
   Overlapping** covers the area without gaps (H3, by its own rule, also keeps a cell that only
-  touches the area's outline); **Center** keeps the cells whose centre is inside.
+  touches the area's outline); **Center** keeps the cells whose centre is inside. A polygon part
+  with no usable outline (fewer than three corners, for example, or a corner past a pole), a point
+  or line whose vertices aren't numbers, are past a pole or are past ±180° longitude, and a cell
+  that can't be drawn are left out, and counted in a notice (`dropped.geometry`). So is a line or
+  multipoint with only some such vertices: the area is taken from its other vertices. A hole with
+  no usable outline is left out, so the area inside it is covered too, and counted in another
+  (`dropped.ring`). A feature with no geometry or an empty one has nothing to cover, and is counted
+  in a plain notice.
 - **Aggregate Points to Grid** counts a point layer's points (its selection, when there is one) by
   the cell holding them, and keeps only the cells that hold any. It adds `count` and
   `density_per_km2` (by that cell's area, since H3, S2 and hexagon cells differ in size), and a
   numeric field's `_sum` and `_mean`, where a feature's value counts once in each cell (a
-  multipoint's, however many of its points fall there). In the same system and resolution the two
+  multipoint's, however many of its points fall there). Features with no point to count (no
+  geometry, an empty one, or a line or polygon) are left out and counted in a notice
+  (`dropped.feature`); points with no usable position, and the points of a cell that can't be
+  drawn, are counted in another (`dropped.geometry`). In the same system and resolution the two
   tools give the same ids, so their layers join on the id field.
 - **Every layer** writes the cell's id, `resolution` and `area_km2`, the cell's own area on the
   ground, measured on the authalic sphere (the one with the WGS 84 ellipsoid's total area), so it
@@ -1610,11 +1790,57 @@ instead.
   the same cell whatever layer or extent it's gridded with. Its ids only mean something in that
   projection, which the `plane` field names. In a projection local to the area (a national or UTM
   system), every cell has about the same area on the ground; in Web Mercator, cells shrink on the
-  ground away from the equator, and stop at 85.05° north and south: an area past it is cut there,
-  and a point past it left out, each said in the run's message. A cell whose corners the
+  ground away from the equator, and stop at 85.05° north and south: Generate Tessellation cuts an
+  area past it there and says so in a notice (`dropped.cells`), and Aggregate Points to Grid leaves
+  a point past it out and counts it in its notice. A cell whose corners the
   projection can't take back to longitudes and latitudes is left out, and counted too.
 - **Limits:** a run makes at most 200,000 cells, and one whose area would need far more is refused
   before it's covered, with the count in the message.
+
+**Hot Spot Analysis (Getis-Ord Gi\*)** (`getisOrdGiStar`) finds where high or low values of a
+numeric field cluster among the points of a point layer. For each point it adds up the point's
+value and those of the points it is compared with, and compares that sum with the sum of that many
+values drawn at random from the whole layer (Ord and Getis, 1995, with equal weights). With
+**Neighborhood** set to *Nearest points* (the default) those are its nearest `neighbors` other
+points (8 by default); with *Distance band*, every other point within **Distance**, in **Distance
+Units** (kilometers by default), one exactly that far included. The output is a copy of the analyzed rows (all of them, or only the selected ones), in
+the same order, with four new fields: `gi_z`, the z-score (positive where high values cluster); `gi_p`, its two-sided p-value;
+`gi_bin`, from -3 (cold, 99% confidence) to 3 (hot, 99% confidence), 0 where nothing stands out;
+and `gi_neighbors`, the number of other points compared. A bin is 3, 2 or 1 for a p-value up to
+0.01, 0.05 or 0.10. With **Correct for Multiple Testing (FDR)** on (the default), the bins use
+Benjamini-Hochberg-adjusted p-values over all the points analyzed; `gi_p` is always the unadjusted
+one. A layer needs at least two more points than `neighbors` (three points for a distance band),
+and a field that is the same for every point can't be analyzed. With a selection, only the selected points are analyzed, and the output holds just those.
+
+With a distance band, `gi_neighbors` differs from point to point. A point with no other point in
+its band has no one to be compared with, and a point with every point in its band has a statistic
+that is 0/0: each is kept with empty `gi_z`, `gi_p` and `gi_bin` (its `gi_neighbors` says how many
+were in its band) and counted in the notice below, and the multiple-testing adjustment covers only
+the points that have a score. If no point has one, the run stops and says so: use a distance that
+reaches some points but not all. In a script, on the command line or in the browser, a band so wide
+that the lookups of all the points add up to more than the computer takes (each point reaching
+about as many points as there are) is refused with that advice; the desktop app runs it from the
+Tools pane with progress and Cancel instead. Either way, a distance near the spacing of the points
+works better than one near the extent of the layer. Nothing is kept for each point's band, so a
+wide band costs time, not memory.
+
+Of equally distant neighbors the first in the layer is taken. On a longitude/latitude layer
+neighbors are ranked by an approximate flat distance, with east-west differences scaled by the
+cosine of each point's latitude, which the run's message says; the points of a layer in a local
+projected system (a UTM zone, a national grid) are ranked in its own plane. A distance band is
+measured the same way: flat in the layer's own unit in a projected system (feet are converted),
+and on longitude/latitude from a degree of latitude of 111.195 km and the same cosine, so a point
+near the edge of a band can fall on either side of it. Web Mercator and the
+other world projections are worked on in longitude/latitude.
+
+On a longitude/latitude layer, points spanning more than 180 degrees of longitude are refused:
+select the points on one side of the antimeridian, or use a layer in a local projected system.
+Points degrees can't hold (a latitude past 90, say), which are coordinates in metres or feet held
+as degrees, are refused too, with a hint to give the layer the system they are in with Define
+Projection; metres that happen to fall within what degrees hold can't be told from degrees. A
+point with no value (or none that is a finite number), no geometry, a coordinate that isn't a
+finite number, or an empty or multi-part geometry is kept with empty results, and counted in a
+notice (`dropped.calculation-result`). Polygon layers aren't supported yet.
 
 ### Network tools
 
@@ -1625,7 +1851,8 @@ follows a line layer from a point layer. For example, to find where a spill can 
 gp.run={"tool":"traceNetwork","params":{"network":"streams","starts":"spill","direction":"downstream","limit":500}}
 ```
 
-Lines join at shared vertices. By default flow follows the vertices from first to last.
+Lines join at shared vertices, unless **Connect At** or **Level Field** says otherwise (see
+[below](#where-lines-join)). By default flow follows the vertices from first to last.
 Use `upstream` to reverse the walk or `connected` to travel both ways regardless of flow.
 Select features to restrict the inputs. Starts and optional `barriers`
 snap to the nearest segment within `snapDistance` metres (default 1000). A barrier stops the walk
@@ -1667,7 +1894,7 @@ The CLI stops after the command under `--strict` unless you allow that loss, for
 
 
 **Service Area** (`serviceArea`) and **OD Cost Matrix** (`odCostMatrix`) search a line layer as a
-network, as the Network Analysis workflow's route does: lines join where their vertices meet, each
+network, as the Network Analysis workflow's route does: lines join [where their vertices meet](#where-lines-join), each
 line's length is measured on the WGS 84 ellipsoid, and a **Cost Field** multiplies it (a line with
 no number there costs its length, and one costing 0 or less is closed; each is counted in a
 notice). If multiplying by a positive cost overflows, the tool closes the line and reports
@@ -1691,7 +1918,25 @@ costing more, and **Destinations to Find** keeps only the cheapest few from each
 network doesn't connect have no row, and a notice counts them. The origins are searched on several
 threads on the desktop; a matrix may hold up to 10 million rows.
 
+#### Where lines join
+
+By default two lines join at any vertex they share, to about a centimetre. That is right for streets
+drawn through their junctions, but it also joins a bridge to the road beneath it when both have a
+vertex at the same place. When lines pass through one vertex and none ends there, a notice counts the places.
+Shortest routes (**Network Analysis**), Trace Network, Service Area and OD Cost Matrix take two
+options to keep such lines apart, one or the other:
+
+- **Connect At** (`connect`): `Line ends` joins lines only where both end. Use it when every line is
+  split at each junction. A closed line, such as a roundabout, ends only where it starts.
+- **Level Field** (`levelField`): a field with each line's level, such as OpenStreetMap's `layer`: 0 on
+  the ground, 1 for a bridge, −1 for a tunnel. Lines join where both end, whatever their levels, so a bridge joins the
+  road that carries on from it. At any other shared vertex they join only at the same level. So a
+  ramp at the bridge's level that ends where a road on the ground ends joins the bridge to that road.
+  A yes/no field, such as whether a line is a bridge, counts as 1 and 0. A line with no number there is
+  at level 0, and a notice counts such lines.
+
 ```text
+analysis.route={"layer":"streets","from":[4.99,52],"to":[5.01,52],"levelField":"layer"}
 gp.run={"tool":"serviceArea","params":{"network":"streets","facilities":"fire_stations","breaks":"1, 2, 3","units":"Miles"}}
 gp.run={"tool":"odCostMatrix","params":{"network":"streets","origins":"homes","destinations":"clinics","count":1}}
 ```
@@ -2028,6 +2273,10 @@ joined with commas. A text option that holds a matrix, such as `matrix` of Pairw
 Weights, takes its JSON array (`[[1, 3], [0.333, 1]]`). Follow the parameter's help if its runner
 needs different list syntax, and check the tool's own help for what a weight field left blank means.
 
+- **Principal Component Analysis** also adds its report as a table, named after the output with
+  `report` (for example `PC report`): one row for each component, with its eigenvalue, the explained
+  and cumulative variance in percent, its eigenvector and its factor loadings, a column for each
+  band. Give **Inverse PCA** the table's name in `pca_report` (the report's JSON text works too).
 - Raster inputs are passed as their own files; vector layers (or their selection) are written in
   the first raster input's coordinate system. With no raster input, layers that are all held in
   one projected system with an EPSG code (other than Web Mercator) whose datum has no shift from
@@ -2143,18 +2392,26 @@ click them on the map:
 | Geostatistical Wizard | An IDW surface from feature values, using 12 nearest neighbours by default |
 | Network Analysis | The shortest (or cheapest, by a cost field) route over a line layer |
 | Neighborhood Explorer | What lies within a distance of a point, with sums of numeric fields |
-| Simulation | Random points in polygons (a fixed number, or from a field × rate), spread in the layer's own coordinates when it is held in a projected system, else in longitude/latitude (then held in the project's coordinate system when it has one, other than a geocentric one; a polygon with a place that can't be given in longitude/latitude gets no points, and a notice counts them) |
+| Simulation | Random points in polygons (a fixed number, or from a field × rate), spread in the layer's own coordinates when it is held in a projected system, else in longitude/latitude (then held in the project's coordinate system when it has one, other than a geocentric one; a polygon with a place that can't be given in longitude/latitude gets no points, and a notice counts them). The same notice counts a feature that points are asked for in and that has no geometry, or is a point or line. A polygon gets at most 100,000 points, and at most 200 random tries for each point; with a fixed number, all the polygons also share 50 million tries, used in row order. So a polygon that fills little of its extent, such as a thin one or one whose parts lie far apart, can get fewer points than asked for (in the sample's Countries, Fiji, with parts on both sides of 180°, gets 46 of the default 100), and so can any polygon after the shared tries are used up. A notice counts these polygons, and those whose field asks for more than 100,000, as the loss [`dropped.over-limit`](loss-codes.md#dropped.over-limit). A fixed number above 100,000 is capped there, with a plain notice. On the desktop the points are made in the background with progress and **Cancel**; when another project or map is opened, or the project's coordinate system or the layer (its name, rows, fields, selection, definition query or coordinate system) changes meanwhile, none are added and the run says to ask again, as it does when a datum grid arrives between the conversion of the polygons to longitude/latitude and that of the points back |
 | Data Engineering | Counts, nulls, distinct values, min, max and mean of every field |
 | Exploratory Analysis | Histograms and correlations of numeric fields |
 | Embeddings | The features most like the selected one, by their numeric attributes |
 | Data Interop | KML, GPX, CSV with WKT, GeoJSON or CSV |
 
 Data Engineering uses every resident row, independently of the layer's selection and map filters.
+Its min, max and mean of a numeric field leave out values that aren't finite numbers (NaN,
+infinity or other text), counted in a notice ([`dropped.value`](loss-codes.md#dropped.value));
+empty values are skipped.
 Exploratory Analysis follows the layer's definition query (independently of selection), leaving
 out hidden rows with a notice and reporting `rows`, `definitionQuery` and `hiddenByQuery`; an
-unreadable definition query is ignored with a notice. Embeddings also compares and standardizes
-numeric values over every resident row; the selection supplies its reference when `row` is
-omitted or null.
+unreadable definition query is ignored with a notice. Values that aren't finite numbers (NaN,
+infinity or other text) are left out and counted in a notice
+([`dropped.value`](loss-codes.md#dropped.value)); empty values are skipped. Embeddings also
+compares and standardizes numeric values over every resident row; the selection supplies its
+reference when `row` is omitted or null.
+On the desktop, Data Engineering and Exploratory Analysis read the rows in the background with
+progress and **Cancel**; when the layer changes meanwhile (its name, rows, fields or definition
+query), nothing is shown and the run says to ask again.
 An explicit `row` must be a zero-based whole number in the layer. `count` must be a whole number
 from 1 to 1000; omitting it or passing null uses 10. Invalid values are refused without changing
 selection.
@@ -2195,13 +2452,17 @@ statistics; converting a mean angle would not give the mean percent. The result'
 named **Slope (degrees)** or **Slope (percent)**, which `raster.info` shows and a saved project
 or GeoTIFF export keeps; a later step in a chain names it again.
 
-Slope, aspect and hillshade keep a missing centre cell as NoData. At the raster boundary,
-they use the nearest edge cell for a neighbour outside the grid. An invalid neighbour inside
-the grid is replaced by the centre cell's elevation. A notice names the function and counts
-the valid output cells using each treatment; a cell can appear in both counts. These choices
-also apply in the Function Editor. A function run in blocks counts only kept output cells.
-For an intermediate terrain step in a tiled chain, the notice gives an upper bound that can
-include repeated margin evaluations needed by later steps; it says when this applies.
+Slope, aspect and hillshade keep a missing centre cell as NoData. By default (`"computeEdges": true`),
+at the raster boundary they use the nearest edge cell for a neighbour outside the grid, and replace
+an invalid neighbour inside the grid with the centre cell's elevation. A notice names the function
+and counts the valid output cells using each treatment; a cell can appear in both counts. The
+Function Editor keeps this default edge treatment. Pass `"computeEdges": false` in
+`raster.function` or a `raster.functionChain` step's command parameters to leave any cell whose
+3 × 3 window leaves the grid or meets NoData without a value instead (matching `gdaldem`'s
+default), with no boundary substitution notice; cells with a full valid 3 × 3 window give the same
+result bit for bit. A function run in blocks counts only kept output cells. For an intermediate
+terrain step in a tiled chain, the notice gives an upper bound that can include repeated margin
+evaluations needed by later steps; it says when this applies.
 
 Slope, aspect and hillshade need the cell size in the elevation's unit. On a projected DEM the
 cell size is taken as it is, so elevations must be in the same unit as the coordinates (feet
@@ -2313,14 +2574,18 @@ land-cover layer `cover` in one chain:
 
 Network routing solves each edge length on WGS 84 and reuses the most recent network graph
 across repeated routes, including command, model and script loops. Editing the network, changing
-its visible rows or choosing a different cost field rebuilds the graph. Route ends and snap
+its visible rows, or choosing a different cost field or way of joining lines, rebuilds the graph. Route ends and snap
 distance are checked separately for each request. The cache holds at most one graph with up to
 256 MiB of heap storage (including its row list); larger networks are rebuilt for each request.
 
 Rasters these make are kept in the project. **Environments** (`gp.env`) set an extent from the map
 view, full extent, a layer or a longitude/latitude box (or `null` to clear it). For tools that
-honour it, this restricts an unselected main feature input by bounding-box intersection, not by
-clipping its geometry; an existing selection takes precedence and overlay inputs stay whole.
+honour it, this restricts an unselected main feature input (`target`, `input`, `polygons`, `zones`,
+or every layer in Merge's `inputs`) by bounding-box intersection, not by clipping its geometry; an
+existing selection takes precedence, except on Summarize Within's `polygons`, whose selection it
+ignores, and overlay inputs stay whole. Tools that read a whole layer instead, such as the network
+tools (a cut network would break routes), the Select tools and raster tools, say in the run that the
+environment's extent wasn't used.
 The environment can also set a projected coordinate system for the Geostatistical Wizard's rasters
 (`gp.env={"crs": "EPSG:32616"}`, or **Set Coordinate System**; `null` clears it), and
 `cellSize` is then in its units. That cell size is kept apart from the cell size in degrees, so an
@@ -2401,8 +2666,8 @@ too, so a file that opened earlier in the session can be refused later.
 | `bufferBytes`: memory for Buffer's output and Select Layer By Location's buffered selectors | 512 MiB (128 MiB in the web app) | the bytes themselves | 8 GiB |
 | `threadScratchBytes`: working memory a tool's threads take together, beyond one thread's | 256 MiB | a sixteenth of memory, on top of the quarter | 4 GiB |
 | `undoBytes`: estimated Undo and Redo step records, allocation keys, copied payloads such as embedded pictures, and the feature and raster data the steps alone retain | 256 MiB | the bytes themselves | 4 GiB |
-| `projectBytes`: the largest project file saved or opened (see [Projects](workspace.md#projects)) | 512 MiB | 5 bytes for each byte of the file (about 800 MiB for every 16 GB) | 4 GiB |
-| `fileBytes`: the largest file read into memory whole (CityGML, CityJSON, zips, DXF, GeoJSON not read in place, and the like; KML, KMZ, LandXML, RSS, Atom and GeoRSS stay at 256 MiB, as does every file on a phone; see [Data formats](data-formats.md)) | 256 MiB | 8 bytes for each byte of the file (about 512 MiB for every 16 GiB) | 4 GiB |
+| `projectBytes`: the largest project file saved or opened (see [Projects](workspace.md#projects)) | 512 MiB | 3 bytes for each byte of the file (about 1.3 GiB for every 16 GB) | 4 GiB |
+| `fileBytes`: the largest file read into memory whole (CityGML, CityJSON, zips, DXF and the like; LandXML, RSS, Atom and GeoRSS stay at 256 MiB, as does every file on a phone; a GeoJSON FeatureCollection, KML, KMZ or Shapefile past it is read from its file within the whole-read budget instead; see [Data formats](data-formats.md)) | 256 MiB | 8 bytes for each byte of the file (about 512 MiB for every 16 GiB) | 4 GiB |
 
 RustGIS keeps up to 200 Undo and Redo steps combined, within the `undoBytes` memory budget.
 To stay within these limits, RustGIS drops the oldest Undo steps first, then the farthest Redo steps.
@@ -2458,8 +2723,8 @@ project (New, Open, the sample, a template, or the same one again), from the app
 assistant or an agent, starts the pane blank: the script, its results, the count and the Details
 window go with the old project, and the find bar closes, forgetting what was in it. A script that
 opens a project itself stays, with its results, as the new project's Run #1. On the desktop, a
-script's tools, models and batches, with selections, layer renames and definition queries, the
-environment, the projection and spectral zones between them, are worked out
+script's tools, models, batches, routes and simulations, with selections, layer renames and
+definition queries, the environment, the projection and spectral zones between them, are worked out
 in the background first, so the map and the rest of the window stay in use: the status bar shows
 **Run Script** and **Cancel**, and the results say **Running…** until the run is added. From the
 first line of any other kind (an edit, Add Data, a save, an export, a style or a zoom, a plugin
@@ -2599,6 +2864,23 @@ their name.
 - Drag from a node's right port to another node's left port to connect them. A tool's left
   ports are its layer parameters; a parameter that isn't connected can name a layer of the map
   instead, in the settings on the right.
+- When you rename a layer, a saved input node follows the new name if the layer is
+  unambiguous. If only the capitalization changes, the input keeps its spelling
+  and still finds the layer. If either name also identifies a standalone table,
+  check the input before running the model. A layer can hide a table of the same
+  name, and renaming it can make the input read the table instead.
+  If several maps have the new name, the open Designer asks you to select
+  the input layer again on the intended map before running. If a standalone
+  table also has that name, give the layer a unique name and select it again.
+  That selection applies only to that layer on that map. If another editor
+  changes the saved inputs, the Designer refuses a conflicting save. Close
+  and reopen the model to review the saved inputs.
+  When running a saved model by name from Workflows or a command, check the
+  active map first. The model reads its inputs by name on that map.
+  A layer name entered directly in a tool parameter stays as written.
+  Check any parameters that still use the old name before running the model again.
+  If a tool is unavailable, RustGIS warns when a parameter matches the old name
+  but cannot tell whether the tool uses it as a layer.
 - Select a node to set its parameters there; **Keep this result** adds an output for it.
 - Drag the background to pan, Ctrl+wheel (or pinch) to zoom; **Arrange** lays the nodes out
   along the flow and **Fit** shows the whole model. Delete removes the selected node or wire,
@@ -2648,8 +2930,9 @@ versions, unreadable nodes, connections or steps, and unknown file, graph, node,
 fields are refused. A file containing both a graph and steps is refused rather than choosing one.
 Connections using unknown ports or feeding multiple sources into a single-valued port are refused.
 Connections from inputs with missing or blank layer names are also refused. For connections to tools,
-layer names must have no surrounding whitespace, must not look like numeric step references (`%1`),
-and must not contain semicolons on multi-input ports; these names cannot be preserved in steps.
+layer names must have no surrounding whitespace and must not look like numeric step references
+(`%1`). Before sharing a graph with a wired layer named `%1` as a web tool, rename the layer
+and save the model. A semicolon within a wired name stays part of the name even in Merge.
 Graphs that would lose nodes or connections during import are refused with a count and
 advice to fix the file, leaving the current project unchanged. Supported files and legacy files
 without a version marker continue to import, including repeated sources in multi-input tools such
@@ -2665,6 +2948,11 @@ gives an error and leaves the
 original steps intact. References to a step that is not earlier in the model, or has no layer
 output, also stop graph conversion before data can be dropped. Larger models can still run as
 steps or be shared as a web tool.
+
+In a multi-layer step, use `["%1", "Countries"]` to combine the first output with Countries.
+The text list `"%1;Countries"` names two layers literally. If an array mixes an output reference
+with a padded literal such as `" %1 "`, run it as steps. The Designer refuses that conversion
+because a single port cannot combine a connection with a saved parameter.
 
 The Workflows pane's Models section lists the project's models, and New Model From History turns
 the geoprocessing you've run into one. Models made as steps (`model.new` with `steps`, where `%1`
@@ -2744,8 +3032,58 @@ commands described here aren't on the tab or part of the extension, and run whet
   is `[column, row, x, y]` or `[column, row, x, y, on]`, with `on` `true`, `false`, `1` or `0`
   (another value is refused), and more than 1000 points are refused, with or without `transform`. The
   **Transformation** list picks the fit (*Shift and scale only*, the default, places the layer itself;
-  any other warps it into a new layer "<layer> georeferenced" and keeps the source, so each Apply
-  starts from the points' own pixels). **Check Fit** shows the RMSE and each point's residual and
+  any other warps it). Applying on a scan laid over the view (a picture with no place of its own, from a
+  file on this computer or held in the project) fits that layer itself (`keepSource`): the layer keeps its
+  file and the fit, each Apply starts again from the file's own pixels, the project saves the file's
+  reference and the points (not the warped pixels, which are made again on open), and Undo restores the
+  unfitted scan. After an Apply the table shows each point's residual, the red lines join each map point to
+  where the fit places its image point (drawn in orange), and **Generate Result** makes the definitive layer
+  "<layer> georeferenced" from the scan's file with the points in the table, leaving the adjustable scan
+  as it is (the command is `raster.georeference` with `name` on the fitted scan). Pressing it again adds
+  another layer; the scan is never replaced.
+
+  A scan laid over the view and not yet fitted can be put nearer its place by hand before any point: **Move Scan**, in
+  the Georeference section, turns on a mode in which dragging the scan moves it and dragging one of its four corners
+  scales it from the opposite corner, keeping its shape; a blue outline with a handle on each corner follows the
+  pointer, and the scan is laid over the new box when the button comes up (the command is `raster.moveScan`,
+  `{"layer": "scan", "extent": [west, south, east, north]}` in degrees, one Undo step; it refuses a box that is not
+  four numbers with each west below its east and each south below its north, latitudes within ±90, longitudes within
+  ±720, and a layer that is fitted or has coordinates of its own). Esc drops a drag under way; it is also the Explore
+  tool's key, so it ends the mode. The scan stays a scan: it reopens where it was left and Apply still fits it from its
+  file (`raster.georeference` with an `extent` makes a raster with coordinates of its own instead).
+  Move Scan needs the Web Mercator map facing north and looking straight down (it is off on the globe, in another
+  projection, on a turned map and on a tilted one, where a box on the screen is not a box in degrees) and chooses the
+  Explore tool: a drag off the scan is a box with Select, and with Measure or another tool it is that tool's own.
+  The mode ends when its button is pressed again, a tool is chosen, another layer is chosen in the section or another
+  section is opened, or **Pick on Map** or a row's **Edit** is started (selecting a layer in Contents does not change the
+  section's layer); a drag outside the scan pans the map as always. The phone interface doesn't show the
+  pane.
+
+  For layers that are not scans, Apply makes a new layer "<layer> georeferenced", as before. A fitted scan is picked
+  with the mouse all the same: its pixels are the warp's, so the click is taken back through the fit the
+  layer keeps to the pixel of the file under it (`raster.georefPixel`, with `lon` and `lat`); a click
+  outside the image is refused, and so is a spline of more than 250 points (use another transformation).
+  An image mark of a fitted scan is drawn where the fit puts its pixel, which differs from where the warped
+  image shows it by about the fit's residual when the points don't lie on the transformation. The orange image
+  mark of a row can be dragged (Esc drops the drag) to move that point: letting go writes the column and row of
+  the file's pixel under it, and Apply fits again. The blue square, the row's place on the map, is dragged the same
+  way and writes its x and y. A row's **Edit** button takes its two points again with two clicks on the map (the
+  image point, then the map point) without adding a row; Esc, another tool or the button again ends it. Hovering a
+  row of the table rings its two marks and thickens its residual line, and hovering a mark highlights its row; a
+  click on a mark selects its row, which stays emphasised until another mark is clicked, Esc is pressed (not
+  inside a table cell, where it is the cell's) or another tool is chosen, the selected row is removed (removing
+  an earlier row moves the selection up with its row), or the table is emptied, replaced or changes layer or
+  project (a click on the empty map keeps it). A click on a mark selects its row and does nothing else there,
+  so a feature under the mark is not selected by that click. While a pick or a row's Edit waits for its clicks,
+  a click places the point and selects nothing. A fit saved before RustGIS kept the file's own size can be
+  picked and drawn only on a square scan; the pane says why
+  when it draws no image points, and **Load Fit's Points** (shown while nothing is typed in the table) puts the
+  points it was fitted with back in it, with their system and transformation, so Apply makes the fit anew. Apply
+  sends no output system, cell size or resampling, so a transformation that warps puts the output in the points'
+  system, with an automatic cell size and bilinear resampling (nearest for a palette image): a fit made with other
+  output options loses them. If its file is missing on open the layer opens with a notice and no pixels; Repair
+  Data Source relinks it, keeping the fit.
+  **Check Fit** shows the RMSE and each point's residual and
   leave-one-out error for the chosen transformation, and **Compare All** the RMSE and leave-one-out
   error of every transformation, the recommended one starred, with why one can't be fitted under the
   table. A warp, Check Fit and Compare All run on a thread of their own with progress and Cancel; a
@@ -2755,6 +3093,14 @@ commands described here aren't on the tab or part of the extension, and run whet
   it holds: each point's residual in pixels and map units, the RMSE, and each point's error when
   it is left out of the fit. With `compare` it fits them all and recommends the simplest whose
   leave-one-out error is close to the best.
+- **Load Points…** and **Save Points…** in the Georeference section read and write the control points
+  table as a QGIS `.points` file, an IIIF Georeference Annotation (`.json`) or a CSV/TXT file, in
+  the desktop app, the browser and on a phone (see Control point files in [Rasters](data-formats.md#rasters)).
+  A table with typed points asks first: **Replace**, **Add** (the file's points are brought to the
+  table's system) or **Cancel**. Numbers in a CSV/TXT file take a decimal point; a file with decimal
+  commas is refused. **Read Control Points** (`raster.gcpRead`, the file's text in, the
+  points out) and **Write Control Points** (`raster.gcpWrite`, the points in, the text out) are the
+  commands behind them, for the command line, Python and MCP.
 - **Spectral Analysis** (`raster.spectral`) charts a multiband raster's spectral profile: every
   band's value at points on the map, to compare the signatures of water, vegetation, soil or roofs
   before drawing training samples for a classification. Pick the raster, turn on **Pick Points** and
@@ -2891,7 +3237,8 @@ commands described here aren't on the tab or part of the extension, and run whet
     its `classes` lists the first 256, and `classCount` gives the total. With no field, every
     polygon gives `value` (1 by default), a mask.
   - Where polygons overlap, the later feature wins, as GDAL burns. With a selection, only the
-    selected features are burned. Features with no value in the field, with no valid polygon, or
+    selected features are burned. Features the layer's definition query hides are never burned, and
+    don't size the default extent. Features with no value in the field, with no valid polygon, or
     holding no cell centre are skipped, and the result and a notice count them.
   - Cells under no polygon take `nodata` (0 by default). A polygon whose value is the no-data
     value is refused, so give another `nodata`, such as 255, when 0 is a class.
@@ -3622,7 +3969,9 @@ four bands, so Mosaic Rasters refuses it beside three-band tiles, saying how man
 has: clip the others the same way, or mosaic first and clip the result.
 
 For `raster.process` polygon clipping, `selectedOnly: true` requires a selection,
-`selectedOnly: false` uses every polygon, and omitting it uses the selection when present.
+`selectedOnly: false` uses every polygon, and omitting it uses the selection when present. A
+polygon the layer's definition query hides is left out; a query that can't be read isn't applied,
+and a notice says so.
 The Process section of the Workflows pane (Analyze › Raster › Process) initially checks Selected
 only when the chosen layer has a selection, and sends the choice explicitly. Clipping and Zonal
 Statistics share polygon transformation rules so a failed hole cannot silently enlarge the sampled

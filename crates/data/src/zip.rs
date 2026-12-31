@@ -88,12 +88,47 @@ fn write_readers<'a, R: BufRead + Seek>(
     entries: impl ExactSizeIterator<Item = (&'a str, R, u64)>,
     out: &mut (impl Write + Seek),
 ) -> std::io::Result<()> {
+    let entries = entries.map(|(name, mut input, len)| {
+        let produce = move |sink: &mut dyn Write| -> std::io::Result<()> {
+            input.rewind()?;
+            std::io::copy(&mut std::io::Read::take(&mut input, len), sink).map(|_| ())
+        };
+        (name, len, produce)
+    });
+    write_entries(entries, out)
+}
+
+/// Writes a zip archive of entries made as they are written: for each, its name, its length,
+/// known before it is made, and what writes its bytes to the writer it is given, from the first
+/// each time. Each is deflated into `out` as it comes, so none is held. One whose deflated form
+/// takes as much room as it does is made a second time and stored as it is. An entry made longer
+/// or shorter than its length is an error, never an archive.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_streamed<E: From<std::io::Error>>(
+    entries: Vec<(&str, u64, Make<'_, E>)>,
+    out: &mut (impl Write + Seek),
+) -> Result<(), E> {
+    write_entries(entries.into_iter(), out)
+}
+
+/// What makes an entry of [`write_streamed`]: writes its bytes to the writer it is given.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Make<'a, E> = Box<dyn FnMut(&mut dyn Write) -> Result<(), E> + 'a>;
+
+/// How much of an entry is gathered before it is deflated.
+const GATHERED: usize = 8 * PIECE;
+
+fn write_entries<'n, E, P>(entries: impl ExactSizeIterator<Item = (&'n str, u64, P)>, out: &mut (impl Write + Seek)) -> Result<(), E>
+where
+    E: From<std::io::Error>,
+    P: FnMut(&mut dyn Write) -> Result<(), E>,
+{
     let too_big = |_| std::io::Error::other("the archive is too large for a zip file");
     let count = u16::try_from(entries.len()).map_err(too_big)?;
     // What each entry's central record repeats of it.
     let mut records = Vec::with_capacity(entries.len());
     let mut written = 0u64;
-    for (name, mut input, len) in entries {
+    for (name, len, mut produce) in entries {
         let n = name.as_bytes();
         let name_len = u16::try_from(n.len()).map_err(too_big)?;
         let data_len = u32::try_from(len).map_err(too_big)?;
@@ -103,30 +138,30 @@ fn write_readers<'a, R: BufRead + Seek>(
         let local = record.header(n, false);
         out.write_all(&local)?;
         let body_at = written + local.len() as u64;
-        match deflate_to(&mut input, len, out)? {
+        let mut deflating = Deflating::new(&mut *out, len);
+        let made = make(&mut produce, &mut deflating);
+        let deflated = match made {
+            Ok(()) => deflating.finish()?,
+            // Compression would take as much space: the entry is stored instead.
+            Err(_) if deflating.larger => None,
+            Err(e) => return Err(e),
+        };
+        match deflated {
             Some((compressed, crc)) => {
                 record.method = 8;
                 record.body_len = u32::try_from(compressed).map_err(too_big)?;
                 record.crc = crc;
             }
             None => {
-                // Compression would take as much space. Replace the compressed bytes with the input.
+                // Replace the compressed bytes with the entry as it is.
                 out.seek(SeekFrom::Start(body_at))?;
-                input.rewind()?;
-                record.body_len = data_len;
-                let mut crc = u32::MAX;
-                let mut remaining = len;
-                let mut piece = [0; PIECE];
-                while remaining > 0 {
-                    check_cancel()?;
-                    let n = remaining.min(PIECE as u64) as usize;
-                    let bytes = piece.get_mut(..n).unwrap_or_default();
-                    input.read_exact(bytes)?;
-                    out.write_all(bytes)?;
-                    crc = crc32_update(crc, bytes);
-                    remaining -= n as u64;
+                let mut storing = Storing { out: &mut *out, left: len, crc: u32::MAX };
+                make(&mut produce, &mut storing)?;
+                if storing.left != 0 {
+                    return Err(short_entry().into());
                 }
-                record.crc = !crc;
+                record.body_len = data_len;
+                record.crc = !storing.crc;
             }
         }
         out.seek(SeekFrom::Start(written))?;
@@ -152,7 +187,152 @@ fn write_readers<'a, R: BufRead + Seek>(
     end.extend_from_slice(&cd_len.to_le_bytes());
     end.extend_from_slice(&cd_offset.to_le_bytes());
     end.extend_from_slice(&0u16.to_le_bytes());
-    out.write_all(&end)
+    out.write_all(&end).map_err(E::from)
+}
+
+/// Makes an entry with `produce` into `sink`, gathered a few pieces at a time.
+fn make<E: From<std::io::Error>>(produce: &mut impl FnMut(&mut dyn Write) -> Result<(), E>, sink: &mut dyn Write) -> Result<(), E> {
+    let mut gathered = std::io::BufWriter::with_capacity(GATHERED, sink);
+    if let Err(e) = produce(&mut gathered) {
+        // Drop buffered bytes unflushed so they cannot mark `Deflating::larger` and hide `e`.
+        let _ = gathered.into_parts();
+        return Err(e);
+    }
+    gathered.flush()?;
+    Ok(())
+}
+
+fn short_entry() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "short zip entry")
+}
+
+fn long_entry() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "a zip entry came to more bytes than it was measured at")
+}
+
+/// An entry being deflated into `out` as its bytes come.
+struct Deflating<'o, W> {
+    out: &'o mut W,
+    compressor: Box<miniz_oxide::deflate::core::CompressorOxide>,
+    piece: Box<[u8; PIECE]>,
+    /// The entry's length, and how much of it has come.
+    len: u64,
+    taken: u64,
+    /// How much its deflated form has come to.
+    made: u64,
+    crc: u32,
+    /// Whether the deflated form came to the entry's length, so it is stored instead.
+    larger: bool,
+    done: bool,
+}
+
+impl<'o, W: Write> Deflating<'o, W> {
+    fn new(out: &'o mut W, len: u64) -> Self {
+        use miniz_oxide::deflate::core::{CompressorOxide, create_comp_flags_from_zip_params};
+        Self {
+            out,
+            compressor: Box::new(CompressorOxide::new(create_comp_flags_from_zip_params(6, 0, 0))),
+            piece: Box::new([0; PIECE]),
+            len,
+            taken: 0,
+            made: 0,
+            crc: u32::MAX,
+            larger: false,
+            done: false,
+        }
+    }
+
+    /// Deflates `bytes`, finishing the stream with the entry's last.
+    fn feed(&mut self, mut bytes: &[u8]) -> std::io::Result<()> {
+        use miniz_oxide::deflate::core::{TDEFLFlush, TDEFLStatus, compress};
+        loop {
+            check_cancel()?;
+            let last = self.taken.saturating_add(bytes.len() as u64) >= self.len;
+            let flush = if last { TDEFLFlush::Finish } else { TDEFLFlush::None };
+            let (status, taken, made) = compress(&mut self.compressor, bytes, self.piece.as_mut_slice(), flush);
+            self.made += made as u64;
+            if self.made >= self.len {
+                self.larger = true;
+                return Err(std::io::Error::other("the entry is stored, as deflating doesn't make it smaller"));
+            }
+            self.out.write_all(self.piece.get(..made).unwrap_or_default())?;
+            self.crc = crc32_update(self.crc, bytes.get(..taken).unwrap_or_default());
+            bytes = bytes.get(taken..).unwrap_or_default();
+            self.taken += taken as u64;
+            match status {
+                TDEFLStatus::Done => {
+                    self.done = true;
+                    return Ok(());
+                }
+                TDEFLStatus::Okay if taken > 0 || made > 0 => {
+                    if bytes.is_empty() && !last {
+                        return Ok(());
+                    }
+                }
+                _ => return Err(std::io::Error::other("the entry couldn't be compressed")),
+            }
+        }
+    }
+
+    /// The deflated length and CRC, once all the entry has come; `None` when it is to be stored.
+    fn finish(mut self) -> std::io::Result<Option<(u64, u32)>> {
+        if self.taken != self.len {
+            return Err(short_entry());
+        }
+        if !self.done && !self.larger {
+            // Only an empty entry has had no last bytes to finish with.
+            if let Err(e) = self.feed(&[]) {
+                return if self.larger { Ok(None) } else { Err(e) };
+            }
+        }
+        Ok((!self.larger).then_some((self.made, !self.crc)))
+    }
+}
+
+impl<W: Write> Write for Deflating<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.larger {
+            return Err(std::io::Error::other("the entry is stored, as deflating doesn't make it smaller"));
+        }
+        if bytes.len() as u64 > self.len - self.taken {
+            return Err(long_entry());
+        }
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        self.feed(bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An entry being stored in `out` as its bytes come.
+struct Storing<'o, W> {
+    out: &'o mut W,
+    left: u64,
+    crc: u32,
+}
+
+impl<W: Write> Write for Storing<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() as u64 > self.left {
+            return Err(long_entry());
+        }
+        for chunk in bytes.chunks(PIECE) {
+            check_cancel()?;
+            self.out.write_all(chunk)?;
+            self.crc = crc32_update(self.crc, chunk);
+            self.left -= chunk.len() as u64;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// An entry as its local header and its central record describe it.
@@ -197,39 +377,6 @@ impl Record {
 
 fn check_cancel() -> std::io::Result<()> {
     crate::progress::check().map_err(std::io::Error::other)
-}
-
-/// Deflates the entry in pieces. `None` means the compressed form already takes as much
-/// space as the input, leaving room for the caller to overwrite it with the stored form.
-fn deflate_to(input: &mut impl BufRead, len: u64, out: &mut impl Write) -> std::io::Result<Option<(u64, u32)>> {
-    use miniz_oxide::deflate::core::{CompressorOxide, TDEFLFlush, TDEFLStatus, compress, create_comp_flags_from_zip_params};
-    let mut compressor = CompressorOxide::new(create_comp_flags_from_zip_params(6, 0, 0));
-    let mut piece = [0; PIECE];
-    let (mut left, mut written, mut crc) = (len, 0u64, u32::MAX);
-    loop {
-        check_cancel()?;
-        let bytes = input.fill_buf()?;
-        if bytes.is_empty() && left != 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "short zip entry"));
-        }
-        let final_input = bytes.len() as u64 >= left;
-        let bytes = if final_input { bytes.get(..left as usize).unwrap_or_default() } else { bytes };
-        let flush = if final_input { TDEFLFlush::Finish } else { TDEFLFlush::None };
-        let (status, taken, made) = compress(&mut compressor, bytes, &mut piece, flush);
-        written += made as u64;
-        if written >= len {
-            return Ok(None);
-        }
-        out.write_all(piece.get(..made).unwrap_or_default())?;
-        crc = crc32_update(crc, bytes.get(..taken).unwrap_or_default());
-        input.consume(taken);
-        left -= taken as u64;
-        match status {
-            TDEFLStatus::Done => return Ok(Some((written, !crc))),
-            TDEFLStatus::Okay if taken > 0 || made > 0 => {}
-            _ => return Err(std::io::Error::other("the entry couldn't be compressed")),
-        }
-    }
 }
 
 fn u16_at(b: &[u8], i: usize) -> Option<usize> {
@@ -394,15 +541,16 @@ fn spreadsheet_end(bytes: &[u8]) -> Result<Option<usize>, Failure> {
 }
 
 /// Info-ZIP Unicode Path (APPNOTE 4.6.9). zip 9.5.1 ignores the version byte and
-/// applies the last UTF-8 name whose checksum matches the original filename.
-fn effective_name<'a>(raw: &'a [u8], mut extra: &'a [u8]) -> Option<&'a [u8]> {
+/// applies the last UTF-8 name whose checksum matches the original filename. `strict` takes only a
+/// field of the one version the APPNOTE defines, as it asks, and one that gives a name.
+fn effective_name<'a>(raw: &'a [u8], mut extra: &'a [u8], strict: bool) -> Option<&'a [u8]> {
     let mut name = raw;
     let mut raw_crc = None;
     while !extra.is_empty() {
         let kind = u16_at(extra, 0)?;
         let end = 4 + u16_at(extra, 2)?;
         let field = extra.get(4..end)?;
-        if kind == 0x7075 {
+        if kind == 0x7075 && (!strict || (field.first() == Some(&1) && field.len() > 5)) {
             let checksum = u32_at(field, 1)?;
             let candidate = field.get(5..)?;
             if checksum == *raw_crc.get_or_insert_with(|| crc32(raw) as usize) && std::str::from_utf8(candidate).is_ok() {
@@ -412,6 +560,20 @@ fn effective_name<'a>(raw: &'a [u8], mut extra: &'a [u8]) -> Option<&'a [u8]> {
         extra = extra.get(end..)?;
     }
     Some(name)
+}
+
+/// A member's name as readers other than the spreadsheet one give it: the name stored, or, where
+/// that isn't UTF-8 and the header's flags don't call it so (bit 11), its Unicode Path field's when
+/// the field's checksum is that of the name stored (#4529). A name that reads as it is stored is
+/// kept: references to members, such as a package's, are written with it. A damaged extra field
+/// changes nothing.
+/// Also whether bytes that aren't UTF-8 were replaced in it: a name may hold U+FFFD itself.
+pub(crate) fn member_name(flags: usize, raw: &[u8], extra: &[u8]) -> (String, bool) {
+    let garbled = flags & 0x800 == 0 && std::str::from_utf8(raw).is_err();
+    let name = if garbled { effective_name(raw, extra, true).unwrap_or(raw) } else { raw };
+    let text = String::from_utf8_lossy(name);
+    let replaced = matches!(text, std::borrow::Cow::Owned(_));
+    (text.into_owned(), replaced)
 }
 
 /// Every member, including directory payloads (spreadsheet relationships may name any member),
@@ -504,11 +666,11 @@ fn read_within_detail(
         let raw = bytes.get(at(46)?..name_end).ok_or_else(bad)?;
         let name = if spreadsheet {
             let extra = bytes.get(name_end..add(&[name_end, xl]).ok_or_else(bad)?).ok_or_else(bad)?;
-            effective_name(raw, extra).ok_or_else(bad)?
+            String::from_utf8_lossy(effective_name(raw, extra, false).ok_or_else(bad)?).into_owned()
         } else {
-            raw
+            // An extra field that runs past the archive changes no name.
+            member_name(flags, raw, add(&[name_end, xl]).and_then(|end| bytes.get(name_end..end)).unwrap_or_default()).0
         };
-        let name = String::from_utf8_lossy(name).into_owned();
         p = add(&[p, 46, nl, xl, cl]).ok_or_else(bad)?;
         if !want(&name) {
             continue;
@@ -593,6 +755,8 @@ impl Source for std::fs::File {
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     pub name: String,
+    /// Whether bytes that aren't UTF-8 were replaced in `name`.
+    pub garbled: bool,
     method: usize,
     crc: usize,
     csize: u64,
@@ -600,6 +764,14 @@ pub(crate) struct Entry {
     pub size: u64,
     /// Where its data starts in the archive.
     data_at: u64,
+}
+
+#[cfg(test)]
+impl Entry {
+    /// Byte range of the entry's compressed payload inside the archive.
+    pub(crate) fn compressed_range(&self) -> std::ops::Range<u64> {
+        self.data_at..self.data_at + self.csize
+    }
 }
 
 /// `n` bytes of `src` from `at`; `None` past its end.
@@ -624,11 +796,15 @@ fn zip64_end_in(src: &mut (impl std::io::Read + Seek), eocd: u64) -> bool {
     u32_at(&r, 0) == Some(0x0606_4B50) && size >= 44 && add(&[record, 12, size]).is_some_and(|end| end as u64 == locator)
 }
 
-/// The entries of the archive `src` whose names pass `want` (folders aren't offered), with nothing
-/// inflated: the directory [`read_matching`] reads, refused as it refuses it (not a zip or a
-/// damaged one, ZIP64, too many entries, an encrypted member), read from `src` a record at a time,
-/// so an archive on disk isn't read into memory. `want` sees each name in the directory's order.
-pub(crate) fn entries(src: &mut (impl std::io::Read + Seek), mut want: impl FnMut(&str) -> bool) -> Result<Vec<Entry>, String> {
+/// Visits the entries of the archive `src` whose names pass `want` (folders aren't offered),
+/// reading the central directory a record at a time without retaining all matching entries.
+/// Returns the archive's total length in bytes; resolve any kept entry's `data_at` with
+/// [`resolve_entry`].
+pub(crate) fn visit_entries(
+    src: &mut (impl std::io::Read + Seek),
+    mut want: impl FnMut(&str) -> bool,
+    mut visit: impl FnMut(Entry, u64) -> Result<(), String>,
+) -> Result<u64, String> {
     use std::io::Read;
     let bad = || "not a zip archive (or a damaged one)".to_string();
     let len = src.seek(SeekFrom::End(0)).map_err(|_| bad())?;
@@ -647,50 +823,62 @@ pub(crate) fn entries(src: &mut (impl std::io::Read + Seek), mut want: impl FnMu
         return Err(format!("the archive holds {count} entries; at most {MAX_ENTRIES} can be read"));
     }
     let central = u32_at(&tail, at + 16).ok_or_else(bad)? as u64;
-    // Each wanted entry with where its local header is.
-    let mut wanted = Vec::new();
-    {
-        let mut dir = std::io::BufReader::new(&mut *src);
-        dir.seek(SeekFrom::Start(central)).map_err(|_| bad())?;
-        for _ in 0..count {
-            let mut h = [0u8; 46];
-            dir.read_exact(&mut h).map_err(|_| bad())?;
-            let field = |at: usize, wide: bool| if wide { u32_at(&h, at) } else { u16_at(&h, at) }.ok_or_else(bad);
-            if field(0, true)? != 0x0201_4B50 {
-                return Err(bad());
-            }
-            let (flags, method, crc, csize, size) =
-                (field(8, false)?, field(10, false)?, field(16, true)?, field(20, true)?, field(24, true)?);
-            let (nl, xl, cl, local) = (field(28, false)?, field(30, false)?, field(32, false)?, field(42, true)?);
-            let mut raw = vec![0; nl];
-            dir.read_exact(&mut raw).map_err(|_| bad())?;
-            dir.seek_relative((xl + cl) as i64).map_err(|_| bad())?;
-            let name = String::from_utf8_lossy(&raw).into_owned();
-            if name.ends_with('/') || !want(&name) {
-                continue;
-            }
-            // Say what's wrong first: an encrypted entry or a ZIP64 one isn't damaged data.
-            if flags & 1 != 0 {
-                return Err(format!("{name} is encrypted; its contents can't be read"));
-            }
-            if csize == 0xFFFF_FFFF || size == 0xFFFF_FFFF || local == 0xFFFF_FFFF {
-                return Err("the archive uses ZIP64, which can't be read yet".into());
-            }
-            wanted.push((Entry { name, method, crc, csize: csize as u64, size: size as u64, data_at: 0 }, local as u64));
+    let mut dir = std::io::BufReader::new(&mut *src);
+    dir.seek(SeekFrom::Start(central)).map_err(|_| bad())?;
+    for _ in 0..count {
+        let mut h = [0u8; 46];
+        dir.read_exact(&mut h).map_err(|_| bad())?;
+        let field = |at: usize, wide: bool| if wide { u32_at(&h, at) } else { u16_at(&h, at) }.ok_or_else(bad);
+        if field(0, true)? != 0x0201_4B50 {
+            return Err(bad());
         }
+        let (flags, method, crc, csize, size) = (field(8, false)?, field(10, false)?, field(16, true)?, field(20, true)?, field(24, true)?);
+        let (nl, xl, cl, local) = (field(28, false)?, field(30, false)?, field(32, false)?, field(42, true)?);
+        let mut raw = vec![0; nl];
+        dir.read_exact(&mut raw).map_err(|_| bad())?;
+        // A field said to run past the archive is read as far as it goes: it then changes no name.
+        let mut extra = Vec::new();
+        (&mut dir).take(xl as u64).read_to_end(&mut extra).map_err(|_| bad())?;
+        dir.seek_relative(cl as i64).map_err(|_| bad())?;
+        let (name, garbled) = member_name(flags, &raw, &extra);
+        if name.ends_with('/') || !want(&name) {
+            continue;
+        }
+        // Say what's wrong first: an encrypted entry or a ZIP64 one isn't damaged data.
+        if flags & 1 != 0 {
+            return Err(format!("{name} is encrypted; its contents can't be read"));
+        }
+        if csize == 0xFFFF_FFFF || size == 0xFFFF_FFFF || local == 0xFFFF_FFFF {
+            return Err("the archive uses ZIP64, which can't be read yet".into());
+        }
+        visit(Entry { name, garbled, method, crc, csize: csize as u64, size: size as u64, data_at: 0 }, local as u64)?;
     }
-    wanted
-        .into_iter()
-        .map(|(mut entry, local)| {
-            let header = read_at(src, local, 30).ok_or_else(bad)?;
-            let (lnl, lxl) = (u16_at(&header, 26).ok_or_else(bad)?, u16_at(&header, 28).ok_or_else(bad)?);
-            entry.data_at = local + 30 + lnl as u64 + lxl as u64;
-            if entry.data_at.checked_add(entry.csize).is_none_or(|end| end > len) {
-                return Err(bad());
-            }
-            Ok(entry)
-        })
-        .collect()
+    Ok(len)
+}
+
+/// Resolves an entry's `data_at` from its local header at `local` within an archive of `len` bytes.
+pub(crate) fn resolve_entry(src: &mut (impl std::io::Read + Seek), len: u64, mut entry: Entry, local: u64) -> Result<Entry, String> {
+    let bad = || "not a zip archive (or a damaged one)".to_string();
+    let header = read_at(src, local, 30).ok_or_else(bad)?;
+    let (lnl, lxl) = (u16_at(&header, 26).ok_or_else(bad)?, u16_at(&header, 28).ok_or_else(bad)?);
+    entry.data_at = local + 30 + lnl as u64 + lxl as u64;
+    if entry.data_at.checked_add(entry.csize).is_none_or(|end| end > len) {
+        return Err(bad());
+    }
+    Ok(entry)
+}
+
+/// The entries of the archive `src` whose names pass `want` (folders aren't offered), with nothing
+/// inflated: the directory [`read_matching`] reads, refused as it refuses it (not a zip or a
+/// damaged one, ZIP64, too many entries, an encrypted member), read from `src` a record at a time,
+/// so an archive on disk isn't read into memory. `want` sees each name in the directory's order.
+pub(crate) fn entries(src: &mut (impl std::io::Read + Seek), want: impl FnMut(&str) -> bool) -> Result<Vec<Entry>, String> {
+    let mut wanted = Vec::new();
+    let len = visit_entries(src, want, |entry, local| {
+        wanted.push((entry, local));
+        Ok(())
+    })?;
+    wanted.into_iter().map(|(entry, local)| resolve_entry(src, len, entry, local)).collect()
 }
 
 /// `entry` of `src` inflated whole, as [`read_matching`] inflates a member: refused before anything
@@ -734,6 +922,13 @@ pub(crate) fn expands_within(entry: &Entry, budget: &mut usize) -> Result<(), St
     Ok(())
 }
 
+/// Why `entry` cannot be expanded within [`MAX_ENTRY`] and `budget` bytes remaining, if it
+/// exceeds either limit; `None` when it fits.
+pub(crate) fn over_limit(entry: &Entry, budget: usize) -> Option<String> {
+    let size = usize::try_from(entry.size).unwrap_or(usize::MAX);
+    check_expands(entry, size, budget).err()
+}
+
 /// Refuses a member that expands past [`MAX_ENTRY`] or what is left of `budget`.
 fn check_expands(entry: &Entry, size: usize, budget: usize) -> Result<(), String> {
     if size > MAX_ENTRY || size > budget {
@@ -751,6 +946,10 @@ fn check_expands(entry: &Entry, size: usize, budget: usize) -> Result<(), String
 
 /// The most a [`Member`] keeps inflated at once, and takes from the archive at a time.
 const WINDOW: usize = 64 << 10;
+
+/// The most a [`Member`] read in order holds: its window, the compressed bytes it took and the
+/// next ones while they replace them, and the inflater's state, less than another window.
+pub(crate) const STREAM_BYTES: usize = 4 * WINDOW;
 
 /// The most `entry`'s compressed bytes could expand to: deflate's best is about 1032:1 (a window
 /// to spare); a stored member is its bytes (`Member::new` refuses one whose sizes differ).
@@ -790,6 +989,8 @@ pub(crate) struct Member<R> {
     ended: bool,
     /// It is read out of order, so held whole once inflated again.
     whole: bool,
+    /// The largest it may be to be held whole ([`Member::held_whole_up_to`]).
+    may_hold: u64,
     /// What is wrong with the member, once found.
     fault: Option<String>,
 }
@@ -815,8 +1016,16 @@ impl<R: std::io::Read + Seek> Member<R> {
             crc: u32::MAX,
             ended: false,
             whole: false,
+            may_hold: u64::MAX,
             fault: None,
         })
+    }
+
+    /// Holds it whole to read it out of order only when it inflates to `most` bytes or fewer: a
+    /// read that counted that much for it, or none. Past that, reading it out of order fails.
+    pub(crate) fn held_whole_up_to(mut self, most: u64) -> Self {
+        self.may_hold = most;
+        self
     }
 
     /// What it inflates to, as the archive's directory says.
@@ -973,6 +1182,9 @@ impl<R: std::io::Read + Seek> std::io::Read for Member<R> {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, fault.clone()));
         }
         if self.want < self.win_at {
+            if self.entry.size > self.may_hold {
+                return Err(self.failed("is read out of order, which holds it whole, past what the read counted for it"));
+            }
             self.restart();
             self.whole = true;
         }
@@ -1001,6 +1213,31 @@ impl<R: std::io::Read + Seek> Seek for Member<R> {
         self.want = place.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "a seek before the member's start"))?;
         Ok(self.want)
     }
+}
+
+/// A one-member archive whose stored name is `raw`, with a Unicode Path field giving `name`
+/// for the name `of`.
+#[cfg(test)]
+pub(crate) fn with_unicode_path(raw: &[u8], of: &[u8], name: &str) -> Vec<u8> {
+    // Written under a stand-in as long as `raw`, which needn't be UTF-8.
+    let mut archive = write(&[("X".repeat(raw.len()), b"hello".to_vec())]).unwrap();
+    while let Some(at) = archive.windows(raw.len()).position(|w| w.iter().all(|&b| b == b'X')) {
+        archive[at..at + raw.len()].copy_from_slice(raw);
+    }
+    let end = archive.len() - 22;
+    let central = u32_at(&archive, end + 16).unwrap();
+    let mut extra = 0x7075u16.to_le_bytes().to_vec();
+    extra.extend(((5 + name.len()) as u16).to_le_bytes());
+    extra.push(1);
+    extra.extend(crc32(of).to_le_bytes());
+    extra.extend(name.as_bytes());
+    archive[central + 30..central + 32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+    let size = (end - central + extra.len()) as u32;
+    archive[end + 12..end + 16].copy_from_slice(&size.to_le_bytes());
+    archive.splice(end..end, extra);
+    // Stored names other tools wrote aren't called UTF-8.
+    archive[central + 8..central + 10].copy_from_slice(&0u16.to_le_bytes());
+    archive
 }
 
 #[cfg(test)]
@@ -1072,7 +1309,59 @@ mod tests {
             assert_eq!(u32_at(&archive, 18), Some(body.len()));
             assert_eq!(archive.get(31..end), Some(body.as_slice()));
             assert_eq!(u32_at(&archive, end), Some(0x0201_4B50));
+            // Made a piece at a time, however the pieces fall, it is the same archive.
+            for size in [1, 7, 4096, 65_537, 100_003] {
+                let mut out = std::io::Cursor::new(Vec::new());
+                let pieces = |sink: &mut dyn Write| data.chunks(size).try_for_each(|piece| sink.write_all(piece));
+                let pieces: Make<'_, std::io::Error> = Box::new(pieces);
+                write_streamed(vec![("e", data.len() as u64, pieces)], &mut out).unwrap();
+                assert!(out.into_inner() == archive, "{} bytes in pieces of {size}", data.len());
+            }
         }
+        // An entry made longer or shorter than its length is an error.
+        for made in [99, 101] {
+            let mut out = std::io::Cursor::new(Vec::new());
+            let entry = move |sink: &mut dyn Write| sink.write_all(&vec![b'x'; made]);
+            let entry: Make<'_, std::io::Error> = Box::new(entry);
+            assert!(write_streamed(vec![("e", 100, entry)], &mut out).is_err(), "{made}");
+        }
+        // A producer error on an incompressible entry is returned, not masked by dropping buffered
+        // bytes into Deflating and replaying into Storing.
+        let mut calls = 0usize;
+        let noisy = whole.get(5).cloned().unwrap_or_default();
+        let small_noisy = noisy.get(..1024).unwrap_or_default();
+        let failing: Make<'_, std::io::Error> = Box::new(|sink: &mut dyn Write| {
+            calls += 1;
+            sink.write_all(small_noisy)?;
+            Err(std::io::Error::other("producer failed"))
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        let err = write_streamed(vec![("e", 1024, failing)], &mut out).unwrap_err();
+        assert_eq!(err.to_string(), "producer failed");
+        assert_eq!(calls, 1);
+        // Storing an incompressible entry writes to `out` in chunks of at most `PIECE` bytes.
+        struct MaxWrite {
+            inner: std::io::Cursor<Vec<u8>>,
+            max_write: usize,
+        }
+        impl Write for MaxWrite {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.max_write = self.max_write.max(buf.len());
+                self.inner.write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.inner.flush()
+            }
+        }
+        impl Seek for MaxWrite {
+            fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+                self.inner.seek(pos)
+            }
+        }
+        let mut capped_out = MaxWrite { inner: std::io::Cursor::new(Vec::new()), max_write: 0 };
+        let big: Make<'_, std::io::Error> = Box::new(|sink: &mut dyn Write| sink.write_all(&noisy));
+        write_streamed(vec![("e", noisy.len() as u64, big)], &mut capped_out).unwrap();
+        assert!(capped_out.max_write <= PIECE, "stored write {} exceeded PIECE {PIECE}", capped_out.max_write);
         let entries: Vec<(String, Vec<u8>)> = whole.into_iter().enumerate().map(|(i, d)| (i.to_string(), d)).collect();
         assert_eq!(read(&write(&entries).unwrap()).unwrap(), entries);
     }
@@ -1163,24 +1452,42 @@ mod tests {
         assert_eq!(check(Cursor::new(archive.as_slice()), &wrong, &mut budget), Err("t is damaged (checksum mismatch)".into()));
     }
 
+    /// Every way of reading a member whose stored name isn't UTF-8 gives its Unicode Path name
+    /// (#4529). The stored name stays where it reads as it is, and where the field was written for
+    /// another name, has another version or no name, or the header calls the name UTF-8.
     #[test]
-    fn spreadsheet_members_use_unicode_path_names() {
-        let raw = "legacy.txt";
-        let name = "café.txt";
-        let mut archive = write(&[(raw.into(), b"hello".to_vec())]).unwrap();
-        let end = archive.len() - 22;
-        let central = u32_at(&archive, end + 16).unwrap();
-        let mut extra = 0x7075u16.to_le_bytes().to_vec();
-        extra.extend(((5 + name.len()) as u16).to_le_bytes());
-        extra.push(1);
-        extra.extend(crc32(raw.as_bytes()).to_le_bytes());
-        extra.extend(name.as_bytes());
-        archive[central + 30..central + 32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
-        let size = (end - central + extra.len()) as u32;
-        archive[end + 12..end + 16].copy_from_slice(&size.to_le_bytes());
-        archive.splice(end..end, extra);
+    fn members_use_unicode_path_names() {
+        let (raw, lossy, name) = (&b"\xA4\xA4.txt"[..], "\u{FFFD}\u{FFFD}.txt", "café.txt");
+        let listed = |archive: &[u8]| {
+            let names = |e: Vec<Entry>| e.into_iter().map(|e| e.name).collect::<Vec<_>>();
+            (read(archive).unwrap()[0].0.clone(), names(entries(&mut std::io::Cursor::new(archive), |_| true).unwrap()))
+        };
+        let kept = |stored: &str| (stored.to_string(), vec![stored.to_string()]);
+        let archive = with_unicode_path(raw, raw, name);
         assert!(matches!(read_all_within(&archive, 5), Ok(entries) if entries == [(name.into(), b"hello".to_vec())]));
-        assert_eq!(read(&archive).unwrap()[0].0, raw);
+        assert_eq!(listed(&archive), kept(name));
+
+        assert_eq!(listed(&with_unicode_path(raw, b"renamed.txt", name)), kept(lossy));
+        assert_eq!(listed(&with_unicode_path(raw, raw, "")), kept(lossy));
+
+        // A name that reads as stored keeps it, though the spreadsheet reader takes the field's.
+        let ascii = with_unicode_path(b"legacy.txt", b"legacy.txt", name);
+        assert!(matches!(read_all_within(&ascii, 5), Ok(entries) if entries == [(name.into(), b"hello".to_vec())]));
+        assert_eq!(listed(&ascii), kept("legacy.txt"));
+
+        let central = u32_at(&archive, archive.len() - 22 + 16).unwrap();
+        let mut utf8 = archive.clone();
+        utf8[central + 8..central + 10].copy_from_slice(&0x800u16.to_le_bytes());
+        assert_eq!(listed(&utf8), kept(lossy));
+
+        let mut newer = archive.clone();
+        newer[central + 46 + raw.len() + 4] = 2;
+        assert_eq!(listed(&newer), kept(lossy));
+
+        // An extra field said to run past the end still lists and reads the member.
+        let mut long = archive.clone();
+        long[central + 30..central + 32].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(listed(&long), kept(lossy));
     }
 
     #[test]
@@ -1320,5 +1627,26 @@ mod tests {
         let size = (eocd - central + 20) as u32;
         z[eocd + 20 + 12..eocd + 20 + 16].copy_from_slice(&size.to_le_bytes());
         assert_eq!(read(&z).unwrap(), entries);
+    }
+
+    #[test]
+    fn over_limit_checks_member_and_archive_bounds() {
+        let entry = |name: &str, size: u64| Entry { name: name.into(), garbled: false, method: 0, crc: 0, csize: 0, size, data_at: 0 };
+        let small = entry("stops.txt", 1024);
+        assert_eq!(over_limit(&small, MAX_TOTAL), None);
+
+        let too_big_member = entry("stop_times.txt", 1033u64 << 20);
+        let msg = over_limit(&too_big_member, MAX_TOTAL).unwrap();
+        assert!(msg.contains("stop_times.txt") && msg.contains("1033 MiB") && msg.contains("a member may expand to"), "{msg}");
+
+        let too_big_archive = entry("routes.txt", 512u64 << 20);
+        let msg = over_limit(&too_big_archive, 256 << 20).unwrap();
+        assert!(
+            msg.contains("routes.txt")
+                && msg.contains("512 MiB")
+                && msg.contains("256 MiB")
+                && msg.contains("left to expand from this archive"),
+            "{msg}"
+        );
     }
 }

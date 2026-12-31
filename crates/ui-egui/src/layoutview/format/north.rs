@@ -9,15 +9,14 @@ use serde_json::{Value, json};
 /// A north arrow's rows in the grid: its colours and the letter over it (its style and the
 /// letter's type are picked below the grid, from pictures of the styles).
 pub(super) fn north_arrow_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: &Element, update: &dyn Fn(&mut RustGisApp, Value)) {
-    let ElementKind::NorthArrow { fill, outline, label, svg, .. } = &e.kind else { return };
+    let ElementKind::NorthArrow { fill, outline, label, text, svg, halo, .. } = &e.kind else { return };
     let id = e.id;
     for (label, key, current) in [("Fill", "fill", *fill), ("Outline", "outline", *outline)] {
         ui.label(tl!(label));
-        let mut c = crate::theme::c32(current);
-        let resp = crate::widgets::color_button(ui, &mut c);
-        if resp.changed() {
+        let (resp, picked) = crate::widgets::rgba_button(ui, current);
+        if let Some(c) = picked {
             crate::widgets::one_step_per_press(app, &resp);
-            update(app, json!({key: crate::theme::rgba(c).hex()}));
+            update(app, json!({key: c.hex()}));
         }
         ui.end_row();
     }
@@ -46,4 +45,8 @@ pub(super) fn north_arrow_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize, e: 
         update(app, json!({"label": t}));
     }
     ui.end_row();
+    // The SVG draws its own letter, if any.
+    if svg.is_none() {
+        crate::textform::halo_rows(app, ui, egui::Id::unique(("arrow_halo", id)), halo, text.color.unwrap_or(*outline), update);
+    }
 }

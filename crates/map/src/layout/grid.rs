@@ -73,6 +73,10 @@ pub struct Grid {
     /// labels always were); a colour, that one everywhere, see-through for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub halo: Option<Rgba>,
+    /// How far the halo reaches beyond the letters, in points, within
+    /// [`crate::symbology::HALO_WIDTH`]; 0 for the thin border labels always had.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub halo_width: f64,
     /// Millimetres more between the frame's edge (past its ticks) and the labels.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub label_offset: f64,
@@ -368,6 +372,7 @@ impl Default for Grid {
             outside: false,
             text: LabelText::scale_bar(),
             halo: None,
+            halo_width: 0.0,
             label_offset: 0.0,
             orientations: None,
             emphasis: false,
@@ -533,6 +538,12 @@ impl Grid {
         }
     }
 
+    /// How far (points) a halo given a width reaches past the letters outside the frame; 0 for the
+    /// usual thin border, or for none.
+    pub fn halo_reach(&self) -> f64 {
+        if self.halo_color(false, false).is_some() { self.halo_width } else { 0.0 }
+    }
+
     /// The labels' size in points: their type's when it sets one, else the grid's label size
     /// ([`Grid::label_size`], RustGIS's, 8 unless set), brought into range as
     /// [`layout_text_in_range`] does.
@@ -552,6 +563,8 @@ impl Grid {
                 let along = matches!(edge, GridEdge::Top | GridEdge::Bottom) != self.vertical(edge);
                 if along { pt * 1.4 } else { pt * 6.5 }
             };
+            // A wide halo keeps clear of the frame's edge and is drawn whole past the label.
+            let halo = 2.0 * self.halo_reach();
             let edges = [
                 (self.edges.top, GridEdge::Top),
                 (self.edges.bottom, GridEdge::Bottom),
@@ -559,7 +572,7 @@ impl Grid {
                 (self.edges.right, GridEdge::Right),
             ];
             let most = edges.iter().filter(|(on, _)| *on).map(|(_, e)| across(*e)).fold(0.0, f64::max);
-            (1.5 + self.label_offset.clamp(0.0, MAX_LABEL_OFFSET) + most / PT_PER_MM).max(MIN_OUTSIDE_REACH)
+            (1.5 + self.label_offset.clamp(0.0, MAX_LABEL_OFFSET) + (most + halo) / PT_PER_MM).max(MIN_OUTSIDE_REACH)
         } else {
             0.0
         };
@@ -585,6 +598,7 @@ impl Grid {
         self.width = finite_or(self.width, grid_width()).clamp(0.0, MAX_GRID_WIDTH);
         self.label_size = layout_text_in_range(self.label_size, GRID_LABEL_PT);
         self.text.clamp();
+        self.halo_width = finite_or(self.halo_width, 0.0).clamp(*crate::symbology::HALO_WIDTH.start(), *crate::symbology::HALO_WIDTH.end());
         self.label_offset = finite_or(self.label_offset, 0.0).clamp(0.0, MAX_LABEL_OFFSET);
         self.minor_ticks = self.minor_ticks.min(MAX_MINOR_TICKS);
         self.label_every = self.label_every.clamp(1, MAX_LABEL_EVERY);

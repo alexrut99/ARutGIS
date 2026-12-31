@@ -714,6 +714,12 @@ fn one(s: &mut Session, p: &Value, well: &Well, thai: bool) -> Result<(usize, St
             show_counts: Default::default(),
             subtitle: Default::default(),
             sizes: Default::default(),
+            patches: Default::default(),
+            headings: Default::default(),
+            class_details: Default::default(),
+            one_row: false,
+            wrap_width: None,
+            halo: Default::default(),
         },
     );
     let mut notes = vec![

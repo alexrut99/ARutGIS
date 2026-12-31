@@ -191,6 +191,7 @@ fn shallow_buffer_bytes(project: &Project) -> usize {
     add(vec_bytes(&project.ramps));
     add(vec_bytes(&project.tasks));
     add(vec_bytes(&project.models));
+    add(vec_bytes(&project.model_revisions));
     add(vec_bytes(&project.workspaces));
     add(vec_bytes(&project.jobs));
     add(vec_bytes(&project.offline_areas));
@@ -199,7 +200,7 @@ fn shallow_buffer_bytes(project: &Project) -> usize {
     add(vec_bytes(&project.notebooks));
     add(vec_bytes(&project.dl_models));
     add(vec_bytes(&project.shared));
-    add(vec_bytes(&project.removed_shared_keys));
+    add(vec_bytes(&project.removed_shared));
     add(vec_bytes(&project.data_stores));
     add(vec_bytes(&project.read_notices));
     add(vec_bytes(&project.first_layer.pending));
@@ -262,21 +263,24 @@ fn shallow_buffer_bytes(project: &Project) -> usize {
             }
         }
     }
-    for item in &project.shared {
+    for item in project.shared.iter().chain(&project.removed_shared) {
         for text in [&item.kind, &item.name, &item.source, &item.path] {
             add(block(text.capacity()));
         }
         if let Some(remote) = &item.remote {
-            for text in [&remote.server, &remote.connection, &remote.dataset_key, &remote.project, &remote.map]
+            for text in [&remote.server, &remote.connection, &remote.dataset_key, &remote.project, &remote.map, &remote.analyzed]
                 .into_iter()
                 .chain(&remote.dataset_id)
             {
                 add(block(text.capacity()));
             }
+            add(vec_bytes(&remote.datasets));
+            for d in &remote.datasets {
+                for text in [&d.key, &d.reads, &d.layer, &d.project].into_iter().chain(&d.id) {
+                    add(block(text.capacity()));
+                }
+            }
         }
-    }
-    for key in &project.removed_shared_keys {
-        add(block(key.capacity()));
     }
     for store in &project.data_stores {
         add(block(store.name.capacity()));
@@ -311,6 +315,9 @@ fn shallow_buffer_bytes(project: &Project) -> usize {
                 add(block(text.capacity()));
             }
         }
+    }
+    for (name, _) in &project.model_revisions {
+        add(block(name.capacity()));
     }
     for model in &project.models {
         add(block(model.name.capacity()));
@@ -749,6 +756,31 @@ impl Budget {
         Ok((Some(aside).filter(|aside| aside.len() > 0), copy))
     }
 
+    /// Checks whether `copy` bytes can fit once older history is set aside, without mutating
+    /// `undo` or `redo`. Matches the `NoRoom` refusal condition of [`Self::make_room`].
+    pub(crate) fn can_fit(&mut self, live: &Project, undo: &[Step], redo: &[Step], copy: u64, state: u64) -> Result<(), RoomError> {
+        let Some(memory) = self.memory else { return Ok(()) };
+        let Some(usable) = rustgis_data::memory::usable(Some(memory)) else { return Ok(()) };
+        let running = self.in_flight.load(Ordering::Relaxed);
+        let free = (self.free)();
+        let margin = rustgis_data::memory::margin(memory);
+        let live_buffers = self.live_buffer_bytes(live, state);
+        let before = self.held_with_live_buffers(live, undo, redo, live_buffers);
+        let planned = |held: u64, bytes: u64| held.saturating_add(running).saturating_add(bytes) <= usable;
+        let fits = |held: u64, bytes: u64| {
+            copy_fits(usable, running, margin, free.map(|free| free.saturating_add(before.saturating_sub(held))), held, bytes)
+        };
+        if fits(before, copy) {
+            return Ok(());
+        }
+        let open = self.held_with_live_buffers(live, &[], &[], live_buffers);
+        if !fits(open, copy) {
+            let free = if planned(open, copy) { free } else { None };
+            return Err(RoomError::NoRoom { held: open.saturating_add(running), usable, free });
+        }
+        Ok(())
+    }
+
     /// Whether dropping steps to make room is to be said: once a project.
     pub(crate) fn say_room(&mut self) -> bool {
         !std::mem::replace(&mut self.room_said, true)
@@ -890,7 +922,8 @@ fn raster_bytes<'a>(projects: impl Iterator<Item = &'a Project>, seen: &mut Hash
             bytes = bytes.saturating_add(exclusions.held_bytes() as u64);
         }
         let Some(raster) = layer.raster.as_ref() else { continue };
-        if let Some(data) = raster.data.as_ref().filter(|data| seen.insert(std::sync::Arc::as_ptr(data) as usize)) {
+        // By the cells' allocation, not the raster's: a scan moved or renamed shares its cells with the raster Undo keeps.
+        if let Some(data) = raster.preview_ok("counting the resident allocation").filter(|data| seen.insert(data.bands.allocation())) {
             let pixels = data.bands.iter().fold(0usize, |n, band| n.saturating_add(band.data.capacity().saturating_mul(size_of::<f32>())));
             bytes = bytes.saturating_add(pixels as u64);
         }
@@ -1076,7 +1109,7 @@ mod tests {
     fn named_project_collections_charge_their_owned_members() {
         use crate::cmd::{
             imagery::Workspace,
-            sharing::{DataStore, SharedItem},
+            sharing::{DataStore, MapDataset, RemoteItem, SharedItem},
         };
         use crate::project::{Job, Model, ModelEdge, ModelGraph, ModelNode, ModelStep, StyleItem, Task, TaskStep};
         use rustgis_map::{
@@ -1154,8 +1187,9 @@ mod tests {
                     project.reports.push(report);
                     (18, 0)
                 }
-                "shared" => {
-                    project.shared.push(SharedItem {
+                "shared" | "removed" => {
+                    let items = if family == "shared" { &mut project.shared } else { &mut project.removed_shared };
+                    items.push(SharedItem {
                         id: 1,
                         kind: text(),
                         name: text(),
@@ -1165,13 +1199,32 @@ mod tests {
                         updated: 0.0,
                         bytes: 0,
                         this_session: false,
-                        remote: None,
+                        remote: Some(RemoteItem {
+                            server: text(),
+                            connection: text(),
+                            dataset_key: text(),
+                            dataset_id: Some(text()),
+                            project: text(),
+                            map: text(),
+                            layer_id: None,
+                            analyzed: text(),
+                            datasets: {
+                                let mut datasets = Vec::with_capacity(1024);
+                                datasets.push(MapDataset {
+                                    key: text(),
+                                    id: Some(text()),
+                                    layer_id: 1,
+                                    reads: text(),
+                                    layer: text(),
+                                    sent: true,
+                                    project: text(),
+                                    shown: true,
+                                });
+                                datasets
+                            },
+                        }),
                     });
-                    (4, 0)
-                }
-                "removed" => {
-                    project.removed_shared_keys.push(text());
-                    (1, 0)
+                    (16, 1024 * size_of::<MapDataset>())
                 }
                 "stores" => {
                     project.data_stores.push(DataStore { name: text(), path: text(), this_session: false });
@@ -1686,6 +1739,28 @@ mod tests {
         assert!(!session.notices_since(mark).iter().any(|n| n.text.contains("older steps are dropped")));
     }
 
+    /// #5876: a moved scan shares its cells with the step Undo keeps, so the step costs the budget no pixels.
+    #[test]
+    fn a_moved_scan_costs_the_undo_budget_no_pixels() {
+        let mut session = raster_session(1 << 30);
+        let id = session.map().layer_by_name("grid").unwrap().id;
+        let layer = session.map_mut().layer_mut(id).and_then(|l| l.raster.as_mut()).unwrap();
+        layer.placement = Some([0.0, 0.0, 4.0, 4.0]);
+        let mut scan = layer.preview_ok("test fixture").unwrap().as_ref().clone();
+        scan.georeferenced = false;
+        layer.data = Some(rustgis_data::raster::LayerPixels::new(std::sync::Arc::new(scan)));
+        let moved = |session: &mut Session, east: f64| {
+            session.run("raster.moveScan", &json!({"layer": "grid", "extent": [0.0, 0.0, east, 4.0]})).unwrap();
+        };
+        moved(&mut session, 5.0);
+        // Less than one copy of the 16 KiB of pixels above the steps' own records: four moves fit only if none is charged.
+        session.undo_memory.limit = (8 << 10) + 4 * super::step_bytes(session.undo.last().unwrap());
+        for east in 6..9 {
+            moved(&mut session, f64::from(east));
+        }
+        assert_eq!(session.undo_depth(), 4, "every move kept: the cells are held once");
+    }
+
     /// Memory planned so the open rows and one copy of them fit with `spare` bytes over,
     /// without the history.
     fn room_for_one_copy(session: &mut Session, spare: u64) -> u64 {
@@ -1862,8 +1937,10 @@ mod tests {
         let mut s = session(64 << 10);
         let layer = &mut s.map_mut().layers[0];
         let field = layer.dataset.ensure_field("score", FieldType::Double);
-        for _ in 1..4096 {
-            layer.dataset.push(None, vec![Value::Text("x".repeat(64)), Value::Null]);
+        // Text of its own in each row, so the full part these rows make can't keep it as a
+        // dictionary: the rows hold more than the budget leaves however they are kept.
+        for i in 1..4096 {
+            layer.dataset.push(None, vec![Value::Text(format!("{i:x>128}")), Value::Null]);
         }
         layer.selection = vec![0];
         let before = layer.dataset.features.clone();
@@ -2051,7 +2128,7 @@ mod tests {
             let latitudes = (0..rings_half_len).map(|i| -90.0 + 180.0 * f64::from(i) / f64::from(rings_half_len - 1));
             let ring =
                 latitudes.clone().map(|y| Coord::new(-longitude, y)).chain(latitudes.rev().map(|y| Coord::new(longitude, y))).collect();
-            layer.dataset.features.set_geometry(0, Some(Geometry::Polygon(vec![vec![ring]])));
+            layer.dataset.features.set_geometry(0, Some(Geometry::Polygon(vec![vec![ring]])), &mut rustgis_data::ZmDrops::default());
             let held = s.undo_memory.held(&s.project, &[], &[]);
             // 230 KiB fits the previous three-times-chunk allowance (~192 KiB), but not
             // the 288 KiB of simultaneously live buffers the full-turn ring can allocate.
@@ -2586,7 +2663,7 @@ mod tests {
         // A selection with no shape, so Move changes nothing.
         let id = session.map().layer_by_name("rows").unwrap().id;
         let layer = session.map_mut().layer_mut(id).unwrap();
-        layer.dataset.features.set_geometry(0, None);
+        layer.dataset.features.set_geometry(0, None, &mut rustgis_data::ZmDrops::default());
         layer.selection = vec![0];
         session.active_layer = Some(id);
         for text in ["b", "c"] {
@@ -2696,5 +2773,62 @@ mod tests {
         for command in ["edit.elevation", "edit.groundToGrid"] {
             assert!(matches!(session.room_for_edit(command, true, "Settings", id, None, &json!({})), Ok(None)), "{command}");
         }
+    }
+
+    /// Delete copies every selected layer's rows, so its memory gate sums all of them rather than
+    /// picking one layer by map order.
+    #[test]
+    fn delete_memory_gate_sums_every_selected_layer() {
+        use rustgis_data::{Coord, Geometry};
+        let mut session = session(4096);
+        session.undo_memory.memory = None;
+        let big = session.map().layer_by_name("rows").unwrap().id;
+        let mut tiny_ds = Dataset::new("tiny", GeometryType::Point, vec![Field::new("text", FieldType::Text)]);
+        tiny_ds.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![Value::Text("x".into())]);
+        let tiny = session.map_mut().add_dataset(tiny_ds);
+        let big_bytes = session.undo_memory.rows_bytes(&session.map().layer(big).unwrap().dataset.features.clone());
+        let tiny_bytes = session.undo_memory.rows_bytes(&session.map().layer(tiny).unwrap().dataset.features.clone());
+        assert!(big_bytes > tiny_bytes * 4, "big={big_bytes}, tiny={tiny_bytes}");
+        let open = session.undo_memory.held(&session.project, &[], &[]);
+        // Budget admits a copy of `tiny` alone, but not `big` + `tiny` together.
+        let need_tiny = open + tiny_bytes + 64;
+        let need_both = open + big_bytes + tiny_bytes;
+        assert!(need_tiny < need_both);
+        session.undo_memory.memory = Some((need_tiny * 4).div_ceil(3) + 4);
+        assert!(rustgis_data::memory::usable(session.undo_memory.memory).unwrap() < need_both);
+
+        session.active_layer = Some(big);
+        session.map_mut().layer_mut(big).unwrap().selection = vec![0];
+        session.map_mut().layer_mut(tiny).unwrap().selection = vec![0];
+        let err = session.run("edit.delete", &json!({})).unwrap_err();
+        assert!(err.contains("not enough memory to edit 2 layers: the edit copies their rows"), "{err}");
+        assert_eq!(session.map().layer(big).unwrap().dataset.features.len(), 1);
+        assert_eq!(session.map().layer(tiny).unwrap().dataset.features.len(), 1);
+
+        // Selecting only `tiny` still fits under the same budget.
+        session.map_mut().layer_mut(big).unwrap().selection.clear();
+        assert_eq!(session.run("edit.delete", &json!({})), Ok(json!({"deleted": 1})));
+        assert_eq!(session.map().layer(big).unwrap().dataset.features.len(), 1);
+        assert!(session.map().layer(tiny).unwrap().dataset.features.is_empty());
+    }
+
+    /// Preflighting a single-layer delete refuses before narrowing selections when the layer does
+    /// not fit in memory, keeping Undo, Redo, selections and the journal state untouched.
+    #[test]
+    fn check_layer_delete_refuses_under_tight_memory_without_mutating_history() {
+        let mut session = session(4096);
+        session.undo_memory.memory = None;
+        let big = session.map().layer_by_name("rows").unwrap().id;
+        edit(&mut session, "b");
+        session.run("edit.undo", &json!({})).unwrap();
+        assert!(session.can_redo());
+        let state_before = session.state();
+        let depth_before = session.undo_depth();
+        session.undo_memory.memory = Some(4);
+        let err = session.check_layer_delete(big).unwrap_err();
+        assert!(err.contains("not enough memory to edit rows: the edit copies its rows"), "{err}");
+        assert_eq!(session.state(), state_before);
+        assert_eq!(session.undo_depth(), depth_before);
+        assert!(session.can_redo(), "Redo history stays intact");
     }
 }
