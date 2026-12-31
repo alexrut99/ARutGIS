@@ -8863,3 +8863,13 @@ How thick its line or outline is in this legend	ความหนาของ�
 Draw its patch as an area or a line; Automatic follows its layer	วาดช่องสัญลักษณ์เป็นพื้นที่หรือเส้น อัตโนมัติจะใช้ตามชั้นข้อมูล
 Outline, width and form of its patch	เส้นขอบ ความหนา และรูปแบบของช่องสัญลักษณ์
 Patch options of {name}	ตัวเลือกช่องสัญลักษณ์ของ {name}
+Lithology Block\nin 3D	หมุนดู\nก้อนดินหิน
+Lithology Block\nCut Open	หมุนดูก้อน\nดินหินแบบผ่า
+Aquifer Block\nin 3D	หมุนดู\nก้อนชั้นน้ำ
+Section\nSheet	แผ่น\nภาพตัด
+Fence\nDiagram	แผนภาพรั้ว\n(Fence)
+Water Level\nChart	กราฟ\nระดับน้ำ
+Well\nSheet	แผ่น\nข้อมูลบ่อ
+3D Blocks	ก้อน 3 มิติ
+Wells and Water Levels	บ่อและระดับน้ำ
+Geologic Sections	ภาพตัดชั้นดิน

@@ -19,7 +19,8 @@ use crate::widgets::{
 };
 use crate::{RightPane, RustGisApp, icons};
 
-pub const TABS: [&str; 11] = ["Home", "Data", "Style", "Labeling", "Edit", "Analyze", "View", "Publish", "Plugins", "Settings", "Help"];
+pub const TABS: [&str; 12] =
+    ["Home", "Data", "Style", "Labeling", "Edit", "Analyze", "Groundwater", "View", "Publish", "Plugins", "Settings", "Help"];
 
 /// Tabs that always show: Settings holds Customize › Ribbon, the way to show hidden tabs again.
 pub const FIXED_TABS: [&str; 2] = ["Settings", "Help"];
@@ -152,6 +153,7 @@ pub fn show(app: &mut RustGisApp, ui: &mut Ui) {
                         "Labeling" => labeling_tab(app, ui),
                         "Edit" => edit_tab(app, ui),
                         "Analyze" => analyze_tab(app, ui),
+                        "Groundwater" => groundwater_tab(app, ui),
                         "View" => view_tab(app, ui),
                         "Publish" => publish_tab(app, ui),
                         "Plugins" => plugins_tab(app, ui),
@@ -3076,6 +3078,154 @@ fn analyze_tab(app: &mut RustGisApp, ui: &mut Ui) {
     notebook_group(app, ui);
 }
 
+/// The Groundwater tab (ARutGIS): wells and their logs as blocks to turn, sections and sheets.
+fn groundwater_tab(app: &mut RustGisApp, ui: &mut Ui) {
+    // A tool of the Groundwater toolbox, opened in the Geoprocessing pane under its own name.
+    let tool = |ui: &mut Ui, app: &mut RustGisApp, icon: &str, id: &str| {
+        if let Some(t) = rustgis_engine::analysis::tool(id) {
+            small(ui, app, icon, t.name, t.summary, "ui.gp.open", json!({"tool": id}), false);
+        }
+    };
+    group(ui, "3D Blocks", |ui| {
+        big(
+            ui,
+            app,
+            "cube",
+            "Lithology Block\nin 3D",
+            "Stand the rocks and soils between the wells up in the 3D scene, to turn them with the mouse and look at them from any side.",
+            "section.lithologyScene",
+            Value::Null,
+            false,
+            false,
+        );
+        big(
+            ui,
+            app,
+            "cube",
+            "Lithology Block\nCut Open",
+            "Stand the rocks and soils between the wells up in the 3D scene with one side cut out, to look inside while turning them.",
+            "section.lithologyScene",
+            json!({"cut": true}),
+            false,
+            false,
+        );
+        big(
+            ui,
+            app,
+            "cube",
+            "Aquifer Block\nin 3D",
+            "Stand an aquifer block up in the 3D scene, to turn it with the mouse and look at it from any side.",
+            "section.blockScene",
+            Value::Null,
+            false,
+            false,
+        );
+        col(ui, |ui| {
+            small(
+                ui,
+                app,
+                "new_layout",
+                "Lithology Block",
+                "Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.",
+                "section.lithology",
+                Value::Null,
+                false,
+            );
+            small(
+                ui,
+                app,
+                "new_layout",
+                "Block Sheet",
+                "Make a layout of an aquifer block, whole and with its aquifers lifted apart, with their thickness and volume, a legend and a map.",
+                "section.block",
+                Value::Null,
+                false,
+            );
+            tool(ui, app, "tools", "aquiferBlock");
+        });
+    });
+    group(ui, "Geologic Sections", |ui| {
+        big(
+            ui,
+            app,
+            "new_layout",
+            "Section\nSheet",
+            "Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.",
+            "section.sheet",
+            Value::Null,
+            false,
+            false,
+        );
+        big(
+            ui,
+            app,
+            "new_layout",
+            "Fence\nDiagram",
+            "Make a layout of several geologic sections seen together at a slant, with wells, rock patterns, a legend and a map of the lines.",
+            "section.fence",
+            Value::Null,
+            false,
+            false,
+        );
+        col(ui, |ui| {
+            tool(ui, app, "tools", "geologicSection");
+            tool(ui, app, "tools", "sectionDrawing");
+            small(
+                ui,
+                app,
+                "relief",
+                "Redraw Section",
+                "Redraw the lines between a section drawing's units and its panels for the 3D scene, after the units were changed by hand.",
+                "section.redraw",
+                Value::Null,
+                false,
+            );
+        });
+    });
+    group(ui, "Wells and Water Levels", |ui| {
+        big(
+            ui,
+            app,
+            "new_layout",
+            "Water Level\nChart",
+            "Make a layout of the wells' water levels by date, up to six as lines, beside a map of where the water falls or rises.",
+            "section.levels",
+            Value::Null,
+            false,
+            false,
+        );
+        big(
+            ui,
+            app,
+            "new_layout",
+            "Well\nSheet",
+            "Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.",
+            "section.wellSheet",
+            Value::Null,
+            false,
+            false,
+        );
+        col(ui, |ui| {
+            small(
+                ui,
+                app,
+                "table",
+                "Join Well Logs",
+                "Put the logs of several wells, added from LAS files, in one table.",
+                "section.joinLogs",
+                Value::Null,
+                false,
+            );
+            tool(ui, app, "tools", "logUnits");
+            tool(ui, app, "tools", "logCurves");
+        });
+        col(ui, |ui| {
+            tool(ui, app, "tools", "boreLines");
+            tool(ui, app, "tools", "groundwaterFlow");
+        });
+    });
+}
+
 /// An extension's groups (#1752), on its own tab or, for one without a tab, on the Plugins tab.
 /// Nothing while it is off.
 fn extension_groups(app: &mut RustGisApp, ui: &mut Ui, id: &str) {
@@ -3331,124 +3481,6 @@ fn edit_tab(app: &mut RustGisApp, ui: &mut Ui) {
                 "ui.traceEdges",
                 Value::Null,
                 app.map.trace_edges,
-            );
-        });
-        col(ui, |ui| {
-            small(
-                ui,
-                app,
-                "table",
-                "Join Well Logs",
-                "Put the logs of several wells, added from LAS files, in one table.",
-                "section.joinLogs",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "relief",
-                "Redraw Section",
-                "Redraw the lines between a section drawing's units and its panels for the 3D scene, after the units were changed by hand.",
-                "section.redraw",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "new_layout",
-                "Block Sheet",
-                "Make a layout of an aquifer block, whole and with its aquifers lifted apart, with their thickness and volume, a legend and a map.",
-                "section.block",
-                Value::Null,
-                false,
-            );
-        });
-        col(ui, |ui| {
-            small(
-                ui,
-                app,
-                "new_layout",
-                "Lithology Block",
-                "Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.",
-                "section.lithology",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "new_layout",
-                "Water Level Chart",
-                "Make a layout of the wells' water levels by date, up to six as lines, beside a map of where the water falls or rises.",
-                "section.levels",
-                Value::Null,
-                false,
-            );
-        });
-        col(ui, |ui| {
-            small(
-                ui,
-                app,
-                "cube",
-                "Aquifer Block in 3D",
-                "Stand an aquifer block up in the 3D scene, to turn it with the mouse and look at it from any side.",
-                "section.blockScene",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "cube",
-                "Lithology Block in 3D",
-                "Stand the rocks and soils between the wells up in the 3D scene, to turn them with the mouse and look at them from any side.",
-                "section.lithologyScene",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "cube",
-                "Lithology Block Cut Open",
-                "Stand the rocks and soils between the wells up in the 3D scene with one side cut out, to look inside while turning them.",
-                "section.lithologyScene",
-                json!({"cut": true}),
-                false,
-            );
-        });
-        col(ui, |ui| {
-            small(
-                ui,
-                app,
-                "new_layout",
-                "Section Sheet",
-                "Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.",
-                "section.sheet",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "new_layout",
-                "Well Sheet",
-                "Make a page for each selected well, or for all: its beds, geophysical logs, construction and water level by depth, and its particulars.",
-                "section.wellSheet",
-                Value::Null,
-                false,
-            );
-            small(
-                ui,
-                app,
-                "new_layout",
-                "Fence Diagram",
-                "Make a layout of several geologic sections seen together at a slant, with wells, rock patterns, a legend and a map of the lines.",
-                "section.fence",
-                Value::Null,
-                false,
             );
         });
     });

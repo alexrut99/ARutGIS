@@ -3718,7 +3718,7 @@ from, to add to a 3D Scene; from then on both follow each point dragged. The sec
 made is left as it was. Redraw Section also says when a line was moved at a well, away from where the
 log has it, and when units overlap.
 
-**A section to print.** **Section Sheet** (Edit › Features, `section.sheet`) makes a landscape layout of
+**A section to print.** **Section Sheet** (Groundwater › Geologic Sections, `section.sheet`) makes a landscape layout of
 a section drawing: a title, height axes on both sides and distance along the foot, the ends named
 (A–A′) with their compass directions, the wells with their IDs, wellhead heights and depths, the ground
 between the wellheads, the water levels, a legend, a map of where the section runs, and the scales,
@@ -3737,12 +3737,12 @@ log passes by has no thickness there; one below the end of a log is not known, a
 triangles that well is a corner of. `STATUS` is `at least` where a log ends in the unit, so that it may
 go deeper. Nothing is made beyond the outer wells, and `distance` leaves out wells too far apart. The
 volumes are of the ground, grains and water together: how much water can be drawn also takes the specific
-yield or the storage coefficient. **Block Sheet** (Edit › Features, `section.block`) then draws it on a
+yield or the storage coefficient. **Block Sheet** (Groundwater › 3D Blocks, `section.block`) then draws it on a
 landscape page from above at a slant, whole and beside that with the aquifers (`ชั้นน้ำ…`, `… aquifer`;
 every unit when none is named so) lifted apart, each with its mean thickness and volume; `heading` turns
 it and `exaggeration` sets how tall heights are.
 
-**The rocks as a solid block.** **Lithology Block** (Edit › Features, `section.lithology`) draws the rocks
+**The rocks as a solid block.** **Lithology Block** (Groundwater › 3D Blocks, `section.lithology`) draws the rocks
 and soils of the logs themselves, which may come again and again down a well: the block whole, beside it
 with its front cut out, and each one's volume and share. It takes the active layer of wells (only those
 selected, when some are) and the table of beds, and finds their fields by their usual names, or as given.
@@ -3754,7 +3754,7 @@ straight from well to well as in Aquifer Block; else beds are compared at the sa
 drawn below the logs or beyond the outer wells. Between the wells it is an estimate: have it checked by a
 geologist, and don't read a lens it draws as one that was drilled.
 
-**The blocks from any side.** **Aquifer Block in 3D** and **Lithology Block in 3D** (Edit › Features,
+**The blocks from any side.** **Aquifer Block in 3D** and **Lithology Block in 3D** (Groundwater › 3D Blocks,
 `section.blockScene` and `section.lithologyScene`) stand the same blocks up in the 3D scene of a map of
 their own: drag to turn them, scroll to come nearer, and look from below too. The wells stand in them with
 their names, and a ruler marks the heights, which are stretched to show the block well (`exaggeration`, at
@@ -3762,7 +3762,7 @@ most 50). `aquifersOnly` leaves the units between the aquifers out, and **Lithol
 (`cut`) cuts the side of the rocks towards the eye out, to look inside. What lies between the wells is an estimate here as on the sheet.
 
 **Several sections together.** Give Geologic Section a layer with several lines, best through shared
-wells, and **Fence Diagram** (Edit › Features, `section.fence`) draws them all on one landscape page as
+wells, and **Fence Diagram** (Groundwater › Geologic Sections, `section.fence`) draws them all on one landscape page as
 they look from above at a slant: heights stand upright, what is in front hides what is behind, and the
 sheet has the wells, water levels, a ruler of heights, a legend, a map of the lines and its
 particulars. It picks the way to look; `heading` turns it (degrees clockwise from north) and
@@ -3772,7 +3772,7 @@ those that confine them (`ชั้นกั้นน้ำ`, `aquitard`) clay's
 each was drawn from its own wells: it says at how many such places their units are not at the same
 heights. The same panels can be turned freely in a 3D Scene.
 
-**A page for each well.** **Well Sheet** (Edit › Features, `section.wellSheet`) makes an A4 page for each
+**A page for each well.** **Well Sheet** (Groundwater › Wells and Water Levels, `section.wellSheet`) makes an A4 page for each
 selected well, or for every well (30 at most): its beds with rock patterns and their depths, gamma ray
 and one or two resistivity curves, how it is built, its water level, and its place, wellhead height and
 screens in a table over them. It reads a point layer of wells, a table of beds (`logs`), the logs from
@@ -3783,7 +3783,7 @@ them; a LAS file that names no well goes by its file's name. What a well has no 
 and said so. Curves are evened out to 0.3 mm of the page, and the loudest 2 % of readings may run off
 the scale. Each sheet's drawing is a map of its own, `<well>_Log`.
 
-**Water levels through time.** **Water Level Chart** (Edit › Features, `section.levels`) draws the levels
+**Water levels through time.** **Water Level Chart** (Groundwater › Wells and Water Levels, `section.levels`) draws the levels
 measured at up to six wells as lines by date, on one landscape page beside a map of every well by whether
 its water falls or rises. Select wells to choose the lines; with none selected, those whose water changes
 most are drawn. It takes a point layer of wells and a table with a row for each reading: the well
@@ -3803,7 +3803,7 @@ scale. The logs are a table with a row for each depth. A curve digitized from pa
 with `WELL`, `DEPTH_M` and a column for each curve, is one too: its depths may be uneven, and each
 curve may have its own, with the other's cell left empty. The curve breaks where two of its values lie
 more than five times its usual step apart, and at least a metre. A
-[LAS well log](data-formats.md#well-logs) added with Add Data is one, for one well; **Join Well Logs** (Edit › Features, `section.joinLogs`)
+[LAS well log](data-formats.md#well-logs) added with Add Data is one, for one well; **Join Well Logs** (Groundwater › Wells and Water Levels, `section.joinLogs`)
 puts those of several wells in one table, `Well_Logs`, to draw all at once.
 
 **Units From Logs** (`logUnits`) tells sand from clay down each well by its gamma ray, for wells with
