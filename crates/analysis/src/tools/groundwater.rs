@@ -2740,7 +2740,7 @@ mod tests {
                 if ring.contains(&old) {
                     *touched += 1;
                     ring.iter_mut().filter(|c| **c == old).for_each(|c| *c = new);
-                    units.features.set_geometry(row, Some(Geometry::Polygon(vec![vec![ring]])));
+                    units.features.set_geometry(row, Some(Geometry::Polygon(vec![vec![ring]])), &mut Default::default());
                 }
             }
         };
@@ -2762,7 +2762,7 @@ mod tests {
         move_to(&mut units, old, new, &mut touched);
         let mut ring = outer(&units, 0).unwrap().to_vec();
         ring.iter_mut().filter(|c| **c == base[1]).for_each(|c| c.y -= 80.0);
-        units.features.set_geometry(0, Some(Geometry::Polygon(vec![vec![ring]])));
+        units.features.set_geometry(0, Some(Geometry::Polygon(vec![vec![ring]])), &mut Default::default());
         let said = redraw(&units, "C".into(), "P".into()).unwrap().messages;
         assert!(said.iter().any(|m| m.contains("well(s) W3") && m.contains("2.0 m")), "{said:?}");
         assert!(said.iter().any(|m| m.contains("clay / gravel")), "{said:?}");
