@@ -1,0 +1,73 @@
+# One-off: builds the groundwater tools' trial program for Windows, tries it there and keeps it on a
+# draft release, which only the repository's owners see. Never merged to main.
+name: Groundwater trial for Windows
+on:
+  push:
+    branches: [claude/groundwater-windows-trial]
+permissions:
+  contents: read
+concurrency:
+  group: groundwater-trial
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked -p rustgis -p rustgis-cli
+      - name: Make the sheets on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cd trial
+          cli=../target/release/rustgis-cli.exe
+          "$cli" run --data fwells.csv --data flitho.csv --data levels.csv \
+            --cmd 'section.lithology={"wells":"fwells","logs":"flitho"}' \
+            --cmd 'layout.export={"path":"../out/lithology.png","dpi":100}' \
+            --cmd 'section.levels={"wells":"fwells","levels":"levels"}' \
+            --cmd 'layout.export={"path":"../out/levels.png","dpi":100}'
+          "$cli" run --data fwells.csv --data flogs.csv --data flines.geojson \
+            --cmd 'gp.run={"tool":"aquiferBlock","params":{"wells":"fwells","wells_id":"WELL_ID","wells_top":"GROUND_M","logs":"flogs","logs_id":"WELL_ID","logs_from":"FROM_M","logs_to":"TO_M","logs_unit":"AQUIFER","output":"Block"}}' \
+            --cmd 'section.block' \
+            --cmd 'layout.export={"path":"../out/block.png","dpi":100}'
+          ls -la ../out
+      - name: Open the program
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process target\release\rustgis.exe -ArgumentList 'trial\fwells.csv' -PassThru
+          Start-Sleep 45
+          if ($p.HasExited) { throw "rustgis.exe closed with $($p.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$PWD\out\window.png")
+          Stop-Process $p
+      - name: Keep the program on a draft release
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -f target/release/rustgis.exe ]
+          mkdir -p app
+          cp target/release/rustgis.exe LICENSE THIRD-PARTY-LICENSES.txt app/
+          (cd app && 7z a -tzip -bso0 ../groundwater-trial-app.zip .)
+          (cd out && 7z a -tzip -bso0 ../groundwater-trial-shots.zip .)
+          sha256sum target/release/rustgis.exe
+          gh release create "groundwater-trial-$GITHUB_RUN_NUMBER" --draft --prerelease --latest=false -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Groundwater trial (Windows)" --notes "Trial build, not published." \
+            groundwater-trial-app.zip groundwater-trial-shots.zip
