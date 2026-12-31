@@ -13,7 +13,7 @@ use crate::{CmdResult, CommandSpec as C, Session};
 
 pub fn commands() -> Vec<C> {
     vec![
-        C::new("section.redraw", "Redraw Section", "Edit › Features", redraw)
+        C::new("section.redraw", "Redraw Section", "Groundwater › Geologic Sections", redraw)
             .inputs(super::Inputs::single_layer)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -21,7 +21,7 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the units Section Drawing drew, changed by hand; default: the active layer, or the drawing its map holds)} (redraws the lines between the units, <layer>_Contacts, and makes or updates the section's panels for the 3D scene, <layer>_3D, on the map the section came from; both then follow each vertex moved)"#,
             ),
-        C::new("section.sheet", "Section Sheet", "Publish › Layout", sheet)
+        C::new("section.sheet", "Section Sheet", "Groundwater › Geologic Sections", sheet)
             .inputs(super::Inputs::single_layer)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -29,7 +29,7 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the units Section Drawing drew; default: the active layer, or the drawing its map holds), "section"?: 1..26 (which of the drawing's sections; default 1), "line"?: text (its letter, for its ends A and A′; default by its number), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "datum"?: text (what heights are measured from; default mean sea level), "note"?: text, "wells"?: a layer of the wells (default: one Bore Lines made of them with a water field; none: no water is drawn), "wellsId"?: its field of the wells' IDs, "wellsWater"?: its field of the depth to water in metres (both needed with "wells"), "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the section with its axes, wells, ground, water levels, rock patterns, legend, a map of the line, scales, vertical exaggeration, datum, sources, maker and date; draws the units with patterns by their names, sand, clay, gravel and so on in Thai or English, and adds the layers <layer>_Axes, _Lines, _Levels and _Texts to the drawing, which hide its _Grid and _Contacts, and a map <layer>_Location)"#,
             ),
-        C::new("section.fence", "Fence Diagram", "Publish › Layout", super::layout::fence_sheet)
+        C::new("section.fence", "Fence Diagram", "Groundwater › Geologic Sections", super::layout::fence_sheet)
             .inputs(super::Inputs::single_layer)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -37,7 +37,7 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the panels Geologic Section made from a layer of two lines or more; default: the active layer, or the first such), "heading"?: degrees clockwise from north the eye looks (default: a way that shows every section well), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "wells"?: a layer of the wells (default: one Bore Lines made of them with a water field; none: no water is drawn), "wellsId"?: its field of the wells' IDs, "wellsWater"?: its field of the depth to water in metres (both needed with "wells"), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the sections seen together from above at a slant, those in front hiding those behind, with rock patterns, wells, water levels, a ruler of heights, a legend, a map of the lines, scales and sources; the drawing is a map of its own, <layer>_Fence, and the lines' map <layer>_Lines)"#,
             ),
-        C::new("section.block", "Block Sheet", "Publish › Layout", super::layout::block_sheet)
+        C::new("section.block", "Block Sheet", "Groundwater › 3D Blocks", super::layout::block_sheet)
             .inputs(super::Inputs::single_layer)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -45,14 +45,14 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the prisms Aquifer Block made; default: the active layer, or the first such), "heading"?: degrees clockwise from north the eye looks (default -30), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the ground between the wells as a solid block seen from above at a slant, whole and beside it with its aquifers lifted apart, each with its mean thickness and volume, with rock patterns, a ruler of heights, a legend, a map of the ground it covers, scales and sources; the drawing is a map of its own, <layer>_Block, and the ground's map <layer>_Area)"#,
             ),
-        C::new("section.lithology", "Lithology Block", "Publish › Layout", super::layout::lithology_sheet)
+        C::new("section.lithology", "Lithology Block", "Groundwater › 3D Blocks", super::layout::lithology_sheet)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_wells)
             .params(
                 r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, the last the rock or soil, "logsGroup"?: its field of the aquifer or confining bed each bed is part of, each once down a well: rocks are then compared only within it (default: one with a usual name; "none": they are compared at the same height), "heading"?: degrees clockwise from north the eye looks (default -30), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the rocks between the wells as a solid block seen from above at a slant, whole and beside it with its front cut out, with each rock's volume and share, rock patterns, a ruler of heights, a legend, a map of the ground it covers, scales and sources; a bed one well shows and the next doesn't thins out between them; fields not given are found by their usual names; the drawing is a map of its own, <wells>_Lithology)"#,
             ),
-        C::new("section.blockScene", "Aquifer Block in 3D", "Map › 3D Scene", super::layout::block_scene)
+        C::new("section.blockScene", "Aquifer Block in 3D", "Groundwater › 3D Blocks", super::layout::block_scene)
             .inputs(super::Inputs::single_layer)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
@@ -60,28 +60,28 @@ pub fn commands() -> Vec<C> {
             .params(
                 r#"{"layer"? (the prisms Aquifer Block made; default: the active layer, or the first such), "aquifersOnly"?: true leaves the other units out (default false), "heading"?: degrees clockwise from north the eye looks at first (default -30), "exaggeration"?: how many times as tall as distances heights are, at most 50 (default: as shows it well)} → {"map", "exaggeration", "layers", "wells"} (stands the ground between the wells up as a solid block in the 3D scene, to be turned and looked at from any side, each unit in its colour, with the wells and a ruler of heights; it is the scene of a map of its own, <layer>_Block_3D, which becomes the active map)"#,
             ),
-        C::new("section.lithologyScene", "Lithology Block in 3D", "Map › 3D Scene", super::layout::lithology_scene)
+        C::new("section.lithologyScene", "Lithology Block in 3D", "Groundwater › 3D Blocks", super::layout::lithology_scene)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_wells)
             .params(
                 r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?, "wellsTop"?, "logs"?, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?, "logsGroup"?: as section.lithology takes them, "cut"?: true cuts the side towards the eye out, to look inside (default false), "heading"?: degrees clockwise from north the eye looks at first (default -30), "exaggeration"?: how many times as tall as distances heights are, at most 50 (default: as shows it well)} → {"map", "exaggeration", "layers", "wells"} (stands the rocks between the wells up as a block in the 3D scene, to be turned and looked at from any side, each rock in its colour, with the wells and a ruler of heights; what lies between the wells is an estimate; it is the scene of a map of its own, <wells>_Lithology_3D, which becomes the active map)"#,
             ),
-        C::new("section.wellSheet", "Well Sheet", "Publish › Layout", super::layout::well_sheet)
+        C::new("section.wellSheet", "Well Sheet", "Groundwater › Wells and Water Levels", super::layout::well_sheet)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_wells)
             .params(
                 r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "wellsWater"?: its field of the depth to water, "well"?: an ID or a list of them, at most 30 (default: the wells selected, else every well with a log), "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, "curves"?: a table of geophysical logs with fields WELL and DEPTH_M (default Well_Logs, else the logs added from LAS files), "gamma"?: its gamma ray field, "resistivity"?: a field or a list of two, "build"?: a table of how the wells are built, a row for each part, "buildId"?, "buildFrom"?, "buildTo"?, "buildPart"?: its fields (casing, screen, gravel pack, bentonite seal, cement grout or sump, in Thai or English), "title"?: text, "sources"?: text, "author"?: text, "note"?: text, "language"?: "th" (the default)|"en"} (makes an A4 layout for each well: its beds with rock patterns, gamma ray and resistivity, casing, screens and fill, and water level by depth, with its particulars and a legend; tables and fields not given are found by their usual names, and what a well has no data for is said on its sheet; the drawing is a map of its own, <well>_Log)"#,
             ),
-        C::new("section.levels", "Water Level Chart", "Publish › Layout", super::layout::levels_sheet)
+        C::new("section.levels", "Water Level Chart", "Groundwater › Wells and Water Levels", super::layout::levels_sheet)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_levels)
             .params(
                 r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field), "wellsId"?: its field of IDs, "levels"?: a table with a row for each reading, "levelsId"?, "levelsDate"?: its fields of the well and the date (dates, or texts as year-month-day or day/month/year; years of 2400 and later are of the Buddhist era), "levelsDepth"?: its field of the depth to water from the wellhead, or "levelsHeight"?: of the water's height above sea level, "well"?: an ID or a list of them, at most 6, to draw as lines (default: the wells selected, else those whose water changes most), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "language"?: "th" (the default)|"en", "name"?: the layout's name} → {"layout", "name", "drawn", "wells": [{"well", "state": "falling"|"rising"|"unclear"|"few", "readings", "riseMPerYear", "p"}], "elements"} (makes an A4 landscape layout of the wells' water levels by date, with their trends, beside a map of every well by whether its water falls or rises and by how many metres a year: Sen's slope of the monthly means, with the Hamed-Rao Mann-Kendall test at 0.05, of wells with readings in 8 months or more over 2 years or more; tables and fields not given are found by their usual names; the chart is a map of its own, <wells>_Water_Levels, and the trends a layer of the map <wells>_Water_Trend)"#,
             ),
-        C::new("section.joinLogs", "Join Well Logs", "Data › Tables", join_logs)
+        C::new("section.joinLogs", "Join Well Logs", "Groundwater › Wells and Water Levels", join_logs)
             .roles(&[])
             .effects(crate::policy::Effects::NONE)
             .when(need_logs)

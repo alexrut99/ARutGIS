@@ -35,6 +35,7 @@ pub const RESERVED_TABS: &[&str] = &[
     "Home",
     "Style",
     "Analyze",
+    "Groundwater",
     "Publish",
     "Map",
     "Insert",
