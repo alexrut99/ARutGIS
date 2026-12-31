@@ -1,5 +1,5 @@
 # One-off: builds the groundwater tools' trial program for Windows, tries it there and keeps it on a
-# draft release, which only the repository's owners see. Never merged to main.
+# branch of its own, claude/groundwater-trial-files, to fetch and then delete. Never merged to main.
 name: Groundwater trial for Windows
 on:
   push:
@@ -55,7 +55,7 @@ jobs:
           [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $i.Save("$PWD\out\window.png")
           Stop-Process $p
-      - name: Keep the program on a draft release
+      - name: Keep the program on its own branch
         if: always()
         shell: bash
         env:
@@ -63,11 +63,14 @@ jobs:
         run: |
           set -euo pipefail
           [ -f target/release/rustgis.exe ]
-          mkdir -p app
+          mkdir -p app files
           cp target/release/rustgis.exe LICENSE THIRD-PARTY-LICENSES.txt app/
-          (cd app && 7z a -tzip -bso0 ../groundwater-trial-app.zip .)
-          (cd out && 7z a -tzip -bso0 ../groundwater-trial-shots.zip .)
-          sha256sum target/release/rustgis.exe
-          gh release create "groundwater-trial-$GITHUB_RUN_NUMBER" --draft --prerelease --latest=false -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Groundwater trial (Windows)" --notes "Trial build, not published." \
-            groundwater-trial-app.zip groundwater-trial-shots.zip
+          (cd app && 7z a -tzip -mx=9 -bso0 ../files/app.zip .)
+          (cd out && 7z a -tzip -bso0 ../files/shots.zip .)
+          sha256sum target/release/rustgis.exe | cut -c1-64 > files/sha256.txt
+          ls -la files
+          cd files
+          git init -q -b files
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "Trial program from $GITHUB_SHA"
+          git push -q --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" files:claude/groundwater-trial-files
