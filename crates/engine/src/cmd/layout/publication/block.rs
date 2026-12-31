@@ -222,6 +222,9 @@ fn publish(s: &mut Session, p: &Value, room: &Room, view: BlockView, drawn: &Blo
             shades.push_next(Some(Geometry::Polygon(moved(shape, dx))), vec![Cell::Text(shade.to_string())]);
         }
     }
+    // A shade no face has is no class of the layer.
+    let mut tones = vec![("1", "#00000014"), ("2", "#00000028"), ("3", "#0000003C")];
+    tones.retain(|(kind, _)| [&drawn.whole, &drawn.apart].iter().any(|d| d.shades.iter().any(|(_, shade)| shade.to_string() == *kind)));
     let mut lines = dataset(format!("{base}_Bores"), GeometryType::Polyline, Some(Crs::Engineering), &["KIND"]);
     let mut frame = dataset(format!("{base}_Ruler"), GeometryType::Polyline, Some(Crs::Engineering), &["KIND"]);
     let mut texts = dataset(format!("{base}_Texts"), GeometryType::Point, Some(Crs::Engineering), &["KIND", "TEXT"]);
@@ -273,9 +276,8 @@ fn publish(s: &mut Session, p: &Value, room: &Room, view: BlockView, drawn: &Blo
     s.run("layer.outline", &json!({"layer": unit_layer, "color": "#3A2C22", "width": 0.8}))?;
     let shade_layer = put_layer(s, shades)?;
     s.run("layer.symbology", &json!({"layer": shade_layer, "type": "unique", "field": "KIND"}))?;
-    for (kind, color) in [("1", "#00000014"), ("2", "#00000028"), ("3", "#0000003C")] {
-        // A shade no face has is no class of the layer.
-        s.run("layer.classStyle", &json!({"layer": shade_layer, "value": kind, "color": color})).ok();
+    for (kind, color) in tones {
+        s.run("layer.classStyle", &json!({"layer": shade_layer, "value": kind, "color": color}))?;
     }
     s.run("layer.outline", &json!({"layer": shade_layer, "color": "#00000000", "width": 0}))?;
     let ink = Rgba::rgb(0x1A, 0x1A, 0x1A);
