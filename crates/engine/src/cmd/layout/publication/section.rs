@@ -624,13 +624,15 @@ pub(crate) fn section_sheet(s: &mut Session, id: u32, p: &Value) -> CmdResult {
             l.add(format!("{name} Direction"), (x, edge + 16.5 * k, 60.0 * k, 5.0 * k), thai_text(say(th, en), 8.5 * k, false, align));
         }
     }
-    let mut kind = frame_kind(s, &drawing, iw, FrameShape::Rectangle);
+    // Only as wide as the axes and their numbers: the drawing's next section stands beside this one.
+    let fw = (right - left + 22.0 * k).min(iw);
+    let mut kind = frame_kind(s, &drawing, fw, FrameShape::Rectangle);
     if let ElementKind::MapFrame { scale: sc, border_width, exclude, hide_graticule, center, bearing, pitch, .. } = &mut kind {
         (*sc, *border_width, *hide_graticule) = (scale, 0.0, true);
         (*center, *bearing, *pitch) = (middle, 0.0, 0.0);
         exclude.clone_from(&left_out);
     }
-    let main = l.add("Section", (ix, top, iw, fh), kind);
+    let main = l.add("Section", (ix + (iw - fw) / 2.0, top, fw, fh), kind);
     let height = if levelled {
         say("ระดับ (ม. รทก.)", "Height (m above sea level)")
     } else {
