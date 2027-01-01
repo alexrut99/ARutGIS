@@ -102,6 +102,7 @@ const DIALOGS: &[&str] = &[
     "addCsv",
     "addDxf",
     "findPlace",
+    "lithologyBlock",
     "geocode",
     "addUrl",
     "addService",

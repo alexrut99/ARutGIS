@@ -1,12 +1,13 @@
 //! The ground between wells as a block in the 3D scene (ARutGIS), to be turned and looked at from any
 //! side: Aquifer Block's units, or the rocks of the wells' logs.
 
-use rustgis_analysis::lithology::{ShellFace, ShellSide, shell};
+use rustgis_analysis::lithology::{Cut, ShellFace, ShellSide, shell};
 use rustgis_data::{Dataset, Field, FieldType, Geometry, GeometryType, Value as Cell};
 use rustgis_map::scene::MAX_EXAGGERATION;
 
 use super::block::{Logged, is_block, logged, say_estimate};
-use super::section::{globe_map, is_aquifer, put_layer, style_units, text_of};
+use super::blockplan::{aimed, plan, say_blank};
+use super::section::{drop_layer, globe_map, is_aquifer, put_layer, style_units, text_of};
 use super::well::number;
 use super::*;
 
@@ -72,12 +73,15 @@ pub(crate) fn block_scene(s: &mut Session, p: &Value) -> CmdResult {
     stand(s, &d.name, "Block", &ask, vec![(units, "prism")], &wells)
 }
 
-/// Lithology Block in 3D: the rocks between the wells, whole or with a side cut out.
+/// Lithology Block in 3D: the rocks between the wells, whole, cut, or as sections alone.
 pub(crate) fn lithology_scene(s: &mut Session, p: &Value) -> CmdResult {
-    let ask = Ask::of(p)?;
-    let cut = truth(p, "cut")?;
+    let mut plan = plan(s, p)?;
     let Logged { name, wells, left, nameless, grouped } = logged(s, p)?;
-    let made = shell(&wells, cut.then_some(ask.heading))?;
+    let ask = Ask::of(&aimed(p, &wells, &plan)?)?;
+    if truth(p, "cut")? {
+        plan.cut = Cut::Front(ask.heading);
+    }
+    let made = shell(&wells, &plan)?;
     let mut sides = heights_layer(format!("{name}_3D_Sides"), GeometryType::Polyline, &HEIGHTS[..4]);
     for ShellSide { rock, ends, top, bottom } in made.sides {
         let cells = vec![Cell::Text(rock), Cell::Float(top[0]), Cell::Float(bottom[0]), Cell::Float(top[1]), Cell::Float(bottom[1])];
@@ -96,7 +100,15 @@ pub(crate) fn lithology_scene(s: &mut Session, p: &Value) -> CmdResult {
             (w.id, w.place, w.top, w.top - deep)
         })
         .collect();
-    let out = stand(s, &name, "Lithology", &ask, vec![(sides, "panel"), (faces, "prism")], &bores)?;
+    let mut parts = vec![(sides, "panel"), (faces, "prism")];
+    // Sections alone have no ground.
+    let ground = parts.iter().any(|(d, _)| d.features.is_empty()).then(|| format!("{name}_3D_Ground"));
+    parts.retain(|(d, _)| !d.features.is_empty());
+    let out = stand(s, &name, "Lithology", &ask, parts, &bores)?;
+    if let Some(ground) = ground {
+        drop_layer(s, &ground)?;
+    }
+    say_blank(s, &plan, made.share);
     say_estimate(s, &left, if grouped { nameless } else { 0 });
     Ok(out)
 }

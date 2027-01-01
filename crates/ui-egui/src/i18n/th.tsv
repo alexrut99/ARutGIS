@@ -8873,3 +8873,33 @@ Well\nSheet	แผ่น\nข้อมูลบ่อ
 3D Blocks	ก้อน 3 มิติ
 Wells and Water Levels	บ่อและระดับน้ำ
 Geologic Sections	ภาพตัดชั้นดิน
+Lithology Block Settings	ตั้งค่าก้อนดินหิน 3 มิติ
+Block\nSettings	ตั้งค่า\nก้อนดินหิน
+Choose how the rocks between the wells are estimated, and a line to cut the block along: one of a layer, or drawn on the map.	เลือกวิธีประมาณดินหินระหว่างบ่อ และเส้นที่จะตัดก้อน จะใช้เส้นในชั้นข้อมูลหรือวาดเองบนแผนที่ก็ได้
+Add the wells first: a point layer with a field of well IDs, such as WELL_ID.	เพิ่มตารางบ่อก่อน โดยต้องมีคอลัมน์รหัสบ่อ เช่น WELL_ID
+Wells: {layer}	บ่อ: {layer}
+Between the wells	วิธีประมาณระหว่างบ่อ
+By distance: the nearer a well, the more it counts	ไล่ตามระยะทาง: บ่อใกล้มีน้ำหนักมากกว่า
+Nearest well: its beds alone, not mixed with others	บ่อใกล้ที่สุด: ใช้ชั้นดินของบ่อนั้นบ่อเดียว
+Along a direction: beds carry farther one way, as an old river channel does	ตามทิศทาง: ชั้นต่อเนื่องไปทางหนึ่งมากกว่า เช่น ร่องน้ำเก่า
+Direction, from north clockwise	ทิศ (นับจากเหนือตามเข็มนาฬิกา)
+Times as far as across it	ต่อเนื่องกว่าแนวขวางกี่เท่า
+Wells that count at a place	จำนวนบ่อใกล้เคียงที่ใช้
+Leave blank farther from a well than	เว้นว่างเมื่อไกลจากบ่อเกิน
+Draw heights this many times taller	กำหนดการขยายแนวตั้งเอง
+Where to cut	การตัดก้อน
+The whole block	ทั้งก้อน ไม่ตัด
+Its front cut out, to look inside	ผ่าด้านหน้าให้เห็นข้างใน
+Cut in two along a line	ตัดตามเส้นที่เลือก
+Only the sections along lines	ดูเฉพาะแผ่นภาพตัดตามเส้น
+The line drawn on the map	เส้นที่วาดบนแผนที่
+None yet: draw one on the map	ยังไม่มี กดวาดบนแผนที่
+Draw on the Map	วาดบนแผนที่
+When the layer has several lines, select the one to cut along.	ถ้าชั้นข้อมูลมีหลายเส้น ให้เลือกเส้นที่จะตัดไว้หนึ่งเส้นก่อน
+Every line of the layer, or those selected when some are.	ใช้ทุกเส้นในชั้นข้อมูล หรือเฉพาะเส้นที่เลือกไว้
+Keep the smaller part instead of the larger	เก็บส่วนเล็กแทนส่วนใหญ่
+Draw or choose a line first	วาดหรือเลือกเส้นก่อน
+Show in 3D	ดูแบบ 3 มิติ
+Sections alone are shown in 3D only	แผ่นภาพตัดอย่างเดียวดูได้เฉพาะแบบ 3 มิติ
+Make a Sheet	ทำแผ่นพร้อมพิมพ์
+Line to cut along: click its points · double-click to finish · Esc goes back	เส้นที่จะตัด: คลิกทีละจุด · ดับเบิลคลิกเพื่อจบ · Esc กลับ
