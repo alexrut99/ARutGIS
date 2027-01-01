@@ -267,7 +267,7 @@ fn publish(s: &mut Session, p: &Value, room: &Room, view: BlockView, drawn: &Blo
         }
     }
     let head = view.height + over - 7.0 * k;
-    write(&mut texts, "head", Coord::new(view.width / 2.0, head), say("ก้อนชั้นใต้ดินทั้งหมด", "The whole block"));
+    write(&mut texts, "head", Coord::new(view.width / 2.0, head), say("แบบจำลองทั้งหมด", "The whole block"));
     write(&mut texts, "head", Coord::new(right + view.width / 2.0, head), words.beside);
     let compass = Coord::new(iw - ruler - 8.0 * k, view.height + over - 12.0 * k);
     north_mark(&mut frame, &mut texts, compass, drawn.north, &say("น", "N"), k);
