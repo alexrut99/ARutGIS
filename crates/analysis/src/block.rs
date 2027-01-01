@@ -160,6 +160,11 @@ pub struct Block {
     pub wells: Vec<BlockWell>,
     /// The outline of the ground it covers.
     pub ground: Vec<Vec<Coord>>,
+    /// The line it is cut along, when it is along one.
+    pub cut: Option<Vec<Coord>>,
+    /// The share of the ground between the wells it covers, 0 to 1: less than 1 when what lies far
+    /// from a well is left blank.
+    pub share: f64,
     /// Metres to a millimetre across the drawing.
     pub metres: f64,
     pub exaggeration: f64,
@@ -337,7 +342,18 @@ pub fn block(prisms: &Dataset, view: BlockView, apart: impl Fn(&str) -> bool) ->
     }
     let place = |i: usize| wells.get(i).map(|w| w.place);
     let ground = edges.iter().filter(|e| *e.1 == 1).filter_map(|((a, b), _)| Some(vec![place(*a)?, place(*b)?])).collect();
-    Ok(Block { whole, apart: parted, units, wells, ground, metres, exaggeration: rise * metres, north: Coord::new(-sin, cos * SLANT) })
+    Ok(Block {
+        whole,
+        apart: parted,
+        units,
+        wells,
+        ground,
+        cut: None,
+        share: 1.0,
+        metres,
+        exaggeration: rise * metres,
+        north: Coord::new(-sin, cos * SLANT),
+    })
 }
 
 /// A prism whose base a log ends in, so it is that thick at least.

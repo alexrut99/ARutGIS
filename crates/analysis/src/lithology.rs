@@ -6,24 +6,19 @@
 
 use std::collections::BTreeMap;
 
-use geo::{LineString, MultiPolygon, Polygon};
+use geo::{Area, Contains, LineString, MultiLineString, MultiPolygon, Point, Polygon, TriangulateEarcut};
 use rustgis_data::overlay::{FillRule, OpType, Overlay};
 use rustgis_geom::Coord;
 
-use crate::block::{
-    Block, BlockFace, BlockFaces, BlockUnit, BlockView, BlockWell, Flat, MAX_WELLS, SLANT, flatten, rings, triangles, twice,
-};
+use crate::block::{Block, BlockFace, BlockFaces, BlockUnit, BlockView, BlockWell, Flat, MAX_WELLS, SLANT, rings, triangles, twice};
+pub use crate::blockplan::{Cut, MAX_NEARBY, MAX_STRETCH, Method, NEARBY, Plan};
 
-/// The wells round a place that have a say in it.
-const NEAREST: usize = 8;
 /// Millimetres of the drawing between the places a side is worked out at.
 const STEP: f64 = 0.4;
 /// The volumes are summed over this many places along the block's longer side.
 const CELLS: f64 = 60.0;
 /// The pieces a block's outside is told in, all the way round.
 const ROUND: f64 = 400.0;
-/// How much of the front is cut out, degrees to either side of the way the eye looks.
-const NOTCH: f64 = 52.0;
 
 /// One logged bed, depths in metres below the wellhead.
 #[derive(Clone, Debug)]
@@ -72,10 +67,19 @@ struct Model {
     guided: bool,
     /// Metres between the heights a column is looked at.
     step: f64,
+    method: Method,
+    /// The wells that have a say in a place.
+    voices: usize,
 }
 
 impl Model {
-    fn new(wells: &[LithoWell]) -> Result<Model, String> {
+    fn new(wells: &[LithoWell], plan: &Plan) -> Result<Model, String> {
+        if wells.len() < 3 {
+            return Err("a block takes three wells with logs or more, at different places".into());
+        }
+        if wells.len() > MAX_WELLS {
+            return Err(format!("a block is made between {MAX_WELLS} wells at most: select some of them"));
+        }
         let mut rocks: Vec<String> = Vec::new();
         for b in wells.iter().flat_map(|w| &w.beds) {
             if !rocks.contains(&b.rock) {
@@ -117,10 +121,28 @@ impl Model {
             layers.push(says);
             half.push(thickest);
         }
-        let at = flatten(&wells.iter().map(|w| w.place).collect::<Vec<_>>());
+        let flat = flat(wells);
+        let at: Vec<P2> = wells.iter().map(|w| flat.to(w.place)).collect();
         let deep = wells.iter().flat_map(|w| &w.beds).map(|b| b.to).fold(1.0, f64::max);
         let triangles = triangles(&at)?;
-        Ok(Model { rocks, triangles, at, heads: wells.iter().map(|w| w.top).collect(), layers, half, guided, step: deep / 160.0 })
+        Ok(Model {
+            rocks,
+            triangles,
+            at,
+            heads: wells.iter().map(|w| w.top).collect(),
+            layers,
+            half,
+            guided,
+            step: deep / 160.0,
+            method: plan.method,
+            voices: plan.voices(),
+        })
+    }
+
+    /// The wells round the block, anticlockwise.
+    fn ring(&self) -> Result<Vec<P2>, String> {
+        let ids = outline(&self.triangles).ok_or("the wells make no triangle: they may lie along one line")?;
+        Ok(ids.into_iter().filter_map(|i| self.at.get(i).copied()).collect())
     }
 
     /// The triangle a place lies in, or by, and how much each corner counts there.
@@ -162,7 +184,7 @@ impl Model {
     fn column(&self, p: P2) -> Vec<Run> {
         let mut out: Vec<Run> = Vec::new();
         let Some((corners, w)) = self.within(p) else { return out };
-        let mut near: Vec<(usize, f64)> = self.at.iter().enumerate().map(|(i, a)| (i, (a.0 - p.0).powi(2) + (a.1 - p.1).powi(2))).collect();
+        let mut near: Vec<(usize, f64)> = self.at.iter().enumerate().map(|(i, a)| (i, self.method.apart((a.0 - p.0, a.1 - p.1)))).collect();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
         for (layer, half) in self.layers.iter().zip(&self.half) {
             let says = corners.map(|i| layer.get(i).and_then(Option::as_ref));
@@ -177,7 +199,6 @@ impl Model {
             let voices: Vec<(&Say, f64)> = near
                 .iter()
                 .filter_map(|(i, d)| Some((layer.get(*i)?.as_ref().filter(|s| s.top - s.bottom > 0.05)?, 1.0 / d.max(1.0))))
-                .take(NEAREST)
                 .collect();
             let rock = |z: f64| self.rock(&voices, half, (top, thick), z);
             let n = (thick / self.step).ceil().clamp(2.0, 400.0) as usize;
@@ -202,21 +223,24 @@ impl Model {
         out
     }
 
-    /// The rock at a height of a layer.
+    /// The rock at a height of a layer, from the nearest wells that logged it.
     fn rock(&self, voices: &[(&Say, f64)], half: &[f64], (top, thick): (f64, f64), z: f64) -> Option<usize> {
         let mut best: Option<(usize, f64)> = None;
         for (rock, half) in half.iter().enumerate().filter(|h| *h.1 > 0.0) {
-            let (mut sum, mut heard) = (0.0, false);
+            let (mut sum, mut heard) = (0.0, 0usize);
             for (say, weight) in voices {
                 let deep = say.top - say.bottom;
                 let q = if self.guided { (top - z) / thick * deep } else { say.top - z };
                 if q > deep + 1e-6 {
                     continue;
                 }
-                heard = true;
+                heard += 1;
                 sum += weight * (inside(&say.beds, rock, q.max(0.0), deep) / half).clamp(-1.0, 1.0);
+                if heard == self.voices {
+                    break;
+                }
             }
-            if heard && best.is_none_or(|b| sum > b.1) {
+            if heard > 0 && best.is_none_or(|b| sum > b.1) {
                 best = Some((rock, sum));
             }
         }
@@ -273,20 +297,37 @@ fn joined(pieces: Vec<Vec<P2>>) -> MultiPolygon<f64> {
     all.boolean_op_with_fill_rule(&MultiPolygon::<f64>::new(vec![]), OpType::Union, FillRule::NonZero)
 }
 
-/// The rocks between wells laid out as a block: whole, and with its front cut out.
-pub fn lithology(wells: &[LithoWell], view: BlockView) -> Result<Block, String> {
-    if wells.len() < 3 {
-        return Err("a block takes three wells with logs or more, at different places".into());
+fn flat(wells: &[LithoWell]) -> Flat {
+    Flat::of(&wells.iter().map(|w| w.place).collect::<Vec<_>>())
+}
+
+/// The way an eye looks straight at the face a plan's line cuts, degrees clockwise from north. None
+/// when it cuts along no line.
+pub fn facing(wells: &[LithoWell], plan: &Plan) -> Result<Option<f64>, String> {
+    if !matches!(plan.cut, Cut::Line { .. } | Cut::Sections(_)) {
+        return Ok(None);
     }
-    if wells.len() > MAX_WELLS {
-        return Err(format!("a block is made between {MAX_WELLS} wells at most: select some of them"));
-    }
-    let model = Model::new(wells)?;
-    let ring = outline(&model.triangles).ok_or("the wells make no triangle: they may lie along one line")?;
+    let (model, flat) = (Model::new(wells, plan)?, flat(wells));
+    let ground = crate::blockplan::ground(plan, &flat, &model.ring()?, &model.at)?;
+    Ok(crate::blockplan::facing(plan, &flat, &ground.kept))
+}
+
+/// The rocks between wells laid out as a block: whole, and cut as the plan says (its front cut out,
+/// when that is nowhere).
+pub fn lithology(wells: &[LithoWell], view: BlockView, plan: &Plan) -> Result<Block, String> {
+    let plan = match plan.cut {
+        Cut::Whole => Plan { cut: Cut::Front(view.heading), ..plan.clone() },
+        Cut::Sections(_) => return Err("sections alone are shown in the 3D scene, not on a sheet".into()),
+        _ => plan.clone(),
+    };
+    let model = Model::new(wells, &plan)?;
+    let flat = flat(wells);
+    let ring = model.ring()?;
+    let ground = crate::blockplan::ground(&plan, &flat, &ring, &model.at)?;
     let (sin, cos) = view.heading.to_radians().sin_cos();
     let mut look = Look { sin, cos, metres: 1.0, rise: 0.0, right: 0.0, up: 0.0 };
     let turned: Vec<P2> = model.at.iter().map(|p| look.turn(*p)).collect();
-    let ring: Vec<P2> = ring.iter().filter_map(|i| turned.get(*i).copied()).collect();
+    let ring: Vec<P2> = ring.iter().map(|p| look.turn(*p)).collect();
     let span = |f: &dyn Fn(&P2) -> f64| ring.iter().map(f).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
     let ((u0, u1), (v0, v1)) = (span(&|p| p.0), span(&|p| p.1));
     let high = wells.iter().map(|w| w.top).fold(f64::MIN, f64::max);
@@ -300,27 +341,25 @@ pub fn lithology(wells: &[LithoWell], view: BlockView) -> Result<Block, String> 
     let tall = away / look.metres + (high - low) * look.rise;
     look.up = (view.height - tall) / 2.0 - v0 * SLANT / look.metres - low * look.rise;
 
-    let whole = Polygon::new(LineString::from(ring.clone()), vec![]);
-    let (cu, cv) = ring.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0 / ring.len() as f64, s.1 + p.1 / ring.len() as f64));
-    let far = (u1 - u0 + v1 - v0) * 4.0;
-    let (s, c) = NOTCH.to_radians().sin_cos();
-    let notch = Polygon::new(LineString::from(vec![(cu, cv), (cu - far * s, cv - far * c), (cu + far * s, cv - far * c)]), vec![]);
-    let cut = MultiPolygon::new(vec![whole.clone()]).difference(&notch);
-    let whole = faces(&model, &look, &[whole])?;
-    let cut = faces(&model, &look, &cut.0)?;
+    let drawn = |g: &MultiPolygon<f64>| {
+        use geo::MapCoords;
+        g.map_coords(|c| look.turn((c.x, c.y)).into())
+    };
+    let all = drawn(&ground.all);
+    let whole = faces(&model, &look, &all)?;
+    let cut = faces(&model, &look, &drawn(&ground.kept))?;
 
     // The volumes, over a grid of places.
     let cell = (u1 - u0).max(v1 - v0) / CELLS;
     let (nu, nv) = (((u1 - u0) / cell).ceil() as usize, ((v1 - v0) / cell).ceil() as usize);
-    let area = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>().abs() / 2.0;
+    let area = all.unsigned_area();
     let mut sums = vec![0.0f64; model.rocks.len()];
     let mut places = 0.0f64;
     for j in 0..nv {
         crate::control::check()?;
         for i in 0..nu {
             let p = (u0 + (i as f64 + 0.5) * cell, v0 + (j as f64 + 0.5) * cell);
-            let across = |a: &P2, b: &P2| (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0);
-            if ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(a, b)| across(a, b)).count() % 2 == 0 {
+            if !all.contains(&Point::new(p.0, p.1)) {
                 continue;
             }
             places += 1.0;
@@ -343,18 +382,17 @@ pub fn lithology(wells: &[LithoWell], view: BlockView) -> Result<Block, String> 
             BlockWell { id: w.id.clone(), place: w.place, top: w.top, bottom: w.top - deep, head: Coord::new(head.0, head.1) }
         })
         .collect::<Vec<_>>();
-    let ground = {
-        let ids = outline(&model.triangles).unwrap_or_default();
-        let mut line: Vec<Coord> = ids.iter().filter_map(|i| wells.get(*i).map(|w| w.place)).collect();
-        line.extend(line.first().copied());
-        vec![line]
-    };
+    let share = ground.share;
+    let back = |l: &LineString<f64>| l.coords().map(|c| flat.back((c.x, c.y))).collect::<Vec<_>>();
+    let ground = ground.all.iter().flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors())).map(back).collect();
     Ok(Block {
         whole,
         apart: cut,
         units: units.collect(),
         wells,
         ground,
+        cut: if let Cut::Line { line, .. } = plan.cut { Some(line) } else { None },
+        share,
         metres: look.metres,
         exaggeration: look.rise * look.metres,
         north: Coord::new(-sin, cos * SLANT),
@@ -379,42 +417,90 @@ fn outline(triangles: &[[usize; 3]]) -> Option<Vec<usize>> {
     Some(out)
 }
 
-/// The sides turned to the eye and the ground of a block with the outlines given.
-fn faces(model: &Model, look: &Look, shapes: &[Polygon<f64>]) -> Result<BlockFaces, String> {
+/// A shape's rings, each with the ground on its left.
+fn left_rings(shape: &Polygon<f64>) -> Vec<Vec<P2>> {
+    let ring = |l: &LineString<f64>, inner: bool| {
+        let mut r: Vec<P2> = l.coords().map(|c| (c.x, c.y)).collect();
+        let round = r.iter().zip(r.iter().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>();
+        if (round < 0.0) != inner {
+            r.reverse();
+        }
+        r
+    };
+    std::iter::once(ring(shape.exterior(), false)).chain(shape.interiors().iter().map(|l| ring(l, true))).collect()
+}
+
+/// Places along a side of the drawing, a step apart.
+fn along(look: &Look, a: P2, b: P2) -> Vec<P2> {
+    let long = (b.0 - a.0).hypot(b.1 - a.1) / look.metres;
+    let parts = (long / STEP).ceil().clamp(1.0, 2_000.0) as usize;
+    (0..=parts).map(|i| i as f64 / parts as f64).map(|t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)).collect()
+}
+
+/// A shape's ground as drawn.
+fn lifted(model: &Model, look: &Look, rings: &[Vec<P2>]) -> MultiPolygon<f64> {
+    let ground = |p: P2| look.at(p, model.ground(look.back(p)).unwrap_or(0.0));
+    let mut lines = rings.iter().map(|ring| {
+        let points: Vec<P2> = ring.iter().zip(ring.iter().skip(1)).flat_map(|(a, b)| along(look, *a, *b)).map(ground).collect();
+        LineString::from(points)
+    });
+    let outer = lines.next().unwrap_or(LineString::new(vec![]));
+    MultiPolygon::new(vec![Polygon::new(outer, lines.collect())])
+}
+
+/// All that ground between an eye and a side hides of what lies behind it, as drawn. None when
+/// nothing does.
+fn hidden(model: &Model, look: &Look, shapes: &MultiPolygon<f64>, (a, b): (P2, P2)) -> Option<MultiPolygon<f64>> {
+    let near = shapes.iter().flat_map(|s| s.exterior().coords()).map(|c| c.y).fold(a.1.min(b.1), f64::min) - look.metres;
+    let before = Polygon::new(LineString::from(vec![a, b, (b.0, near), (a.0, near)]), vec![]);
+    let mut out: Vec<Polygon<f64>> = Vec::new();
+    for shape in shapes.intersection(&before).iter().filter(|s| s.unsigned_area() > look.metres * look.metres * 0.01) {
+        let rings = left_rings(shape);
+        out.extend(lifted(model, look, &rings));
+        for (a, b) in rings.iter().flat_map(|r| r.iter().zip(r.iter().skip(1))).filter(|(a, b)| b.0 - a.0 > look.metres * 0.1) {
+            let ends = along(look, *a, *b).into_iter().map(|p| {
+                let column = model.column(look.back(p));
+                let top = column.first().map_or_else(|| model.ground(look.back(p)).unwrap_or(0.0), |r| r.1);
+                (look.at(p, top), look.at(p, column.last().map_or(top, |r| r.2)))
+            });
+            let (tops, feet): (Vec<P2>, Vec<P2>) = ends.unzip();
+            out.push(Polygon::new(LineString::from(tops.into_iter().chain(feet.into_iter().rev()).collect::<Vec<_>>()), vec![]));
+        }
+    }
+    (!out.is_empty()).then(|| rustgis_data::overlay::union_all_owned(out))
+}
+
+/// The sides turned to the eye and the ground of a block with the outlines given. Ground is taken to
+/// hide only sides behind it: it is near enough level for the ground farther off to stay in sight.
+fn faces(model: &Model, look: &Look, shapes: &MultiPolygon<f64>) -> Result<BlockFaces, String> {
     let (mut out, mut shades) = (Vec::new(), Vec::new());
     for shape in shapes {
-        let mut ring: Vec<P2> = shape.exterior().coords().map(|c| (c.x, c.y)).collect();
-        if ring.iter().zip(ring.iter().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>() < 0.0 {
-            ring.reverse();
-        }
-        let ground = |p: P2| look.at(p, model.ground(look.back(p)).unwrap_or(0.0));
-        let mut edge: Vec<P2> = Vec::new();
-        let mut sides = Vec::new();
-        for (a, b) in ring.iter().zip(ring.iter().skip(1)) {
-            let long = (b.0 - a.0).hypot(b.1 - a.1) / look.metres;
-            let parts = (long / STEP).ceil().clamp(1.0, 2_000.0) as usize;
-            let along = |i: usize| (a.0 + (b.0 - a.0) * i as f64 / parts as f64, a.1 + (b.1 - a.1) * i as f64 / parts as f64);
-            edge.extend((0..parts).map(|i| ground(along(i))));
-            if b.0 - a.0 <= look.metres * 0.1 {
-                continue;
+        let rings_here = left_rings(shape);
+        for ring in &rings_here {
+            for (a, b) in ring.iter().zip(ring.iter().skip(1)).filter(|(a, b)| b.0 - a.0 > look.metres * 0.1) {
+                let places = along(look, *a, *b);
+                let last = places.len().saturating_sub(1).max(1) as f64;
+                // The ends are corners of several triangles: what lies a hair inside this side is drawn.
+                let within = |i: usize| {
+                    let t = (i as f64 / last).clamp(1e-3, 1.0 - 1e-3);
+                    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+                };
+                let columns: Vec<(P2, Vec<Run>)> =
+                    places.iter().enumerate().map(|(i, p)| (*p, model.column(look.back(within(i))))).collect();
+                crate::control::check()?;
+                let shade = if b.1 > a.1 { 3 } else { 1 };
+                let over = hidden(model, look, shapes, (*a, *b));
+                for (rock, g) in side(look, &columns) {
+                    let g = over.as_ref().map_or_else(|| g.clone(), |o| g.difference(o));
+                    if !g.0.is_empty() {
+                        shades.push((rings(&g), shade));
+                        out.push((rock, g));
+                    }
+                }
             }
-            // The ends are corners of several triangles: what lies a hair inside this side is drawn.
-            let within = |i: usize| {
-                let t = (i as f64 / parts as f64).clamp(1e-3, 1.0 - 1e-3);
-                (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
-            };
-            let columns: Vec<(P2, Vec<Run>)> = (0..=parts).map(|i| (along(i), model.column(look.back(within(i))))).collect();
-            crate::control::check()?;
-            let shade = if b.1 > a.1 { 3 } else { 1 };
-            sides.extend(side(look, &columns).into_iter().map(|(rock, g)| (rock, g, shade)));
         }
-        let top = MultiPolygon::new(vec![Polygon::new(LineString::from(edge), vec![])]);
-        for (rock, g) in tops(model, look, &ring, &top)? {
-            out.push((rock, g));
-        }
-        for (rock, g, shade) in sides {
-            shades.push((rings(&g), shade));
-            out.push((rock, g));
+        if let Some(ring) = rings_here.first() {
+            out.extend(tops(model, look, ring, &lifted(model, look, &rings_here))?);
         }
     }
     let faces = out.into_iter().filter_map(|(r, g)| Some(BlockFace { unit: model.rocks.get(r)?.clone(), shape: rings(&g) })).collect();
@@ -474,45 +560,20 @@ pub struct ShellFace {
 pub struct Shell {
     pub sides: Vec<ShellSide>,
     pub faces: Vec<ShellFace>,
+    /// The share of the ground between the wells that is near enough to one, 0 to 1.
+    pub share: f64,
 }
 
-/// The outside of the block [`lithology`] draws: whole, or with the side towards an eye that looks
-/// `cut` degrees clockwise from north cut out.
-pub fn shell(wells: &[LithoWell], cut: Option<f64>) -> Result<Shell, String> {
-    if wells.len() < 3 {
-        return Err("a block takes three wells with logs or more, at different places".into());
-    }
-    if wells.len() > MAX_WELLS {
-        return Err(format!("a block is made between {MAX_WELLS} wells at most: select some of them"));
-    }
-    let model = Model::new(wells)?;
-    let flat = Flat::of(&wells.iter().map(|w| w.place).collect::<Vec<_>>());
-    let ring: Vec<P2> = outline(&model.triangles)
-        .ok_or("the wells make no triangle: they may lie along one line")?
-        .into_iter()
-        .filter_map(|i| model.at.get(i).copied())
-        .collect();
+/// The outside of the rocks between wells, cut as the plan says; or the sections it asks for alone.
+pub fn shell(wells: &[LithoWell], plan: &Plan) -> Result<Shell, String> {
+    let model = Model::new(wells, plan)?;
+    let flat = flat(wells);
+    let ring = model.ring()?;
+    let ground = crate::blockplan::ground(plan, &flat, &ring, &model.at)?;
     let round: f64 = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
-    let n = ring.len() as f64;
-    let middle = ring.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0 / n, s.1 + p.1 / n));
-    let whole = Polygon::new(LineString::from(ring), vec![]);
-    // The two edges of what is cut out, anticlockwise from the first to the second.
-    let edges = cut.map(|heading| {
-        let way = |off: f64| {
-            let (s, c) = (heading + 180.0 + off).to_radians().sin_cos();
-            (s, c)
-        };
-        [way(NOTCH), way(-NOTCH)]
-    });
-    let shapes = match edges {
-        None => MultiPolygon::new(vec![whole]),
-        Some(e) => {
-            let far = |d: P2| (middle.0 + d.0 * round, middle.1 + d.1 * round);
-            MultiPolygon::new(vec![whole]).difference(&Polygon::new(LineString::from(vec![middle, far(e[0]), far(e[1])]), vec![]))
-        }
-    };
+    let kept = &ground.kept;
     let name = |rock: usize| model.rocks.get(rock).cloned().unwrap_or_default();
-    let mut out = Shell { sides: Vec::new(), faces: Vec::new() };
+    let mut out = Shell { sides: Vec::new(), faces: Vec::new(), share: ground.share };
     let mut hang = |columns: &[(P2, Vec<Run>)]| {
         stretches(columns, |rock, ends, a, b| {
             out.sides.push(ShellSide { rock: name(rock), ends: ends.map(|p| flat.back(p)), top: [a.0, b.0], bottom: [a.1, b.1] });
@@ -521,7 +582,30 @@ pub fn shell(wells: &[LithoWell], cut: Option<f64>) -> Result<Shell, String> {
     let piece = round / ROUND;
     let between = |a: P2, b: P2, t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
     let parts = |a: P2, b: P2| ((b.0 - a.0).hypot(b.1 - a.1) / piece).ceil().clamp(1.0, ROUND) as usize;
-    for line in shapes.0.iter().map(|s| s.exterior()) {
+    let sections = match &plan.cut {
+        Cut::Sections(lines) => {
+            let lines =
+                lines.iter().map(|l| Ok(LineString::from(crate::blockplan::places(&flat, l)?))).collect::<Result<Vec<_>, String>>()?;
+            // A hair wider, so that a line along the block's own edge is within it.
+            let wider = kept.iter().flat_map(left_rings).collect::<Vec<_>>();
+            let wider = rustgis_data::overlay::offset_rings(&wider, round * 1e-4, round * 1e-5);
+            let (outer, holes): (Vec<_>, Vec<_>) = wider
+                .into_iter()
+                .partition(|r| r.iter().zip(r.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>() > 0.0);
+            let wider = joined(outer).difference(&joined(holes));
+            let inside = wider.clip(&MultiLineString::new(lines), false);
+            if inside.0.iter().all(|l| l.0.len() < 2) {
+                return Err("the line doesn't cross the ground between the wells".into());
+            }
+            Some(inside)
+        }
+        _ => None,
+    };
+    let walls: Vec<&LineString<f64>> = match &sections {
+        Some(lines) => lines.iter().collect(),
+        None => kept.iter().flat_map(|s| std::iter::once(s.exterior()).chain(s.interiors())).collect(),
+    };
+    for line in walls {
         for (a, b) in line.0.iter().zip(line.0.iter().skip(1)).map(|(a, b)| ((a.x, a.y), (b.x, b.y))) {
             crate::control::check()?;
             let n = parts(a, b);
@@ -532,11 +616,13 @@ pub fn shell(wells: &[LithoWell], cut: Option<f64>) -> Result<Shell, String> {
             hang(&columns);
         }
     }
+    if sections.is_some() {
+        return Ok(out);
+    }
     // Where the logs beside a triangle end higher, its own side shows under them.
     let ends: Vec<Option<[P2; 3]>> = model.triangles.iter().map(|t| model.ends(*t)).collect();
-    let cut_out = |p: P2| {
-        edges.is_some_and(|[e, f]| turn(e, (p.0 - middle.0, p.1 - middle.1)) > 0.0 && turn(f, (p.0 - middle.0, p.1 - middle.1)) < 0.0)
-    };
+    let whole = plan.cut == Cut::Whole && plan.reach.is_none();
+    let cut_out = |p: P2| !whole && !kept.contains(&Point::new(p.0, p.1));
     for (t, own) in model.triangles.iter().zip(&ends) {
         let Some(own) = own else { continue };
         for i in 0..3 {
@@ -574,6 +660,13 @@ pub fn shell(wells: &[LithoWell], cut: Option<f64>) -> Result<Shell, String> {
         let Some(ends) = ends else { continue };
         let [Some(a), Some(b), Some(c)] = t.map(|i| model.at.get(i).copied()) else { continue };
         let all = twice(a, b, c);
+        // What is kept of a triangle, when that isn't all of it.
+        let part = kept.intersection(&Polygon::new(LineString::from(vec![a, b, c]), vec![]));
+        let share = part.unsigned_area() / (all.abs() / 2.0);
+        if share < 1e-9 {
+            continue;
+        }
+        let part = (share < 1.0 - 1e-9).then_some(part);
         let n = parts(a, b).max(parts(b, c)).max(parts(c, a)).min(200);
         let at = |s: f64, v: f64| between(between(a, b, s), c, v);
         let mut lay = |rock: usize, shape: Vec<P2>, under: bool| {
@@ -581,25 +674,23 @@ pub fn shell(wells: &[LithoWell], cut: Option<f64>) -> Result<Shell, String> {
                 let w = [twice(p, b, c) / all, twice(a, p, c) / all, twice(a, b, p) / all];
                 ends.iter().zip(w).map(|(e, w)| if under { e.1 } else { e.0 } * w).sum::<f64>()
             };
-            // Outside either edge of what is cut out, the shape is kept.
-            let kept = match edges {
-                None => vec![shape],
-                Some([e, f]) => {
-                    let of = |d: P2, sign: f64| move |p: P2| turn(d, (p.0 - middle.0, p.1 - middle.1)) * sign;
-                    let inside = half(&shape, of(e, 1.0));
-                    vec![half(&shape, of(e, -1.0)), half(&inside, of(f, 1.0))]
+            let mut face = |corners: [P2; 3]| {
+                if twice(corners[0], corners[1], corners[2]).abs() > 1e-6 {
+                    out.faces.push(ShellFace { rock: name(rock), corners: corners.map(|p| flat.back(p)), heights: corners.map(height) });
                 }
             };
-            for shape in kept {
-                let Some((first, rest)) = shape.split_first() else { continue };
-                for w in rest.windows(2) {
-                    let corners = [*first, w[0], w[1]];
-                    if twice(corners[0], corners[1], corners[2]).abs() > 1e-6 {
-                        out.faces.push(ShellFace {
-                            rock: name(rock),
-                            corners: corners.map(|p| flat.back(p)),
-                            heights: corners.map(height),
-                        });
+            match &part {
+                None => {
+                    let Some((first, rest)) = shape.split_first() else { return };
+                    for w in rest.windows(2) {
+                        face([*first, w[0], w[1]]);
+                    }
+                }
+                Some(part) => {
+                    for piece in part.intersection(&Polygon::new(LineString::from(shape), vec![])).iter() {
+                        for t in piece.earcut_triangles() {
+                            face(t.to_array().map(|c| (c.x, c.y)));
+                        }
                     }
                 }
             }
@@ -630,27 +721,6 @@ pub fn shell(wells: &[LithoWell], cut: Option<f64>) -> Result<Shell, String> {
         }
     }
     Ok(out)
-}
-
-/// Above 0 when `p` lies left of the way `d`.
-fn turn(d: P2, p: P2) -> f64 {
-    d.0 * p.1 - d.1 * p.0
-}
-
-/// The part of a convex shape where `keep` is 0 or more.
-fn half(shape: &[P2], keep: impl Fn(P2) -> f64) -> Vec<P2> {
-    let mut out = Vec::new();
-    for (p, q) in shape.iter().zip(shape.iter().cycle().skip(1)) {
-        let (a, c) = (keep(*p), keep(*q));
-        if a >= 0.0 {
-            out.push(*p);
-        }
-        if (a > 0.0 && c < 0.0) || (a < 0.0 && c > 0.0) {
-            let t = a / (a - c);
-            out.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
-        }
-    }
-    out
 }
 
 /// The rocks at the ground, within its outline as drawn.
@@ -705,13 +775,13 @@ mod tests {
             };
             s.sides.iter().map(|q| long(q.ends) * (q.top[0] - q.bottom[0] + q.top[1] - q.bottom[1]) / 2.0).sum()
         };
-        let whole = shell(&wells, None).unwrap();
+        let whole = shell(&wells, &Plan::default()).unwrap();
         let [a, _, c, _] = [0, 1, 2, 3].map(|i| flat.to(wells[i].place));
         let (w, h) = (c.0 - a.0, c.1 - a.1);
         let area = w * h;
         assert!((cover(&whole, 0.0) / area - 1.0).abs() < 1e-6 && (cover(&whole, -30.0) / area - 1.0).abs() < 1e-6);
         assert!((hung(&whole) / (2.0 * (w + h) * 30.0) - 1.0).abs() < 1e-3, "{}", hung(&whole));
-        let cut = shell(&wells, Some(0.0)).unwrap();
+        let cut = shell(&wells, &Plan { cut: Cut::Front(0.0), ..Plan::default() }).unwrap();
         // Looking north, the south is cut out: a wedge of the two southern quarters and more.
         assert!(cover(&cut, 0.0) < area * 0.75 && cover(&cut, 0.0) > area * 0.6, "{}", cover(&cut, 0.0) / area);
         assert!((cover(&cut, 0.0) / cover(&cut, -30.0) - 1.0).abs() < 1e-6);
@@ -739,7 +809,7 @@ mod tests {
     #[test]
     fn a_bed_all_wells_show_keeps_its_place_and_volume() {
         for group in ["", "Aquifer 1"] {
-            let b = lithology(&square(&["A", "B", "C", "D"], group), view()).unwrap();
+            let b = lithology(&square(&["A", "B", "C", "D"], group), view(), &Plan::default()).unwrap();
             let [clay, sand] = b.units.as_slice() else { panic!("{:?}", b.units) };
             assert!((sand.volume / sand.area - 10.0).abs() < 0.05 && (clay.volume / clay.area - 20.0).abs() < 0.05, "{:?}", b.units);
         }
@@ -748,7 +818,7 @@ mod tests {
     #[test]
     fn a_bed_one_well_shows_thins_out_round_it() {
         let wells = square(&["A"], "");
-        let m = Model::new(&wells).unwrap();
+        let m = Model::new(&wells, &Plan::default()).unwrap();
         let sand = |t: f64| {
             let (a, b) = (m.at[0], m.at[1]);
             m.column((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)).iter().filter(|r| r.0 == 1).map(|r| r.1 - r.2).sum::<f64>()
@@ -760,12 +830,12 @@ mod tests {
 
     #[test]
     fn the_front_is_cut_out_and_all_fits_its_room() {
-        let b = lithology(&square(&["A", "C"], ""), view()).unwrap();
+        let b = lithology(&square(&["A", "C"], ""), view(), &Plan::default()).unwrap();
         assert!(b.apart.shades.len() > b.whole.shades.len(), "the cut has sides of its own");
         for c in b.whole.faces.iter().chain(&b.apart.faces).flat_map(|f| &f.shape).flatten().flatten() {
             assert!((-0.1..=100.1).contains(&c.x) && (-0.1..=100.1).contains(&c.y), "{c:?}");
         }
-        assert!(lithology(&square(&[], "")[..2], view()).is_err());
+        assert!(lithology(&square(&[], "")[..2], view(), &Plan::default()).is_err());
     }
 
     #[test]
@@ -778,7 +848,7 @@ mod tests {
             well("C", 100.1, 14.1, deep),
             well("D", 100.0, 14.1, deep),
         ];
-        let b = lithology(&wells, view()).unwrap();
+        let b = lithology(&wells, view(), &Plan::default()).unwrap();
         for f in b.whole.faces.iter().filter(|f| f.unit == "sand") {
             let x = f.shape.iter().flatten().flatten().fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.x), b.max(c.x)));
             assert!(x.1 - x.0 > 1.0, "a line, not a side: {x:?}");
@@ -789,8 +859,112 @@ mod tests {
     fn nothing_is_said_below_the_logs() {
         let mut wells = square(&[], "");
         wells[0].beds[0].to = 12.0;
-        let m = Model::new(&wells).unwrap();
+        let m = Model::new(&wells, &Plan::default()).unwrap();
         let bottom = |i: usize| m.column(m.at[i]).last().unwrap().2;
         assert!((bottom(0) + 12.0).abs() < 1e-6 && (bottom(1) + 30.0).abs() < 1e-6);
+    }
+
+    /// Sand in A alone: how far along the way to B, 0 to 1, it is found half way down.
+    fn carried(plan: &Plan) -> f64 {
+        let m = Model::new(&square(&["A"], ""), plan).unwrap();
+        let (a, b) = (m.at[0], m.at[1]);
+        let sand = |t: f64| m.column((a.0 + (b.0 - a.0) * t, a.1)).iter().any(|r| r.0 == 1 && r.1 > -15.0 && r.2 < -15.0);
+        (0..100).map(|i| f64::from(i) / 100.0).take_while(|t| sand(*t)).last().unwrap_or(0.0)
+    }
+
+    #[test]
+    fn the_method_says_how_far_a_bed_carries() {
+        let of = |method| carried(&Plan { method, ..Plan::default() });
+        let distance = of(Method::Distance);
+        assert!((of(Method::Nearest) - 0.5).abs() < 0.02, "half way, and no further: {}", of(Method::Nearest));
+        let (along, across) = (of(Method::Direction { azimuth: 90.0, stretch: 4.0 }), of(Method::Direction { azimuth: 0.0, stretch: 4.0 }));
+        assert!(along > distance && distance > across, "{along} {distance} {across}");
+    }
+
+    #[test]
+    fn the_nearest_well_that_logged_a_depth_speaks_for_it() {
+        // A's log is short: below it the next nearest is heard.
+        let mut wells = square(&["B"], "");
+        wells[0].beds[0].to = 5.0;
+        let m = Model::new(&wells, &Plan { method: Method::Nearest, ..Plan::default() }).unwrap();
+        let (a, b) = (m.at[0], m.at[1]);
+        let runs = m.column((a.0 + (b.0 - a.0) * 0.4, a.1));
+        assert!(runs.iter().any(|r| r.0 == 1), "{runs:?}");
+    }
+
+    fn across(line: &[(f64, f64)]) -> Vec<Coord> {
+        line.iter().map(|(x, y)| Coord::new(*x, *y)).collect()
+    }
+
+    #[test]
+    fn a_block_is_cut_along_a_line() {
+        let wells = square(&["A", "C"], "");
+        let line = across(&[(100.02, 14.03), (100.08, 14.03)]);
+        for smaller in [false, true] {
+            let plan = Plan { cut: Cut::Line { line: line.clone(), smaller }, ..Plan::default() };
+            let s = shell(&wells, &plan).unwrap();
+            let kept = |y: f64| if smaller { y < 14.0301 } else { y > 14.0299 };
+            assert!(s.faces.iter().flat_map(|f| f.corners).chain(s.sides.iter().flat_map(|q| q.ends)).all(|c| kept(c.y)));
+            assert!(s.sides.iter().any(|q| q.ends.iter().all(|c| (c.y - 14.03).abs() < 1e-5)), "the cut has a side");
+            let heading = facing(&wells, &plan).unwrap().unwrap();
+            assert!((heading.abs() - if smaller { 180.0 } else { 0.0 }).abs() < 1e-3, "{heading}");
+            let b = lithology(&wells, BlockView { heading, ..view() }, &plan).unwrap();
+            assert!(b.cut.is_some() && !b.apart.faces.is_empty());
+        }
+    }
+
+    #[test]
+    fn sections_stand_alone() {
+        let wells = square(&["A", "C"], "");
+        let lines = vec![across(&[(99.9, 14.05), (100.2, 14.05)]), across(&[(100.05, 14.02), (100.05, 14.08)])];
+        let plan = Plan { cut: Cut::Sections(lines), ..Plan::default() };
+        let s = shell(&wells, &plan).unwrap();
+        assert!(s.faces.is_empty());
+        for q in &s.sides {
+            let on = |c: &Coord| (c.y - 14.05).abs() < 1e-5 || (c.x - 100.05).abs() < 1e-5;
+            assert!(q.ends.iter().all(|c| on(c) && (99.9999..100.1001).contains(&c.x)), "{q:?}");
+        }
+        assert!(lithology(&wells, view(), &plan).is_err());
+        // Along the block's own edge, on it all the way.
+        let edge = Plan { cut: Cut::Sections(vec![across(&[(100.0, 14.0), (100.1, 14.0), (100.1, 14.1)])]), ..Plan::default() };
+        let of = |p: &Plan| {
+            shell(&wells, p).unwrap().sides.iter().map(|q| (q.ends[0].x - q.ends[1].x).hypot(q.ends[0].y - q.ends[1].y)).sum::<f64>()
+        };
+        let rocks = of(&edge) / 0.2;
+        assert!((1.0..=5.0).contains(&rocks), "{rocks}");
+        let along = shell(&wells, &edge)
+            .unwrap()
+            .sides
+            .iter()
+            .flat_map(|q| q.ends)
+            .fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.x), b.max(c.y)));
+        assert!((along.0 - 100.0).abs() < 1e-5 && (along.1 - 14.1).abs() < 1e-5, "{along:?}");
+        let away = Plan { cut: Cut::Sections(vec![across(&[(101.0, 14.0), (101.0, 14.1)])]), ..Plan::default() };
+        assert!(shell(&wells, &away).is_err());
+    }
+
+    #[test]
+    fn ground_in_front_hides_the_sides_behind_it() {
+        // A slot across the block, open to the east: its far side stands behind the near ground.
+        let wells = square(&[], "");
+        let slot = [(100.15, 14.04), (100.03, 14.04), (100.03, 14.045), (100.15, 14.045)];
+        let plan = Plan { cut: Cut::Line { line: across(&slot), smaller: false }, ..Plan::default() };
+        let view = BlockView { exaggeration: Some(100.0), ..view() };
+        let b = lithology(&wells, view, &plan).unwrap();
+        let seen: f64 = b
+            .apart
+            .shades
+            .iter()
+            .flat_map(|(g, _)| g)
+            .map(|p| Polygon::new(LineString::from(p[0].iter().map(|c| (c.x, c.y)).collect::<Vec<_>>()), vec![]).unsigned_area())
+            .sum();
+        let front: f64 = b
+            .whole
+            .shades
+            .iter()
+            .flat_map(|(g, _)| g)
+            .map(|p| Polygon::new(LineString::from(p[0].iter().map(|c| (c.x, c.y)).collect::<Vec<_>>()), vec![]).unsigned_area())
+            .sum();
+        assert!(seen > front * 1.005 && seen < front * 1.5, "only the top of the far side shows: {seen} {front}");
     }
 }

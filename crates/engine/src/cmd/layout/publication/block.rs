@@ -3,13 +3,14 @@
 //! one, whole and with its front cut out.
 
 use rustgis_analysis::block::{Block, BlockFace, BlockView, Shape, block};
-use rustgis_analysis::lithology::{LithoBed, LithoWell, lithology};
+use rustgis_analysis::lithology::{Cut, LithoBed, LithoWell, lithology};
 use rustgis_data::{Dataset, Geometry, GeometryType, Value as Cell, raster::Crs};
 use rustgis_map::Projection;
 use rustgis_map::symbology::LabelPlacement;
 
+use super::blockplan::{aimed, plan, say_blank, told};
 use super::fence::{boxed, legend, location, north_mark, zoom_location};
-use super::section::{commas, dataset, globe_map, is_aquifer, put_layer, step, style_lines, style_texts, style_units, text_of};
+use super::section::{commas, dataset, drop_layer, globe_map, is_aquifer, put_layer, step, style_lines, style_texts, style_units, text_of};
 use super::well::{GROUP, ID, TOP, UNIT, field, interval_table, number, wells_layer};
 use super::*;
 
@@ -378,9 +379,10 @@ pub(crate) fn lithology_sheet(s: &mut Session, p: &Value) -> CmdResult {
     };
     let say = |th: &str, en: &str| if thai { th.to_string() } else { en.to_string() };
     let Logged { name, wells, left, nameless, grouped } = logged(s, p)?;
+    let plan = plan(s, p)?;
     let room = Room::of(p)?;
-    let view = room.view(p)?;
-    let mut drawn = lithology(&wells, view)?;
+    let view = room.view(&aimed(p, &wells, &plan)?)?;
+    let mut drawn = lithology(&wells, view, &plan)?;
     let guided = grouped && nameless == 0;
     let all: f64 = drawn.units.iter().map(|u| u.volume).sum();
     drawn.units.sort_by(|a, b| b.volume.total_cmp(&a.volume));
@@ -399,7 +401,11 @@ pub(crate) fn lithology_sheet(s: &mut Session, p: &Value) -> CmdResult {
         thai,
         base: name,
         suffix: "Lithology",
-        beside: say("ผ่าด้านหน้าให้เห็นข้างใน", "The front cut out"),
+        beside: if matches!(plan.cut, Cut::Line { .. }) {
+            say("ตัดตามแนวที่กำหนด", "Cut along the line given")
+        } else {
+            say("ผ่าด้านหน้าให้เห็นข้างใน", "The front cut out")
+        },
         title: say("แบบจำลองชนิดดินหิน 3 มิติ (Lithology Block)", "Lithology Block Diagram"),
         subtitle: if thai {
             format!("ดินหิน {n} ชนิด จากหลุมเจาะ {m} บ่อ พื้นที่ {cover} ตร.กม.")
@@ -407,17 +413,21 @@ pub(crate) fn lithology_sheet(s: &mut Session, p: &Value) -> CmdResult {
             format!("{n} rocks and soils from {m} wells over {cover} km²")
         },
         column,
-        notes: vec![
-            say("ระหว่างบ่อเป็นการประมาณจากบ่อใกล้เคียง ไม่ใช่ข้อมูลที่เจาะพบ", "Between the wells: estimated from those near, not logged"),
-            if guided {
-                say("เทียบชนิดดินหินเฉพาะภายในชั้นน้ำเดียวกัน", "Rocks are compared only within the same aquifer")
-            } else {
-                say("เทียบชนิดดินหินที่ระดับเดียวกัน", "Rocks are compared at the same height")
-            },
-            say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
-        ],
+        notes: told(&plan, thai)
+            .into_iter()
+            .chain([
+                say("ระหว่างบ่อเป็นการประมาณจากบ่อใกล้เคียง ไม่ใช่ข้อมูลที่เจาะพบ", "Between the wells: estimated from those near, not logged"),
+                if guided {
+                    say("เทียบชนิดดินหินเฉพาะภายในชั้นน้ำเดียวกัน", "Rocks are compared only within the same aquifer")
+                } else {
+                    say("เทียบชนิดดินหินที่ระดับเดียวกัน", "Rocks are compared at the same height")
+                },
+                say("ปริมาตรรวมดินและน้ำ ไม่ใช่ปริมาณน้ำที่สูบได้", "Volumes are of the ground, not of water to be drawn"),
+            ])
+            .collect(),
     };
     let out = publish(s, p, &room, view, &drawn, words)?;
+    say_blank(s, &plan, drawn.share);
     say_estimate(s, &left, if grouped { nameless } else { 0 });
     Ok(out)
 }
@@ -515,6 +525,15 @@ fn area_map(s: &mut Session, base: &str, drawn: &Block, size: f32) -> Result<(St
     let line = put_layer(s, line)?;
     s.run("layer.color", &json!({"layer": line, "color": "#C62828"}))?;
     s.run("layer.outline", &json!({"layer": line, "color": "#C62828", "width": 1.8}))?;
+    if drawn.cut.is_none() {
+        drop_layer(s, &format!("{name}_Cut"))?;
+    }
+    if let Some(cut) = &drawn.cut {
+        let mut along = dataset(format!("{name}_Cut"), GeometryType::Polyline, None, &["KIND"]);
+        along.push_next(Some(Geometry::Line(vec![cut.clone()])), vec![Cell::Text("cut".into())]);
+        let along = put_layer(s, along)?;
+        style_lines(s, along, &[("cut", "#1A1A1A", 1.6, Some([6.0, 3.0]), "")])?;
+    }
     let points = put_layer(s, points)?;
     s.run("layer.color", &json!({"layer": points, "color": "#FFFFFF"}))?;
     s.run("layer.outline", &json!({"layer": points, "color": "#1A1A1A", "width": 1.3}))?;

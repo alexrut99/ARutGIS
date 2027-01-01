@@ -5042,6 +5042,7 @@ fn finish_sketch(app: &mut RustGisApp) {
     let tool = app.session.tool;
     let pts = app.map.sketch.clone();
     match tool {
+        Tool::Measure if crate::lithoui::picked(app, &pts) => {}
         Tool::Measure | Tool::MeasureArea => app.map.sketch_done = true,
         Tool::CreateLine if pts.len() >= 2 => {
             let coords: Vec<[f64; 2]> = pts.iter().map(|c| [c.x, c.y]).collect();
@@ -5332,6 +5333,8 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
     crate::pluginpanel::paint(app, p, t, |c| lonlat_to_screen(app, rect, c));
     // The 3D scene's study area, while a new one is drawn.
     crate::sceneview::paint_area(app, p, t, |c| lonlat_to_screen(app, rect, c));
+    // The line a lithology block is cut along, while its dialog is open.
+    crate::lithoui::paint(app, p, t, |c| lonlat_to_screen(app, rect, c));
     // The spectral profile's points, while its section shows.
     crate::spectralui::paint(app, p, t, |c| lonlat_to_screen(app, rect, c));
     // The place of the profile sample the pointer is over on the Profile pane's chart.
@@ -5600,6 +5603,7 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
     let measuring = !app.map.sketch.is_empty() && matches!(app.session.tool, Tool::Measure | Tool::MeasureArea);
     // A plugin's pick waiting for the map says what it waits for instead.
     let hint = crate::sceneview::area_hint(app)
+        .or_else(|| crate::lithoui::hint(app))
         .or_else(|| crate::pluginpanel::pick_hint(app))
         .or_else(|| hint.filter(|_| !measuring).map(|h| tl!(h).to_string()));
     if let Some(h) = hint {

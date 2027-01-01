@@ -3754,6 +3754,18 @@ straight from well to well as in Aquifer Block; else beds are compared at the sa
 drawn below the logs or beyond the outer wells. Between the wells it is an estimate: have it checked by a
 geologist, and don't read a lens it draws as one that was drilled.
 
+**How it is estimated, and where it is cut.** **Block Settings** (Groundwater › 3D Blocks) sets both, for the
+sheet and for the 3D scene, and keeps them for the next time. Between the wells there are three ways
+(`method`): by distance, as above, with as many wells as are asked for (`nearby`, 8); the nearest well alone,
+which mixes nothing and shows which well says what, good for checking the logs; or along a direction
+(`direction`, degrees clockwise from north), where beds carry `stretch` times as far as across it, as the sand
+of an old river channel does. `reach` leaves the ground farther than that many metres from a well blank, and
+says how much that is. The block is cut in two along a line (`cutLine`): one of a line layer, the selected
+one when it has several, or one drawn with **Draw on the Map** (click its points, double-click to finish). A
+line that ends inside the block is run straight on to its edge, and the larger part is kept, or the smaller
+(`keep`). **Only the sections along lines** (`sections`) stands the sections along every line of a layer in the 3D
+scene, without the block.
+
 **The blocks from any side.** **Aquifer Block in 3D** and **Lithology Block in 3D** (Groundwater › 3D Blocks,
 `section.blockScene` and `section.lithologyScene`) stand the same blocks up in the 3D scene of a map of
 their own: drag to turn them, scroll to come nearer, and look from below too. The wells stand in them with

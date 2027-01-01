@@ -50,7 +50,7 @@ pub fn commands() -> Vec<C> {
             .effects(crate::policy::Effects::NONE)
             .when(need_wells)
             .params(
-                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, the last the rock or soil, "logsGroup"?: its field of the aquifer or confining bed each bed is part of, each once down a well: rocks are then compared only within it (default: one with a usual name; "none": they are compared at the same height), "heading"?: degrees clockwise from north the eye looks (default -30), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the rocks between the wells as a solid block seen from above at a slant, whole and beside it with its front cut out, with each rock's volume and share, rock patterns, a ruler of heights, a legend, a map of the ground it covers, scales and sources; a bed one well shows and the next doesn't thins out between them; fields not given are found by their usual names; the drawing is a map of its own, <wells>_Lithology)"#,
+                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?: its field of IDs, "wellsTop"?: its field of the wellhead's height, "logs"?: a table with a row for each bed, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?: its fields, the last the rock or soil, "logsGroup"?: its field of the aquifer or confining bed each bed is part of, each once down a well: rocks are then compared only within it (default: one with a usual name; "none": they are compared at the same height), "method"?: how the rocks between the wells are estimated: "distance" (the default; the nearer a well the more it counts)|"nearest" (the nearest well alone)|"direction" (beds carry farther one way), "direction"?: for that method, which way: degrees clockwise from north, "stretch"?: for that method, how many times as far as across it, 1 to 10 (default 3), "nearby"?: the wells that have a say in a place, 1 to 50 (default 8), "reach"?: metres from a well past which the ground is left blank (default: none is), "cutLine"?: a line to cut the block in two along: a line layer's name, for its selected line or the only one it has, or [[longitude, latitude], …]; it is run straight on to the block's edge where it ends short of it, "keep"?: "larger" (the default)|"smaller" part, "heading"?: degrees clockwise from north the eye looks (default -30, or towards the cut), "exaggeration"?: how many times as tall as distances heights are (default: as fits the page), "title"?: text, "subtitle"?: text, "sources"?: text, "author"?: text, "note"?: text, "page"?: a page size as layout.new takes (default "a4"), always landscape, "language"?: "th" (the default)|"en", "name"?: the layout's name} (makes a layout of the rocks between the wells as a solid block seen from above at a slant, whole and beside it cut along the line, or with its front cut out when none is given, with each rock's volume and share, rock patterns, a ruler of heights, a legend, a map of the ground it covers, scales and sources; a bed one well shows and the next doesn't thins out between them; fields not given are found by their usual names; the drawing is a map of its own, <wells>_Lithology)"#,
             ),
         C::new("section.blockScene", "Aquifer Block in 3D", "Groundwater › 3D Blocks", super::layout::block_scene)
             .inputs(super::Inputs::single_layer)
@@ -65,7 +65,7 @@ pub fn commands() -> Vec<C> {
             .effects(crate::policy::Effects::NONE)
             .when(need_wells)
             .params(
-                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?, "wellsTop"?, "logs"?, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?, "logsGroup"?: as section.lithology takes them, "cut"?: true cuts the side towards the eye out, to look inside (default false), "heading"?: degrees clockwise from north the eye looks at first (default -30), "exaggeration"?: how many times as tall as distances heights are, at most 50 (default: as shows it well)} → the map, the exaggeration, the layers and the count of wells (stands the rocks between the wells up as a block in the 3D scene, to be turned and looked at from any side, each rock in its colour, with the wells and a ruler of heights; what lies between the wells is an estimate; it is the scene of a map of its own, <wells>_Lithology_3D, which becomes the active map)"#,
+                r#"{"wells"?: a point layer of wells (default: the active layer, or the first with a well ID field; only the wells selected, when some are), "wellsId"?, "wellsTop"?, "logs"?, "logsId"?, "logsFrom"?, "logsTo"?, "logsUnit"?, "logsGroup"?, "method"?, "direction"?, "stretch"?, "nearby"?, "reach"?, "cutLine"?, "keep"?: as section.lithology takes them, "sections"?: true shows only the sections along cutLine, up to 50 lines of a layer, and not the block (default false), "cut"?: true cuts the side towards the eye out, to look inside (default false), "heading"?: degrees clockwise from north the eye looks at first (default -30, or towards the cut), "exaggeration"?: how many times as tall as distances heights are, at most 50 (default: as shows it well)} → the map, the exaggeration, the layers and the count of wells (stands the rocks between the wells up as a block in the 3D scene, to be turned and looked at from any side, each rock in its colour, with the wells and a ruler of heights; what lies between the wells is an estimate; it is the scene of a map of its own, <wells>_Lithology_3D, which becomes the active map)"#,
             ),
         C::new("section.wellSheet", "Well Sheet", "Groundwater › Wells and Water Levels", super::layout::well_sheet)
             .roles(&[])
@@ -99,6 +99,25 @@ fn need_panels(s: &Session) -> Option<&'static str> {
 fn need_block(s: &Session) -> Option<&'static str> {
     let there = s.project.maps.iter().flat_map(|m| &m.layers).any(|l| super::layout::is_block(&l.dataset));
     if there { None } else { Some("the project has no aquifer block: make one with Aquifer Block first") }
+}
+
+/// The wells the Groundwater commands take when none are named: their map's name and their layer's.
+pub fn wells_at(s: &Session) -> Option<(String, String)> {
+    super::layout::wells_at(s)
+}
+
+/// The line layers a block may be cut along, by name: not the lines the block commands draw.
+pub fn cut_layers(s: &Session) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in s.project.maps.iter().flat_map(|m| &m.layers) {
+        let d = &l.dataset;
+        let own = d.field_index("TOP_A").is_some() || (d.fields.len() == 1 && d.field_index("KIND").is_some());
+        let lines = d.geometry_type == rustgis_data::GeometryType::Polyline && d.coord_crs() != rustgis_data::raster::Crs::Engineering;
+        if lines && !own && !out.contains(&l.name) {
+            out.push(l.name.clone());
+        }
+    }
+    out
 }
 
 fn need_wells(s: &Session) -> Option<&'static str> {

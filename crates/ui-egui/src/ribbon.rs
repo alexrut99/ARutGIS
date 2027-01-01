@@ -3109,6 +3109,20 @@ fn groundwater_tab(app: &mut RustGisApp, ui: &mut Ui) {
             false,
             false,
         );
+        let wells = crate::widgets::enabled(app, "section.lithologyScene");
+        ui.add_enabled_ui(wells, |ui| {
+            big(
+                ui,
+                app,
+                "settings",
+                "Block\nSettings",
+                "Choose how the rocks between the wells are estimated, and a line to cut the block along: one of a layer, or drawn on the map.",
+                "ui.dialog",
+                json!({"name": "lithologyBlock"}),
+                false,
+                false,
+            );
+        });
         big(
             ui,
             app,

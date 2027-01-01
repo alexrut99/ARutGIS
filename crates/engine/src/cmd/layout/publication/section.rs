@@ -865,6 +865,14 @@ pub(super) fn globe_map(s: &mut Session, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Takes a layer an earlier run put on the active map off it, when this one has none such.
+pub(super) fn drop_layer(s: &mut Session, name: &str) -> Result<(), String> {
+    if let Some(id) = s.map().layer_by_name(name).map(|l| l.id) {
+        s.run("layer.remove", &json!({"layer": id}))?;
+    }
+    Ok(())
+}
+
 /// Makes, or brings up to date, the map of where the section runs: its wells and its line, on the
 /// basemap of the project's first map with a place on the globe. The map's name and the line's
 /// layer; `None` when the drawing doesn't say where its wells are.
