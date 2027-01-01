@@ -33,7 +33,7 @@ jobs:
           cd trial
           cli=../target/release/rustgis-cli.exe
           "$cli" run --data fwells.csv --data flitho.csv --data levels.csv \
-            --cmd 'section.lithology={"wells":"fwells","logs":"flitho"}' \
+            --cmd 'section.lithology={"wells":"fwells","logs":"flitho","method":"direction","direction":90,"cutLine":[[100.36,13.84],[100.48,13.87],[100.64,13.85]]}' \
             --cmd 'layout.export={"path":"../out/lithology.png","dpi":100}' \
             --cmd 'section.levels={"wells":"fwells","levels":"levels"}' \
             --cmd 'layout.export={"path":"../out/levels.png","dpi":100}'
