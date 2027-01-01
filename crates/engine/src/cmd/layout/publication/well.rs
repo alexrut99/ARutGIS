@@ -46,6 +46,12 @@ pub(crate) fn has_wells(s: &Session) -> bool {
     s.project.maps.iter().flat_map(|m| &m.layers).any(|l| is_wells(&l.dataset))
 }
 
+/// Where the wells are that [`wells_layer`] finds when none are named: the map's name and the layer's.
+pub(crate) fn wells_at(s: &Session) -> Option<(String, String)> {
+    let id = wells_layer(s, &Value::Null).ok()?.instance_id();
+    s.project.maps.iter().find_map(|m| Some((m.name.clone(), m.layers.iter().find(|l| l.instance_id() == id)?.name.clone())))
+}
+
 fn is_wells(d: &Dataset) -> bool {
     d.geometry_type == GeometryType::Point && d.coord_crs() != Crs::Engineering && usual(d, ID).is_some()
 }

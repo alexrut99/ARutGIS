@@ -866,6 +866,7 @@ fn blocks_stand_in_the_scene_to_be_turned() {
     s.run("section.lithologyScene", &r).unwrap();
     built(&s);
     assert_ne!(ground(&s), whole);
+    lithology_is_cut_as_asked(&mut s, built);
     // Saved and opened, the scene is the same; older versions are told they can't read it.
     let (text, _) = s.project.saved_text(None).unwrap();
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -874,6 +875,75 @@ fn blocks_stand_in_the_scene_to_be_turned() {
     let mut t = Session::new(crate::Project::default());
     t.run("project.openText", &json!({"text": text})).unwrap();
     assert!(t.project.maps.iter().any(|m| m.scene == scene));
+}
+
+/// The ways to estimate a lithology block and the places to cut it, on the sheet and in the scene.
+fn lithology_is_cut_as_asked(s: &mut Session, built: impl Fn(&Session)) {
+    let q = |more: serde_json::Value| {
+        let mut q = json!({"wells": "points", "logs": "beds"});
+        more.as_object().unwrap().iter().for_each(|(k, v)| q[k] = v.clone());
+        q
+    };
+    for bad in [
+        json!({"method": "kriging"}),
+        json!({"method": "direction"}),
+        json!({"stretch": 2}),
+        json!({"method": "nearest", "nearby": 3}),
+        json!({"nearby": 0}),
+        json!({"reach": -5}),
+        json!({"keep": "smaller"}),
+        json!({"sections": true}),
+        json!({"cutLine": "none"}),
+        json!({"cutLine": "points"}),
+        json!({"cutLine": [[100.5, 14.05]]}),
+        json!({"cutLine": [[100.5, 14.05], [100.7, "x"]]}),
+        json!({"cutLine": [[101.5, 14.05], [101.7, 14.05]], "sections": true}),
+        json!({"cutLine": [[100.5, 14.05], [100.7, 14.05]], "cut": true}),
+    ] {
+        assert!(s.run("section.lithologyScene", &q(bad.clone())).is_err(), "{bad}");
+    }
+    let corners = |s: &Session| -> Vec<f64> {
+        let d = &s.map().layer_by_name("points_3D_Sides").unwrap().dataset;
+        (0..d.features.len())
+            .flat_map(|r| match d.features.geometry(r) {
+                Some(rustgis_data::Geometry::Line(l)) => l.iter().flatten().map(|c| c.y).collect::<Vec<_>>(),
+                g => panic!("{g:?}"),
+            })
+            .collect()
+    };
+    let line = json!([[100.52, 14.04], [100.68, 14.04]]);
+    s.run("section.lithologyScene", &q(json!({"cutLine": line}))).unwrap();
+    built(s);
+    assert!(corners(s).iter().all(|y| *y > 14.0399));
+    let heading = s.map().scene.as_ref().unwrap().camera.heading;
+    assert!((heading - 20.0).abs() < 1.0, "the cut is looked at: {heading}");
+    s.run("section.lithologyScene", &q(json!({"cutLine": line, "keep": "smaller", "method": "nearest"}))).unwrap();
+    assert!(corners(s).iter().all(|y| *y < 14.0401));
+    // Two lines of a layer: both as sections, but a block is cut along one.
+    let lines = r#"{"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[100.5,14.04],[100.7,14.04]]}},
+        {"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[100.5,14.06],[100.7,14.06]]}}]}"#;
+    s.run("layer.addDataText", &json!({"fileName": "cuts.geojson", "text": lines})).unwrap();
+    assert!(s.run("section.lithologyScene", &q(json!({"cutLine": "cuts"}))).unwrap_err().contains("select one"));
+    s.run("section.lithologyScene", &q(json!({"cutLine": "cuts", "sections": true}))).unwrap();
+    assert!(corners(s).iter().all(|y| (y - 14.04).abs() < 1e-5 || (y - 14.06).abs() < 1e-5));
+    assert!(s.map().layer_by_name("points_3D_Ground").is_none(), "the block's ground goes with it");
+    built(s);
+    let blank = |s: &Session| s.notices.iter().filter(|n| n.text.contains("left blank")).count();
+    assert_eq!(blank(s), 0);
+    s.run("section.lithologyScene", &q(json!({"reach": 3000, "method": "direction", "direction": 45}))).unwrap();
+    assert_eq!(blank(s), 1);
+    built(s);
+    s.run("section.lithologyScene", &q(json!({"reach": 300_000}))).unwrap();
+    assert_eq!(blank(s), 1, "nothing is too far");
+    let v = s
+        .run("section.lithology", &q(json!({"cutLine": line, "method": "direction", "direction": 90, "stretch": 2, "nearby": 3})))
+        .unwrap();
+    assert!((v["heading"].as_f64().unwrap() - 20.0).abs() < 1.0, "{v}");
+    assert!(s.project.maps.iter().any(|m| m.layer_by_name("points_Area_Cut").is_some()), "the map shows the line");
+    s.run("section.lithology", &q(json!({}))).unwrap();
+    assert!(s.project.maps.iter().all(|m| m.layer_by_name("points_Area_Cut").is_none()), "and no longer, when none is given");
+    assert!(s.run("section.lithology", &q(json!({"cutLine": line, "sections": true}))).is_err());
 }
 
 #[test]

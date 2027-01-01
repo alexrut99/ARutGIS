@@ -158,6 +158,7 @@ mod scriptcomplete;
 mod scriptfind;
 mod scriptwindow;
 pub use scriptfind::FindChords;
+mod lithoui;
 mod searchbox;
 mod serviceui;
 mod sessionlog;
@@ -2439,6 +2440,8 @@ pub struct RustGisApp {
     pub mb: modeldesigner::ModelDesigner,
     /// The 3D Scene view (ARutGIS).
     pub scene3d: sceneview::SceneView,
+    /// Lithology Block Settings.
+    pub litho: lithoui::Form,
     pub ws: workspacepanes::WorkspaceState,
     /// The time slider bar.
     pub time: timebar::TimeBarState,
@@ -2882,6 +2885,7 @@ impl RustGisApp {
             syncmark: syncmark::Marks::default(),
             mb: modeldesigner::ModelDesigner::default(),
             scene3d: sceneview::SceneView::default(),
+            litho: lithoui::Form::default(),
             ws: workspacepanes::WorkspaceState::default(),
             time: timebar::TimeBarState::default(),
             plugins: pluginsui::PluginsState::default(),
@@ -6176,11 +6180,14 @@ impl RustGisApp {
             pluginpanel::cancel_pick(self);
             // The 3D scene's study area being drawn goes back to the scene.
             sceneview::cancel_area_pick(self);
+            // A line to cut a block along goes back to its dialog.
+            lithoui::end_drawing(self);
             // And so does a row's Edit in the Georeference section: the key never reaches that pane.
             analysispane::georef_end_edit_and_selection(&mut self.workflow);
         }
         // Another map or project chosen: the 3D scene's study area being drawn was for the one before.
         sceneview::drop_stale_area_pick(self);
+        lithoui::drop_stale(self);
         if let Err(e) = &r {
             self.command_failed(id, e, notice_mark);
         }

@@ -17,6 +17,7 @@
 pub(crate) mod apart;
 pub mod attribute_join;
 pub mod block;
+mod blockplan;
 pub mod control;
 pub mod convert;
 pub mod density;
