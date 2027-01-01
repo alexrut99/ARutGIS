@@ -415,7 +415,7 @@ fn run_with(tool: &str, l: &Layer, mut params: serde_json::Value) -> ToolResult 
 #[test]
 fn every_tool_says_what_it_does_with_heights() {
     // Those that write a table, a selection, a raster or a file, or features not made of an input's.
-    const NO_FEATURES: [&str; 21] = [
+    const NO_FEATURES: [&str; 28] = [
         "compareRepairs",
         "odCostMatrix",
         "xyTableToPoint",
@@ -437,6 +437,14 @@ fn every_tool_says_what_it_does_with_heights() {
         "kernelDensity",
         "geoidRaster",
         "geoidGrid",
+        // Drawn from the depths and levels in wells' tables, not from an input's vertices.
+        "boreLines",
+        "geologicSection",
+        "aquiferBlock",
+        "sectionDrawing",
+        "logUnits",
+        "logCurves",
+        "groundwaterFlow",
     ];
     for tool in rustgis_analysis::published_tools() {
         assert_ne!(tool.heights().is_some(), NO_FEATURES.contains(&tool.id), "{}: say in heights.rs what it does with heights", tool.id);

@@ -8761,15 +8761,15 @@ Section Sheet	แผ่นภาพตัด
 Make a layout of a section drawing with its axes, wells, water levels, rock patterns, legend, location map and scales.	ทำแผ่นภาพตัดพร้อมแกนระดับและระยะทาง หลุมเจาะ ระดับน้ำ ลายดินหิน คำอธิบายสัญลักษณ์ แผนที่แนวตัด และมาตราส่วน
 Fence Diagram	แผนภาพรั้ว (Fence)
 Make a layout of several geologic sections seen together at a slant, with wells, rock patterns, a legend and a map of the lines.	ทำแผ่นภาพตัดธรณีวิทยาหลายแนวที่เห็นพร้อมกันจากมุมเฉียง มีหลุมเจาะ ลายดินหิน คำอธิบายสัญลักษณ์ และแผนที่แนวตัด
-Make a layout of an aquifer block, whole and with its aquifers lifted apart, with their thickness and volume, a legend and a map.	ทำแผ่นภาพก้อนชั้นใต้ดิน 3 มิติ ทั้งแบบรวมและแบบแยกชั้นน้ำ พร้อมความหนา ปริมาตร คำอธิบายสัญลักษณ์ และแผนที่
-Block Sheet	แผ่นภาพก้อน 3 มิติ
-Aquifer Block	ก้อนชั้นน้ำ 3 มิติ
-Fills the ground between the wells with the units of their logs, a prism for each unit in each triangle of wells, with each unit's thickness, area and volume, for Block Sheet to draw as a solid block.	เติมชั้นดินจากบันทึกหลุมเจาะลงในพื้นที่ระหว่างบ่อ โดยแบ่งเป็นรูปสามเหลี่ยมระหว่างบ่อสามบ่อ พร้อมความหนา พื้นที่ และปริมาตรของแต่ละชั้น ใช้กับแผ่นภาพก้อน 3 มิติ
+Make a layout of an aquifer block, whole and with its aquifers lifted apart, with their thickness and volume, a legend and a map.	ทำแผ่นภาพแบบจำลองชั้นใต้ดิน 3 มิติ ทั้งแบบรวมและแบบแยกชั้นน้ำ พร้อมความหนา ปริมาตร คำอธิบายสัญลักษณ์ และแผนที่
+Block Sheet	แผ่นภาพแบบจำลอง 3 มิติ
+Aquifer Block	แบบจำลองชั้นน้ำ 3 มิติ
+Fills the ground between the wells with the units of their logs, a prism for each unit in each triangle of wells, with each unit's thickness, area and volume, for Block Sheet to draw as a solid block.	เติมชั้นดินจากบันทึกหลุมเจาะลงในพื้นที่ระหว่างบ่อ โดยแบ่งเป็นรูปสามเหลี่ยมระหว่างบ่อสามบ่อ พร้อมความหนา พื้นที่ และปริมาตรของแต่ละชั้น ใช้กับแผ่นภาพแบบจำลอง 3 มิติ
 The interval's aquifer or confining bed: each only once down a well, and in the same order in every well.	ชั้นน้ำหรือชั้นกั้นน้ำของช่วงความลึกนั้น แต่ละชั้นต้องพบครั้งเดียวในหนึ่งบ่อ และเรียงลำดับเหมือนกันทุกบ่อ
 Farthest Neighbour (m)	ระยะไกลสุดระหว่างบ่อ (ม.)
 Wells farther apart than this aren't joined, and the ground between them is left empty. 0 sets no limit.	บ่อที่ห่างกันเกินระยะนี้จะไม่เชื่อมถึงกัน และเว้นพื้นที่ระหว่างบ่อไว้ ใส่ 0 คือไม่จำกัด
-Lithology Block	ก้อนชนิดดินหิน 3 มิติ
-Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.	ทำแผ่นภาพก้อนชนิดดินหินระหว่างบ่อแบบ 3 มิติ ทั้งแบบก้อนเต็มและแบบผ่าด้านหน้าให้เห็นข้างใน พร้อมปริมาตรของแต่ละชนิด
+Lithology Block	แบบจำลองชนิดดินหิน 3 มิติ
+Make a layout of the rocks and soils between the wells as a solid block, whole and with its front cut out, with each one's volume.	ทำแผ่นภาพแบบจำลองชนิดดินหินระหว่างบ่อแบบ 3 มิติ ทั้งแบบเต็มและแบบผ่าด้านหน้าให้เห็นข้างใน พร้อมปริมาตรของแต่ละชนิด
 Water Level Chart	กราฟระดับน้ำตามเวลา
 Make a layout of the wells' water levels by date, up to six as lines, beside a map of where the water falls or rises.	ทำแผ่นกราฟระดับน้ำตามวันที่ ไม่เกินหกบ่อ พร้อมแผนที่แสดงว่าน้ำลดหรือเพิ่มตรงไหน
 Well Sheet	แผ่นข้อมูลบ่อ
@@ -8812,7 +8812,7 @@ Unit Names	ชื่อชั้น
 Three names separated by semicolons: sand, what lies between, and clay.	ชื่อสามชื่อคั่นด้วยเครื่องหมาย ; เรียงเป็นทราย ชั้นกึ่งกลาง และดินเหนียว
 Join Well Logs	รวม log หลายบ่อ
 Put the logs of several wells, added from LAS files, in one table.	รวม log ของหลายบ่อที่เพิ่มจากไฟล์ LAS ไว้ในตารางเดียว
-Sloping blocks	ก้อนผิวลาดเอียง
+Sloping blocks	แบบจำลองผิวลาดเอียง
 Top at corner 1	ระดับบนที่มุม 1
 Bottom at corner 1	ระดับล่างที่มุม 1
 Top at corner 2	ระดับบนที่มุม 2
@@ -8820,12 +8820,12 @@ Bottom at corner 2	ระดับล่างที่มุม 2
 Top at corner 3	ระดับบนที่มุม 3
 Bottom at corner 3	ระดับล่างที่มุม 3
 As at corner 1	เท่ากับมุม 1
-Aquifer Block in 3D	หมุนดูก้อนชั้นน้ำ
-Lithology Block in 3D	หมุนดูก้อนดินหิน
-Stand an aquifer block up in the 3D scene, to turn it with the mouse and look at it from any side.	ตั้งก้อนชั้นน้ำในฉาก 3 มิติ แล้วหมุนด้วยเมาส์เพื่อดูจากทุกมุม
-Stand the rocks and soils between the wells up in the 3D scene, to turn them with the mouse and look at them from any side.	ตั้งก้อนชนิดดินหินระหว่างบ่อในฉาก 3 มิติ แล้วหมุนด้วยเมาส์เพื่อดูจากทุกมุม
-Lithology Block Cut Open	หมุนดูก้อนดินหินแบบผ่า
-Stand the rocks and soils between the wells up in the 3D scene with one side cut out, to look inside while turning them.	ตั้งก้อนชนิดดินหินในฉาก 3 มิติโดยผ่าออกหนึ่งด้าน เพื่อดูข้างในขณะหมุน
+Aquifer Block in 3D	หมุนดูโมเดลชั้นน้ำ
+Lithology Block in 3D	หมุนดูโมเดลดินหิน
+Stand an aquifer block up in the 3D scene, to turn it with the mouse and look at it from any side.	ตั้งแบบจำลองชั้นน้ำในฉาก 3 มิติ แล้วหมุนด้วยเมาส์เพื่อดูจากทุกมุม
+Stand the rocks and soils between the wells up in the 3D scene, to turn them with the mouse and look at them from any side.	ตั้งแบบจำลองชนิดดินหินระหว่างบ่อในฉาก 3 มิติ แล้วหมุนด้วยเมาส์เพื่อดูจากทุกมุม
+Lithology Block Cut Open	หมุนดูโมเดลดินหินแบบผ่า
+Stand the rocks and soils between the wells up in the 3D scene with one side cut out, to look inside while turning them.	ตั้งแบบจำลองชนิดดินหินในฉาก 3 มิติโดยผ่าออกหนึ่งด้าน เพื่อดูข้างในขณะหมุน
 . Choose Publish as New to give this layer a dataset of its own	 เลือก เผยแพร่เป็นรายการใหม่ เพื่อให้ชั้นข้อมูลนี้มีชุดข้อมูลของตัวเอง
 . To publish to that dataset, give this layer the item's name and choose Update Existing Dataset	 หากต้องการเผยแพร่ไปยังชุดข้อมูลนั้น ให้ตั้งชื่อชั้นข้อมูลนี้ตามชื่อรายการ แล้วเลือก อัปเดตชุดข้อมูลเดิม
 Publish asks before it updates that dataset from this project, and Publish as New makes another one	เผยแพร่ จะถามก่อนอัปเดตชุดข้อมูลนั้นจากโปรเจกต์นี้ ส่วน เผยแพร่เป็นรายการใหม่ จะสร้างชุดใหม่อีกชุด
@@ -8863,19 +8863,19 @@ How thick its line or outline is in this legend	ความหนาของ�
 Draw its patch as an area or a line; Automatic follows its layer	วาดช่องสัญลักษณ์เป็นพื้นที่หรือเส้น อัตโนมัติจะใช้ตามชั้นข้อมูล
 Outline, width and form of its patch	เส้นขอบ ความหนา และรูปแบบของช่องสัญลักษณ์
 Patch options of {name}	ตัวเลือกช่องสัญลักษณ์ของ {name}
-Lithology Block\nin 3D	หมุนดู\nก้อนดินหิน
-Lithology Block\nCut Open	หมุนดูก้อน\nดินหินแบบผ่า
-Aquifer Block\nin 3D	หมุนดู\nก้อนชั้นน้ำ
+Lithology Block\nin 3D	หมุนดู\nโมเดลดินหิน
+Lithology Block\nCut Open	หมุนดูโมเดล\nดินหินแบบผ่า
+Aquifer Block\nin 3D	หมุนดู\nโมเดลชั้นน้ำ
 Section\nSheet	แผ่น\nภาพตัด
 Fence\nDiagram	แผนภาพรั้ว\n(Fence)
 Water Level\nChart	กราฟ\nระดับน้ำ
 Well\nSheet	แผ่น\nข้อมูลบ่อ
-3D Blocks	ก้อน 3 มิติ
+3D Blocks	แบบจำลอง 3 มิติ
 Wells and Water Levels	บ่อและระดับน้ำ
 Geologic Sections	ภาพตัดชั้นดิน
-Lithology Block Settings	ตั้งค่าก้อนดินหิน 3 มิติ
-Block\nSettings	ตั้งค่า\nก้อนดินหิน
-Choose how the rocks between the wells are estimated, and a line to cut the block along: one of a layer, or drawn on the map.	เลือกวิธีประมาณดินหินระหว่างบ่อ และเส้นที่จะตัดก้อน จะใช้เส้นในชั้นข้อมูลหรือวาดเองบนแผนที่ก็ได้
+Lithology Block Settings	ตั้งค่าแบบจำลองดินหิน 3 มิติ
+Block\nSettings	ตั้งค่า\nโมเดลดินหิน
+Choose how the rocks between the wells are estimated, and a line to cut the block along: one of a layer, or drawn on the map.	เลือกวิธีประมาณดินหินระหว่างบ่อ และเส้นที่จะตัดแบบจำลอง จะใช้เส้นในชั้นข้อมูลหรือวาดเองบนแผนที่ก็ได้
 Add the wells first: a point layer with a field of well IDs, such as WELL_ID.	เพิ่มตารางบ่อก่อน โดยต้องมีคอลัมน์รหัสบ่อ เช่น WELL_ID
 Wells: {layer}	บ่อ: {layer}
 Between the wells	วิธีประมาณระหว่างบ่อ
@@ -8887,8 +8887,8 @@ Times as far as across it	ต่อเนื่องกว่าแนวขว
 Wells that count at a place	จำนวนบ่อใกล้เคียงที่ใช้
 Leave blank farther from a well than	เว้นว่างเมื่อไกลจากบ่อเกิน
 Draw heights this many times taller	กำหนดการขยายแนวตั้งเอง
-Where to cut	การตัดก้อน
-The whole block	ทั้งก้อน ไม่ตัด
+Where to cut	การตัดแบบจำลอง
+The whole block	ทั้งหมด ไม่ตัด
 Its front cut out, to look inside	ผ่าด้านหน้าให้เห็นข้างใน
 Cut in two along a line	ตัดตามเส้นที่เลือก
 Only the sections along lines	ดูเฉพาะแผ่นภาพตัดตามเส้น
