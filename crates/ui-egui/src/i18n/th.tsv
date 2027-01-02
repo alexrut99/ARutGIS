@@ -8735,3 +8735,13 @@ How thick its line or outline is in this legend	ความหนาของ�
 Draw its patch as an area or a line; Automatic follows its layer	วาดช่องสัญลักษณ์เป็นพื้นที่หรือเส้น อัตโนมัติจะใช้ตามชั้นข้อมูล
 Outline, width and form of its patch	เส้นขอบ ความหนา และรูปแบบของช่องสัญลักษณ์
 Patch options of {name}	ตัวเลือกช่องสัญลักษณ์ของ {name}
+Download DEM	ดาวน์โหลด DEM
+Download DEM…	ดาวน์โหลด DEM…
+Heights in metres from free elevation tiles	ความสูงเป็นเมตร จากข้อมูลความสูงที่เปิดให้ใช้ฟรี
+What the map shows	พื้นที่ที่เห็นบนแผนที่
+Draw on the map	วาดบนแผนที่
+From a polygon layer	จากชั้นข้อมูลรูปหลายเหลี่ยม
+Zoom the map to the place first.	ซูมแผนที่ไปยังพื้นที่ที่ต้องการก่อน
+Draw the area the DEM should cover.	วาดขอบเขตที่ต้องการให้ DEM ครอบคลุม
+About {width} × {height} km	ประมาณ {width} × {height} กม.
+The area can't cross the 180° meridian	ขอบเขตต้องไม่ข้ามเส้นเมริเดียน 180°

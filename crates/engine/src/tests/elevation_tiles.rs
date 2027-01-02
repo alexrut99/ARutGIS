@@ -415,3 +415,82 @@ fn default_cell_size_follows_decoded_tile_side() {
     let notices = s.notices_since(mark);
     assert!(notices.iter().any(|n| n.text.contains("about 13.5 m")), "{notices:?}");
 }
+
+/// A triangle over the south-west half of `BOX`, as a GeoJSON geometry.
+#[cfg(not(target_arch = "wasm32"))]
+fn triangle() -> Value {
+    let [w, s, e, n] = BOX;
+    json!({"type": "Polygon", "coordinates": [[[w, s], [e, s], [w, n], [w, s]]]})
+}
+
+/// The cells with a height, of all, and where the grid is, of the DEM named `name`.
+#[cfg(not(target_arch = "wasm32"))]
+fn held_cells(s: &Session, name: &str) -> (usize, usize, [f64; 4]) {
+    let r = s.map().layer_by_name(name).unwrap().raster.as_ref().unwrap().preview_ok("test fixture").unwrap().clone();
+    let none = r.nodata.map(|v| v as f32);
+    let held = r.bands[0].data.iter().filter(|v| v.is_finite() && Some(**v) != none).count();
+    let e = r.extent();
+    (held, r.bands[0].data.len(), [e.min_x, e.min_y, e.max_x, e.max_y])
+}
+
+/// A drawn area, or a polygon layer's polygons, stands in for the box: its cells have heights, and
+/// those outside it none. Both ways give the same DEM, and nothing is reported lost.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_shape_cuts_the_dem_to_itself() {
+    if isolate_process_test("tests::elevation_tiles::a_shape_cuts_the_dem_to_itself") {
+        return;
+    }
+    crate::render::rustgis_tiles::cache::set_fetcher(|url, done| {
+        let (x, y) = xy(&url);
+        done(Ok(tile_png(height(x, y))));
+    });
+    let mut s = Session::new(Project::default());
+    s.run("raster.elevationFromTiles", &params()).unwrap();
+    let (boxed, _, whole) = held_cells(&s, "dem");
+    let mark = s.notice_mark();
+    s.run("raster.elevationFromTiles", &json!({"area": triangle(), "zoom": ZOOM, "tiles": TILES, "name": "drawn"})).unwrap();
+    let (drawn, cells, at) = held_cells(&s, "drawn");
+    // Half the box's cells, within the box's grid.
+    assert!((drawn as f64 / boxed as f64 - 0.5).abs() < 0.03, "{drawn} of {boxed}");
+    assert!(cells > drawn, "the corner outside the triangle is there, with no value");
+    assert!(at[0] >= whole[0] && at[1] >= whole[1] && at[2] <= whole[2] && at[3] <= whole[3], "{at:?} in {whole:?}");
+
+    // The same triangle from a layer, beside one that isn't selected.
+    let [w, so, e, n] = BOX;
+    let other = json!({"type": "Polygon", "coordinates": [[[e, so], [e, n], [w, n], [e, so]]]});
+    let file = json!({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"k": 1}, "geometry": triangle()},
+        {"type": "Feature", "properties": {"k": 2}, "geometry": other},
+    ]});
+    s.run("layer.addDataText", &json!({"fileName": "zones.geojson", "text": file.to_string()})).unwrap();
+    let from_layer = |s: &mut Session, name: &str, only: bool| {
+        s.run("raster.elevationFromTiles", &json!({"polygon": "zones", "selectedOnly": only, "zoom": ZOOM, "tiles": TILES, "name": name}))
+    };
+    assert!(from_layer(&mut s, "none", true).unwrap_err().to_string().contains("no features are selected"));
+    s.run("select.byAttributes", &json!({"layer": "zones", "where": "k = 1"})).unwrap();
+    from_layer(&mut s, "picked", true).unwrap();
+    assert_eq!(held_cells(&s, "picked"), (drawn, cells, at));
+    from_layer(&mut s, "all", false).unwrap();
+    assert!(held_cells(&s, "all").0 > drawn * 19 / 10, "both triangles");
+    assert!(s.notices_since(mark).iter().all(|n| n.loss().is_none()), "{:?}", s.notices_since(mark));
+}
+
+/// A shape that can't be read, or given beside another, is refused before any tile is asked for.
+#[test]
+fn a_bad_shape_is_refused() {
+    let mut s = Session::new(Project::default());
+    let mut run = |p: Value| s.run("raster.elevationFromTiles", &p).unwrap_err().to_string();
+    for area in [json!("here"), json!({"type": "Point", "coordinates": [10, 45]}), json!({"type": "Polygon", "coordinates": []})] {
+        assert!(run(json!({"area": area})).contains("area is a GeoJSON Polygon"), "{area}");
+    }
+    let far = json!({"type": "Polygon", "coordinates": [[[170, 0], [190, 0], [190, 5], [170, 0]]]});
+    assert!(run(json!({"area": far})).contains("past longitudes"));
+    let flat = json!({"type": "Polygon", "coordinates": [[[10, 45], [11, 45], [12, 45], [10, 45]]]});
+    let e = run(json!({"area": flat}));
+    assert!(e.contains("no area") || e.contains("area is a GeoJSON"), "{e}");
+    let square = json!({"type": "Polygon", "coordinates": [[[10, 45], [11, 45], [11, 46], [10, 45]]]});
+    assert!(run(json!({"area": square, "bbox": BOX})).contains("one of bbox, area and polygon"));
+    assert!(run(json!({"area": square, "selectedOnly": true})).contains("goes with polygon"));
+    assert!(run(json!({"polygon": "nowhere"})).contains("no polygon layer 'nowhere'"));
+}

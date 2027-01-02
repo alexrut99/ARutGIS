@@ -15,6 +15,7 @@ them, and the network permission when a plugin does. `ui.dialog` opens a panel o
 | ArcGIS Portal… | Public items on ArcGIS Online or another portal | [Web services](#web-services) |
 | Boundaries… | A country's administrative boundaries (geoBoundaries) | [OpenStreetMap and administrative boundaries](#openstreetmap-and-administrative-boundaries) |
 | Copernicus Data Space… | Sign in to read CDSE's COGs (CLMS products, Sentinel mosaics) | [Copernicus Data Space](#copernicus-data-space) |
+| Download DEM… | Heights in metres for an area you choose (desktop) | [Elevation (DEM)](#elevation-dem) |
 | Dynamical… | Weather and climate Zarr stores | [Web services](#web-services) |
 | Earthdata GIS… | NASA's Earth science imagery, maps and features | [Web services](#web-services) |
 | Fields of the World… | Agricultural field boundaries, worldwide | [Fields of the World](#fields-of-the-world) |
@@ -982,6 +983,32 @@ later, or another point.
 ```sh
 rustgis-cli run --sample --cmd 'nldi.flowline={"lon":-89.36083,"lat":43.08944}' --cmd 'nldi.basin={"comid":13293750}' --cmd 'nldi.navigate={"comid":13293750,"mode":"UM","distance":100}' --cmd 'nldi.navigate={"comid":13293750,"mode":"DM","distance":50,"source":"nwissite"}' --cmd 'share.exportMap={"path":"nldi.png"}'
 ```
+
+## Elevation (DEM)
+
+_(desktop and command line)_ **Home › Add › Web Data › Download DEM…**, or the elevation source in
+**Data Sources › Library › Elevation**, makes an elevation raster from the free
+[Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the area you choose:
+
+- **What the map shows**: zoom to the place first.
+- **Draw on the map**: **Draw extent** drags a box, **Draw polygon** clicks a shape's corners.
+- **From a polygon layer**: a park or a catchment, say. **Selected only** takes its selected polygons.
+
+Inside a drawn polygon or a layer's polygons the cells have heights, and outside them no value. The
+tiles are read at the finest zoom that takes at most 240 of them, so a smaller area has smaller
+cells. The heights themselves are often coarser than the cells: in most of the world they are from
+SRTM, about 30 m. An area can't cross the 180° meridian.
+
+The command is `raster.elevationFromTiles`:
+
+```sh
+rustgis-cli run --data park.geojson \
+  --cmd 'raster.elevationFromTiles={"polygon":"park","name":"DEM"}' \
+  --cmd 'share.exportRaster={"layer":"DEM","path":"dem.tif"}'
+```
+
+Give `"bbox"` (degrees, or `"view"`), `"area"` (a GeoJSON polygon in degrees) or `"polygon"` (a
+polygon layer, with `"selectedOnly"`), one of them.
 
 ## Satellite embeddings
 

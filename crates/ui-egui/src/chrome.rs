@@ -2187,6 +2187,7 @@ fn search_action(id: &str) -> Option<SearchAction> {
         "raster.classifySupervised" => Workflow("supervised"),
         "raster.index" => Workflow("indices"),
         "raster.process" => Workflow("process"),
+        "raster.elevationFromTiles" => Workflow(crate::demarea::SECTION),
         "raster.editPixels" => Workflow("pixels"),
         "raster.measure" => Workflow("mensuration"),
         "raster.mosaic" => Workflow("mosaic"),

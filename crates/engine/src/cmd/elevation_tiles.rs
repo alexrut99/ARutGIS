@@ -7,6 +7,9 @@
 //! (the box's UTM zone by default) so the terrain tools measure its cells at their true size: a
 //! Web Mercator cell is larger than the ground it covers, more so away from the Equator.
 //!
+//! The box can come from a shape instead: a GeoJSON polygon (`area`) or a polygon layer of the map
+//! (`polygon`). The tiles around it are read, and the cells outside it have no value.
+//!
 //! It makes its raster on another thread from the app, with progress and Cancel
 //! ([`super::workflows`]). The browser has no thread to wait for tiles on.
 
@@ -21,10 +24,16 @@ pub fn commands() -> Vec<C> {
             .roles(&[])
             .effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Network))
             .raster("Elevation From Tiles", elevation_work)
+            .inputs(elevation_inputs)
             .params(
-                r#"{"bbox"?: [west, south, east, north] in degrees | "view" (default), "zoom"?: a whole number from 0 to 18 (default: the finest zoom the source has, 15 for the default one, that keeps the box to at most 240 tiles, fewer on a low-memory machine), "tiles"?: an elevation tile address with {z}, {x} and {y} (default: the Terrarium tiles of the source catalogue's Elevation group), "encoding"?: "terrarium"|"mapbox" (tiles; default terrarium), "crs"?: EPSG code or "EPSG:n" of the output (default: the WGS 84 UTM zone of the box's centre; Web Mercator cells are larger than the ground they cover, so slope and viewshed read too low there), "cellSize"?: a number in the output's units (default: about a tile cell's size on the ground at the box's centre), "name"?: text, "ran"?: (internal: a raster the app has worked out)} → a raster layer of one band: heights in metres, with no value where a tile couldn't be read"#,
+                r#"{"bbox"?: [west, south, east, north] in degrees | "view" (default), "area"?: a GeoJSON Polygon or MultiPolygon in degrees, in place of bbox (the DEM covers it, and cells outside it have no value), "polygon"?: polygon layer, in place of bbox and area (its selected or all polygons, less those its definition query hides; cells outside have no value), "selectedOnly"?: bool (polygon: the selected polygons when true, all when false; default: the selected ones if any are), "zoom"?: a whole number from 0 to 18 (default: the finest zoom the source has, 15 for the default one, that keeps the box to at most 240 tiles, fewer on a low-memory machine), "tiles"?: an elevation tile address with {z}, {x} and {y} (default: the Terrarium tiles of the source catalogue's Elevation group), "encoding"?: "terrarium"|"mapbox" (tiles; default terrarium), "crs"?: EPSG code or "EPSG:n" of the output (default: the WGS 84 UTM zone of the box's centre; Web Mercator cells are larger than the ground they cover, so slope and viewshed read too low there), "cellSize"?: a number in the output's units (default: about a tile cell's size on the ground at the box's centre), "name"?: text, "ran"?: (internal: a raster the app has worked out)} → a raster layer of one band: heights in metres, with no value where a tile couldn't be read"#,
             ),
     ]
+}
+
+/// Binds the polygon layer the area is taken from, when there is one.
+fn elevation_inputs(input: &super::InputContext<'_>, p: &Value) -> Result<super::Inputs, String> {
+    super::Inputs::named(input.map(), super::ps(p, "polygon"))
 }
 
 fn elevation_from_tiles(s: &mut Session, p: &Value) -> CmdResult {
@@ -51,9 +60,11 @@ pub(crate) fn elevation_work(s: &Session, p: &Value) -> Result<Work, String> {
 mod desktop {
     use std::f64::consts::PI;
 
-    use rustgis_analysis::warp;
+    use rustgis_analysis::{rasterops, warp};
+    use rustgis_data::Geometry;
     use rustgis_data::loss::{LossCode, Note};
     use rustgis_data::raster::{ColorHint, Crs, GeoTransform, Raster};
+    use rustgis_geom::{Coord, Extent};
     use rustgis_map::view::TerrainEncoding;
     use serde_json::{Value, json};
 
@@ -115,67 +126,179 @@ mod desktop {
         cut: bool,
     }
 
+    /// A shape the raster is cut to: polygons (each an outer ring and its holes) in `held`.
+    struct Shape {
+        /// What messages call it.
+        label: String,
+        polygons: Vec<Vec<Vec<Coord>>>,
+        held: Crs,
+        /// What was left out of it.
+        notes: Vec<Note>,
+    }
+
     pub(super) fn work(s: &Session, p: &Value) -> Result<Work, String> {
-        let plan = plan(s, p)?;
-        Ok(Box::new(move || {
-            rustgis_data::progress::check().map_err(|e| e.to_string())?;
-            let (mosaic, side, mut notes) = read_tiles(&plan)?;
-            notes.extend(plan.warning.clone());
-            if plan.cut {
-                notes.push(Note::loss(
-                    LossCode::ChangedElevationBox,
-                    format!(
+        if !p.is_object() {
+            return Err("the parameters are an object, such as {\"bbox\": [west, south, east, north]}".into());
+        }
+        let given = |k: &str| p.get(k).filter(|v| !v.is_null());
+        if ["bbox", "area", "polygon"].into_iter().filter(|k| given(k).is_some()).count() > 1 {
+            return Err("give one of bbox, area and polygon".into());
+        }
+        if given("selectedOnly").is_some() && given("polygon").is_none() {
+            return Err("selectedOnly goes with polygon, a polygon layer".into());
+        }
+        if let Some(layer) = given("polygon") {
+            let rows = super::super::imagery::clip_rows(s, p, layer.as_str().ok_or("polygon is a polygon layer's name")?)?;
+            let p = p.clone();
+            // The polygons, and so the box, are read on the work's thread: a layer may hold many.
+            return Ok(Box::new(move || {
+                let shape = layer_shape(rows)?;
+                let plan = plan(shape_box(&shape)?, &p)?;
+                make(plan, Some(shape))
+            }));
+        }
+        if let Some(area) = given("area") {
+            let shape = area_shape(area)?;
+            let plan = plan(shape_box(&shape)?, p)?;
+            return Ok(Box::new(move || make(plan, Some(shape))));
+        }
+        let mut asked = p.clone();
+        if given("bbox").is_none() {
+            asked["bbox"] = json!("view");
+        }
+        let plan = plan(super::super::layer::window_box_of(s, &asked)?, p)?;
+        Ok(Box::new(move || make(plan, None)))
+    }
+
+    /// A GeoJSON polygon in degrees as the shape to cut to.
+    fn area_shape(area: &Value) -> Result<Shape, String> {
+        const NEED: &str = "area is a GeoJSON Polygon or MultiPolygon in degrees";
+        let Some(Geometry::Polygon(parts)) = rustgis_data::io::geometry_from_geojson(area) else { return Err(NEED.into()) };
+        let polygons = rasterops::validated_polygon_parts(&parts).map_err(|e| format!("{NEED}: {e}"))?;
+        Ok(Shape { label: "the area".into(), polygons, held: Crs::LonLat, notes: Vec::new() })
+    }
+
+    /// A polygon layer's polygons as the shape to cut to, with what was left out of them.
+    fn layer_shape(rows: super::super::imagery::ClipRows) -> Result<Shape, String> {
+        let read = rows.read()?;
+        let mut notes = Vec::new();
+        if let Some(notice) = read.query_notice {
+            notes.push(Note::loss(LossCode::AssumedNoQuery, notice.english()));
+        }
+        if read.skipped > 0 {
+            notes.push(Note::loss(
+                LossCode::DroppedFeature,
+                format!("{}: skipped {} feature(s) with invalid polygon geometry", read.layer, read.skipped),
+            ));
+        }
+        Ok(Shape { label: read.layer, polygons: read.polygons, held: read.held, notes })
+    }
+
+    /// The box around a shape, `[west, south, east, north]` in degrees.
+    fn shape_box(shape: &Shape) -> Result<[f64; 4], String> {
+        let label = &shape.label;
+        if let Some(e) = shape.held.engineering_mismatch(Crs::LonLat) {
+            return Err(format!("{label}: {e}"));
+        }
+        let to = shape.held.to(Crs::LonLat).map_err(|e| format!("{label}: {e}"))?;
+        let mut e = Extent::EMPTY;
+        for (k, part) in shape.polygons.iter().enumerate() {
+            if k.is_multiple_of(4096) {
+                rustgis_data::progress::check().map_err(|e| e.to_string())?;
+            }
+            // Its outer ring: the holes are inside it.
+            for c in part.first().into_iter().flatten() {
+                let at = to.point(*c);
+                e.expand(at.ok_or_else(|| format!("{label}: a place in {} can't be given in longitude/latitude", shape.held.label()))?);
+            }
+        }
+        if e.is_empty() || e.min_x >= e.max_x || e.min_y >= e.max_y {
+            return Err(format!("{label}: has no area to cover"));
+        }
+        if e.min_x < -180.0 || e.max_x > 180.0 || e.min_y < -90.0 || e.max_y > 90.0 {
+            return Err(format!("{label}: reaches past longitudes ±180° or latitudes ±90°"));
+        }
+        Ok([e.min_x, e.min_y, e.max_x, e.max_y])
+    }
+
+    /// The part of `raster` inside `shape`: cut to the cells it holds, with no value in the others.
+    fn cut(raster: Raster, shape: &Shape, notes: &mut Vec<Note>) -> Result<Raster, String> {
+        let label = &shape.label;
+        let mut failed = Vec::new();
+        let (cols, rows, mask) = rasterops::polygon_mask_in(&raster, shape.held, &shape.polygons, &mut failed)
+            .map_err(|e| format!("{label}: {e}"))?
+            .ok_or_else(|| format!("{label}: holds the centre of no cell of the output: give a larger area or a smaller cellSize"))?;
+        if !failed.is_empty() {
+            notes.push(Note::loss(
+                LossCode::DroppedGeometry,
+                format!("{label}: skipped {} polygon part(s) that could not be projected onto the raster grid", failed.len()),
+            ));
+        }
+        let mut out = super::super::imagery::clip_window(&raster, cols, rows, Some(&mask), None, raster.name.clone())?;
+        out.copyright = raster.copyright.clone();
+        Ok(out)
+    }
+
+    /// Reads the plan's tiles and makes its raster, cut to `shape` when there is one.
+    fn make(plan: Plan, shape: Option<Shape>) -> Result<super::super::workflows::Made, String> {
+        rustgis_data::progress::check().map_err(|e| e.to_string())?;
+        let (mosaic, side, mut notes) = read_tiles(&plan)?;
+        notes.extend(plan.warning.clone());
+        if plan.cut {
+            notes.push(Note::loss(
+                LossCode::ChangedElevationBox,
+                format!(
                     "{}: the box reached past what elevation tiles cover (longitudes ±180°, latitudes within ±{}°), so it was cut there",
                     plan.name,
                     round_to(MAX_LAT, 2)
                 ),
-                ));
+            ));
+        }
+        let cell_m = ground_cell(plan.zoom, side, centre_lat(plan.bbox));
+        let grid = match plan.grid {
+            Some(g) => g,
+            None => {
+                let cell = default_cell_in(plan.crs, cell_m);
+                build_grid(plan.bounds, plan.crs, cell, plan.max_cells)?
             }
-            let cell_m = ground_cell(plan.zoom, side, centre_lat(plan.bbox));
-            let grid = match plan.grid {
-                Some(g) => g,
-                None => {
-                    let cell = default_cell_in(plan.crs, cell_m);
-                    build_grid(plan.bounds, plan.crs, cell, plan.max_cells)?
-                }
-            };
-            rustgis_data::progress::check().map_err(|e| e.to_string())?;
-            let raster = warp::project(&mosaic, &grid, warp::Method::Sample(warp::Resampling::Bilinear), plan.name.clone())?;
-            // Release the Web Mercator mosaic before GeoTIFF encoding, so peak holds two Float32 grids at once rather than three.
-            drop(mosaic);
-            if raster.bands.first().is_none_or(|b| !b.data.iter().any(|v| v.is_finite())) {
-                return Err(format!(
-                    "{}: no cell of the output grid holds a height (the requested box fell on missing or non-opaque elevation tiles)",
-                    plan.name
-                ));
+        };
+        rustgis_data::progress::check().map_err(|e| e.to_string())?;
+        let raster = warp::project(&mosaic, &grid, warp::Method::Sample(warp::Resampling::Bilinear), plan.name.clone())?;
+        // Release the Web Mercator mosaic before GeoTIFF encoding, so peak holds two Float32 grids at once rather than three.
+        drop(mosaic);
+        let raster = match &shape {
+            Some(shape) => {
+                notes.extend(shape.notes.iter().cloned());
+                cut(raster, shape, &mut notes)?
             }
-            notes.push(Note::plain(format!(
-                "{}: elevation tiles at zoom {} have cells about {} m across on the ground here; the data behind them is often coarser, \
-                 especially at high zooms",
-                plan.name,
-                plan.zoom,
-                round_to(cell_m, 3)
-            )));
-            // Keep user-info, fragments, secret query parameters and capability wrappers out of the answer.
-            let shown = crate::sources::redact_output(&plan.tiles);
-            let info = json!({
-                "bbox": plan.bbox, "zoom": plan.zoom, "tiles": shown, "encoding": plan.encoding.code(),
-                "crs": grid.crs.label(), "cellSize": [grid.cell_x, grid.cell_y],
-            });
-            made_noted(raster, notes, info, |_| {})
-        }))
+            None => raster,
+        };
+        // Cells outside the shape hold the raster's no-data value, which is a number.
+        let none = raster.nodata.map(|v| v as f32);
+        if raster.bands.first().is_none_or(|b| !b.data.iter().any(|v| v.is_finite() && Some(*v) != none)) {
+            return Err(format!(
+                "{}: no cell of the output grid holds a height (the requested box fell on missing or non-opaque elevation tiles)",
+                plan.name
+            ));
+        }
+        notes.push(Note::plain(format!(
+            "{}: elevation tiles at zoom {} have cells about {} m across on the ground here; the data behind them is often coarser, \
+             especially at high zooms",
+            plan.name,
+            plan.zoom,
+            round_to(cell_m, 3)
+        )));
+        // Keep user-info, fragments, secret query parameters and capability wrappers out of the answer.
+        let shown = crate::sources::redact_output(&plan.tiles);
+        let info = json!({
+            "bbox": plan.bbox, "zoom": plan.zoom, "tiles": shown, "encoding": plan.encoding.code(),
+            "crs": grid.crs.label(), "cellSize": [grid.cell_x, grid.cell_y],
+        });
+        made_noted(raster, notes, info, |_| {})
     }
 
-    /// The box, source, zoom and output grid the parameters give, or why they can't.
-    fn plan(s: &Session, p: &Value) -> Result<Plan, String> {
-        if !p.is_object() {
-            return Err("the parameters are an object, such as {\"bbox\": [west, south, east, north]}".into());
-        }
-        let mut asked = p.clone();
-        if asked.get("bbox").is_none_or(Value::is_null) {
-            asked["bbox"] = json!("view");
-        }
-        let [west, south, east, north] = super::super::layer::window_box_of(s, &asked)?;
+    /// The source, zoom and output grid the parameters give for a box, or why they can't.
+    fn plan([west, south, east, north]: [f64; 4], p: &Value) -> Result<Plan, String> {
         if !(west.is_finite() && south.is_finite() && east.is_finite() && north.is_finite()) || west >= east || south >= north {
             return Err("bbox is [west, south, east, north] in degrees, with west below east and south below north".into());
         }

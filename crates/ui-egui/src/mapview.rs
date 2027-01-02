@@ -5194,7 +5194,8 @@ fn with_template(app: &RustGisApp, mut p: Value) -> Value {
 /// Adds a graphic drawn with a tool, then returns to Explore unless the tool is kept.
 pub fn finish_graphic(app: &mut RustGisApp, shape: &str, pts: Vec<Coord>) {
     // While the STAC search area is being drawn, the shape goes to it, not to a graphics layer.
-    if let Some(taken) = crate::stacui::take_drawn(app, shape, &pts) {
+    // Nor while Download DEM's area is.
+    if let Some(taken) = crate::stacui::take_drawn(app, shape, &pts).or_else(|| crate::demarea::take_drawn(app, shape, &pts)) {
         app.map.cancel_sketch();
         if taken && !app.session.keep_tool {
             app.session.tool = Tool::Explore;
@@ -5233,6 +5234,7 @@ fn overlays(app: &mut RustGisApp, ui: &mut Ui, p: &egui::Painter, rect: Rect, t:
     }
     // The STAC search area, while that pane is open.
     crate::stacui::paint_area(app, p, rect, accent);
+    crate::demarea::paint(app, p, rect, accent);
     // Vertices of the selected features while editing.
     let editing = &app.session.map().editing;
     if editing.settings.enabled

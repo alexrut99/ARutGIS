@@ -730,6 +730,8 @@ fn web_data_menu(ui: &mut Ui, app: &mut RustGisApp) {
     menu_item(ui, app, "", "Boundaries…", "ui.dialog", pane("boundaries"));
     menu_item(ui, app, "", "Copernicus Data Space…", "ui.dialog", pane("copernicus"));
     menu_item(ui, app, "", "Data Cubes…", "ui.dialog", pane("dataCubes"));
+    #[cfg(not(target_arch = "wasm32"))]
+    menu_item(ui, app, "", "Download DEM…", "ui.pane.workflows", json!({"section": crate::demarea::SECTION}));
     menu_item(ui, app, "", "Dynamical…", "ui.searchOpenData", svc("dynamical"));
     menu_item(ui, app, "", "Earthdata GIS…", "ui.searchOpenData", svc("earthdata-gis"));
     menu_item(ui, app, "", "Fields of the World…", "ui.dialog", pane("fieldsOfTheWorld"));

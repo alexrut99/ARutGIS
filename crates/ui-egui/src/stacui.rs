@@ -2066,14 +2066,14 @@ fn stop_stale_drawing(app: &mut RustGisApp) {
 
 /// A longitude within the globe and a latitude clamped to it: a click on a repeated copy of the
 /// world is the same place.
-fn on_globe(c: Coord) -> Coord {
+pub(crate) fn on_globe(c: Coord) -> Coord {
     Coord::new((c.x + 180.0).rem_euclid(360.0) - 180.0, c.y.clamp(-90.0, 90.0))
 }
 
 /// Whether a drawn line (or a polygon, whose last point joins its first) goes over the 180°
 /// meridian: two points that are near on the map but far apart once each is wrapped into -180 to
 /// 180. Wrapped on its own, each vertex would send the shape the long way round the world.
-fn crosses_dateline(raw: &[Coord], closed: bool) -> bool {
+pub(crate) fn crosses_dateline(raw: &[Coord], closed: bool) -> bool {
     let first = raw.first().into_iter().filter(|_| closed);
     let ends = raw.iter().chain(first).collect::<Vec<_>>();
     ends.windows(2).any(|w| (on_globe(*w[0]).x - on_globe(*w[1]).x).abs() > 180.0 && (w[0].x - w[1].x).abs() <= 180.0)
@@ -2082,7 +2082,7 @@ fn crosses_dateline(raw: &[Coord], closed: bool) -> bool {
 /// The box dragged from corner `a` to corner `b`, as longitudes on the (maybe repeated) world map.
 /// A box that crosses the dateline is two boxes, one each side of it, rather than one that spans
 /// the world the other way; one 360° wide or more is the whole globe.
-fn box_between(a: Coord, b: Coord) -> Geometry {
+pub(crate) fn box_between(a: Coord, b: Coord) -> Geometry {
     let (south, north) = (a.y.min(b.y).clamp(-90.0, 90.0), a.y.max(b.y).clamp(-90.0, 90.0));
     let width = (a.x - b.x).abs();
     if width >= 360.0 {

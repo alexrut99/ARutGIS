@@ -42,6 +42,7 @@ mod crspicker;
 mod cswui;
 mod cubeland;
 mod cubesui;
+mod demarea;
 mod detach;
 mod diagnosticlog;
 mod dialogs;
@@ -1840,6 +1841,8 @@ pub struct UiState {
     pub csw: cswui::State,
     /// STAC Search: its choices, results and the request under way.
     pub stac: stacui::State,
+    /// Download DEM: the area chosen for it.
+    pub dem: demarea::State,
     /// WMS and WMTS layers' legend pictures, as the Layers pane shows them (#942).
     pub tile_legends: tilelegend::Legends,
     /// A text field's right-click menu: the field it's open on, and the row picked.
@@ -2130,6 +2133,7 @@ impl Default for UiState {
             service_group_name: "My OGC Layer".into(),
             csw: Default::default(),
             stac: Default::default(),
+            dem: demarea::State::default(),
             tile_legends: Default::default(),
             field_menu: Default::default(),
             detached: Default::default(),
@@ -11298,6 +11302,7 @@ impl RustGisApp {
         }
         cswui::poll(self);
         stacui::poll(self, ctx);
+        demarea::poll(self);
         s3ui::poll(self, ctx);
         connectionui::poll(self, ctx);
         connectiontree::poll(self, ctx);

@@ -3106,6 +3106,102 @@ fn process(s: &mut Session, p: &Value) -> CmdResult {
     super::workflows::made_or_ran(s, p, "raster.process")
 }
 
+/// The rows of a polygon layer an area is taken from, read from the session: its rows are shared,
+/// not copied, so the work reads them on its own thread, where it looks at Cancel.
+pub(crate) struct ClipRows {
+    layer: String,
+    ds: rustgis_data::Dataset,
+    query: Option<String>,
+    selection: Vec<usize>,
+}
+
+/// What [`ClipRows::read`] reads: the polygons, in the system the layer holds its coordinates in
+/// (`held`), and what was left out of them.
+pub(crate) struct ClipPolygons {
+    pub layer: String,
+    pub polygons: Vec<Vec<Vec<Coord>>>,
+    pub held: Crs,
+    /// Features without a valid polygon.
+    pub skipped: usize,
+    /// The layer's definition query couldn't be read, so it wasn't applied.
+    pub query_notice: Option<crate::notice_text::NoticeText>,
+}
+
+/// The rows of polygon layer `pl` that `p`'s `selectedOnly` takes: the selected ones, or all when
+/// it is false or none is selected (an error when it is true).
+pub(crate) fn clip_rows(s: &Session, p: &Value, pl: &str) -> Result<ClipRows, String> {
+    let l = s
+        .map()
+        .layer_by_name(pl)
+        .filter(|l| l.geometry_type() == GeometryType::Polygon)
+        .ok_or_else(|| format!("no polygon layer '{pl}'"))?;
+    let selection = match p.get("selectedOnly") {
+        Some(Value::Bool(true)) if l.selection.is_empty() => return Err(format!("{pl}: no features are selected")),
+        // Backward-compatible default: if features are selected, clip to selection; otherwise clip all.
+        Some(Value::Bool(true) | Value::Null) | None => l.selection.clone(),
+        Some(Value::Bool(false)) => Vec::new(),
+        Some(_) => return Err("parameter 'selectedOnly' must be a boolean (true or false)".into()),
+    };
+    if l.dataset.features.is_empty() {
+        return Err(format!("{pl}: has no features to clip by"));
+    }
+    Ok(ClipRows { layer: pl.to_string(), ds: l.dataset.clone(), query: l.definition_query.clone(), selection })
+}
+
+impl ClipRows {
+    /// The valid polygons of the rows its definition query keeps; an error when there are none.
+    pub(crate) fn read(self) -> Result<ClipPolygons, String> {
+        let Self { layer: pl, ds, query, selection } = self;
+        // Matched a row at a time, as the tools' [`rustgis_map::Layer::resolve_rows`] does. A query
+        // that can't be read isn't applied, as on the map and in the tools, and is said.
+        let (query, query_notice) = match rustgis_data::rows::Query::compile(query.as_deref(), &ds) {
+            Ok(query) => (Some(query), None),
+            Err(e) => (None, unreadable_query(&pl, e)),
+        };
+        let env = rustgis_data::query::Env::default();
+        let mut hidden = false;
+        let mut polygons: Vec<Vec<Vec<Coord>>> = Vec::new();
+        let mut failed_features = Vec::new();
+        // In the system the layer holds its coordinates in, converted onto the raster's grid
+        // (none of it when it is the raster's own).
+        let held = ds.coord_crs();
+        let rows: Vec<usize> = if selection.is_empty() { (0..ds.features.len()).collect() } else { selection };
+        for (k, row) in rows.into_iter().enumerate() {
+            if k.is_multiple_of(4096) {
+                rustgis_data::progress::check().map_err(|e| e.to_string())?;
+            }
+            let Some(f) = ds.features.row(row) else { continue };
+            if query.as_ref().is_some_and(|q| !q.matches(&ds, row, &env)) {
+                hidden = true;
+                continue;
+            }
+            match f.geometry() {
+                Some(Geometry::Polygon(polys)) => match rasterops::validated_polygon_parts(polys) {
+                    Ok(transformed) => polygons.extend(transformed),
+                    Err(e) => failed_features.push((f.id(), e)),
+                },
+                _ => failed_features
+                    .push((f.id(), rasterops::PolygonTransformError::InvalidExterior("missing or non-polygon geometry".into()))),
+            }
+        }
+        // Let go of once its polygons are collected, so an edit meanwhile doesn't copy them.
+        drop(ds);
+        if polygons.is_empty() {
+            if let Some((first_id, first_err)) = failed_features.first() {
+                return Err(format!("{pl}: has no valid polygon geometries (feature {first_id}: {first_err})"));
+            }
+            if hidden {
+                return Err(format!("{pl}: its definition query hides every feature the tool would read"));
+            }
+            return Err(format!("{pl}: has no valid polygon geometries"));
+        }
+        if !failed_features.is_empty() {
+            log::warn!("{pl}: {} feature(s) failed polygon validation during clipping", failed_features.len());
+        }
+        Ok(ClipPolygons { layer: pl, polygons, held, skipped: failed_features.len(), query_notice })
+    }
+}
+
 /// What a clip or resample reads of the session (the raster, and the polygons or extent it is
 /// clipped to), and the work that makes it.
 pub(crate) fn process_work(s: &Session, p: &Value) -> Result<super::workflows::Work, String> {
@@ -3117,82 +3213,9 @@ pub(crate) fn process_work(s: &Session, p: &Value) -> Result<super::workflows::W
             // A name over the limit is refused before any feature is transformed.
             let out = name(p, format!("{}_clip", r.held().name))?;
             let pl = clip_polygon(p).ok_or("polygon is a polygon layer's name")?;
-            let l = s
-                .map()
-                .layer_by_name(pl)
-                .filter(|l| l.geometry_type() == GeometryType::Polygon)
-                .ok_or_else(|| format!("no polygon layer '{pl}'"))?;
-            let selection = match p.get("selectedOnly") {
-                Some(Value::Bool(true)) if l.selection.is_empty() => return Err(format!("{pl}: no features are selected")),
-                // Backward-compatible default: if features are selected, clip to selection; otherwise clip all.
-                Some(Value::Bool(true) | Value::Null) | None => l.selection.clone(),
-                Some(Value::Bool(false)) => Vec::new(),
-                Some(_) => {
-                    return Err("parameter 'selectedOnly' must be a boolean (true or false)".into());
-                }
-            };
-            if l.dataset.features.is_empty() {
-                return Err(format!("{pl}: has no features to clip by"));
-            }
-            // The layer's rows are shared, not copied: the work reads them on its own thread, where it
-            // looks at Cancel.
-            let (ds, query, pl) = (l.dataset.clone(), l.definition_query.clone(), pl.to_string());
+            let rows = clip_rows(s, p, pl)?;
             Ok(Box::new(move || {
-                // Matched a row at a time, as the tools' [`rustgis_map::Layer::resolve_rows`] does. A query
-                // that can't be read isn't applied, as on the map and in the tools, and is said.
-                let (query, query_notice) = match rustgis_data::rows::Query::compile(query.as_deref(), &ds) {
-                    Ok(query) => (Some(query), None),
-                    Err(e) => (None, unreadable_query(&pl, e)),
-                };
-                let env = rustgis_data::query::Env::default();
-                let mut hidden = false;
-                let mut polygons: Vec<Vec<Vec<Coord>>> = Vec::new();
-                let mut failed_features = Vec::new();
-                // In the system the layer holds its coordinates in, converted onto the raster's grid
-                // (none of it when it is the raster's own).
-                let held = ds.coord_crs();
-                let rows: Vec<usize> = if selection.is_empty() { (0..ds.features.len()).collect() } else { selection };
-                for (k, row) in rows.into_iter().enumerate() {
-                    if k.is_multiple_of(4096) {
-                        rustgis_data::progress::check().map_err(|e| e.to_string())?;
-                    }
-                    let Some(f) = ds.features.row(row) else { continue };
-                    if query.as_ref().is_some_and(|q| !q.matches(&ds, row, &env)) {
-                        hidden = true;
-                        continue;
-                    }
-                    match f.geometry() {
-                        Some(Geometry::Polygon(polys)) => match rasterops::validated_polygon_parts(polys) {
-                            Ok(transformed) => {
-                                polygons.extend(transformed);
-                            }
-                            Err(e) => {
-                                failed_features.push((f.id(), e));
-                            }
-                        },
-                        _ => {
-                            failed_features.push((
-                                f.id(),
-                                rasterops::PolygonTransformError::InvalidExterior("missing or non-polygon geometry".into()),
-                            ));
-                        }
-                    }
-                }
-                // Let go of once its polygons are collected, so an edit meanwhile doesn't copy them.
-                drop(ds);
-                if polygons.is_empty() {
-                    if let Some((first_id, first_err)) = failed_features.first() {
-                        return Err(format!("{pl}: has no valid polygon geometries (feature {first_id}: {first_err})"));
-                    }
-                    if hidden {
-                        return Err(format!("{pl}: its definition query hides every feature the tool would read"));
-                    }
-                    return Err(format!("{pl}: has no valid polygon geometries"));
-                }
-                if !failed_features.is_empty() {
-                    log::warn!("{pl}: {} feature(s) failed polygon validation during clipping", failed_features.len());
-                }
-                let skipped = failed_features.len();
+                let ClipPolygons { layer: pl, polygons, held, skipped, query_notice } = rows.read()?;
                 let r = r.read()?;
                 let mut failed_parts = Vec::new();
                 let (cols, rows, mask) = rasterops::polygon_mask_in(&r, held, &polygons, &mut failed_parts)
@@ -4213,7 +4236,7 @@ fn mosaic_matches(first: &Raster, r: &Raster) -> Result<(), String> {
 /// band for them, so an 8-bit image stays 8-bit (#1731). Otherwise they are its no-data, or
 /// -3.4e38 when it has none. Its corner is `corner` when given (found on the whole grid a part of
 /// a file was read from, as a clip of all of it places it), else the window's on `r`.
-fn clip_window(
+pub(crate) fn clip_window(
     r: &Raster,
     cols: std::ops::Range<u32>,
     rows: std::ops::Range<u32>,

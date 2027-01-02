@@ -1811,7 +1811,7 @@ fn georef_transform(choice: &str, points: usize) -> Option<&str> {
     }
 }
 
-fn combo(ui: &mut Ui, id: &str, name: &str, value: &mut String, options: &[String]) {
+pub(crate) fn combo(ui: &mut Ui, id: &str, name: &str, value: &mut String, options: &[String]) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(crate::i18n::shaped(value))
         .width(180.0)
@@ -2535,6 +2535,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("hosted", "Hosted Imagery"),
     ("indices", "Indices"),
     ("process", "Process"),
+    (crate::demarea::SECTION, "Download DEM"),
     ("pixels", "Pixel Editor"),
     ("mensuration", "Mensuration"),
     ("ortho", "Ortho Mapping"),
@@ -2553,7 +2554,9 @@ pub fn section_extension(section: &str) -> Option<&'static str> {
 
 /// Whether Workflows section `section` shows: its extension, if it has one, is on.
 pub fn section_shown(session: &rustgis_engine::Session, section: &str) -> bool {
-    section_extension(section).is_none_or(|e| session.extensions().is_on(e))
+    // A DEM is made from tiles on a thread of its own, which the browser hasn't got.
+    (section != crate::demarea::SECTION || cfg!(not(target_arch = "wasm32")))
+        && section_extension(section).is_none_or(|e| session.extensions().is_on(e))
 }
 
 /// Why Workflows section `section` can't open: its extension is off. `None` when it can.
@@ -2681,7 +2684,7 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
         }
         w.layer = layer;
     }
-    if (w.section == "zonalStats" || w.section == "process") && !polygons.contains(&w.layer2) {
+    if (w.section == "zonalStats" || w.section == "process" || w.section == crate::demarea::SECTION) && !polygons.contains(&w.layer2) {
         w.layer2 = polygons.first().cloned().unwrap_or_default();
     }
     ui.add_space(6.0);
@@ -3657,6 +3660,12 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                     run(app, "raster.process", params);
                 }
             });
+        }
+        crate::demarea::SECTION => {
+            heading(ui, "Heights in metres from free elevation tiles");
+            if let Some(p) = crate::demarea::section(app, ui, &polygons, t) {
+                run(app, "raster.elevationFromTiles", p);
+            }
         }
         "pixels" => {
             heading(ui, "Set the pixels inside a polygon");

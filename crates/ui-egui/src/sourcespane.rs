@@ -477,12 +477,8 @@ pub fn open(app: &mut RustGisApp, s: &Source) -> Result<(), String> {
             app.run("ui.addUrl", p).map(|_| ())
         }
         "tiles" if text(x, "encoding").is_some() => {
-            let mut p = json!({"tiles": s.address, "name": s.name});
-            if let Some(encoding) = text(x, "encoding") {
-                p["encoding"] = json!(encoding);
-            }
-            crate::analysispane::run_elsewhere(app, "rasterFunctions", "raster.elevationFromTiles", p);
-            Ok(())
+            // Its heights make a DEM, for an area chosen in the pane this opens.
+            crate::demarea::open(app, json!({"tiles": s.address, "encoding": text(x, "encoding")}))
         }
         "tiles" => {
             let mut p = json!({"url": s.address, "name": s.name});
@@ -1127,28 +1123,17 @@ mod tests {
         assert_eq!(asked, Some((json!(true), json!("EPSG:2056"))));
     }
 
-    /// Clicking an encoded elevation tile source in the Library runs `raster.elevationFromTiles`
-    /// instead of adding raw height-encoded RGB pixels as a tile basemap layer.
+    /// Clicking an encoded elevation tile source in the Library opens Download DEM, to choose the
+    /// area, instead of adding raw height-encoded RGB pixels as a tile basemap layer.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn an_elevation_tile_source_starts_elevation_from_tiles_not_a_tile_layer() {
-        let _turn = crate::fetching::turn();
-        cache::set_fetcher(|_, done| done(Err("offline".into())));
+    fn an_elevation_tile_source_opens_download_dem_not_a_tile_layer() {
         let mut app = RustGisApp::with_sample();
         let tiles_before = app.session.map().tiles.len();
         let elevation = library().iter().find(|(g, _)| *g == "Elevation").map(|(_, s)| s.clone()).expect("Elevation group in library");
         open(&mut app, &elevation).unwrap();
         assert_eq!(app.session.map().tiles.len(), tiles_before, "elevation tiles are not added as a colour tile layer");
-        assert!(app.workflow.job.is_some(), "expected background job to start, got error: {:?}", app.workflow.error);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while crate::analysispane::land_job(&mut app) {
-            assert!(std::time::Instant::now() < deadline, "elevation job did not finish");
-            std::thread::yield_now();
-        }
-        assert!(
-            app.workflow.error.as_deref().is_some_and(|e| e.contains("no elevation tile could be read")),
-            "expected elevation tile error, got {:?}",
-            app.workflow.error
-        );
+        assert!(app.ui.shows(crate::RightPane::Workflows) && app.workflow.section == crate::demarea::SECTION);
+        assert!(app.workflow.job.is_none(), "nothing is downloaded before an area is chosen");
     }
 }
